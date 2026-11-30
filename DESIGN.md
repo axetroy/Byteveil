@@ -1,0 +1,1273 @@
+# Byteveil — JavaScript VM 虚拟化混淆引擎架构设计书
+
+> 文档版本：v0.3  
+> 状态：Architecture Draft  
+> 项目名称：`Byteveil`  
+> 项目定位：JavaScript Bytecode Virtualization & Obfuscation Engine  
+> 核心路线：TypeScript 工具链 + Acorn Parser + 自研 Scope/IR/Bytecode + JavaScript Stack VM  
+> 关键决策：**不依赖 Babel 全家桶；MVP 不包含 Babel Parser、Babel Traverse 或 Babel Generator。**
+
+---
+
+## 0. 本版变更摘要
+
+相较于 v0.2，本版正式采用 **Byteveil** 作为项目名称，并统一仓库、npm 包、CLI、API 与目录命名。
+
+相较于 v0.1，本版调整了前端依赖和源码输出方式：
+
+1. 使用 **Acorn** 解析标准 JavaScript，使用 **acorn-walk** 提供基础 AST 遍历能力。
+2. 自研 AST Adapter、Visitor、Scope Analyzer、IR 和 Bytecode Compiler，核心语义不绑定 Acorn 节点类型。
+3. MVP 不使用 Babel Generator；保留原始源码，通过 AST 节点的 `start` / `end` 范围进行局部源码替换。
+4. 明确区分“编译器依赖”和“生成文件运行时依赖”：Acorn 只在构建时运行，不会被打包进用户最终执行的 VM Runtime。
+5. 收窄首版虚拟化范围：先支持可可靠建模的普通函数子集，再逐步加入闭包、复杂参数、异常和异步语义。
+6. 补充 Parser 能解析语法不等于 VM 能正确执行该语法的原则，以及不支持语法的回退策略。
+
+## 1. 项目概述
+
+### 1.1 项目愿景
+
+构建一个开源 JavaScript VM 虚拟化混淆工具。开发者可以选择特定函数或代码区域，将其编译成项目自定义的字节码，并在输出 JavaScript 文件中嵌入专用 VM Runtime。浏览器或 Node.js 执行输出文件时，由这个 JavaScript Runtime 解释执行字节码。
+
+项目的核心不是“把源码编码成一段字符串”，而是提供完整且可测试的编译链路：
+
+```text
+JavaScript Source
+      │
+      ▼
+  Acorn Parser
+      │
+      ▼
+ AST Adapter / Normalizer
+      │
+      ▼
+ Scope & Semantic Analysis
+      │
+      ▼
+ Virtualization Eligibility Check
+      │
+      ▼
+ AST → Project IR
+      │
+      ▼
+ IR → Logical Bytecode
+      │
+      ▼
+ Optimization / Obfuscation Passes
+      │
+      ▼
+ Bytecode Serialization
+      │
+      ├────────────────────┐
+      ▼                    ▼
+ Source Patcher       VM Runtime Generator
+      │                    │
+      └──────────┬─────────┘
+                 ▼
+       Self-contained JS Output
+```
+
+### 1.2 项目定位
+
+项目定位为 **JavaScript Virtualization Engine / VM-based Obfuscator**，而不是通用压缩器、加密工具或 JavaScript 编译器的完整替代品。
+
+预期应用场景：
+
+- 提高商业 SDK 中部分算法和业务逻辑的静态分析成本。
+- 保护浏览器插件或前端应用中的选定逻辑。
+- 提高 Node.js 分发代码中指定函数的阅读与自动化分析成本。
+- 作为 JavaScript 语义、字节码、虚拟机和逆向分析的研究项目。
+
+本项目不承诺：
+
+- 无法逆向、无法调试或绝对安全。
+- 可以在客户端安全保存密钥、口令或长期凭据。
+- 任意 JavaScript 程序都能无损虚拟化。
+- 虚拟化代码达到原生 V8、SpiderMonkey 或 JavaScriptCore 的执行性能。
+
+客户端 VM 和字节码最终都需要在攻击者可控制的环境中运行。运行时 Hook、断点、内存检查和指令跟踪仍然可能恢复程序行为。因此本项目的安全目标是提高分析成本，而不是提供密码学意义上的机密性。
+
+### 1.3 关键设计原则
+
+1. **语义正确优先于混淆强度。** 无法证明或测试语义保持的语法，应拒绝虚拟化或回退原生代码。
+2. **选择性虚拟化优先于全量虚拟化。** 普通 UI、框架胶水代码和性能敏感路径不必进入 VM。
+3. **前端可替换。** Acorn 只负责提供输入 AST；内部 IR 不依赖 Acorn 节点类型。
+4. **Runtime 最小化。** 根据实际字节码功能裁剪解释器分支和辅助函数。
+5. **可调试、可反汇编、可差分测试。** 开发模式保留逻辑 Opcode 和调试元数据，发布模式再进行物理编码与裁剪。
+6. **依赖最少但不盲目自研。** 使用成熟 Parser；只对本项目真正需要控制的语义分析、IR、指令集、Runtime 和源码补丁系统自研。
+7. **输出自包含。** 默认产出一个可直接加载的 `.js` 文件，不要求用户额外部署 VM 文件或服务。
+
+## 2. 技术选型与依赖策略
+
+### 2.1 推荐依赖
+
+| 层级 | 方案 | 用途 | 是否进入最终输出 |
+|---|---|---|---|
+| 开发语言 | TypeScript | 编译器、CLI、Runtime 源码 | Runtime 构建后会进入输出；TS 类型本身不会 |
+| Parser | `acorn` | 解析标准 JavaScript，生成 ESTree 风格 AST | 否 |
+| AST 遍历 | `acorn-walk` | 提供基础遍历工具 | 否 |
+| AST 适配 | 自研 | 将 Parser AST 转成项目内部节点/接口 | 否 |
+| Scope Analyzer | 自研 | Binding、作用域、捕获变量和语义限制分析 | 否 |
+| IR / Bytecode | 自研 | 中间表示、指令编译和序列化 | 否 |
+| Runtime | 自研 TypeScript | 在 JS 宿主中解释执行字节码 | 是，按需裁剪 |
+| 源码补丁 | 自研范围替换器 | 只替换目标函数并注入 Runtime | 否 |
+| 测试 | Vitest 或 Node.js test runner | 单测、差分测试、回归测试 | 否 |
+
+建议首版安装：
+
+```bash
+npm install acorn acorn-walk
+npm install -D typescript vitest
+```
+
+`acorn` 和 `acorn-walk` 是构建工具依赖，不是输出文件的运行时依赖。最终产物通常只包含生成的 VM Runtime、字节码数据和必要的包装代码。
+
+### 2.2 为什么首版不使用 Babel 全家桶
+
+对于本项目的 MVP，Babel 的完整 AST 转换生态并不是必需条件：
+
+- 不需要 Babel Preset 来做语法转译。
+- 不需要 Babel Traverse 来承担全部语义分析。
+- 不需要 Babel Generator 重新生成整份源码。
+- 不需要 Babel Plugin API 来扩展编译流水线。
+
+Acorn 可以解析标准 ECMAScript 并输出 ESTree 风格 AST；`acorn-walk` 可以提供基础节点遍历。项目仍需自行完成作用域和语义分析，这部分工作不会因为换成 Babel 而消失。
+
+需要避免一个误解：**Babel Parser 是独立包，不等于 Babel 全家桶。** 如果未来确实需要 TypeScript、JSX、Flow 或实验性语法，可以将 `@babel/parser` 作为可选 Parser Adapter，而不是让核心编译器依赖 Babel 的节点体系和转换生态。
+
+### 2.3 Acorn 的边界
+
+Acorn 适合作为首版 Parser，但它有明确边界：
+
+- 支持标准化的 ECMAScript 语法；`ecmaVersion: "latest"` 表示使用当前安装版本所支持的最新语法，不意味着支持未来所有提案。
+- 不原生解析 TypeScript 类型语法。
+- 不原生解析 JSX。
+- 对尚未成为标准的语法提案，需要额外插件或其他 Parser。
+
+推荐处理方式：
+
+1. **MVP 只接受标准 JavaScript。** TypeScript 项目先由用户已有构建流程擦除类型并输出 JS，再交给本工具。
+2. JSX 项目先由用户的 JSX 转换流程输出 JS。
+3. 在 Parser Adapter 中隔离 Acorn；未来可以增加 Babel Parser、Meriyah 或其他 Parser Adapter。
+4. 不要为了支持 TS/JSX 而在核心 IR 中混入类型节点或 JSX 节点。
+
+如果项目定位以后扩展为“直接虚拟化 TS/JSX 源文件”，再评估可选 Parser；不应让 MVP 为尚未确定的输入形态背负复杂依赖。
+
+### 2.4 依赖体积的正确衡量方式
+
+不要只比较 npm 包的压缩体积。对本项目至少应分别统计：
+
+- CLI 安装依赖体积（Parser、遍历器和编译工具）。
+- 发布包体积（用户安装的工具本身）。
+- 最终生成文件体积（VM Runtime + 字节码 + 包装层）。
+- 每个被虚拟化函数引入的 Runtime 增量。
+
+Acorn 不会自动进入用户最终执行的 VM 文件。真正影响浏览器产物大小的，是 VM Runtime 的实现、Runtime Feature 裁剪结果、字节码编码和封装方式。
+
+### 2.5 核心原则：Parser 能解析 ≠ VM 能正确执行
+
+例如 Acorn 能解析 `async function`，并不表示本 VM 已实现 `await` 的挂起/恢复、Promise 微任务时序和异常传播语义。语法支持状态和 VM 语义支持状态必须分别维护。
+
+## 3. 范围与版本策略
+
+### 3.1 MVP 目标
+
+首个可用版本应完成端到端闭环：
+
+```text
+输入 JS
+  → 选择一个满足约束的函数
+  → 解析和语义检查
+  → 编译成字节码
+  → 生成 JS VM Runtime
+  → 用 Runtime 执行
+  → 与原生 JS 执行结果做差分验证
+```
+
+建议初始支持的代码形态：
+
+- 普通 `function` 函数声明和函数表达式。
+- 简单标识符参数（无默认值、无 rest、无解构）。
+- 数字、字符串、布尔值、`null`、`undefined` 常量。
+- 局部变量声明与赋值。
+- 一元和二元运算的首批子集。
+- `if / else`、`while`、基础 `for`。
+- `return`。
+- 对明确允许的宿主全局对象进行读取和函数调用。
+
+第一版应优先支持**无闭包捕获、无特殊函数语义的普通函数**。闭包不是一个简单的“把变量放入对象”就能完整解决的问题；它涉及捕获变量的共享可变状态、词法作用域、TDZ 和函数生命周期，应在专门阶段实现。
+
+### 3.2 MVP 明确不保证支持的能力
+
+- `eval()`、`Function()` 和 direct eval 语义。
+- `with`。
+- Generator / `yield`。
+- `async` / `await` 的 VM 状态机语义。
+- 动态 `import()` 和自定义模块加载器。
+- `super`、私有字段和复杂类初始化语义。
+- 默认参数、rest 参数、解构参数和复杂参数初始化。
+- 闭包捕获与跨 VM 函数引用（在闭包阶段实现前）。
+- 任意 Proxy / Reflect 组合的完整透明兼容保证。
+- 对依赖 `Function.prototype.toString()`、精确栈轨迹或引擎内部细节的代码作透明兼容承诺。
+
+### 3.3 兼容性状态
+
+每个 AST 结构和运行时能力都应标记以下状态之一：
+
+| 状态 | 含义 | 默认行为 |
+|---|---|---|
+| Supported | 有单测、差分测试和回归测试保障 | 允许虚拟化 |
+| Experimental | 已实现，但语义覆盖不足 | 显式开启并输出警告 |
+| Unsupported | 未实现或无法可靠保持语义 | 保留原生代码或报错 |
+
+默认策略是 `fallback: "native"`，严格 CI 可以使用 `fallback: "error"`，避免构建系统静默跳过用户要求保护的函数。
+
+## 4. 总体架构
+
+### 4.1 模块边界
+
+| 模块 | 职责 | 不应承担的职责 |
+|---|---|---|
+| CLI / Public API | 读取配置、输入和输出文件 | 实现 AST 节点编译 |
+| Parser Adapter | 解析源码并提供统一入口 | 决定 VM 指令 |
+| AST Normalizer | 规范化可支持的语法形态 | 自行猜测不支持语义 |
+| AST Visitor | 收集节点、注释和函数候选 | 生成最终字节码 |
+| Scope Analyzer | 作用域、Binding、引用和捕获分析 | 字节码序列化 |
+| Eligibility Analyzer | 判定函数是否可虚拟化 | 静默忽略语义限制 |
+| IR Builder | AST → 项目内部 IR | 直接依赖 Acorn 节点类型 |
+| IR Optimizer | IR 层局部优化 | 未经证明地改变可观察行为 |
+| Bytecode Compiler | IR → 逻辑 Opcode | 最终物理 Opcode 随机映射 |
+| Bytecode Transformer | 物理 Opcode/操作数变换 | 声称提供绝对机密性 |
+| Serializer | 函数表、常量池、代码段序列化 | 执行字节码 |
+| Runtime Generator | 生成和裁剪 JS VM Runtime | 解析用户源码 |
+| VM Runtime | 指令解释、帧管理、宿主互操作 | 访问构建期文件系统 |
+| Source Patcher | 基于源码范围替换目标节点 | 全文件 AST 重新打印 |
+| Output Generator | 拼接 Runtime、字节码和源码 | 作用域分析 |
+| Test Harness | 差分、回归、性能测试 | 生产运行时依赖 |
+
+### 4.2 编译流水线
+
+#### A. 解析
+
+使用 Acorn 解析完整文件，设置明确的 `sourceType`、`ecmaVersion` 和 `locations/ranges`。需要注释时通过 Acorn 的注释回调收集注释及其源码范围。
+
+Parser 的输出首先经过 `ParserAdapter`，核心模块不允许到处直接引用 Acorn 类型。
+
+#### B. AST 规范化
+
+只做不改变语义且有测试的规范化。例如统一函数节点入口、生成项目内部节点标识、建立注释到函数节点的关联。不要在这一层进行激进的语法降级。
+
+#### C. 函数发现与虚拟化选择
+
+根据注释、配置和资格分析选出目标函数。每个候选函数必须生成诊断信息，说明可虚拟化、回退或失败的原因。
+
+#### D. Scope 与语义分析
+
+构造 Scope Graph 和 Binding 表。所有局部变量引用必须解析到 Binding ID，而不是仅凭变量名字符串判断身份。
+
+#### E. AST → IR
+
+将支持的 AST 节点转换为项目自己的 IR。IR 不应是 Acorn AST 的简单复制；它应表达编译器需要的语义信息，例如局部槽位、基本块、控制流边和异常区域。
+
+#### F. IR → Bytecode
+
+先生成稳定、可读、可反汇编的逻辑字节码。完成正确性测试后，再执行物理 Opcode 映射、操作数编码和布局变换。
+
+#### G. Runtime 生成
+
+根据字节码使用到的功能生成精简 Runtime。MVP 可以先生成固定 Runtime；有了覆盖率和体积数据后，再做按需裁剪。
+
+#### H. 源码局部替换
+
+保留原始源码文本，只替换需要虚拟化的函数节点，并在合适位置注入 Runtime 和字节码容器。避免重新打印整份文件。
+
+## 5. Parser Adapter 与 AST 设计
+
+### 5.1 Parser 接口
+
+```ts
+export interface ParseOptions {
+  sourceType: "script" | "module";
+  ecmaVersion: "latest" | number;
+  allowHashBang?: boolean;
+  preserveComments?: boolean;
+}
+
+export interface ParsedProgram {
+  ast: ProgramNode;
+  comments: CommentNode[];
+  sourceType: "script" | "module";
+}
+
+export interface ParserAdapter {
+  parse(source: string, options: ParseOptions): ParsedProgram;
+}
+```
+
+`ProgramNode` 和 `CommentNode` 应是项目定义的最小接口或经过适配的 ESTree 结构。Acorn 专属字段不得渗透到编译器其他层。
+
+### 5.2 Acorn 配置示例
+
+```ts
+import { parse } from "acorn";
+import * as walk from "acorn-walk";
+
+const comments: Array<{
+  type: string;
+  value: string;
+  start: number;
+  end: number;
+}> = [];
+
+const ast = parse(source, {
+  ecmaVersion: "latest",
+  sourceType: "module",
+  locations: true,
+  onComment: comments,
+});
+
+walk.simple(ast, {
+  FunctionDeclaration(node) {
+    // 收集函数候选；后续交给自研资格分析器。
+  },
+});
+```
+
+此示例展示解析和遍历入口，不代表 `FunctionDeclaration` 已满足虚拟化资格。语义分析必须另行执行。
+
+### 5.3 为什么使用 Parser Adapter
+
+Parser Adapter 可以避免未来更换 Parser 时重写编译器。可能的未来适配器包括：
+
+- `AcornParserAdapter`：首选，面向标准 JavaScript。
+- `BabelParserAdapter`：可选，未来需要 TypeScript / JSX 输入时启用。
+- 其他 ESTree 兼容 Parser：在经过兼容性测试后接入。
+
+### 5.4 AST 遍历策略
+
+`acorn-walk` 可用于常规节点访问，但 Scope Analyzer 需要掌握遍历上下文，因此建议自建带 Context 的 Visitor：
+
+```ts
+interface VisitContext {
+  currentScopeId: ScopeId;
+  currentFunctionId?: FunctionId;
+  parent?: Node;
+  phase: "discover" | "scope" | "lower";
+}
+```
+
+可采用三类遍历：
+
+1. **发现遍历**：找函数、注释、指令和候选节点。
+2. **作用域遍历**：构建 Scope、Binding 和引用关系。
+3. **降级遍历**：在已完成语义解析的前提下生成 IR。
+
+不要在单次 Visitor 中同时做变量解析、控制流生成和字节码发射；这会使遍历顺序与语义边界耦合。
+
+## 6. 虚拟化选择与源码改写
+
+### 6.1 选择模式
+
+```ts
+export type VirtualizationMode =
+  | "annotation"
+  | "include"
+  | "selective";
+```
+
+- `annotation`：通过注释显式指定目标。
+- `include`：通过配置指定文件、函数或路径规则。
+- `selective`：结合显式标记、规则和资格分析选择候选。
+
+注释示例：
+
+```js
+/* @virtualize */
+function calculateLicense(input) {
+  return input.plan * 100 + input.expireDays;
+}
+
+/* @native */
+function renderPage() {
+  document.querySelector("#app");
+}
+```
+
+注释只是选择提示，不代表函数一定能被虚拟化。若函数使用了不支持的语义，仍然需要回退或报错。
+
+### 6.2 局部源码替换，不使用全文件 Generator
+
+首版不需要 AST Generator。解析器会提供节点源码范围，Source Patcher 可以对原始字符串执行局部替换：
+
+```ts
+interface SourceEdit {
+  start: number;
+  end: number;
+  replacement: string;
+}
+
+function applyEdits(source: string, edits: SourceEdit[]): string {
+  const sorted = [...edits].sort((a, b) => b.start - a.start);
+  let output = source;
+
+  for (const edit of sorted) {
+    if (edit.start < 0 || edit.end < edit.start || edit.end > output.length) {
+      throw new Error("Invalid source edit range");
+    }
+    output =
+      output.slice(0, edit.start) +
+      edit.replacement +
+      output.slice(edit.end);
+  }
+
+  return output;
+}
+```
+
+生产实现还必须检查：
+
+- 编辑范围不能非法重叠。
+- 同一函数不能被重复替换。
+- 嵌套目标函数需要定义明确的处理策略；MVP 可以拒绝嵌套目标或只允许最内层/最外层之一。
+- 插入 Runtime 的位置必须符合 Script / Module 语义。
+- 生成包装代码的标识符必须避免与用户变量冲突，可采用作用域安全的随机名称或 IIFE 闭包。
+- 需要 source map 时再评估 `magic-string` 等专用工具；MVP 可以先输出准确的构建诊断，不承诺完整 source map。
+
+### 6.3 函数包装策略
+
+将目标函数替换为 VM 调用包装器时，必须保留可观察到的函数形态和调用约定。不同函数形态不能使用同一段模板机械替换。
+
+首版建议仅支持顶层普通函数声明 / 函数表达式，并限制参数形态。以下特性需要单独建模和测试：
+
+- `this` 绑定与严格模式。
+- `arguments` 对象及其别名行为。
+- `new` 调用和 `new.target`。
+- 函数名、长度、原型和构造能力。
+- 默认参数、rest、解构参数。
+- 闭包捕获及函数逃逸。
+- 函数 `toString()` 和栈轨迹差异。
+
+任何没有通过兼容测试的形态都必须被资格分析器拒绝。
+
+## 7. Scope 与语义分析
+
+### 7.1 Scope Graph
+
+建议最少包含以下作用域类型：
+
+```ts
+type ScopeKind =
+  | "program"
+  | "function"
+  | "block"
+  | "catch"
+  | "class";
+
+interface Scope {
+  id: ScopeId;
+  kind: ScopeKind;
+  parentId?: ScopeId;
+  bindings: Map<string, BindingId>;
+  children: ScopeId[];
+}
+```
+
+### 7.2 Binding 表
+
+```ts
+interface Binding {
+  id: BindingId;
+  name: string;
+  kind: "var" | "let" | "const" | "parameter" | "function" | "class";
+  scopeId: ScopeId;
+  slot?: number;
+  captured: boolean;
+  initializedAtEntry: boolean;
+  reads: number;
+  writes: number;
+}
+```
+
+标识符引用必须解析到 Binding ID。仅凭名称匹配无法正确处理同名变量遮蔽、嵌套作用域和闭包。
+
+### 7.3 必须分析的语义
+
+- `var` 的函数级提升。
+- `let` / `const` 的块级作用域和 TDZ。
+- 参数绑定和函数声明绑定。
+- 嵌套函数捕获变量。
+- 读写引用和未解析标识符。
+- `this`、`arguments`、`new.target` 等特殊引用。
+- `return`、`throw` 和控制流可达性。
+- direct eval、`with` 等动态作用域风险。
+
+### 7.4 闭包实现建议
+
+闭包阶段不要只把捕获变量复制进普通对象。被捕获变量可能被多个闭包共享并修改，需要使用共享 Cell / Environment Record：
+
+```ts
+interface Cell {
+  value: unknown;
+  initialized: boolean;
+}
+
+interface EnvironmentRecord {
+  parent?: EnvironmentRecord;
+  cells: Cell[];
+}
+```
+
+这只是实现方向；真正落地时还需定义 `const` 写保护、TDZ 错误、函数声明提升、环境链查找和 VM 函数作为宿主函数值的互操作约定。
+
+## 8. 中间表示（IR）
+
+### 8.1 设计目标
+
+IR 是 AST 与字节码之间的稳定边界。它应当：
+
+- 不依赖 Acorn AST 类型。
+- 表达已经解析的变量绑定和控制流。
+- 便于验证、优化、反汇编和测试。
+- 允许以后更换 Parser 或调整 Bytecode ISA。
+
+### 8.2 推荐 IR 形态
+
+采用带基本块的简化三地址码 / CFG，而不是直接从 AST 节点递归拼接字节码。
+
+```ts
+type ValueId = number;
+type BlockId = number;
+
+interface FunctionIR {
+  id: number;
+  name?: string;
+  params: BindingId[];
+  locals: BindingId[];
+  blocks: BasicBlock[];
+  entry: BlockId;
+  sourceRange: { start: number; end: number };
+}
+
+interface BasicBlock {
+  id: BlockId;
+  instructions: IRInstruction[];
+  terminator: Terminator;
+}
+```
+
+IR 指令示意：
+
+```ts
+type IRInstruction =
+  | { op: "const"; out: ValueId; value: Constant }
+  | { op: "load-local"; out: ValueId; binding: BindingId }
+  | { op: "store-local"; binding: BindingId; value: ValueId }
+  | { op: "binary"; out: ValueId; operator: string; left: ValueId; right: ValueId }
+  | { op: "get-property"; out: ValueId; object: ValueId; key: ValueId }
+  | { op: "set-property"; object: ValueId; key: ValueId; value: ValueId }
+  | { op: "call"; out: ValueId; callee: ValueId; thisArg: ValueId; args: ValueId[] };
+
+type Terminator =
+  | { op: "jump"; target: BlockId }
+  | { op: "branch"; condition: ValueId; then: BlockId; else: BlockId }
+  | { op: "return"; value?: ValueId }
+  | { op: "throw"; value: ValueId }
+  | { op: "unreachable" };
+```
+
+以上是概念接口。正式实现要增加源位置、异常区域、类型/常量信息和验证规则。
+
+### 8.3 IR 验证器
+
+进入 Bytecode Compiler 之前运行 IR Verifier，检查：
+
+- 所有 Value ID、Binding ID 和 Block ID 有效。
+- 所有基本块都有合法终结指令。
+- 控制流目标存在。
+- 变量读写遵循已定义的作用域规则。
+- 不存在非法的未定义临时值。
+- 函数返回和异常边符合 IR 约定。
+
+## 9. Bytecode ISA 设计
+
+### 9.1 执行模型
+
+建议使用 **Stack-based VM + Local Slots** 的混合模型：
+
+- 表达式通过操作数栈求值。
+- 局部变量放入固定索引的 Local Slots，避免频繁进行名称查找。
+- 函数调用建立 VM Frame。
+- 宿主对象和函数作为普通 JavaScript 值参与运算。
+
+与纯 Stack VM 相比，Local Slots 能简化变量读取并帮助优化；与纯 Register VM 相比，首版编译器更容易实现。
+
+### 9.2 首批逻辑 Opcode
+
+| Opcode | 操作数 | 语义 |
+|---|---|---|
+| `NOP` | 无 | 空操作 |
+| `PUSH_CONST` | constantIndex | 压入常量 |
+| `PUSH_UNDEFINED` | 无 | 压入 undefined |
+| `LOAD_LOCAL` | slot | 读取局部槽位 |
+| `STORE_LOCAL` | slot | 写入局部槽位 |
+| `LOAD_GLOBAL` | nameIndex | 读取宿主全局标识符 |
+| `GET_PROP` | 无 | 对栈顶对象取属性 |
+| `SET_PROP` | 无 | 设置对象属性 |
+| `DUP` | 无 | 复制栈顶 |
+| `POP` | 无 | 弹出栈顶 |
+| `ADD` | 无 | 执行 JavaScript 加法语义 |
+| `SUB` | 无 | 减法 |
+| `MUL` | 无 | 乘法 |
+| `DIV` | 无 | 除法 |
+| `STRICT_EQ` | 无 | 严格相等 |
+| `LT` | 无 | 小于比较 |
+| `NOT` | 无 | 逻辑非 |
+| `JUMP` | target | 无条件跳转 |
+| `JUMP_IF_FALSE` | target | 条件为假时跳转 |
+| `CALL` | argc | 调用普通函数，调用约定包含 thisArg |
+| `CONSTRUCT` | argc | 构造调用（后续阶段） |
+| `RETURN` | 无 | 返回当前 VM 函数 |
+| `THROW` | 无 | 抛出当前栈顶值 |
+| `HALT` | 无 | 结束顶层 VM 程序 |
+
+指令表是逻辑 ISA。实际物理 Opcode 数字由构建期映射产生，不能让编译器前端直接硬编码混淆后的编号。
+
+### 9.3 调用约定
+
+调用指令必须保留 JavaScript 的接收者语义。以下表达式不能混为一谈：
+
+```js
+fn(value);
+obj.method(value);
+```
+
+第二种调用中的 `this` 通常是 `obj`。建议 IR 的 Call 显式包含 `callee`、`thisArg` 和参数列表；Bytecode 可以在压栈时明确组织这些值。
+
+Runtime 对宿主函数调用优先使用 `Reflect.apply(fn, thisArg, args)`，构造调用在支持阶段使用 `Reflect.construct`。对 VM 内部函数，应使用 VM Function Handle，并在 Runtime 中分派到对应 VM Frame。
+
+### 9.4 示例字节码
+
+源码：
+
+```js
+function add(a, b) {
+  const sum = a + b;
+  return sum;
+}
+```
+
+概念字节码：
+
+```text
+; 参数 a、b 对应局部槽位 0、1；sum 对应槽位 2
+LOAD_LOCAL      0
+LOAD_LOCAL      1
+ADD
+STORE_LOCAL     2
+LOAD_LOCAL      2
+RETURN
+```
+
+条件分支示意：
+
+```js
+function abs(n) {
+  if (n < 0) return -n;
+  return n;
+}
+```
+
+```text
+LOAD_LOCAL      0
+PUSH_CONST      0        ; 0
+LT
+JUMP_IF_FALSE   L1
+LOAD_LOCAL      0
+NEG
+RETURN
+L1:
+LOAD_LOCAL      0
+RETURN
+```
+
+### 9.5 JavaScript 运算语义
+
+不要假设所有运算数都是数字。JavaScript 的 `+` 可能执行字符串拼接或对象到原始值转换；关系比较、相等和属性访问也有语言规定的转换行为。
+
+首版可在 Runtime 中借助宿主 JavaScript 运算符和原生属性操作实现所支持的语义，避免不必要地重写 ECMAScript 抽象操作。例如 `ADD` 的执行逻辑应最终等价于 `a + b`，而不是默认 `Number(a) + Number(b)`。
+
+对于尚未建模的运算符或特殊语义，资格分析器应拒绝虚拟化。
+
+## 10. 字节码容器与序列化
+
+### 10.1 逻辑容器结构
+
+建议定义版本化二进制容器，不直接依赖 JavaScript 源码字符串保存全部指令：
+
+```text
++-------------------------------+
+| Magic / Format Version        |
++-------------------------------+
+| Runtime Feature Flags         |
++-------------------------------+
+| Constant Pool                 |
++-------------------------------+
+| Function Table                |
++-------------------------------+
+| Code Section                  |
++-------------------------------+
+| Exception Table (optional)    |
++-------------------------------+
+| Debug Metadata (dev only)      |
++-------------------------------+
+```
+
+建议字段：
+
+- `magic`：固定标识，便于快速拒绝错误输入。
+- `formatVersion`：字节码格式版本。
+- `featureFlags`：声明所需 Runtime 特性。
+- `constantPool`：数字、字符串、布尔值、null、undefined 等常量。
+- `functionTable`：参数数量、局部变量数、代码偏移、代码长度和函数标志。
+- `code`：Opcode 和操作数数据。
+- `exceptionTable`：后续加入异常区域时使用。
+- `debugMetadata`：开发模式可选，生产默认移除。
+
+### 10.2 编码格式
+
+MVP 可以先使用紧凑的 `Uint8Array`，多字节整数采用明确约定的无符号/有符号变长整数编码。必须规定字节序、溢出行为和解码边界检查。
+
+不要在首版同时引入过多二进制花样。先保证：
+
+- 编码器和解码器互为可逆操作。
+- 非法 Opcode、越界常量索引和非法跳转会被拒绝。
+- 格式有版本号。
+- 对输入长度和容器长度设置上限，避免意外内存消耗。
+
+### 10.3 反汇编器
+
+CLI 应提供开发者可用的反汇编输出：
+
+```bash
+byteveil inspect output.bvbc
+```
+
+反汇编器应显示逻辑 Opcode、常量池、函数表和跳转目标。生产输出可以删除调试信息，但项目自身的开发工具必须始终能检查逻辑字节码。
+
+## 11. VM Runtime
+
+### 11.1 Runtime 组成
+
+```text
+Runtime
+ ├── Bytecode Decoder
+ ├── Constant Pool Loader
+ ├── Function Table
+ ├── VM Frame Manager
+ ├── Operand Stack
+ ├── Local Slots
+ ├── Opcode Dispatcher
+ ├── Host Interop Layer
+ ├── Error / Exception Bridge
+ └── Optional Debug Hooks
+```
+
+### 11.2 VM Frame
+
+```ts
+interface VMFrame {
+  functionId: number;
+  ip: number;
+  stackBase: number;
+  operandStack: unknown[];
+  locals: unknown[];
+  thisValue: unknown;
+  argumentsValue?: IArguments | unknown[];
+  environment?: EnvironmentRecord;
+  returnTo?: VMFrame;
+}
+```
+
+这只是 Runtime 的概念结构。具体实现可以采用每帧独立栈，也可以采用共享 Operand Stack + `stackBase`；需要用性能测试决定，不能在未测量前预设更优实现。
+
+### 11.3 解释器骨架
+
+以下为简化示意，省略了函数帧、跳转、异常和输入验证：
+
+```ts
+function execute(code: Uint8Array, constants: unknown[]): unknown {
+  const stack: unknown[] = [];
+  let ip = 0;
+
+  while (ip < code.length) {
+    const opcode = code[ip++];
+
+    switch (opcode) {
+      case 0x01: { // PUSH_CONST（演示用固定编码）
+        const index = code[ip++];
+        if (index >= constants.length) {
+          throw new Error("Invalid constant index");
+        }
+        stack.push(constants[index]);
+        break;
+      }
+
+      case 0x02: { // ADD
+        if (stack.length < 2) {
+          throw new Error("VM stack underflow");
+        }
+        const right = stack.pop();
+        const left = stack.pop();
+        // 利用宿主 JS 运算符保持受支持的 JavaScript + 语义。
+        stack.push((left as any) + (right as any));
+        break;
+      }
+
+      case 0x03: { // RETURN
+        return stack.pop();
+      }
+
+      default:
+        throw new Error(`Unknown opcode: ${opcode}`);
+    }
+  }
+
+  return undefined;
+}
+```
+
+真实 Runtime 应把字节码读取封装成带边界检查的 Reader，禁止每个 Opcode 分支各自随意读取数组索引。
+
+### 11.4 Opcode Dispatcher
+
+首版使用 `switch` 分发，原因是简单、易测试、容易审查。后续可以把不同 Dispatcher 作为可选 Runtime 模板，例如拆分处理块或改变分发形态，但应通过基准测试观察体积和速度，不应假设某种形态天然更难逆向或更快。
+
+### 11.5 宿主互操作
+
+VM 不应该重新实现 DOM、Fetch、Console、Node.js API 等宿主能力。它需要按规则访问宿主对象：
+
+- 全局标识符解析。
+- 属性读取与写入。
+- 普通函数调用。
+- 构造调用（支持阶段）。
+- 错误和值在 VM 与宿主之间传递。
+
+示例：
+
+```js
+console.log("hello");
+```
+
+可以转换成概念指令：
+
+```text
+LOAD_GLOBAL   "console"
+DUP
+GET_PROP      "log"
+PUSH_CONST    "hello"
+CALL_METHOD   argc=1
+```
+
+这里的 `CALL_METHOD` 必须携带原始接收者作为 `thisArg`。不能只取出 `console.log` 后再作为普通函数无接收者调用。
+
+### 11.6 Promise 与异步能力
+
+MVP 可以把 Promise 当作普通宿主对象值传递，但这**不等于**支持 `async / await`。完整的 `await` 语义通常需要 VM 可暂停执行、保存 continuation、在 Promise settle 后恢复，并正确处理异常传播和微任务顺序。
+
+因此 `async` / `await` 应作为独立里程碑，不得因“Runtime 能调用 Promise”就标记为支持。
+
+## 12. 混淆与多态字节码
+
+### 12.1 分层实施
+
+推荐按以下顺序逐步加入：
+
+1. 逻辑 Opcode 与物理 Opcode 分离。
+2. 每次构建生成独立 Opcode 映射。
+3. 操作数编码与常量池布局变化。
+4. 字节码分块和布局扰动。
+5. 安全可证明的指令融合。
+6. 多种 Dispatcher 模板。
+7. 有明确收益证据后，再研究更复杂的控制流变换。
+
+### 12.2 每次构建的变体
+
+构建期可以使用随机种子生成物理 Opcode 映射：
+
+```text
+Build A:
+  logical LOAD_LOCAL → physical 0x17
+  logical ADD        → physical 0xA2
+  logical RETURN     → physical 0x05
+
+Build B:
+  logical LOAD_LOCAL → physical 0xC1
+  logical ADD        → physical 0x28
+  logical RETURN     → physical 0xE4
+```
+
+这仅用于说明映射变化。真正实现时，编译器、序列化器和 Runtime 必须共享同一份构建配置，确保解码映射一致。
+
+### 12.3 变换约束
+
+- 混淆变换必须保持逻辑字节码语义。
+- 每个 Pass 都应有输入/输出验证器。
+- 为相同种子提供可复现构建能力，方便回归问题定位。
+- 随机种子不能被当成加密密钥。
+- 不应把 Base64、XOR 或简单字符串切分宣传为加密。
+- 生产构建可以移除反汇编元数据，但开发构建必须保留诊断能力。
+
+### 12.4 Runtime 裁剪
+
+通过字节码扫描收集所需 Runtime Feature：
+
+```ts
+interface RuntimeFeatures {
+  arithmetic: boolean;
+  propertyAccess: boolean;
+  hostCalls: boolean;
+  vmCalls: boolean;
+  exceptions: boolean;
+  closures: boolean;
+  async: boolean;
+}
+```
+
+首版可按功能开关生成 Runtime；后续再根据实际 Opcode 集做细粒度裁剪。不要为了节省几个字节过早引入难以维护的代码生成逻辑。
+
+## 13. 公共 API 与 CLI
+
+### 13.1 配置接口
+
+```ts
+export interface ByteveilOptions {
+  sourceType?: "script" | "module";
+  ecmaVersion?: "latest" | number;
+
+  virtualization?: {
+    mode?: "annotation" | "include" | "selective";
+    include?: string[];
+    fallback?: "native" | "error";
+  };
+
+  vm?: {
+    runtime?: "switch";
+    debug?: boolean;
+  };
+
+  obfuscation?: {
+    opcodeRandomization?: boolean;
+    operandEncoding?: boolean;
+    instructionFusion?: boolean;
+  };
+
+  output?: {
+    format?: "iife" | "module";
+    sourceMap?: boolean;
+  };
+}
+```
+
+### 13.2 API 示例
+
+```ts
+import { obfuscate } from "byteveil";
+
+const result = await obfuscate(sourceCode, {
+  sourceType: "module",
+  virtualization: {
+    mode: "annotation",
+    fallback: "error",
+  },
+  obfuscation: {
+    opcodeRandomization: true,
+    operandEncoding: true,
+  },
+});
+
+console.log(result.code);
+```
+
+### 13.3 CLI 示例
+
+```bash
+# 基础混淆
+byteveil src.js -o dist.js
+
+# 严格模式：标记为虚拟化但无法支持的函数直接报错
+byteveil src.js -o dist.js --fallback error
+
+# 输出逻辑字节码报告
+byteveil src.js -o dist.js --dump-bytecode
+
+# 可复现构建（仅用于调试/回归）
+byteveil src.js -o dist.js --seed 123456
+```
+
+随机种子不应包含敏感数据。调试报告可能泄露函数名和源码位置，发布流程需要允许关闭。
+
+### 13.4 Byteveil 命名规范
+
+以下是项目内部统一采用的命名方案。它们是架构命名约定，不代表 npm 包名、GitHub 仓库名或商标已经完成可用性审查；正式发布前应单独检查名称冲突。
+
+| 项目元素 | 统一名称 |
+|---|---|
+| 项目 / GitHub 仓库 | `Byteveil` / `byteveil` |
+| 主 npm 包 / 公共 API | `byteveil` |
+| CLI 命令 | `byteveil` |
+| 核心内部包（可选 workspace） | `@byteveil/core` |
+| CLI 内部包（可选 workspace） | `@byteveil/cli` |
+| 公共配置类型 | `ByteveilOptions` |
+| 配置文件 | `byteveil.config.ts` |
+| 默认输出文件 | `byteveil.js` |
+| Runtime 标识 | `ByteveilRuntime` |
+
+对外 API 优先从主包 `byteveil` 导出。`@byteveil/core` 和 `@byteveil/cli` 仅在确有独立发布与复用需求时再拆分，MVP 不必为了 monorepo 形式增加额外复杂度。
+
+## 14. 项目目录结构
+
+```text
+byteveil/
+├── packages/
+│   ├── core/
+│   │   └── src/
+│   │       ├── parser/
+│   │       │   ├── parser-adapter.ts
+│   │       │   ├── acorn-adapter.ts
+│   │       │   └── ast-types.ts
+│   │       ├── ast/
+│   │       │   ├── visitor.ts
+│   │       │   ├── normalize.ts
+│   │       │   └── directives.ts
+│   │       ├── analysis/
+│   │       │   ├── scope.ts
+│   │       │   ├── binding.ts
+│   │       │   ├── references.ts
+│   │       │   └── eligibility.ts
+│   │       ├── ir/
+│   │       │   ├── nodes.ts
+│   │       │   ├── builder.ts
+│   │       │   ├── cfg.ts
+│   │       │   └── verifier.ts
+│   │       ├── bytecode/
+│   │       │   ├── isa.ts
+│   │       │   ├── compiler.ts
+│   │       │   ├── optimizer.ts
+│   │       │   ├── transform.ts
+│   │       │   ├── serializer.ts
+│   │       │   └── disassembler.ts
+│   │       ├── runtime/
+│   │       │   ├── frame.ts
+│   │       │   ├── interpreter.ts
+│   │       │   ├── host-interop.ts
+│   │       │   ├── decoder.ts
+│   │       │   └── generator.ts
+│   │       ├── output/
+│   │       │   ├── source-patcher.ts
+│   │       │   ├── wrapper.ts
+│   │       │   └── bundle.ts
+│   │       ├── diagnostics/
+│   │       │   ├── diagnostic.ts
+│   │       │   └── formatter.ts
+│   │       └── index.ts
+│   └── cli/
+│       └── src/
+│           ├── cli.ts
+│           └── commands/
+├── tests/
+│   ├── parser/
+│   ├── analysis/
+│   ├── ir/
+│   ├── bytecode/
+│   ├── runtime/
+│   ├── differential/
+│   ├── fixtures/
+│   └── integration/
+├── benchmarks/
+├── docs/
+├── package.json
+├── tsconfig.json
+└── README.md
+```
+
+
+目录采用 `byteveil/` 作为仓库根目录。MVP 可以先以单一公开包发布；若采用 workspace，建议内部包名使用 `@byteveil/core` 与 `@byteveil/cli`，对用户仍优先暴露 `byteveil` 主包和 `byteveil` 命令。
+
+## 15. 测试策略
+
+### 15.1 单元测试
+
+每个模块独立测试：Parser Adapter、Visitor、Scope Analyzer、Eligibility Analyzer、IR Builder、Verifier、Bytecode Compiler、Serializer、Decoder 和 Runtime。
+
+### 15.2 差分测试
+
+对同一输入分别执行原始函数和虚拟化函数，比较：
+
+- 返回值。
+- 抛出的错误类型和值（在明确支持的范围内）。
+- 外部可观察副作用。
+- 调用顺序和调用参数。
+- `this` 和属性访问行为（仅当相应能力已标记 Supported）。
+
+不要只比较 JSON 序列化结果。对象身份、`undefined`、NaN、负零、异常和副作用可能无法通过简单 JSON 对比体现。
+
+### 15.3 测试分层
+
+1. **Parser Tests**：语法解析、注释位置、错误位置。
+2. **Scope Tests**：遮蔽、提升、块作用域和捕获变量。
+3. **IR Tests**：每个受支持 AST 结构对应预期 CFG。
+4. **Bytecode Tests**：编码/解码往返、跳转目标、栈深验证。
+5. **Runtime Tests**：Opcode 语义、帧管理和宿主调用。
+6. **Differential Tests**：原生 JS 与 VM 执行结果对比。
+7. **Integration Tests**：浏览器与 Node.js 中的最终文件。
+8. **Fuzz Tests**：随机生成受支持子集程序，比较原生执行与 VM 执行。
+
+### 15.4 性能指标
+
+至少测量：
+
+- 编译耗时。
+- 原始源码体积与输出体积。
+- Runtime 固定开销。
+- 每个虚拟化函数增加的字节数。
+- 原生函数与 VM 函数的执行时间比。
+- 函数调用密集型、算术密集型和属性访问密集型基准。
+
+性能目标应基于基准数据制定，而不是在架构阶段写下未经验证的百分比。
+
+## 16. 开发里程碑
+
+以下时间为单人、已有 TypeScript 和基础编译器知识情况下的粗略规划；实际耗时取决于语义范围和测试质量。
+
+### M0：项目骨架与 Parser（约 3～5 天）
+
+- 建立 TypeScript Monorepo 或单包项目。
+- 接入 Acorn / acorn-walk。
+- 建立 Parser Adapter 和 AST 范围信息。
+- 支持 `@virtualize` / `@native` 注释识别。
+- 编写 CLI 和诊断格式。
+
+**验收：** 能解析 JS 文件、列出函数节点、输出待虚拟化候选及源码位置。
+
+### M1：最小 VM 执行闭环（约 1～2 周）
+
+- 实现常量、局部槽位、加减乘除、比较、条件跳转和返回。
+- 实现逻辑 Opcode 和简单反汇编器。
+- 实现最小 Stack VM。
+- 手写测试字节码并由 Runtime 执行。
+
+**验收：** 不依赖 AST 编译，手写字节码可以稳定运行并通过单元测试。
+
+### M2：受限 JavaScript 编译（约 2～4 周）
+
+- 实现首批 AST → IR。
+- 实现 Scope Analyzer 的基础版本。
+- 支持简单普通函数和局部变量。
+- 实现 IR Verifier 和 Bytecode Compiler。
+- 接入差分测试。
+
+**验收：** 支持子集内的 JS 函数能自动编译为字节码，并与原生执行结果一致。
+
+### M3：源码替换与自包含输出（约 1～2 周）
+
+- 实现不重叠范围编辑。
+- 生成函数包装器和 VM Runtime。
+- 支持 IIFE / ESM 输出中的一种首发格式。
+- 完成浏览器和 Node.js 集成测试。
+
+**验收：** 用户可通过一个输出 `.js` 文件运行虚拟化代码。
+
+### M4：语言语义扩展（持续迭代）
+
+按优先级逐步加入：
+
+- 闭包与共享 Cell。
+- 对象、数组和属性访问。
+- 宿主函数调用与 `this`。
+- `try/catch/finally`。
+- 默认参数、rest 参数和解构。
+- 类与构造调用。
+- Promise 与 async/await 状态机。
+- ESM 与模块边界支持。
+
+每项功能必须先定义语义，再实现编译和 Runtime，最后添加差分测试并更新支持矩阵。
+
+### M5：混淆增强与工程化
+
+- Opcode 随机化。
+- 操作数变换与常量池布局扰动。
+- 指令融合。
+- Runtime Feature 裁剪。
+- Vite / Rollup / Webpack 插件。
+- 可复现构建和性能报告。
+
+## 17. 主要风险与应对
+
+| 风险 | 影响 | 应对方式 |
+|---|---|---|
+| JS 语义边界过多 | 错误执行、难以定位 | 首版收窄子集；Eligibility Analyzer 明确拒绝 |
+| 闭包实现复杂 | 变量共享和生命周期错误 | 独立设计 Environment Record / Cell，并差分测试 |
+| `this` / `arguments` 语义偏差 | 常见业务逻辑不兼容 | 定义调用约定；首版限制函数形态 |
+| AST Parser 与语义实现耦合 | 未来换 Parser 成本高 | Parser Adapter + 内部 IR |
+| 全文件 Generator 引入格式变化 | Diff 大、注释丢失或格式改变 | 保留原始源码，只做局部范围替换 |
+| Runtime 体积增长 | 输出体积大 | Feature 收集与按需 Runtime 生成 |
+| VM 执行性能下降 | 热路径明显变慢 | 选择性虚拟化、基准测试和热路径排除 |
+| 混淆策略增加维护成本 | 变换 Bug 难定位 | Pass 独立、可关闭、有输入输出验证 |
+| 过度承诺保护强度 | 使用者误判安全边界 | 文档明确可逆向性和客户端限制 |
+
+## 18. 首版验收标准
+
+当以下条件全部满足，才认为 MVP 达到可发布状态：
+
+- [ ] Acorn Parser Adapter 可以解析明确支持的 JS 输入。
+- [ ] 注释与配置可以准确选择目标函数。
+- [ ] Eligibility Analyzer 能拒绝首版不支持的结构。
+- [ ] Scope Analyzer 能正确区分函数参数和局部变量绑定。
+- [ ] IR Verifier 能拒绝非法 IR。
+- [ ] Bytecode Compiler 可以编译首版支持的函数子集。
+- [ ] Serializer / Decoder 可往返并检查非法字节码。
+- [ ] VM Runtime 能执行首版支持的 Opcode。
+- [ ] Source Patcher 能保留未修改源码文本并替换目标函数。
+- [ ] 输出文件可在目标浏览器和 Node.js 版本中运行。
+- [ ] 差分测试覆盖支持矩阵中的每个语法类别。
+- [ ] README 清楚说明支持范围、回退行为和保护边界。
+
+## 19. 最终技术决策
+
+**MVP 默认选型：**
+
+```text
+Language:          TypeScript
+Parser:            Acorn
+AST Walker:        acorn-walk + custom contextual visitor
+Scope Analysis:    Custom
+Intermediate IR:   Custom CFG / three-address-like IR
+Bytecode:          Custom versioned ISA
+Execution Model:   Stack VM + local slots
+Runtime:           Generated JavaScript interpreter
+Source Rewriting:  Source-range patching (no full-file generator)
+Testing:           Unit + differential + integration + fuzz tests
+```
+
+**不纳入 MVP 的依赖：**
+
+- `@babel/core`
+- `@babel/traverse`
+- `@babel/generator`
+- Babel Presets
+- TypeScript Compiler API（除非未来要直接处理 TS 类型语法）
+
+`@babel/parser` 可以作为未来的可选 Parser Adapter，但不应成为核心 IR 或 Runtime 的依赖。
+
+最重要的工程原则是：**先把“受限 JavaScript → IR → 字节码 → VM 正确执行”做扎实，再投入多态 Opcode 和高级混淆。** 项目统一以 **Byteveil** 为品牌名称；发布前再核验 `byteveil` 的仓库、包名与商标可用性。 一个支持范围清晰、语义正确、容易测试的轻量 VM，比一个依赖庞大但无法稳定处理 JavaScript 语义的混淆器更有长期价值。
+
+## 20. 参考资料
+
+- Acorn README：<https://github.com/acornjs/acorn>
+- Acorn npm：<https://www.npmjs.com/package/acorn>
+- acorn-walk：<https://www.npmjs.com/package/acorn-walk>
+- ESTree Spec：<https://github.com/estree/estree>
+- Babel Parser 文档（作为未来可选 Parser 的能力参考）：<https://babel.dev/docs/babel-parser>
+
+---
+
+> 本文是架构基线，不是完整 ECMAScript 兼容性承诺。任何新语法或 VM 能力加入 Supported 状态之前，都必须经过语义设计、实现、差分测试和回归测试。
