@@ -20,9 +20,9 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** 生成绑定到给定字节码的运行时源码（含实例）。 */
-export function buildRuntime(base64: string): string {
-  return generateRuntime(base64);
+/** 生成“运行时 + 实例”源码（可注入全局对象初始化代码）。 */
+export function buildRuntime(base64: string, globalsInit = ""): string {
+  return generateRuntime(base64, globalsInit);
 }
 
 /** 拆分可选的 hashbang（#!...）与正文。 */

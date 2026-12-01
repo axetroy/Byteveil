@@ -61,15 +61,45 @@ function makeWrapper(
   const params = paramListText(fn, source);
   // 通过 arguments 转发全部实参，兼容默认 / rest / 解构参数。
   const call = `__byteveil.call(${functionId}, Array.prototype.slice.call(arguments), this)`;
+  const id = field(fn, "id") as { name?: unknown } | null;
+  const name = id && typeof id.name === "string" ? id.name : "";
 
   if (fn.type === "FunctionDeclaration") {
-    const name = functionName(fn);
+    // 匿名函数声明只可能出现在 `export default function () {}`。
     return `function ${name}(${params}) { return ${call}; }`;
   }
   if (fn.type === "FunctionExpression") {
-    return `(function(${params}) { return ${call}; })`;
+    return `(function${name ? ` ${name}` : ""}(${params}) { return ${call}; })`;
   }
   throw new Error("M3 暂不支持箭头函数虚拟化");
+}
+
+/** 收集 import 声明的本地绑定名（作为 VM 可访问的宿主全局）。 */
+function collectImportedNames(ast: {
+  readonly body: readonly unknown[];
+}): string[] {
+  const names: string[] = [];
+  for (const item of ast.body) {
+    const node = item as { type?: string; specifiers?: unknown };
+    if (node.type !== "ImportDeclaration") continue;
+    const specifiers = node.specifiers;
+    if (!Array.isArray(specifiers)) continue;
+    for (const spec of specifiers) {
+      const local = (spec as { local?: { name?: unknown } }).local;
+      if (local && typeof local.name === "string") names.push(local.name);
+    }
+  }
+  return names;
+}
+
+/** 生成把导入绑定注入 VM 全局对象的初始化代码。 */
+function buildGlobalsInit(ast: { readonly body: readonly unknown[] }): string {
+  const names = collectImportedNames(ast);
+  if (names.length === 0) return "";
+  const lines = names.map(
+    (name) => `__bv_globals[${JSON.stringify(name)}] = ${name};`,
+  );
+  return `var __bv_globals = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
 /** 选择目标函数。 */
@@ -117,7 +147,7 @@ export function obfuscate(
   const name = functionName(target);
   const { module } = compileFunctionNode(target, 0);
   const base64 = toBase64(serialize(module));
-  const runtimeSource = buildRuntime(base64);
+  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast));
 
   const wrapper = makeWrapper(target, 0, source);
   const patched = applyEdits(source, [

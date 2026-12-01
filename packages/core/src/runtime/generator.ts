@@ -185,7 +185,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   }
 
   return {
-    create: function (b64) {
+    create: function (b64, globals) {
       var m = decodeBase64(b64);
       var nameToFunc = {};
       for (var i = 0; i < m.functions.length; i++) {
@@ -195,12 +195,12 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
           if (typeof nm === "string") { nameToFunc[nm] = i; }
         }
       }
-      return { call: function (fid, args, thisArg, globals) { return execute(m, fid, args, thisArg, globals, nameToFunc); } };
+      return { call: function (fid, args, thisArg) { return execute(m, fid, args, thisArg, globals, nameToFunc); } };
     }
   };
 })();`;
 
-/** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）。 */
-export function generateRuntime(base64: string): string {
-  return `${RUNTIME_SOURCE}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)});\n`;
+/** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）与可选全局对象初始化代码。 */
+export function generateRuntime(base64: string, globalsInit = ""): string {
+  return `${RUNTIME_SOURCE}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined);\n`;
 }
