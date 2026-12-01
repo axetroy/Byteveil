@@ -41,12 +41,11 @@ export type {
 export { formatDiagnostics } from "./diagnostics/formatter.js";
 export type { FormatOptions } from "./diagnostics/formatter.js";
 
-export { findVirtualizationCandidates, obfuscate } from "./pipeline.js";
+export { findVirtualizationCandidates } from "./pipeline.js";
 export type {
   CandidateReport,
   FindCandidatesOptions,
   FunctionCandidate,
-  ObfuscateResult,
 } from "./pipeline.js";
 
 // —— M1：字节码与 VM 运行时 ——
@@ -115,5 +114,14 @@ export type {
 } from "./ir/nodes.js";
 
 export { compileIR } from "./bytecode/compiler.js";
-export { compile } from "./compile.js";
+export { compile, compileFunctionNode, functionName } from "./compile.js";
 export type { CompileOptions, CompileResult } from "./compile.js";
+
+// —— M3：源码替换与自包含输出 ——
+export { applyEdits } from "./output/source-patcher.js";
+export type { SourceEdit } from "./output/source-patcher.js";
+export { assembleOutput, buildRuntime, toBase64 } from "./output/bundle.js";
+export type { OutputFormat } from "./output/bundle.js";
+export { generateRuntime } from "./runtime/generator.js";
+export { obfuscate } from "./obfuscate.js";
+export type { ObfuscateOptions, ObfuscateResult } from "./obfuscate.js";

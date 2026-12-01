@@ -22,7 +22,7 @@ import type {
 export interface CompileOptions {
   sourceType?: SourceType;
   ecmaVersion?: ParseOptions["ecmaVersion"];
-  /** 指定要编译的函数名；缺省取第一个函数。 */
+  /** 指定要编译的函数名。 */
   functionName?: string;
 }
 
@@ -32,9 +32,27 @@ export interface CompileResult {
   readonly name: string;
 }
 
-function functionName(fn: FunctionLikeNode): string {
+export function functionName(fn: FunctionLikeNode): string {
   const id = fn.id as { name?: unknown } | null;
   return id && typeof id.name === "string" ? id.name : "<anonymous>";
+}
+
+/** 编译一个已解析的函数节点（供 compile 与 obfuscate 复用，避免重复解析）。 */
+export function compileFunctionNode(
+  fn: FunctionLikeNode,
+  functionId = 0,
+): CompileResult {
+  const name = functionName(fn);
+  const analyzed = new ScopeAnalyzer().analyze(fn);
+
+  const builder = new IRBuilder(analyzed, fn, functionId, name);
+  builder.compileBody();
+  const ir = builder.build();
+
+  verifyFunctionIR(ir);
+  const module = compileIR(ir);
+
+  return { module, ir, name };
 }
 
 /** 编译单个受限函数。遇到不支持的语法时抛出错误（由上层决定回退策略）。 */
@@ -63,15 +81,5 @@ export function compile(
     );
   }
 
-  const name = functionName(target);
-  const analyzed = new ScopeAnalyzer().analyze(target);
-
-  const builder = new IRBuilder(analyzed, target, 0, name);
-  builder.compileBody();
-  const ir = builder.build();
-
-  verifyFunctionIR(ir);
-  const module = compileIR(ir);
-
-  return { module, ir, name };
+  return compileFunctionNode(target, 0);
 }

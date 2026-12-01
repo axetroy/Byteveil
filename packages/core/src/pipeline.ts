@@ -2,11 +2,7 @@ import { resolveDirective } from "./ast/directives.js";
 import type { DirectiveKind } from "./ast/directives.js";
 import { collectFunctions } from "./ast/visitor.js";
 import { checkEligibility } from "./analysis/eligibility.js";
-import {
-  ByteveilError,
-  warning,
-  type Diagnostic,
-} from "./diagnostics/diagnostic.js";
+import { warning, type Diagnostic } from "./diagnostics/diagnostic.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
 import type {
   CommentNode,
@@ -34,11 +30,6 @@ export interface CandidateReport {
 export interface FindCandidatesOptions {
   readonly sourceType?: SourceType;
   readonly ecmaVersion?: ParseOptions["ecmaVersion"];
-}
-
-export interface ObfuscateResult {
-  readonly code: string;
-  readonly diagnostics: readonly Diagnostic[];
 }
 
 const DEFAULT_PARSE_OPTIONS: ParseOptions = {
@@ -110,21 +101,4 @@ function toCandidate(
 function functionName(fn: FunctionLikeNode): string {
   const id = fn.id as { name?: unknown } | null;
   return id && typeof id.name === "string" ? id.name : "<anonymous>";
-}
-
-/**
- * Public entry point mirroring the design API.
- *
- * The full AST → IR → bytecode → VM pipeline is implemented across later
- * milestones (M1–M3). Until then this throws a structured error rather than
- * silently returning untransformed source.
- */
-export function obfuscate(
-  _source: string,
-  _options: Record<string, unknown> = {},
-): ObfuscateResult {
-  throw new ByteveilError(
-    "Byteveil obfuscation pipeline is not implemented yet (planned for M1–M3). Use findVirtualizationCandidates() to inspect candidates in the meantime.",
-    [],
-  );
 }

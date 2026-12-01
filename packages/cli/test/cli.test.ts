@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -59,6 +60,22 @@ describe("byteveil CLI", () => {
     const { stdout } = await runCli(["list", file, "--quiet"]);
 
     expect(stdout).toBe("a\nb\n");
+  });
+
+  it("build 生成可运行的自包含文件", async () => {
+    const input = join(dir, "input.js");
+    const out = join(dir, "out.js");
+    await writeFile(
+      input,
+      `/* @virtualize */\nfunction add(a, b) { return a + b; }\nconsole.log(add(2, 3));`,
+    );
+
+    await runCli(["build", input, "--out", out]);
+
+    const code = await readFile(out, "utf8");
+    expect(code).toContain("ByteveilRuntime");
+    const stdout = execFileSync(process.execPath, [out], { encoding: "utf8" });
+    expect(stdout.trim()).toBe("5");
   });
 
   it("reports a parse error on invalid input", async () => {

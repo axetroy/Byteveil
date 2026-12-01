@@ -1,0 +1,161 @@
+/**
+ * VM Runtime 生成器（M3 固定模板版）。
+ *
+ * MVP 先生成一份固定的、自包含的 JS 运行时（解码器 + 解释器），与 TS 版
+ * 解释器语义保持一致。后续可基于“实际用到的 Opcode / 特性”做裁剪与多态。
+ *
+ * 生成代码仅依赖标准 Web/JS 能力（atob / TextDecoder / DataView / Reflect /
+ * globalThis），因此可同时在浏览器与 Node.js 中运行。
+ */
+
+/** 运行时工厂源码：定义 ByteveilRuntime.create(base64)。 */
+const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
+  var MAGIC = [66, 86, 66, 67];
+  var FORMAT_VERSION = 1;
+  var NO_NAME = 4294967295;
+
+  function Reader(bytes, start, end) {
+    this.bytes = bytes;
+    this.start = start;
+    this.end = end;
+    this.pos = start;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  Reader.prototype.remaining = function () { return this.end - this.pos; };
+  Reader.prototype.ensure = function (n) {
+    if (n < 0 || this.pos + n > this.end) { throw new Error("字节码截断"); }
+  };
+  Reader.prototype.u8 = function () { this.ensure(1); return this.view.getUint8(this.pos++); };
+  Reader.prototype.u32 = function () { this.ensure(4); var v = this.view.getUint32(this.pos, true); this.pos += 4; return v; };
+  Reader.prototype.f64 = function () { this.ensure(8); var v = this.view.getFloat64(this.pos, true); this.pos += 8; return v; };
+  Reader.prototype.raw = function (n) { this.ensure(n); var out = this.bytes.subarray(this.pos, this.pos + n); this.pos += n; return out; };
+  Reader.prototype.str = function () { var len = this.u32(); return new TextDecoder().decode(this.raw(len)); };
+
+  function readConstant(r) {
+    var t = r.u8();
+    if (t === 0) return undefined;
+    if (t === 1) return null;
+    if (t === 2) return true;
+    if (t === 3) return false;
+    if (t === 4) return r.f64();
+    if (t === 5) return r.str();
+    throw new Error("未知常量标签: " + t);
+  }
+
+  function decode(bytes) {
+    var r = new Reader(bytes, 0, bytes.length);
+    var magic = r.raw(4);
+    for (var i = 0; i < 4; i++) { if (magic[i] !== MAGIC[i]) { throw new Error("魔数不匹配"); } }
+    var version = r.u32();
+    if (version !== FORMAT_VERSION) { throw new Error("不支持的字节码版本: " + version); }
+    var featureFlags = r.u32();
+    var cc = r.u32();
+    var constants = [];
+    for (var c = 0; c < cc; c++) { constants.push(readConstant(r)); }
+    var fc = r.u32();
+    var functions = [];
+    for (var f = 0; f < fc; f++) {
+      functions.push({
+        nameIndex: r.u32(), paramCount: r.u32(), localCount: r.u32(),
+        codeOffset: r.u32(), codeLength: r.u32(), flags: r.u32()
+      });
+    }
+    var code = r.raw(r.remaining());
+    return { version: version, featureFlags: featureFlags, constants: constants, functions: functions, code: code };
+  }
+
+  function decodeBase64(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+    return decode(bytes);
+  }
+
+  function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: 操作数栈下溢"); } return stack.pop(); }
+  function isHandle(v) { return typeof v === "object" && v !== null && v.__byteveilVM === true; }
+  function callHost(fn, thisArg, args) {
+    if (typeof fn !== "function") { throw new TypeError("Byteveil VM: 尝试调用非函数值"); }
+    return Reflect.apply(fn, thisArg, args);
+  }
+
+  function execute(module, functionId, args, thisValue, globalObject, nameToFunc) {
+    globalObject = globalObject || (typeof globalThis !== "undefined" ? globalThis : {});
+    var frames = [];
+    function pushFrame(fid, thisArg, argv) {
+      var fn = module.functions[fid];
+      if (!fn) { throw new Error("Byteveil VM: 无效的函数索引 " + fid); }
+      var locals = new Array(fn.localCount);
+      for (var i = 0; i < fn.localCount; i++) { locals[i] = undefined; }
+      var n = Math.min(argv.length, fn.paramCount);
+      for (var j = 0; j < n; j++) { locals[j] = argv[j]; }
+      frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), locals: locals, stack: [], thisValue: thisArg });
+    }
+    pushFrame(functionId, thisValue, args || []);
+
+    while (frames.length > 0) {
+      var frame = frames[frames.length - 1];
+      var r = frame.reader;
+      if (r.remaining() === 0) {
+        frames.pop();
+        if (frames.length > 0) { frames[frames.length - 1].stack.push(undefined); } else { return undefined; }
+        continue;
+      }
+      var op = r.u8();
+      switch (op) {
+        case 0: break;
+        case 1: { var idx = r.u32(); if (idx >= module.constants.length) { throw new Error("常量索引越界"); } frame.stack.push(module.constants[idx]); break; }
+        case 2: frame.stack.push(undefined); break;
+        case 3: { var s3 = r.u32(); frame.stack.push(frame.locals[s3]); break; }
+        case 4: { var s4 = r.u32(); frame.locals[s4] = pop(frame.stack); break; }
+        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("非法的全局名索引"); } if (nameToFunc && Object.prototype.hasOwnProperty.call(nameToFunc, gname)) { frame.stack.push({ __byteveilVM: true, functionId: nameToFunc[gname] }); } else { frame.stack.push(Reflect.get(globalObject, gname)); } break; }
+        case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(o6, k6)); break; }
+        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(o7, k7, v7); break; }
+        case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
+        case 9: pop(frame.stack); break;
+        case 10: { var r10 = pop(frame.stack); var l10 = pop(frame.stack); frame.stack.push(l10 + r10); break; }
+        case 11: { var r11 = pop(frame.stack); var l11 = pop(frame.stack); frame.stack.push(l11 - r11); break; }
+        case 12: { var r12 = pop(frame.stack); var l12 = pop(frame.stack); frame.stack.push(l12 * r12); break; }
+        case 13: { var r13 = pop(frame.stack); var l13 = pop(frame.stack); frame.stack.push(l13 / r13); break; }
+        case 14: { var r14 = pop(frame.stack); var l14 = pop(frame.stack); frame.stack.push(l14 === r14); break; }
+        case 15: { var r15 = pop(frame.stack); var l15 = pop(frame.stack); frame.stack.push(l15 < r15); break; }
+        case 16: frame.stack.push(!pop(frame.stack)); break;
+        case 17: frame.stack.push(-pop(frame.stack)); break;
+        case 18: { var t18 = r.u32(); r.pos = t18; break; }
+        case 19: { var t19 = r.u32(); if (!pop(frame.stack)) { r.pos = t19; } break; }
+        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { pushFrame(callee.functionId, thisArg, argv); } else { frame.stack.push(callHost(callee, thisArg, argv)); } break; }
+        case 21: { var rv = frame.stack.pop(); frames.pop(); if (frames.length > 0) { frames[frames.length - 1].stack.push(rv); } else { return rv; } break; }
+        case 22: throw pop(frame.stack);
+        case 23: return undefined;
+        case 24: { var r24 = pop(frame.stack); var l24 = pop(frame.stack); frame.stack.push(l24 % r24); break; }
+        case 25: { var r25 = pop(frame.stack); var l25 = pop(frame.stack); frame.stack.push(l25 !== r25); break; }
+        case 26: { var r26 = pop(frame.stack); var l26 = pop(frame.stack); frame.stack.push(l26 == r26); break; }
+        case 27: { var r27 = pop(frame.stack); var l27 = pop(frame.stack); frame.stack.push(l27 != r27); break; }
+        case 28: { var r28 = pop(frame.stack); var l28 = pop(frame.stack); frame.stack.push(l28 > r28); break; }
+        case 29: { var r29 = pop(frame.stack); var l29 = pop(frame.stack); frame.stack.push(l29 <= r29); break; }
+        case 30: { var r30 = pop(frame.stack); var l30 = pop(frame.stack); frame.stack.push(l30 >= r30); break; }
+        default: throw new Error("非法 Opcode: " + op);
+      }
+    }
+    return undefined;
+  }
+
+  return {
+    create: function (b64) {
+      var m = decodeBase64(b64);
+      var nameToFunc = {};
+      for (var i = 0; i < m.functions.length; i++) {
+        var fn = m.functions[i];
+        if (fn.nameIndex !== NO_NAME) {
+          var nm = m.constants[fn.nameIndex];
+          if (typeof nm === "string") { nameToFunc[nm] = i; }
+        }
+      }
+      return { call: function (fid, args, thisArg, globals) { return execute(m, fid, args, thisArg, globals, nameToFunc); } };
+    }
+  };
+})();`;
+
+/** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）。 */
+export function generateRuntime(base64: string): string {
+  return `${RUNTIME_SOURCE}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)});\n`;
+}

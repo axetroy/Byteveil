@@ -1,0 +1,69 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { obfuscate } from "@byteveil/core";
+
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "byteveil-m3-"));
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+async function runNode(code: string): Promise<string> {
+  const file = join(dir, "out.js");
+  await writeFile(file, code);
+  return execFileSync(process.execPath, [file], { encoding: "utf8" });
+}
+
+describe("M3 自包含输出", () => {
+  it("iife 输出可在 Node 中运行", async () => {
+    const src = `/* @virtualize */
+function add(a, b) { return a + b; }
+console.log(add(2, 3));`;
+    const { code } = obfuscate(src, { format: "iife" });
+    expect((await runNode(code)).trim()).toBe("5");
+  });
+
+  it("module 输出可在 Node 中运行", async () => {
+    const src = `/* @virtualize */
+function mul(a, b) { return a * b; }
+console.log(mul(4, 5));`;
+    const { code } = obfuscate(src, { format: "module" });
+    expect((await runNode(code)).trim()).toBe("20");
+  });
+
+  it("递归函数在 VM 中运行正确", async () => {
+    const src = `/* @virtualize */
+function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+console.log(fib(8));`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("21");
+  });
+
+  it("生成代码不依赖 Node 专有 API（浏览器兼容）", () => {
+    const src = `/* @virtualize */ function f(x) { return x + 1; }`;
+    const { code } = obfuscate(src);
+    expect(code).not.toMatch(/\brequire\s*\(/);
+    expect(code).not.toMatch(/\bprocess\./);
+    expect(code).not.toContain("Buffer");
+  });
+
+  it("保留未修改的源码文本", async () => {
+    const src = `/* @virtualize */
+function add(a, b) { return a + b; }
+function untouched() { return "keep me"; }
+console.log(untouched());`;
+    const { code } = obfuscate(src);
+    // 未目标函数应原样保留
+    expect(code).toContain('function untouched() { return "keep me"; }');
+    expect((await runNode(code)).trim()).toBe("keep me");
+  });
+});

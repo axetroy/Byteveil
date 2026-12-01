@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  ByteveilError,
-  findVirtualizationCandidates,
-  obfuscate,
-} from "@byteveil/core";
+import { findVirtualizationCandidates, obfuscate } from "@byteveil/core";
 
 const SAMPLE = `
 /* @virtualize */
@@ -52,8 +48,12 @@ describe("findVirtualizationCandidates", () => {
   });
 });
 
-describe("obfuscate", () => {
-  it("throws a structured not-implemented error during M0", () => {
-    expect(() => obfuscate("const x = 1;")).toThrow(ByteveilError);
+describe("obfuscate (M3)", () => {
+  it("生成自包含输出", () => {
+    const { code } = obfuscate(
+      `/* @virtualize */ function add(a, b) { return a + b; }`,
+    );
+    expect(code).toContain("ByteveilRuntime");
+    expect(code).toContain("__byteveil");
   });
 });

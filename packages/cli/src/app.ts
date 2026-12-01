@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 import { Command } from "commander";
 
@@ -6,6 +6,7 @@ import {
   ByteveilError,
   findVirtualizationCandidates,
   formatDiagnostics,
+  obfuscate,
   version,
   type CandidateReport,
 } from "@byteveil/core";
@@ -38,6 +39,28 @@ export function createProgram(): Command {
       });
       printReport(report, file, opts.quiet);
     });
+
+  program
+    .command("build")
+    .argument("<file>", "JavaScript 源文件")
+    .option("-o, --out <file>", "输出文件", "byteveil.js")
+    .option("--format <format>", "输出格式：iife 或 module", "iife")
+    .option("--function <name>", "指定要虚拟化的函数名")
+    .description("将受限函数编译为自包含的虚拟化 JS 文件")
+    .action(
+      async (
+        file: string,
+        opts: { out: string; format: string; function?: string },
+      ) => {
+        const source = await readFile(file, "utf8");
+        const { code } = obfuscate(source, {
+          format: opts.format === "module" ? "module" : "iife",
+          functionName: opts.function,
+        });
+        await writeFile(opts.out, code);
+        process.stdout.write(`已写入 ${opts.out}\n`);
+      },
+    );
 
   program
     .command("inspect")
