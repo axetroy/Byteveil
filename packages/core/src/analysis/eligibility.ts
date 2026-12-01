@@ -1,0 +1,42 @@
+import type { FunctionLikeNode } from "../parser/ast-types.js";
+
+export interface EligibilityResult {
+  readonly eligible: boolean;
+  /** Present when `eligible` is false; explains the rejection. */
+  readonly reason?: string;
+}
+
+/**
+ * Lightweight first-pass eligibility check for the MVP virtualizable subset.
+ *
+ * This is intentionally conservative: anything it cannot prove safe is rejected
+ * so the function falls back to native code (or errors under `fallback: "error"`).
+ * Full semantic analysis (scope, closures, control flow) lands in later
+ * milestones; this gate only covers function shape and parameter form.
+ */
+export function checkEligibility(fn: FunctionLikeNode): EligibilityResult {
+  if (fn.async) {
+    return { eligible: false, reason: "async functions are not supported" };
+  }
+  if (fn.generator) {
+    return { eligible: false, reason: "generator functions are not supported" };
+  }
+
+  for (const param of fn.params) {
+    if (param.type !== "Identifier") {
+      return {
+        eligible: false,
+        reason: `parameter of type ${param.type} is not supported (expected simple identifier)`,
+      };
+    }
+  }
+
+  if (fn.body.type !== "BlockStatement") {
+    return {
+      eligible: false,
+      reason: "expression-bodied functions are not supported",
+    };
+  }
+
+  return { eligible: true };
+}
