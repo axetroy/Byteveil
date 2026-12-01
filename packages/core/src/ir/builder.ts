@@ -5,7 +5,7 @@
  * 环境（共享 Cell）。嵌套函数通过 MAKE_CLOSURE 捕获当前环境生成闭包值。
  */
 
-import type { AnalyzedFunction } from "../analysis/scope.js";
+import type { AnalyzedFunction, ParamPattern } from "../analysis/scope.js";
 import type { Binding, BindingId } from "../analysis/binding.js";
 import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
 import type {
@@ -66,8 +66,101 @@ export class IRBuilder {
   }
 
   compileBody(): void {
+    this.compilePrologue();
     const body = asNode(field(this.fn, "body"));
     if (body) this.compileStatements(field(body, "body"));
+  }
+
+  // —— 参数初始化（默认 / rest / 解构）——
+  private compilePrologue(): void {
+    const patterns = this.analyzed.paramPatterns;
+    const temps = this.analyzed.paramTemps;
+    const fixed = this.analyzed.fixedParamCount;
+
+    for (let i = 0; i < patterns.length; i++) {
+      const pattern = patterns[i]!;
+      if (pattern.kind === "rest") {
+        // rest：从固定参数之后收集实参为数组。
+        this.emit({ op: "rest", start: fixed });
+        this.initPattern(pattern.argument);
+      } else {
+        const temp = temps[i];
+        if (temp === undefined) {
+          throw new Error("IR 构建错误：固定参数缺少临时槽");
+        }
+        this.emit({ op: "load-local", binding: temp });
+        this.initPattern(pattern);
+      }
+    }
+  }
+
+  /** 栈顶为待初始化的值，按模式写入绑定（可能创建基本块）。 */
+  private initPattern(pattern: ParamPattern): void {
+    switch (pattern.kind) {
+      case "identifier":
+        this.emit({ op: "store-local", binding: pattern.binding });
+        return;
+
+      case "default": {
+        // [v] → 若 v === undefined 则用默认值
+        this.emit({ op: "dup" });
+        this.emit({ op: "push-undefined" });
+        this.emit({ op: "binary", operator: "===" });
+        const defaultBlock = this.newBlock();
+        const endBlock = this.newBlock();
+        this.terminate({
+          op: "branch",
+          then: defaultBlock.id,
+          else: endBlock.id,
+        });
+        this.start(defaultBlock.id);
+        this.emit({ op: "pop" }); // 丢弃 undefined
+        this.compileExpression(pattern.defaultExpr);
+        this.terminate({ op: "jump", target: endBlock.id });
+        this.start(endBlock.id);
+        this.initPattern(pattern.left);
+        return;
+      }
+
+      case "rest":
+        // rest 只能出现在末尾，其 argument 为标识符或模式
+        this.initPattern(pattern.argument);
+        return;
+
+      case "object": {
+        const objTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: objTemp });
+        for (const prop of pattern.properties) {
+          this.emit({ op: "load-local", binding: objTemp });
+          if (prop.computed) {
+            this.compileExpression(prop.key);
+          } else {
+            const key = prop.key;
+            const name =
+              key.type === "Identifier"
+                ? String(field(key, "name"))
+                : (field(key, "value") as string);
+            this.emit({ op: "push-const", value: name });
+          }
+          this.emit({ op: "get-property" });
+          this.initPattern(prop.value);
+        }
+        return;
+      }
+
+      case "array": {
+        const arrTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: arrTemp });
+        pattern.elements.forEach((element, index) => {
+          this.emit({ op: "load-local", binding: arrTemp });
+          this.emit({ op: "push-const", value: index });
+          this.emit({ op: "get-property" });
+          if (element) this.initPattern(element);
+          else this.emit({ op: "pop" });
+        });
+        return;
+      }
+    }
   }
 
   // —— 基本块管理 ——

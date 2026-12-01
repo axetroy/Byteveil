@@ -112,6 +112,9 @@ function emitInstruction(
     case "make-closure":
       builder.makeClosure(instruction.function);
       return;
+    case "rest":
+      builder.rest(instruction.start);
+      return;
     case "load-global":
       builder.loadGlobal(instruction.name);
       return;

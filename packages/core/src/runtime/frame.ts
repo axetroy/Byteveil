@@ -23,4 +23,6 @@ export interface VMFrame {
   environment: EnvironmentRecord;
   stack: unknown[];
   thisValue: unknown;
+  /** 本次调用的完整实参数组（供 rest 参数收集）。 */
+  args: unknown[];
 }

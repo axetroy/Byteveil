@@ -31,9 +31,10 @@ describe("作用域分析器", () => {
   });
 
   it("局部绑定包含 let / var / 内层 let", () => {
-    // x, y, 内层 x 共 3 个局部绑定
-    expect(analyzed.locals.length).toBe(3);
-    expect(analyzed.bindings.size).toBe(5); // 2 参数 + 3 局部
+    // 具名参数 a,b + x,y,内层 x 共 5 个局部绑定
+    expect(analyzed.locals.length).toBe(5);
+    // 另有 2 个隐藏参数临时槽
+    expect(analyzed.bindings.size).toBe(7);
   });
 
   it("未解析标识符记为全局（null）", () => {
@@ -42,10 +43,9 @@ describe("作用域分析器", () => {
     expect(hasGlobal).toBe(true);
   });
 
-  it("拒绝非标识符参数", () => {
-    expect(() => analyze(`function h(a = 1){ return a; }`)).toThrow(
-      /标识符参数/,
-    );
+  it("支持默认参数", () => {
+    const a = analyze(`function h(a = 1){ return a; }`);
+    expect(a.paramPatterns[0]?.kind).toBe("default");
   });
 
   it("支持嵌套函数并标记捕获", () => {

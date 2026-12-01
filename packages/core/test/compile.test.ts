@@ -126,10 +126,10 @@ describe("M2 差分：逻辑 / 字符串 / 成员", () => {
 });
 
 describe("M2：不支持语法应报错", () => {
-  it("默认参数被拒绝", () => {
-    expect(() => compile(`function f(a = 1) { return a; }`)).toThrow(
-      /标识符参数/,
-    );
+  it("支持默认参数", () => {
+    const src = `function f(a, b = 10) { return a + b; }`;
+    expect(runVM(src, "f", [5])).toBe(15);
+    expect(runVM(src, "f", [5, 1])).toBe(6);
   });
 
   it("表达式体箭头函数被拒绝", () => {

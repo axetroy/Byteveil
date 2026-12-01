@@ -248,6 +248,11 @@ export class BytecodeBuilder {
     this.emitU32(functionId);
     return this;
   }
+  rest(start: number): this {
+    this.emit(OP.REST);
+    this.emitU32(start);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

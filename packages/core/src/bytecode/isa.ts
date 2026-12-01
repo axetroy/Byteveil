@@ -48,6 +48,7 @@ export const OP = {
   LOAD_UP: 36,
   STORE_UP: 37,
   MAKE_CLOSURE: 38,
+  REST: 39,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -108,6 +109,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.LOAD_UP]: { name: "LOAD_UP", operand: "depth-index" },
   [OP.STORE_UP]: { name: "STORE_UP", operand: "depth-index" },
   [OP.MAKE_CLOSURE]: { name: "MAKE_CLOSURE", operand: "argc" },
+  [OP.REST]: { name: "REST", operand: "argc" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

@@ -28,6 +28,25 @@ export interface ResolvedRef {
   readonly depth: number;
 }
 
+/** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
+export type ParamPattern =
+  | { readonly kind: "identifier"; readonly binding: BindingId }
+  | {
+      readonly kind: "default";
+      readonly left: ParamPattern;
+      readonly defaultExpr: Node;
+    }
+  | { readonly kind: "rest"; readonly argument: ParamPattern }
+  | {
+      readonly kind: "object";
+      readonly properties: {
+        readonly key: Node;
+        readonly computed: boolean;
+        readonly value: ParamPattern;
+      }[];
+    }
+  | { readonly kind: "array"; readonly elements: (ParamPattern | null)[] };
+
 /** 单个函数的分析结果（构成树）。 */
 export interface AnalyzedFunction {
   readonly id: number;
@@ -42,6 +61,12 @@ export interface AnalyzedFunction {
   /** 嵌套函数节点 → 子分析结果。 */
   readonly childByNode: Map<Node, AnalyzedFunction>;
   readonly parentId?: number;
+  /** 每个形参的模式（顺序与源码一致；rest 仅可出现在末尾）。 */
+  readonly paramPatterns: ParamPattern[];
+  /** 固定形参（非 rest）的隐藏临时槽绑定，与 paramPatterns 对齐。 */
+  readonly paramTemps: (BindingId | undefined)[];
+  /** 固定形参数量（不含 rest），即函数表 paramCount。 */
+  fixedParamCount: number;
 }
 
 interface FuncContext {
@@ -178,6 +203,9 @@ export class ScopeAnalyzer {
       children: [],
       childByNode: new Map(),
       parentId: parent?.id,
+      paramPatterns: [],
+      paramTemps: [],
+      fixedParamCount: 0,
     };
     this.functions.push(analyzed);
 
@@ -192,18 +220,46 @@ export class ScopeAnalyzer {
     };
 
     const params = field(fn, "params");
+    const paramNodes: Node[] = [];
     if (Array.isArray(params)) {
       for (const param of params) {
         const p = asNode(param);
-        if (!p || p.type !== "Identifier") {
-          throw new Error("M4 仅支持简单标识符参数");
-        }
-        const name = String(field(p, "name"));
-        const bid = this.declare(ctx, functionScope, name, "parameter");
-        analyzed.params.push(bid);
-        analyzed.references.set(p, { binding: bid, depth: 0 });
+        if (p) paramNodes.push(p);
       }
     }
+
+    // 第一遍：为所有固定形参分配连续的隐藏临时槽（0..fixed-1）。
+    const temps: (BindingId | undefined)[] = [];
+    for (const p of paramNodes) {
+      if (p.type === "RestElement") {
+        temps.push(undefined);
+        continue;
+      }
+      const temp = this.nextBindingId++;
+      const binding: Binding = {
+        id: temp,
+        name: `@arg${analyzed.params.length}`,
+        kind: "parameter",
+        scopeId: functionScope.id,
+        functionId: id,
+        slot: ctx.nextSlot++,
+        captured: false,
+      };
+      this.bindings.set(temp, binding);
+      analyzed.bindings.set(temp, binding);
+      analyzed.params.push(temp);
+      temps.push(temp);
+    }
+
+    // 第二遍：声明模式中的具名绑定并生成初始化描述。
+    paramNodes.forEach((p, i) => {
+      const pattern = this.declarePattern(p, ctx, functionScope);
+      analyzed.paramPatterns.push(pattern);
+      analyzed.paramTemps.push(temps[i]);
+    });
+    analyzed.fixedParamCount = analyzed.paramPatterns.filter(
+      (pattern) => pattern.kind !== "rest",
+    ).length;
 
     const body = asNode(field(fn, "body"));
     if (!body || body.type !== "BlockStatement") {
@@ -212,6 +268,80 @@ export class ScopeAnalyzer {
     this.visitStatements(field(body, "body"), ctx, true);
 
     return analyzed;
+  }
+
+  /** 递归声明参数模式中的绑定，返回模式描述。 */
+  private declarePattern(
+    node: Node,
+    ctx: FuncContext,
+    scope: Scope,
+  ): ParamPattern {
+    switch (node.type) {
+      case "Identifier": {
+        const name = String(field(node, "name"));
+        const bid = this.declare(ctx, scope, name, "let");
+        ctx.analyzed.references.set(node, { binding: bid, depth: 0 });
+        return { kind: "identifier", binding: bid };
+      }
+      case "AssignmentPattern": {
+        const left = this.declarePattern(
+          asNode(field(node, "left"))!,
+          ctx,
+          scope,
+        );
+        const def = asNode(field(node, "right"))!;
+        this.visitExpression(def, ctx);
+        return { kind: "default", left, defaultExpr: def };
+      }
+      case "RestElement": {
+        const argument = this.declarePattern(
+          asNode(field(node, "argument"))!,
+          ctx,
+          scope,
+        );
+        return { kind: "rest", argument };
+      }
+      case "ObjectPattern": {
+        const props = field(node, "properties");
+        const properties: {
+          key: Node;
+          computed: boolean;
+          value: ParamPattern;
+        }[] = [];
+        if (Array.isArray(props)) {
+          for (const prop of props) {
+            const p = asNode(prop);
+            if (!p || p.type !== "Property") {
+              throw new Error("M4 不支持的对象参数属性类型");
+            }
+            const computed = field(p, "computed") === true;
+            if (computed) {
+              this.visitExpression(asNode(field(p, "key")), ctx);
+            }
+            const value = this.declarePattern(
+              asNode(field(p, "value"))!,
+              ctx,
+              scope,
+            );
+            properties.push({ key: asNode(field(p, "key"))!, computed, value });
+          }
+        }
+        return { kind: "object", properties };
+      }
+      case "ArrayPattern": {
+        const elems = field(node, "elements");
+        const elements: (ParamPattern | null)[] = [];
+        if (Array.isArray(elems)) {
+          for (const el of elems) {
+            const e = asNode(el);
+            elements.push(e ? this.declarePattern(e, ctx, scope) : null);
+          }
+        }
+        return { kind: "array", elements };
+      }
+      default:
+        throw new Error(`M4 不支持的参数模式: ${node.type}`);
+    }
   }
 
   // —— 语句遍历 ——

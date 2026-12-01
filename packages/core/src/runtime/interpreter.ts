@@ -86,6 +86,7 @@ function pushFrame(
     environment: { parent: captured, cells },
     stack: [],
     thisValue,
+    args,
   });
 }
 
@@ -208,6 +209,12 @@ export function executeFunction(
         case OP.MAKE_CLOSURE: {
           const fid = reader.readU32();
           frame.stack.push(makeVMFunction(fid, frame.environment));
+          break;
+        }
+
+        case OP.REST: {
+          const start = reader.readU32();
+          frame.stack.push(frame.args.slice(start));
           break;
         }
 

@@ -107,7 +107,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
       var n = Math.min(argv.length, fn.paramCount);
       for (var j = 0; j < n; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-      frames.push({ functionId: fid, reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg });
+      frames.push({ functionId: fid, reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv });
     }
     pushFrame(functionId, thisValue, args || [], undefined);
 
@@ -161,6 +161,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 36: { var d36 = r.u32(); var s36 = r.u32(); frame.stack.push(resolveCell(frame, d36, s36).value); break; }
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
         case 38: { var f38 = r.u32(); frame.stack.push({ __byteveilVM: true, functionId: f38, environment: frame.environment }); break; }
+        case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
         default: throw new Error("非法 Opcode: " + op);
       }
       } catch (err) {

@@ -43,27 +43,31 @@ function field(node: FunctionLikeNode, key: string): unknown {
   return (node as unknown as Record<string, unknown>)[key];
 }
 
-function paramNames(fn: FunctionLikeNode): string[] {
+/** 取原始源码中的形参列表文本（保留默认 / rest / 解构写法）。 */
+function paramListText(fn: FunctionLikeNode, source: string): string {
   const params = field(fn, "params");
-  if (!Array.isArray(params)) return [];
-  return params.map((param) => {
-    const name = (param as { name?: unknown }).name;
-    return typeof name === "string" ? name : "";
-  });
+  if (!Array.isArray(params) || params.length === 0) return "";
+  const first = params[0] as { start: number };
+  const last = params[params.length - 1] as { end: number };
+  return source.slice(first.start, last.end);
 }
 
 /** 生成替换目标函数源码的 VM 调用包装器。 */
-function makeWrapper(fn: FunctionLikeNode, functionId: number): string {
-  const params = paramNames(fn);
-  const args = params.join(", ");
-  const call = `__byteveil.call(${functionId}, [${args}], this)`;
+function makeWrapper(
+  fn: FunctionLikeNode,
+  functionId: number,
+  source: string,
+): string {
+  const params = paramListText(fn, source);
+  // 通过 arguments 转发全部实参，兼容默认 / rest / 解构参数。
+  const call = `__byteveil.call(${functionId}, Array.prototype.slice.call(arguments), this)`;
 
   if (fn.type === "FunctionDeclaration") {
     const name = functionName(fn);
-    return `function ${name}(${params.join(", ")}) { return ${call}; }`;
+    return `function ${name}(${params}) { return ${call}; }`;
   }
   if (fn.type === "FunctionExpression") {
-    return `(function(${params.join(", ")}) { return ${call}; })`;
+    return `(function(${params}) { return ${call}; })`;
   }
   throw new Error("M3 暂不支持箭头函数虚拟化");
 }
@@ -115,7 +119,7 @@ export function obfuscate(
   const base64 = toBase64(serialize(module));
   const runtimeSource = buildRuntime(base64);
 
-  const wrapper = makeWrapper(target, 0);
+  const wrapper = makeWrapper(target, 0, source);
   const patched = applyEdits(source, [
     { start: target.start, end: target.end, replacement: wrapper },
   ]);

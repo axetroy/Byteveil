@@ -21,6 +21,7 @@ function stackEffect(instruction: IRInstruction): number {
     case "new-array":
     case "load-up":
     case "make-closure":
+    case "rest":
     case "dup":
       return 1;
     case "store-local":

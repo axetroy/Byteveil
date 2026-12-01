@@ -88,6 +88,14 @@ console.log(f());`;
     expect((await runNode(code)).trim()).toBe("cf");
   });
 
+  it("默认 / rest 参数输出正确", async () => {
+    const src = `/* @virtualize */
+function f(a, b = 10) { return a + b; }
+console.log(f(5));`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("15");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }
