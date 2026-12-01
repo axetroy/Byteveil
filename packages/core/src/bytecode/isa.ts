@@ -40,6 +40,11 @@ export const OP = {
   GT: 28,
   LTE: 29,
   GTE: 30,
+  LOAD_THIS: 31,
+  NEW_OBJECT: 32,
+  NEW_ARRAY: 33,
+  TYPEOF: 34,
+  VOID: 35,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -91,6 +96,11 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.GT]: { name: "GT", operand: "none" },
   [OP.LTE]: { name: "LTE", operand: "none" },
   [OP.GTE]: { name: "GTE", operand: "none" },
+  [OP.LOAD_THIS]: { name: "LOAD_THIS", operand: "none" },
+  [OP.NEW_OBJECT]: { name: "NEW_OBJECT", operand: "none" },
+  [OP.NEW_ARRAY]: { name: "NEW_ARRAY", operand: "argc" },
+  [OP.TYPEOF]: { name: "TYPEOF", operand: "none" },
+  [OP.VOID]: { name: "VOID", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

@@ -34,6 +34,9 @@ export type IRInstruction =
   | { readonly op: "load-local"; readonly binding: BindingId }
   | { readonly op: "store-local"; readonly binding: BindingId }
   | { readonly op: "load-global"; readonly name: string }
+  | { readonly op: "load-this" }
+  | { readonly op: "new-object" }
+  | { readonly op: "new-array"; readonly length: number }
   | { readonly op: "get-property" }
   | { readonly op: "set-property" }
   | { readonly op: "binary"; readonly operator: BinaryOperator }

@@ -15,6 +15,9 @@ function stackEffect(instruction: IRInstruction): number {
     case "push-undefined":
     case "load-local":
     case "load-global":
+    case "load-this":
+    case "new-object":
+    case "new-array":
     case "dup":
       return 1;
     case "store-local":

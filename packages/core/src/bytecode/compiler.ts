@@ -68,6 +68,15 @@ function emitInstruction(
     case "load-global":
       builder.loadGlobal(instruction.name);
       return;
+    case "load-this":
+      builder.loadThis();
+      return;
+    case "new-object":
+      builder.newObject();
+      return;
+    case "new-array":
+      builder.newArray(instruction.length);
+      return;
     case "get-property":
       builder.getProp();
       return;
@@ -170,8 +179,11 @@ function emitUnary(builder: BytecodeBuilder, operator: UnaryOperator): void {
       // 一元加为恒等，无需指令。
       return;
     case "typeof":
+      builder.typeof_();
+      return;
     case "void":
-      throw new Error(`M2 不支持的一元运算符: ${operator}`);
+      builder.void_();
+      return;
   }
 }
 

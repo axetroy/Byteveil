@@ -235,6 +235,29 @@ export function executeFunction(
         break;
       }
 
+      case OP.LOAD_THIS:
+        frame.stack.push(frame.thisValue);
+        break;
+
+      case OP.NEW_OBJECT:
+        frame.stack.push({});
+        break;
+
+      case OP.NEW_ARRAY: {
+        const length = reader.readU32();
+        frame.stack.push(new Array(length));
+        break;
+      }
+
+      case OP.TYPEOF:
+        frame.stack.push(typeof popStack(frame));
+        break;
+
+      case OP.VOID:
+        popStack(frame);
+        frame.stack.push(undefined);
+        break;
+
       case OP.MOD: {
         const right = popStack(frame);
         const left = popStack(frame);

@@ -197,6 +197,27 @@ export class BytecodeBuilder {
     this.emit(OP.GTE);
     return this;
   }
+  loadThis(): this {
+    this.emit(OP.LOAD_THIS);
+    return this;
+  }
+  newObject(): this {
+    this.emit(OP.NEW_OBJECT);
+    return this;
+  }
+  newArray(length: number): this {
+    this.emit(OP.NEW_ARRAY);
+    this.emitU32(length);
+    return this;
+  }
+  typeof_(): this {
+    this.emit(OP.TYPEOF);
+    return this;
+  }
+  void_(): this {
+    this.emit(OP.VOID);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

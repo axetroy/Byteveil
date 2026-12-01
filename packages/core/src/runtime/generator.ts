@@ -133,6 +133,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 28: { var r28 = pop(frame.stack); var l28 = pop(frame.stack); frame.stack.push(l28 > r28); break; }
         case 29: { var r29 = pop(frame.stack); var l29 = pop(frame.stack); frame.stack.push(l29 <= r29); break; }
         case 30: { var r30 = pop(frame.stack); var l30 = pop(frame.stack); frame.stack.push(l30 >= r30); break; }
+        case 31: frame.stack.push(frame.thisValue); break;
+        case 32: frame.stack.push({}); break;
+        case 33: { var alen = r.u32(); frame.stack.push(new Array(alen)); break; }
+        case 34: frame.stack.push(typeof pop(frame.stack)); break;
+        case 35: pop(frame.stack); frame.stack.push(undefined); break;
         default: throw new Error("非法 Opcode: " + op);
       }
     }

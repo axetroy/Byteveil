@@ -286,6 +286,40 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "alternate")), scope);
         return;
 
+      case "ThisExpression":
+        // this 不是绑定，交由 IR 层用 LOAD_THIS 读取帧的 thisValue。
+        return;
+
+      case "ArrayExpression": {
+        const elements = field(node, "elements");
+        if (Array.isArray(elements)) {
+          for (const element of elements) {
+            this.visitExpression(asNode(element), scope);
+          }
+        }
+        return;
+      }
+
+      case "ObjectExpression": {
+        const properties = field(node, "properties");
+        if (Array.isArray(properties)) {
+          for (const property of properties) {
+            const prop = asNode(property);
+            if (!prop || prop.type !== "Property") {
+              throw new Error("M4 暂不支持的对象属性类型");
+            }
+            if (String(field(prop, "kind")) !== "init") {
+              throw new Error("M4 暂不支持 getter / setter");
+            }
+            if (field(prop, "computed") === true) {
+              this.visitExpression(asNode(field(prop, "key")), scope);
+            }
+            this.visitExpression(asNode(field(prop, "value")), scope);
+          }
+        }
+        return;
+      }
+
       default:
         throw new Error(`M2 不支持的表达式类型: ${node.type}`);
     }

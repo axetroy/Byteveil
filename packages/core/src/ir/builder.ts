@@ -315,6 +315,18 @@ export class IRBuilder {
         this.compileConditional(node);
         return;
 
+      case "ThisExpression":
+        this.emit({ op: "load-this" });
+        return;
+
+      case "ArrayExpression":
+        this.compileArray(node);
+        return;
+
+      case "ObjectExpression":
+        this.compileObject(node);
+        return;
+
       default:
         throw new Error(`IR 构建错误：不支持的表达式 ${node.type}`);
     }
@@ -376,8 +388,12 @@ export class IRBuilder {
     else if (operator === "!") this.emit({ op: "unary", operator: "!" });
     else if (operator === "+") {
       // 一元加：恒等，无需指令。
+    } else if (operator === "typeof") {
+      this.emit({ op: "unary", operator: "typeof" });
+    } else if (operator === "void") {
+      this.emit({ op: "unary", operator: "void" });
     } else {
-      throw new Error(`IR 构建错误：M2 不支持的一元运算符 ${operator}`);
+      throw new Error(`IR 构建错误：不支持的一元运算符 ${operator}`);
     }
   }
 
@@ -477,6 +493,45 @@ export class IRBuilder {
       for (const arg of args) this.compileExpression(asNode(arg)!);
     }
     this.emit({ op: "call", argc });
+  }
+
+  private compileArray(node: Node): void {
+    const elements = field(node, "elements");
+    const list = Array.isArray(elements) ? elements : [];
+    this.emit({ op: "new-array", length: list.length });
+    list.forEach((element, index) => {
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: index });
+      const el = asNode(element);
+      if (el) this.compileExpression(el);
+      else this.emit({ op: "push-undefined" }); // 数组空位
+      this.emit({ op: "set-property" });
+    });
+  }
+
+  private compileObject(node: Node): void {
+    this.emit({ op: "new-object" });
+    const properties = field(node, "properties");
+    if (!Array.isArray(properties)) return;
+    for (const property of properties) {
+      const prop = asNode(property);
+      if (!prop || prop.type !== "Property") {
+        throw new Error("IR 构建错误：不支持的对象属性类型");
+      }
+      this.emit({ op: "dup" });
+      if (field(prop, "computed") === true) {
+        this.compileExpression(asNode(field(prop, "key"))!);
+      } else {
+        const key = asNode(field(prop, "key"))!;
+        if (key.type === "Identifier") {
+          this.emit({ op: "push-const", value: String(field(key, "name")) });
+        } else {
+          this.emit({ op: "push-const", value: field(key, "value") as never });
+        }
+      }
+      this.compileExpression(asNode(field(prop, "value"))!);
+      this.emit({ op: "set-property" });
+    }
   }
 
   private compileConditional(node: Node): void {

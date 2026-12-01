@@ -56,6 +56,14 @@ console.log(fib(8));`;
     expect(code).not.toContain("Buffer");
   });
 
+  it("对象 / 数组输出正确", async () => {
+    const src = `/* @virtualize */
+function build() { const o = { a: 1, b: [2, 3] }; return o.b[1] + o.a; }
+console.log(build());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("4");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }
