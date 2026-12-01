@@ -1,0 +1,107 @@
+/**
+ * 序列化器：把 {@link BytecodeModule} 编码为紧凑的 Uint8Array 容器。
+ *
+ * 编码与 {@link decode}（decoder.ts）必须严格互逆。所有多字节整数采用小端。
+ */
+
+import {
+  FORMAT_VERSION,
+  MAGIC,
+  NO_NAME,
+  type BytecodeModule,
+  type Constant,
+} from "./container.js";
+
+/** 常量池条目的类型标签。 */
+const TAG = {
+  UNDEFINED: 0,
+  NULL: 1,
+  TRUE: 2,
+  FALSE: 3,
+  NUMBER: 4,
+  STRING: 5,
+} as const;
+
+/** 简单的可增长字节写入器。 */
+class ByteWriter {
+  private readonly buf: number[] = [];
+
+  u8(value: number): void {
+    this.buf.push(value & 0xff);
+  }
+
+  u32(value: number): void {
+    const v = value >>> 0;
+    this.buf.push(
+      v & 0xff,
+      (v >>> 8) & 0xff,
+      (v >>> 16) & 0xff,
+      (v >>> 24) & 0xff,
+    );
+  }
+
+  f64(value: number): void {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, value, true);
+    for (let i = 0; i < 8; i++) this.buf.push(view.getUint8(i));
+  }
+
+  bytes(value: Uint8Array): void {
+    for (const byte of value) this.buf.push(byte);
+  }
+
+  string(value: string): void {
+    const encoded = new TextEncoder().encode(value);
+    this.u32(encoded.length);
+    this.bytes(encoded);
+  }
+
+  toUint8Array(): Uint8Array {
+    return Uint8Array.from(this.buf);
+  }
+}
+
+function writeConstant(writer: ByteWriter, value: Constant): void {
+  if (value === undefined) {
+    writer.u8(TAG.UNDEFINED);
+  } else if (value === null) {
+    writer.u8(TAG.NULL);
+  } else if (value === true) {
+    writer.u8(TAG.TRUE);
+  } else if (value === false) {
+    writer.u8(TAG.FALSE);
+  } else if (typeof value === "number") {
+    writer.u8(TAG.NUMBER);
+    writer.f64(value);
+  } else {
+    writer.u8(TAG.STRING);
+    writer.string(value);
+  }
+}
+
+/** 将模块序列化为字节数组。 */
+export function serialize(module: BytecodeModule): Uint8Array {
+  const writer = new ByteWriter();
+
+  for (const byte of MAGIC) writer.u8(byte);
+  writer.u32(module.version);
+  writer.u32(module.featureFlags);
+
+  writer.u32(module.constants.length);
+  for (const constant of module.constants) writeConstant(writer, constant);
+
+  writer.u32(module.functions.length);
+  for (const fn of module.functions) {
+    writer.u32(fn.nameIndex === NO_NAME ? NO_NAME : fn.nameIndex);
+    writer.u32(fn.paramCount);
+    writer.u32(fn.localCount);
+    writer.u32(fn.codeOffset);
+    writer.u32(fn.codeLength);
+    writer.u32(fn.flags);
+  }
+
+  writer.bytes(module.code);
+  return writer.toUint8Array();
+}
+
+export { FORMAT_VERSION };

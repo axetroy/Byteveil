@@ -1,0 +1,96 @@
+/**
+ * 逻辑指令集（Logical ISA）。
+ *
+ * 这里定义的是“逻辑 Opcode”，即编译器前端与反汇编器看到的稳定编号。
+ * 物理 Opcode（混淆后的随机编号）在构建期由映射产生，绝不能在前端硬编码。
+ * 本阶段（M1）所有操作数统一采用定长 u32 小端编码，换取实现与校验的简单性；
+ * 后续可替换为变长整数编码以压缩体积。
+ */
+
+/** 逻辑 Opcode 编号表。新增指令只在末尾追加，避免破坏既有编号。 */
+export const OP = {
+  NOP: 0,
+  PUSH_CONST: 1,
+  PUSH_UNDEFINED: 2,
+  LOAD_LOCAL: 3,
+  STORE_LOCAL: 4,
+  LOAD_GLOBAL: 5,
+  GET_PROP: 6,
+  SET_PROP: 7,
+  DUP: 8,
+  POP: 9,
+  ADD: 10,
+  SUB: 11,
+  MUL: 12,
+  DIV: 13,
+  STRICT_EQ: 14,
+  LT: 15,
+  NOT: 16,
+  NEG: 17,
+  JUMP: 18,
+  JUMP_IF_FALSE: 19,
+  CALL: 20,
+  RETURN: 21,
+  THROW: 22,
+  HALT: 23,
+} as const;
+
+export type Opcode = (typeof OP)[keyof typeof OP];
+
+/** 操作数种类：决定指令编码后是否跟一个 u32 操作数及其含义。 */
+export type OperandKind =
+  | "none" // 无操作数
+  | "const" // 常量池索引
+  | "slot" // 局部槽位索引
+  | "name" // 全局名（常量池中的字符串）索引
+  | "target" // 绝对代码偏移（跳转目标）
+  | "argc"; // 调用参数个数
+
+export interface OpcodeInfo {
+  readonly name: string;
+  readonly operand: OperandKind;
+}
+
+/** Opcode → 名称与操作数种类。反汇编、校验与解释器共用此表。 */
+export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
+  [OP.NOP]: { name: "NOP", operand: "none" },
+  [OP.PUSH_CONST]: { name: "PUSH_CONST", operand: "const" },
+  [OP.PUSH_UNDEFINED]: { name: "PUSH_UNDEFINED", operand: "none" },
+  [OP.LOAD_LOCAL]: { name: "LOAD_LOCAL", operand: "slot" },
+  [OP.STORE_LOCAL]: { name: "STORE_LOCAL", operand: "slot" },
+  [OP.LOAD_GLOBAL]: { name: "LOAD_GLOBAL", operand: "name" },
+  [OP.GET_PROP]: { name: "GET_PROP", operand: "none" },
+  [OP.SET_PROP]: { name: "SET_PROP", operand: "none" },
+  [OP.DUP]: { name: "DUP", operand: "none" },
+  [OP.POP]: { name: "POP", operand: "none" },
+  [OP.ADD]: { name: "ADD", operand: "none" },
+  [OP.SUB]: { name: "SUB", operand: "none" },
+  [OP.MUL]: { name: "MUL", operand: "none" },
+  [OP.DIV]: { name: "DIV", operand: "none" },
+  [OP.STRICT_EQ]: { name: "STRICT_EQ", operand: "none" },
+  [OP.LT]: { name: "LT", operand: "none" },
+  [OP.NOT]: { name: "NOT", operand: "none" },
+  [OP.NEG]: { name: "NEG", operand: "none" },
+  [OP.JUMP]: { name: "JUMP", operand: "target" },
+  [OP.JUMP_IF_FALSE]: { name: "JUMP_IF_FALSE", operand: "target" },
+  [OP.CALL]: { name: "CALL", operand: "argc" },
+  [OP.RETURN]: { name: "RETURN", operand: "none" },
+  [OP.THROW]: { name: "THROW", operand: "none" },
+  [OP.HALT]: { name: "HALT", operand: "none" },
+};
+
+/** 判断给定字节是否为已知的逻辑 Opcode。 */
+export function isOpcode(value: number): value is Opcode {
+  return Object.prototype.hasOwnProperty.call(OPCODE_INFO, value);
+}
+
+/** 取 Opcode 的名称；未知编号回退为 `UNKNOWN_<n>`，便于诊断。 */
+export function opcodeName(op: number): string {
+  return isOpcode(op) ? OPCODE_INFO[op].name : `UNKNOWN_${op}`;
+}
+
+/** 指令编码长度：1 字节 Opcode + 可选 4 字节 u32 操作数。 */
+export function instructionSize(op: number): number {
+  if (!isOpcode(op)) return -1;
+  return OPCODE_INFO[op].operand === "none" ? 1 : 5;
+}

@@ -1,0 +1,252 @@
+/**
+ * 汇编器 / 构建器（Bytecode Builder）。
+ *
+ * 以“打标签 + 发指令”的方式在内存中拼装逻辑字节码，自动解析跳转标签并
+ * 生成 {@link BytecodeModule}。它服务于 M1 的手写字节码测试，也是 M2
+ * 编译器（IR → 字节码）的落地目标。
+ */
+
+import {
+  FORMAT_VERSION,
+  NO_NAME,
+  type BytecodeModule,
+  type Constant,
+  type FunctionEntry,
+} from "./container.js";
+import { OP, type Opcode } from "./isa.js";
+
+interface Fixup {
+  /** u32 操作数在函数代码中的起始下标。 */
+  pos: number;
+  label: string;
+}
+
+interface FunctionState {
+  nameIndex: number;
+  paramCount: number;
+  localCount: number;
+  code: number[];
+  labels: Map<string, number>;
+  fixups: Fixup[];
+}
+
+export interface BeginFunctionOptions {
+  name?: string;
+  paramCount?: number;
+  localCount?: number;
+}
+
+export class BytecodeBuilder {
+  private readonly constants: Constant[] = [];
+  private readonly constantKeys = new Map<string, number>();
+  private readonly functions: FunctionState[] = [];
+  private current: FunctionState | null = null;
+
+  /** 加入常量池（按值去重），返回常量索引。 */
+  addConstant(value: Constant): number {
+    const key = `${typeof value}:${String(value)}`;
+    const existing = this.constantKeys.get(key);
+    if (existing !== undefined) return existing;
+    const index = this.constants.length;
+    this.constants.push(value);
+    this.constantKeys.set(key, index);
+    return index;
+  }
+
+  beginFunction(options: BeginFunctionOptions = {}): this {
+    const paramCount = options.paramCount ?? 0;
+    this.current = {
+      nameIndex:
+        options.name !== undefined ? this.addConstant(options.name) : NO_NAME,
+      paramCount,
+      localCount: options.localCount ?? paramCount,
+      code: [],
+      labels: new Map(),
+      fixups: [],
+    };
+    return this;
+  }
+
+  endFunction(): this {
+    if (!this.current) throw new Error("没有正在构建的函数");
+    this.functions.push(this.current);
+    this.current = null;
+    return this;
+  }
+
+  private fn(): FunctionState {
+    if (!this.current) throw new Error("请先调用 beginFunction()");
+    return this.current;
+  }
+
+  private emit(op: Opcode): void {
+    this.fn().code.push(op);
+  }
+
+  private emitU32(value: number): void {
+    const v = value >>> 0;
+    this.fn().code.push(
+      v & 0xff,
+      (v >>> 8) & 0xff,
+      (v >>> 16) & 0xff,
+      (v >>> 24) & 0xff,
+    );
+  }
+
+  private emitJump(op: Opcode, label: string): void {
+    this.emit(op);
+    const fn = this.fn();
+    fn.fixups.push({ pos: fn.code.length, label });
+    this.emitU32(0); // 先占位，build() 时回填绝对偏移
+  }
+
+  // —— 指令发射方法 ——
+  nop(): this {
+    this.emit(OP.NOP);
+    return this;
+  }
+  pushConst(value: Constant): this {
+    this.emit(OP.PUSH_CONST);
+    this.emitU32(this.addConstant(value));
+    return this;
+  }
+  pushUndefined(): this {
+    this.emit(OP.PUSH_UNDEFINED);
+    return this;
+  }
+  loadLocal(slot: number): this {
+    this.emit(OP.LOAD_LOCAL);
+    this.emitU32(slot);
+    return this;
+  }
+  storeLocal(slot: number): this {
+    this.emit(OP.STORE_LOCAL);
+    this.emitU32(slot);
+    return this;
+  }
+  loadGlobal(name: string): this {
+    this.emit(OP.LOAD_GLOBAL);
+    this.emitU32(this.addConstant(name));
+    return this;
+  }
+  getProp(): this {
+    this.emit(OP.GET_PROP);
+    return this;
+  }
+  setProp(): this {
+    this.emit(OP.SET_PROP);
+    return this;
+  }
+  dup(): this {
+    this.emit(OP.DUP);
+    return this;
+  }
+  pop(): this {
+    this.emit(OP.POP);
+    return this;
+  }
+  add(): this {
+    this.emit(OP.ADD);
+    return this;
+  }
+  sub(): this {
+    this.emit(OP.SUB);
+    return this;
+  }
+  mul(): this {
+    this.emit(OP.MUL);
+    return this;
+  }
+  div(): this {
+    this.emit(OP.DIV);
+    return this;
+  }
+  strictEq(): this {
+    this.emit(OP.STRICT_EQ);
+    return this;
+  }
+  lt(): this {
+    this.emit(OP.LT);
+    return this;
+  }
+  not(): this {
+    this.emit(OP.NOT);
+    return this;
+  }
+  neg(): this {
+    this.emit(OP.NEG);
+    return this;
+  }
+  jump(label: string): this {
+    this.emitJump(OP.JUMP, label);
+    return this;
+  }
+  jumpIfFalse(label: string): this {
+    this.emitJump(OP.JUMP_IF_FALSE, label);
+    return this;
+  }
+  call(argc: number): this {
+    this.emit(OP.CALL);
+    this.emitU32(argc);
+    return this;
+  }
+  return_(): this {
+    this.emit(OP.RETURN);
+    return this;
+  }
+  throw_(): this {
+    this.emit(OP.THROW);
+    return this;
+  }
+  halt(): this {
+    this.emit(OP.HALT);
+    return this;
+  }
+
+  /** 在当前位置打标签（标签位置为函数内字节偏移）。 */
+  label(name: string): this {
+    const fn = this.fn();
+    if (fn.labels.has(name)) throw new Error(`重复标签: ${name}`);
+    fn.labels.set(name, fn.code.length);
+    return this;
+  }
+
+  /** 生成最终模块；会解析所有跳转标签为绝对代码偏移。 */
+  build(): BytecodeModule {
+    if (this.current) throw new Error("存在未结束的函数（缺少 endFunction()）");
+
+    const functions: FunctionEntry[] = [];
+    const codeParts: number[] = [];
+    let base = 0;
+
+    for (const fn of this.functions) {
+      for (const fix of fn.fixups) {
+        const labelPos = fn.labels.get(fix.label);
+        if (labelPos === undefined) throw new Error(`未定义标签: ${fix.label}`);
+        const absolute = (base + labelPos) >>> 0;
+        fn.code[fix.pos] = absolute & 0xff;
+        fn.code[fix.pos + 1] = (absolute >>> 8) & 0xff;
+        fn.code[fix.pos + 2] = (absolute >>> 16) & 0xff;
+        fn.code[fix.pos + 3] = (absolute >>> 24) & 0xff;
+      }
+      functions.push({
+        nameIndex: fn.nameIndex,
+        paramCount: fn.paramCount,
+        localCount: fn.localCount,
+        codeOffset: base,
+        codeLength: fn.code.length,
+        flags: 0,
+      });
+      codeParts.push(...fn.code);
+      base += fn.code.length;
+    }
+
+    return {
+      version: FORMAT_VERSION,
+      featureFlags: 0,
+      constants: this.constants,
+      functions,
+      code: Uint8Array.from(codeParts),
+    };
+  }
+}

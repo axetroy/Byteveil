@@ -1,0 +1,54 @@
+/**
+ * 字节码容器（Bytecode Container）的类型定义与常量。
+ *
+ * 容器是版本化的二进制结构，逻辑上包含：魔数 / 版本、Runtime 特性标志、
+ * 常量池、函数表、代码段。M1 暂不包含异常表与调试元数据。
+ */
+
+/** 魔数 "BVBC"，用于快速拒绝错误输入。 */
+export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
+
+/** 当前字节码格式版本。解码器只接受此版本。 */
+export const FORMAT_VERSION = 1;
+
+/** 常量池可存储的值类型。 */
+export type Constant = undefined | null | boolean | number | string;
+
+/** 函数表项：描述一个 VM 函数在代码段中的位置与栈帧需求。 */
+export interface FunctionEntry {
+  /** 函数名在常量池中的索引；无名称时为 NO_NAME。 */
+  readonly nameIndex: number;
+  /** 形参个数（对应局部槽位 0..paramCount-1）。 */
+  readonly paramCount: number;
+  /** 局部槽位总数（含形参）。 */
+  readonly localCount: number;
+  /** 代码段内的起始偏移。 */
+  readonly codeOffset: number;
+  /** 代码段内的字节长度。 */
+  readonly codeLength: number;
+  /** 函数标志位（预留）。 */
+  readonly flags: number;
+}
+
+/** nameIndex 为“无名称”时的哨兵值。 */
+export const NO_NAME = 0xffffffff;
+
+/** 解码后的字节码模块，供反汇编器与解释器使用。 */
+export interface BytecodeModule {
+  readonly version: number;
+  readonly featureFlags: number;
+  readonly constants: readonly Constant[];
+  readonly functions: readonly FunctionEntry[];
+  readonly code: Uint8Array;
+}
+
+/** Runtime 特性标志位（用于后续按需裁剪 Runtime）。 */
+export interface RuntimeFeatures {
+  arithmetic: boolean;
+  propertyAccess: boolean;
+  hostCalls: boolean;
+  vmCalls: boolean;
+  exceptions: boolean;
+  closures: boolean;
+  async: boolean;
+}

@@ -1,0 +1,154 @@
+/**
+ * 反序列化器：把 Uint8Array 容器解码为 {@link BytecodeModule}，并做结构校验。
+ *
+ * 解码器只负责“结构可逆 + 基本合法性”；更深的语义校验由 IR Verifier /
+ * 解释器在执行时负责。对输入长度与条目数量设上限，避免恶意输入导致内存膨胀。
+ */
+
+import {
+  FORMAT_VERSION,
+  MAGIC,
+  NO_NAME,
+  type BytecodeModule,
+  type Constant,
+  type FunctionEntry,
+} from "./container.js";
+import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
+import { BytecodeFormatError, BytecodeReader } from "./reader.js";
+
+/** 单个容器允许的条目数量上限，防止输入炸弹。 */
+const MAX_ENTRIES = 1_000_000;
+
+function readConstant(reader: BytecodeReader): Constant {
+  const tag = reader.readU8();
+  switch (tag) {
+    case 0:
+      return undefined;
+    case 1:
+      return null;
+    case 2:
+      return true;
+    case 3:
+      return false;
+    case 4:
+      return reader.readF64();
+    case 5:
+      return reader.readString();
+    default:
+      throw new BytecodeFormatError(`未知的常量标签: ${tag}`);
+  }
+}
+
+/** 将字节数组解码为模块。魔数 / 版本 / 长度非法时抛错。 */
+export function decode(bytes: Uint8Array): BytecodeModule {
+  const reader = new BytecodeReader(bytes, 0, bytes.length);
+
+  const magic = reader.readBytes(MAGIC.length);
+  for (let i = 0; i < MAGIC.length; i++) {
+    if (magic[i] !== MAGIC[i]) {
+      throw new BytecodeFormatError("魔数不匹配，可能不是 Byteveil 字节码");
+    }
+  }
+
+  const version = reader.readU32();
+  if (version !== FORMAT_VERSION) {
+    throw new BytecodeFormatError(
+      `不支持的字节码版本: ${version}（当前 ${FORMAT_VERSION}）`,
+    );
+  }
+
+  const featureFlags = reader.readU32();
+
+  const constantCount = reader.readU32();
+  if (constantCount > MAX_ENTRIES) {
+    throw new BytecodeFormatError(`常量池过大: ${constantCount}`);
+  }
+  const constants: Constant[] = [];
+  for (let i = 0; i < constantCount; i++) constants.push(readConstant(reader));
+
+  const functionCount = reader.readU32();
+  if (functionCount > MAX_ENTRIES) {
+    throw new BytecodeFormatError(`函数表过大: ${functionCount}`);
+  }
+  const functions: FunctionEntry[] = [];
+  for (let i = 0; i < functionCount; i++) {
+    const nameIndex = reader.readU32();
+    const paramCount = reader.readU32();
+    const localCount = reader.readU32();
+    const codeOffset = reader.readU32();
+    const codeLength = reader.readU32();
+    const flags = reader.readU32();
+    functions.push({
+      nameIndex: nameIndex === NO_NAME ? NO_NAME : nameIndex,
+      paramCount,
+      localCount,
+      codeOffset,
+      codeLength,
+      flags,
+    });
+  }
+
+  // 剩余字节即代码段。
+  const code = reader.readBytes(reader.remaining());
+
+  return { version, featureFlags, constants, functions, code };
+}
+
+/**
+ * 结构 + 指令级校验：确保每个函数的代码段可被完整解码，且常量索引 / 跳转目标合法。
+ * 不执行任何逻辑，可用于在加载不可信字节码前做安全检查。
+ */
+export function validateModule(module: BytecodeModule): void {
+  const { code, functions, constants } = module;
+
+  for (const fn of functions) {
+    const end = fn.codeOffset + fn.codeLength;
+    if (fn.codeOffset > code.length || end > code.length) {
+      throw new BytecodeFormatError(
+        `函数 ${fn.nameIndex} 的代码区间越界: [${fn.codeOffset}, ${end}) > ${code.length}`,
+      );
+    }
+
+    let pos = fn.codeOffset;
+    while (pos < end) {
+      const op = code[pos]!;
+      if (!isOpcode(op)) {
+        throw new BytecodeFormatError(`非法 Opcode ${op} @ ${pos}`);
+      }
+      const size = instructionSize(op);
+      if (size < 0 || pos + size > end) {
+        throw new BytecodeFormatError(`指令被截断 @ ${pos}`);
+      }
+      const operand = OPCODE_INFO[op].operand;
+      if (operand !== "none") {
+        const value =
+          code[pos + 1]! |
+          (code[pos + 2]! << 8) |
+          (code[pos + 3]! << 16) |
+          (code[pos + 4]! << 24);
+        const u = value >>> 0;
+        if (operand === "const" || operand === "name") {
+          if (u >= constants.length) {
+            throw new BytecodeFormatError(
+              `常量索引越界: ${u} >= ${constants.length} @ ${pos}`,
+            );
+          }
+        } else if (operand === "target") {
+          if (u < fn.codeOffset || u > end) {
+            throw new BytecodeFormatError(
+              `跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
+            );
+          }
+        }
+      }
+      pos += size;
+    }
+  }
+}
+
+/** 便捷构造：跳转到函数代码起点（供反汇编/调试使用）。 */
+export function functionStart(fn: FunctionEntry): number {
+  return fn.codeOffset;
+}
+
+export { OP };

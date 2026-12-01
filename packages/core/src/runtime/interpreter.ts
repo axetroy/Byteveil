@@ -1,0 +1,283 @@
+/**
+ * 栈式虚拟机解释器（M1）。
+ *
+ * 执行模型：表达式用操作数栈求值，局部变量用固定索引的槽位，函数调用建立
+ * VM 帧。宿主对象/函数作为普通 JS 值参与运算，运算语义直接复用宿主 JS 的
+ * 运算符与 Reflect，避免重写 ECMcript 抽象操作（例如 `+` 需保留字符串拼接）。
+ */
+
+import { ByteveilError } from "../diagnostics/diagnostic.js";
+import type { BytecodeModule } from "../bytecode/container.js";
+import { isOpcode, opcodeName, OP } from "../bytecode/isa.js";
+import { BytecodeFormatError, BytecodeReader } from "../bytecode/reader.js";
+import type { VMFrame } from "./frame.js";
+import {
+  callHost,
+  getGlobal,
+  getProperty,
+  setProperty,
+} from "./host-interop.js";
+
+/** VM 函数值句柄：作为普通值在栈/全局对象中传递，CALL 时分派到对应 VM 帧。 */
+export interface VMFunctionHandle {
+  readonly __byteveilVM: true;
+  readonly functionId: number;
+}
+
+export function makeVMFunction(functionId: number): VMFunctionHandle {
+  return { __byteveilVM: true, functionId };
+}
+
+export function isVMFunctionHandle(value: unknown): value is VMFunctionHandle {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { __byteveilVM?: unknown }).__byteveilVM === true
+  );
+}
+
+export interface ExecuteOptions {
+  /** 传给入口函数的实参（依次对应局部槽位 0..n）。 */
+  args?: unknown[];
+  /** 入口函数的 this 绑定。 */
+  thisValue?: unknown;
+  /** 宿主全局对象，供 LOAD_GLOBAL 读取；默认 globalThis。 */
+  globalObject?: object;
+}
+
+function popStack(frame: VMFrame): unknown {
+  if (frame.stack.length === 0) {
+    throw new ByteveilError("Byteveil VM: 操作数栈下溢");
+  }
+  return frame.stack.pop();
+}
+
+function pushFrame(
+  frames: VMFrame[],
+  module: BytecodeModule,
+  functionId: number,
+  thisValue: unknown,
+  args: unknown[],
+): void {
+  const fn = module.functions[functionId];
+  if (!fn) {
+    throw new ByteveilError(`Byteveil VM: 无效的函数索引 ${functionId}`);
+  }
+  const locals: unknown[] = new Array(fn.localCount).fill(undefined);
+  const count = Math.min(args.length, fn.paramCount);
+  for (let i = 0; i < count; i++) locals[i] = args[i];
+
+  const reader = new BytecodeReader(
+    module.code,
+    fn.codeOffset,
+    fn.codeOffset + fn.codeLength,
+  );
+  frames.push({ functionId, reader, locals, stack: [], thisValue });
+}
+
+/** 在指定模块中执行某个函数，返回其返回值或抛出异常。 */
+export function executeFunction(
+  module: BytecodeModule,
+  functionId: number,
+  options: ExecuteOptions = {},
+): unknown {
+  if (module.functions.length === 0) {
+    throw new ByteveilError("Byteveil VM: 模块中没有可执行函数");
+  }
+
+  const globalObject = options.globalObject ?? globalThis;
+  const frames: VMFrame[] = [];
+  pushFrame(frames, module, functionId, options.thisValue, options.args ?? []);
+
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1]!;
+    const reader = frame.reader;
+
+    // 函数体自然结束：隐式返回 undefined。
+    if (reader.remaining() === 0) {
+      frames.pop();
+      const value: unknown = undefined;
+      if (frames.length > 0) frames[frames.length - 1]!.stack.push(value);
+      else return value;
+      continue;
+    }
+
+    const op = reader.readU8();
+    if (!isOpcode(op)) {
+      throw new BytecodeFormatError(`非法 Opcode ${op} @ ${reader.pos - 1}`);
+    }
+
+    switch (op) {
+      case OP.NOP:
+        break;
+
+      case OP.PUSH_CONST: {
+        const index = reader.readU32();
+        const value = module.constants[index];
+        if (index >= module.constants.length) {
+          throw new BytecodeFormatError(`常量索引越界: ${index}`);
+        }
+        frame.stack.push(value);
+        break;
+      }
+
+      case OP.PUSH_UNDEFINED:
+        frame.stack.push(undefined);
+        break;
+
+      case OP.LOAD_LOCAL: {
+        const slot = reader.readU32();
+        frame.stack.push(frame.locals[slot]);
+        break;
+      }
+
+      case OP.STORE_LOCAL: {
+        const slot = reader.readU32();
+        frame.locals[slot] = popStack(frame);
+        break;
+      }
+
+      case OP.LOAD_GLOBAL: {
+        const nameIndex = reader.readU32();
+        const name = module.constants[nameIndex];
+        if (nameIndex >= module.constants.length || typeof name !== "string") {
+          throw new BytecodeFormatError(`非法的全局名索引: ${nameIndex}`);
+        }
+        frame.stack.push(getGlobal(globalObject, name));
+        break;
+      }
+
+      case OP.GET_PROP: {
+        const key = popStack(frame);
+        const object = popStack(frame);
+        frame.stack.push(getProperty(object, key));
+        break;
+      }
+
+      case OP.SET_PROP: {
+        const value = popStack(frame);
+        const key = popStack(frame);
+        const object = popStack(frame);
+        setProperty(object, key, value);
+        break;
+      }
+
+      case OP.DUP: {
+        const top = frame.stack[frame.stack.length - 1];
+        frame.stack.push(top);
+        break;
+      }
+
+      case OP.POP:
+        popStack(frame);
+        break;
+
+      case OP.ADD: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) + (right as number));
+        break;
+      }
+
+      case OP.SUB: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) - (right as number));
+        break;
+      }
+
+      case OP.MUL: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) * (right as number));
+        break;
+      }
+
+      case OP.DIV: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) / (right as number));
+        break;
+      }
+
+      case OP.STRICT_EQ: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push(left === right);
+        break;
+      }
+
+      case OP.LT: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) < (right as number));
+        break;
+      }
+
+      case OP.NOT:
+        frame.stack.push(!popStack(frame));
+        break;
+
+      case OP.NEG:
+        frame.stack.push(-(popStack(frame) as number));
+        break;
+
+      case OP.JUMP: {
+        const target = reader.readU32();
+        reader.pos = target;
+        break;
+      }
+
+      case OP.JUMP_IF_FALSE: {
+        const target = reader.readU32();
+        if (!popStack(frame)) reader.pos = target;
+        break;
+      }
+
+      case OP.CALL: {
+        // 调用约定：栈布局为 [thisArg, callee, ...args]，这样 `obj.method(x)`
+        // 可自然编译为“压 thisArg → 取 callee → 压参数 → CALL”。
+        const argc = reader.readU32();
+        const args = frame.stack.splice(frame.stack.length - argc, argc);
+        const callee = popStack(frame);
+        const thisArg = popStack(frame);
+        if (isVMFunctionHandle(callee)) {
+          // 调用 VM 内部函数：新建帧，后续循环继续执行被调函数。
+          pushFrame(frames, module, callee.functionId, thisArg, args);
+        } else {
+          frame.stack.push(callHost(callee, thisArg, args));
+        }
+        break;
+      }
+
+      case OP.RETURN: {
+        const value = frame.stack.pop();
+        frames.pop();
+        if (frames.length > 0) frames[frames.length - 1]!.stack.push(value);
+        else return value;
+        break;
+      }
+
+      case OP.THROW:
+        throw popStack(frame);
+
+      case OP.HALT:
+        return undefined;
+
+      default:
+        throw new BytecodeFormatError(
+          `未实现的 Opcode: ${opcodeName(op)} (${op})`,
+        );
+    }
+  }
+
+  return undefined;
+}
+
+/** 执行模块入口函数（函数 #0）。 */
+export function execute(
+  module: BytecodeModule,
+  options: ExecuteOptions = {},
+): unknown {
+  return executeFunction(module, 0, options);
+}

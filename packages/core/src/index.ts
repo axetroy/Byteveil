@@ -48,3 +48,46 @@ export type {
   FunctionCandidate,
   ObfuscateResult,
 } from "./pipeline.js";
+
+// —— M1：字节码与 VM 运行时 ——
+export {
+  OP,
+  OPCODE_INFO,
+  instructionSize,
+  isOpcode,
+  opcodeName,
+} from "./bytecode/isa.js";
+export type { Opcode, OpcodeInfo, OperandKind } from "./bytecode/isa.js";
+
+export { FORMAT_VERSION, MAGIC, NO_NAME } from "./bytecode/container.js";
+export type {
+  BytecodeModule,
+  Constant,
+  FunctionEntry,
+  RuntimeFeatures,
+} from "./bytecode/container.js";
+
+export { BytecodeReader, BytecodeFormatError } from "./bytecode/reader.js";
+export { serialize } from "./bytecode/serializer.js";
+export { decode, validateModule } from "./bytecode/decoder.js";
+export { BytecodeBuilder } from "./bytecode/builder.js";
+export type { BeginFunctionOptions } from "./bytecode/builder.js";
+export { disassemble } from "./bytecode/disassembler.js";
+
+export type { VMFrame } from "./runtime/frame.js";
+export {
+  execute,
+  executeFunction,
+  isVMFunctionHandle,
+  makeVMFunction,
+} from "./runtime/interpreter.js";
+export type {
+  ExecuteOptions,
+  VMFunctionHandle,
+} from "./runtime/interpreter.js";
+export {
+  callHost,
+  getGlobal,
+  getProperty,
+  setProperty,
+} from "./runtime/host-interop.js";

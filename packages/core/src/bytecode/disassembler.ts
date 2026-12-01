@@ -1,0 +1,80 @@
+/**
+ * 反汇编器：把 {@link BytecodeModule} 渲染为可读文本。
+ *
+ * 开发构建必须始终能检查逻辑字节码；发布构建可移除调试元数据，但本工具不受影响。
+ */
+
+import { NO_NAME, type BytecodeModule, type Constant } from "./container.js";
+import { instructionSize, isOpcode, OPCODE_INFO } from "./isa.js";
+
+function readU32(code: Uint8Array, pos: number): number {
+  return (
+    (code[pos]! |
+      (code[pos + 1]! << 8) |
+      (code[pos + 2]! << 16) |
+      (code[pos + 3]! << 24)) >>>
+    0
+  );
+}
+
+function formatConstant(value: Constant | undefined): string {
+  if (value === undefined) return "undefined";
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  return String(value);
+}
+
+function functionName(module: BytecodeModule, nameIndex: number): string {
+  if (nameIndex === NO_NAME) return "<anonymous>";
+  return formatConstant(module.constants[nameIndex]);
+}
+
+/** 生成完整反汇编文本。 */
+export function disassemble(module: BytecodeModule): string {
+  const lines: string[] = [];
+
+  lines.push(
+    `Byteveil 字节码 v${module.version}（featureFlags=${module.featureFlags}）`,
+  );
+
+  lines.push(`常量池 (${module.constants.length}):`);
+  module.constants.forEach((constant, index) => {
+    lines.push(`  [${index}] ${formatConstant(constant)}`);
+  });
+
+  lines.push(`函数表 (${module.functions.length}):`);
+  module.functions.forEach((fn, index) => {
+    lines.push(
+      `  #${index} ${functionName(module, fn.nameIndex)} params=${fn.paramCount} locals=${fn.localCount} code=[${fn.codeOffset}, ${fn.codeOffset + fn.codeLength})`,
+    );
+  });
+
+  module.functions.forEach((fn, index) => {
+    lines.push(`函数 #${index} ${functionName(module, fn.nameIndex)}:`);
+    const end = fn.codeOffset + fn.codeLength;
+    let pos = fn.codeOffset;
+    while (pos < end) {
+      const op = module.code[pos]!;
+      if (!isOpcode(op)) {
+        lines.push(`  ${pos}: <非法 Opcode ${op}>`);
+        break;
+      }
+      const info = OPCODE_INFO[op];
+      let operand = "";
+      if (info.operand !== "none") {
+        const value = readU32(module.code, pos + 1);
+        if (info.operand === "const") {
+          operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
+        } else if (info.operand === "name") {
+          operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
+        } else {
+          operand = ` ${value}`;
+        }
+      }
+      lines.push(`  ${pos}: ${info.name}${operand}`);
+      pos += instructionSize(op);
+    }
+  });
+
+  return lines.join("\n");
+}
