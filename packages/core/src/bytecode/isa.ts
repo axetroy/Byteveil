@@ -45,6 +45,9 @@ export const OP = {
   NEW_ARRAY: 33,
   TYPEOF: 34,
   VOID: 35,
+  LOAD_UP: 36,
+  STORE_UP: 37,
+  MAKE_CLOSURE: 38,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -56,7 +59,8 @@ export type OperandKind =
   | "slot" // 局部槽位索引
   | "name" // 全局名（常量池中的字符串）索引
   | "target" // 绝对代码偏移（跳转目标）
-  | "argc"; // 调用参数个数
+  | "argc" // 调用参数个数
+  | "depth-index"; // 环境深度 + 单元索引（两个 u32）
 
 export interface OpcodeInfo {
   readonly name: string;
@@ -101,6 +105,9 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.NEW_ARRAY]: { name: "NEW_ARRAY", operand: "argc" },
   [OP.TYPEOF]: { name: "TYPEOF", operand: "none" },
   [OP.VOID]: { name: "VOID", operand: "none" },
+  [OP.LOAD_UP]: { name: "LOAD_UP", operand: "depth-index" },
+  [OP.STORE_UP]: { name: "STORE_UP", operand: "depth-index" },
+  [OP.MAKE_CLOSURE]: { name: "MAKE_CLOSURE", operand: "argc" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */
@@ -113,8 +120,11 @@ export function opcodeName(op: number): string {
   return isOpcode(op) ? OPCODE_INFO[op].name : `UNKNOWN_${op}`;
 }
 
-/** 指令编码长度：1 字节 Opcode + 可选 4 字节 u32 操作数。 */
+/** 指令编码长度：1 字节 Opcode + 操作数（none=0，depth-index=8，其余=4）。 */
 export function instructionSize(op: number): number {
   if (!isOpcode(op)) return -1;
-  return OPCODE_INFO[op].operand === "none" ? 1 : 5;
+  const operand = OPCODE_INFO[op].operand;
+  if (operand === "none") return 1;
+  if (operand === "depth-index") return 9;
+  return 5;
 }

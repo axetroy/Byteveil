@@ -17,7 +17,7 @@ function buildIR(source: string) {
   const fn = collectFunctions(ast)[0];
   if (!fn) throw new Error("no function");
   const analyzed = new ScopeAnalyzer().analyze(fn);
-  const builder = new IRBuilder(analyzed, fn, 0, "f");
+  const builder = new IRBuilder(analyzed, fn);
   builder.compileBody();
   return builder.build();
 }

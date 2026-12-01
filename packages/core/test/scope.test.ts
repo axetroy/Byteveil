@@ -48,11 +48,23 @@ describe("作用域分析器", () => {
     );
   });
 
-  it("拒绝嵌套函数声明", () => {
-    expect(() =>
-      analyze(
-        `function outer(){ function inner(){ return 1; } return inner; }`,
-      ),
-    ).toThrow(/嵌套函数/);
+  it("支持嵌套函数并标记捕获", () => {
+    const analyzed = analyze(`
+      function outer() {
+        var x = 1;
+        function inner() { return x; }
+        return inner;
+      }
+    `);
+    expect(analyzed.children.length).toBe(1);
+    const inner = analyzed.children[0]!;
+    // inner 对 outer 的 x 的引用深度为 1
+    const refs = [...inner.references.values()];
+    expect(refs.some((r) => r !== null && r.depth === 1)).toBe(true);
+    // outer 的 x 被标记为 captured
+    const xBinding = [...analyzed.bindings.values()].find(
+      (b) => b.name === "x",
+    );
+    expect(xBinding?.captured).toBe(true);
   });
 });

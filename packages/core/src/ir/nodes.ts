@@ -33,6 +33,17 @@ export type IRInstruction =
   | { readonly op: "push-undefined" }
   | { readonly op: "load-local"; readonly binding: BindingId }
   | { readonly op: "store-local"; readonly binding: BindingId }
+  | {
+      readonly op: "load-up";
+      readonly depth: number;
+      readonly binding: BindingId;
+    }
+  | {
+      readonly op: "store-up";
+      readonly depth: number;
+      readonly binding: BindingId;
+    }
+  | { readonly op: "make-closure"; readonly function: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }

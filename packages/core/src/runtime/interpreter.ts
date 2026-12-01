@@ -1,16 +1,16 @@
 /**
- * 栈式虚拟机解释器（M1）。
+ * 栈式虚拟机解释器（M4：闭包版）。
  *
- * 执行模型：表达式用操作数栈求值，局部变量用固定索引的槽位，函数调用建立
- * VM 帧。宿主对象/函数作为普通 JS 值参与运算，运算语义直接复用宿主 JS 的
- * 运算符与 Reflect，避免重写 ECMcript 抽象操作（例如 `+` 需保留字符串拼接）。
+ * 变量访问基于环境单元（Cell）：本函数用 LOAD_LOCAL/STORE_LOCAL，祖先函数用
+ * LOAD_UP/STORE_UP（按深度）。嵌套函数通过 MAKE_CLOSURE 捕获当前环境；调用闭包
+ * 时新帧的 parent 指向捕获环境，实现词法作用域与共享可变状态。
  */
 
 import { ByteveilError } from "../diagnostics/diagnostic.js";
 import type { BytecodeModule } from "../bytecode/container.js";
 import { isOpcode, opcodeName, OP } from "../bytecode/isa.js";
 import { BytecodeFormatError, BytecodeReader } from "../bytecode/reader.js";
-import type { VMFrame } from "./frame.js";
+import type { EnvironmentRecord, VMFrame } from "./frame.js";
 import {
   callHost,
   getGlobal,
@@ -18,14 +18,18 @@ import {
   setProperty,
 } from "./host-interop.js";
 
-/** VM 函数值句柄：作为普通值在栈/全局对象中传递，CALL 时分派到对应 VM 帧。 */
+/** VM 函数值句柄：携带定义处环境，CALL 时据此建立新帧。 */
 export interface VMFunctionHandle {
   readonly __byteveilVM: true;
   readonly functionId: number;
+  readonly environment?: EnvironmentRecord;
 }
 
-export function makeVMFunction(functionId: number): VMFunctionHandle {
-  return { __byteveilVM: true, functionId };
+export function makeVMFunction(
+  functionId: number,
+  environment?: EnvironmentRecord,
+): VMFunctionHandle {
+  return { __byteveilVM: true, functionId, environment };
 }
 
 export function isVMFunctionHandle(value: unknown): value is VMFunctionHandle {
@@ -37,11 +41,8 @@ export function isVMFunctionHandle(value: unknown): value is VMFunctionHandle {
 }
 
 export interface ExecuteOptions {
-  /** 传给入口函数的实参（依次对应局部槽位 0..n）。 */
   args?: unknown[];
-  /** 入口函数的 this 绑定。 */
   thisValue?: unknown;
-  /** 宿主全局对象，供 LOAD_GLOBAL 读取；默认 globalThis。 */
   globalObject?: object;
 }
 
@@ -58,21 +59,53 @@ function pushFrame(
   functionId: number,
   thisValue: unknown,
   args: unknown[],
+  captured?: EnvironmentRecord,
 ): void {
   const fn = module.functions[functionId];
   if (!fn) {
     throw new ByteveilError(`Byteveil VM: 无效的函数索引 ${functionId}`);
   }
-  const locals: unknown[] = new Array(fn.localCount).fill(undefined);
+  const cells = new Array(fn.localCount);
+  for (let i = 0; i < fn.localCount; i++) {
+    cells[i] = { value: undefined, initialized: false };
+  }
   const count = Math.min(args.length, fn.paramCount);
-  for (let i = 0; i < count; i++) locals[i] = args[i];
+  for (let i = 0; i < count; i++) {
+    cells[i]!.value = args[i];
+    cells[i]!.initialized = true;
+  }
 
   const reader = new BytecodeReader(
     module.code,
     fn.codeOffset,
     fn.codeOffset + fn.codeLength,
   );
-  frames.push({ functionId, reader, locals, stack: [], thisValue });
+  frames.push({
+    functionId,
+    reader,
+    environment: { parent: captured, cells },
+    stack: [],
+    thisValue,
+  });
+}
+
+function resolveCell(
+  frame: VMFrame,
+  depth: number,
+  index: number,
+): { value: unknown; initialized: boolean } {
+  let env: EnvironmentRecord | undefined = frame.environment;
+  for (let i = 0; i < depth; i++) {
+    env = env?.parent;
+    if (!env) {
+      throw new ByteveilError(`Byteveil VM: 环境深度越界 ${depth}`);
+    }
+  }
+  const cell = env!.cells[index];
+  if (!cell) {
+    throw new ByteveilError(`Byteveil VM: 单元索引越界 ${index}`);
+  }
+  return cell;
 }
 
 /** 在指定模块中执行某个函数，返回其返回值或抛出异常。 */
@@ -93,7 +126,6 @@ export function executeFunction(
     const frame = frames[frames.length - 1]!;
     const reader = frame.reader;
 
-    // 函数体自然结束：隐式返回 undefined。
     if (reader.remaining() === 0) {
       frames.pop();
       const value: unknown = undefined;
@@ -113,11 +145,10 @@ export function executeFunction(
 
       case OP.PUSH_CONST: {
         const index = reader.readU32();
-        const value = module.constants[index];
         if (index >= module.constants.length) {
           throw new BytecodeFormatError(`常量索引越界: ${index}`);
         }
-        frame.stack.push(value);
+        frame.stack.push(module.constants[index]);
         break;
       }
 
@@ -127,13 +158,37 @@ export function executeFunction(
 
       case OP.LOAD_LOCAL: {
         const slot = reader.readU32();
-        frame.stack.push(frame.locals[slot]);
+        frame.stack.push(resolveCell(frame, 0, slot).value);
         break;
       }
 
       case OP.STORE_LOCAL: {
         const slot = reader.readU32();
-        frame.locals[slot] = popStack(frame);
+        const cell = resolveCell(frame, 0, slot);
+        cell.value = popStack(frame);
+        cell.initialized = true;
+        break;
+      }
+
+      case OP.LOAD_UP: {
+        const depth = reader.readU32();
+        const slot = reader.readU32();
+        frame.stack.push(resolveCell(frame, depth, slot).value);
+        break;
+      }
+
+      case OP.STORE_UP: {
+        const depth = reader.readU32();
+        const slot = reader.readU32();
+        const cell = resolveCell(frame, depth, slot);
+        cell.value = popStack(frame);
+        cell.initialized = true;
+        break;
+      }
+
+      case OP.MAKE_CLOSURE: {
+        const fid = reader.readU32();
+        frame.stack.push(makeVMFunction(fid, frame.environment));
         break;
       }
 
@@ -178,109 +233,49 @@ export function executeFunction(
         frame.stack.push((left as number) + (right as number));
         break;
       }
-
       case OP.SUB: {
         const right = popStack(frame);
         const left = popStack(frame);
         frame.stack.push((left as number) - (right as number));
         break;
       }
-
       case OP.MUL: {
         const right = popStack(frame);
         const left = popStack(frame);
         frame.stack.push((left as number) * (right as number));
         break;
       }
-
       case OP.DIV: {
         const right = popStack(frame);
         const left = popStack(frame);
         frame.stack.push((left as number) / (right as number));
         break;
       }
-
-      case OP.STRICT_EQ: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push(left === right);
-        break;
-      }
-
-      case OP.LT: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) < (right as number));
-        break;
-      }
-
-      case OP.GT: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) > (right as number));
-        break;
-      }
-
-      case OP.LTE: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) <= (right as number));
-        break;
-      }
-
-      case OP.GTE: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) >= (right as number));
-        break;
-      }
-
-      case OP.LOAD_THIS:
-        frame.stack.push(frame.thisValue);
-        break;
-
-      case OP.NEW_OBJECT:
-        frame.stack.push({});
-        break;
-
-      case OP.NEW_ARRAY: {
-        const length = reader.readU32();
-        frame.stack.push(new Array(length));
-        break;
-      }
-
-      case OP.TYPEOF:
-        frame.stack.push(typeof popStack(frame));
-        break;
-
-      case OP.VOID:
-        popStack(frame);
-        frame.stack.push(undefined);
-        break;
-
       case OP.MOD: {
         const right = popStack(frame);
         const left = popStack(frame);
         frame.stack.push((left as number) % (right as number));
         break;
       }
-
+      case OP.STRICT_EQ: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push(left === right);
+        break;
+      }
       case OP.STRICT_NEQ: {
         const right = popStack(frame);
         const left = popStack(frame);
         frame.stack.push(left !== right);
         break;
       }
-
       case OP.EQ: {
         const right = popStack(frame);
         const left = popStack(frame);
-        // 抽象相等：直接复用宿主 JS 的 == 语义（此处需要 == 而非 ===）。
         // eslint-disable-next-line eqeqeq
         frame.stack.push((left as never) == (right as never));
         break;
       }
-
       case OP.NEQ: {
         const right = popStack(frame);
         const left = popStack(frame);
@@ -288,11 +283,51 @@ export function executeFunction(
         frame.stack.push((left as never) != (right as never));
         break;
       }
-
+      case OP.LT: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) < (right as number));
+        break;
+      }
+      case OP.GT: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) > (right as number));
+        break;
+      }
+      case OP.LTE: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) <= (right as number));
+        break;
+      }
+      case OP.GTE: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) >= (right as number));
+        break;
+      }
+      case OP.LOAD_THIS:
+        frame.stack.push(frame.thisValue);
+        break;
+      case OP.NEW_OBJECT:
+        frame.stack.push({});
+        break;
+      case OP.NEW_ARRAY: {
+        const length = reader.readU32();
+        frame.stack.push(new Array(length));
+        break;
+      }
+      case OP.TYPEOF:
+        frame.stack.push(typeof popStack(frame));
+        break;
+      case OP.VOID:
+        popStack(frame);
+        frame.stack.push(undefined);
+        break;
       case OP.NOT:
         frame.stack.push(!popStack(frame));
         break;
-
       case OP.NEG:
         frame.stack.push(-(popStack(frame) as number));
         break;
@@ -302,7 +337,6 @@ export function executeFunction(
         reader.pos = target;
         break;
       }
-
       case OP.JUMP_IF_FALSE: {
         const target = reader.readU32();
         if (!popStack(frame)) reader.pos = target;
@@ -310,15 +344,20 @@ export function executeFunction(
       }
 
       case OP.CALL: {
-        // 调用约定：栈布局为 [thisArg, callee, ...args]，这样 `obj.method(x)`
-        // 可自然编译为“压 thisArg → 取 callee → 压参数 → CALL”。
+        // 调用约定：栈布局 [thisArg, callee, ...args]。
         const argc = reader.readU32();
         const args = frame.stack.splice(frame.stack.length - argc, argc);
         const callee = popStack(frame);
         const thisArg = popStack(frame);
         if (isVMFunctionHandle(callee)) {
-          // 调用 VM 内部函数：新建帧，后续循环继续执行被调函数。
-          pushFrame(frames, module, callee.functionId, thisArg, args);
+          pushFrame(
+            frames,
+            module,
+            callee.functionId,
+            thisArg,
+            args,
+            callee.environment,
+          );
         } else {
           frame.stack.push(callHost(callee, thisArg, args));
         }
@@ -332,10 +371,8 @@ export function executeFunction(
         else return value;
         break;
       }
-
       case OP.THROW:
         throw popStack(frame);
-
       case OP.HALT:
         return undefined;
 

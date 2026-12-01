@@ -73,7 +73,7 @@ export { BytecodeBuilder } from "./bytecode/builder.js";
 export type { BeginFunctionOptions } from "./bytecode/builder.js";
 export { disassemble } from "./bytecode/disassembler.js";
 
-export type { VMFrame } from "./runtime/frame.js";
+export type { Cell, EnvironmentRecord, VMFrame } from "./runtime/frame.js";
 export {
   execute,
   executeFunction,
@@ -113,7 +113,7 @@ export type {
   UnaryOperator,
 } from "./ir/nodes.js";
 
-export { compileIR } from "./bytecode/compiler.js";
+export { compileIR, compileFunctionIRs } from "./bytecode/compiler.js";
 export { compile, compileFunctionNode, functionName } from "./compile.js";
 export type { CompileOptions, CompileResult } from "./compile.js";
 

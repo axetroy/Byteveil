@@ -1,9 +1,8 @@
 /**
- * IR 构建器：把（已分析的）AST 函数降级为栈式 IR。
+ * IR 构建器：把（已分析的）AST 函数降级为栈式 IR（M4：闭包版）。
  *
- * 采用“当前基本块 + 显式终结指令”的方式构造 CFG。表达式求值把结果留在操作数
- * 栈上；语句在块结束时保证栈平衡（由 verifier 检查）。逻辑运算 / 三元 / ++ 等
- * 需要短路的构造通过临时局部槽位 + 基本块实现。
+ * 局部变量用 BindingId + 环境深度表达：depth=0 走本函数环境，depth>0 走祖先
+ * 环境（共享 Cell）。嵌套函数通过 MAKE_CLOSURE 捕获当前环境生成闭包值。
  */
 
 import type { AnalyzedFunction } from "../analysis/scope.js";
@@ -30,7 +29,6 @@ function asNode(value: unknown): Node | undefined {
   return undefined;
 }
 
-// 临时绑定的起始 ID，避免与真实绑定冲突。
 const TEMP_BINDING_BASE = 0x40000000;
 
 export class IRBuilder {
@@ -44,8 +42,6 @@ export class IRBuilder {
   constructor(
     private readonly analyzed: AnalyzedFunction,
     private readonly fn: FunctionLikeNode,
-    private readonly functionId: number,
-    private readonly name?: string,
   ) {
     this.nextSlot = analyzed.params.length + analyzed.locals.length;
     this.current = this.newBlock();
@@ -57,8 +53,8 @@ export class IRBuilder {
       ...this.tempBindings.map((b) => b.id),
     ];
     return {
-      id: this.functionId,
-      name: this.name,
+      id: this.analyzed.id,
+      name: this.analyzed.name,
       params: this.analyzed.params,
       locals,
       blocks: this.blocks,
@@ -67,7 +63,6 @@ export class IRBuilder {
     };
   }
 
-  /** 入口：降级函数体。 */
   compileBody(): void {
     const body = asNode(field(this.fn, "body"));
     if (body) this.compileStatements(field(body, "body"));
@@ -114,10 +109,22 @@ export class IRBuilder {
       name: `@tmp${this.tempCount}`,
       kind: "let",
       scopeId: -1,
+      functionId: this.analyzed.id,
       slot: this.nextSlot++,
       captured: false,
     });
     return id;
+  }
+
+  // —— 绑定读写（按深度选择本/祖先环境）——
+  private loadBinding(binding: BindingId, depth: number): void {
+    if (depth === 0) this.emit({ op: "load-local", binding });
+    else this.emit({ op: "load-up", depth, binding });
+  }
+
+  private storeBinding(binding: BindingId, depth: number): void {
+    if (depth === 0) this.emit({ op: "store-local", binding });
+    else this.emit({ op: "store-up", depth, binding });
   }
 
   // —— 语句降级 ——
@@ -142,15 +149,24 @@ export class IRBuilder {
           const declarator = asNode(declaration);
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"))!;
-          const binding = this.analyzed.references.get(idNode);
-          if (binding === undefined || binding === null) {
-            throw new Error("IR 构建错误：声明缺少绑定");
-          }
+          const ref = this.analyzed.references.get(idNode);
+          if (!ref) throw new Error("IR 构建错误：声明缺少绑定");
           const init = asNode(field(declarator, "init"));
           if (init) this.compileExpression(init);
           else this.emit({ op: "push-undefined" });
-          this.emit({ op: "store-local", binding });
+          this.storeBinding(ref.binding, 0);
         }
+        return;
+      }
+
+      case "FunctionDeclaration": {
+        const child = this.analyzed.childByNode.get(node);
+        if (!child) throw new Error("IR 构建错误：缺少嵌套函数分析");
+        this.emit({ op: "make-closure", function: child.id });
+        const idNode = asNode(field(node, "id"));
+        const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
+        if (!ref) throw new Error("IR 构建错误：函数声明缺少绑定");
+        this.storeBinding(ref.binding, 0);
         return;
       }
 
@@ -327,6 +343,14 @@ export class IRBuilder {
         this.compileObject(node);
         return;
 
+      case "FunctionExpression":
+      case "ArrowFunctionExpression": {
+        const child = this.analyzed.childByNode.get(node);
+        if (!child) throw new Error("IR 构建错误：缺少嵌套函数分析");
+        this.emit({ op: "make-closure", function: child.id });
+        return;
+      }
+
       default:
         throw new Error(`IR 构建错误：不支持的表达式 ${node.type}`);
     }
@@ -338,12 +362,9 @@ export class IRBuilder {
       this.emit({ op: "push-undefined" });
       return;
     }
-    const binding = this.analyzed.references.get(node);
-    if (binding === undefined || binding === null) {
-      this.emit({ op: "load-global", name });
-    } else {
-      this.emit({ op: "load-local", binding });
-    }
+    const ref = this.analyzed.references.get(node);
+    if (!ref) this.emit({ op: "load-global", name });
+    else this.loadBinding(ref.binding, ref.depth);
   }
 
   private compileBinary(node: Node): void {
@@ -365,7 +386,6 @@ export class IRBuilder {
 
     const rightBlock = this.newBlock();
     const endBlock = this.newBlock();
-    // &&：左侧为假则短路到 end；||：左侧为真则短路到 end。
     this.terminate(
       operator === "&&"
         ? { op: "branch", then: rightBlock.id, else: endBlock.id }
@@ -403,19 +423,17 @@ export class IRBuilder {
     const right = asNode(field(node, "right"))!;
 
     if (left.type === "Identifier") {
-      const binding = this.analyzed.references.get(left);
-      if (binding === undefined || binding === null) {
-        throw new Error("IR 构建错误：赋值目标缺少绑定");
-      }
+      const ref = this.analyzed.references.get(left);
+      if (!ref) throw new Error("IR 构建错误：赋值目标缺少绑定");
       if (operator === "=") {
         this.compileExpression(right);
       } else {
-        this.emit({ op: "load-local", binding });
+        this.loadBinding(ref.binding, ref.depth);
         this.compileExpression(right);
         this.emit({ op: "binary", operator: compoundToBinary(operator) });
       }
       this.emit({ op: "dup" });
-      this.emit({ op: "store-local", binding });
+      this.storeBinding(ref.binding, ref.depth);
       return;
     }
 
@@ -428,30 +446,28 @@ export class IRBuilder {
       return;
     }
 
-    throw new Error("IR 构建错误：M2 不支持的赋值目标或复合赋值");
+    throw new Error("IR 构建错误：M4 不支持的赋值目标或复合赋值");
   }
 
   private compileUpdate(node: Node): void {
     const argument = asNode(field(node, "argument"))!;
-    const binding = this.analyzed.references.get(argument);
-    if (binding === undefined || binding === null) {
-      throw new Error("IR 构建错误：++/-- 目标缺少绑定");
-    }
+    const ref = this.analyzed.references.get(argument);
+    if (!ref) throw new Error("IR 构建错误：++/-- 目标缺少绑定");
     const prefix = field(node, "prefix") === true;
     const delta = String(field(node, "operator")) === "++" ? 1 : -1;
 
     if (prefix) {
-      this.emit({ op: "load-local", binding });
+      this.loadBinding(ref.binding, ref.depth);
       this.emit({ op: "push-const", value: delta });
       this.emit({ op: "binary", operator: "+" });
       this.emit({ op: "dup" });
-      this.emit({ op: "store-local", binding });
+      this.storeBinding(ref.binding, ref.depth);
     } else {
-      this.emit({ op: "load-local", binding });
+      this.loadBinding(ref.binding, ref.depth);
       this.emit({ op: "dup" });
       this.emit({ op: "push-const", value: delta });
       this.emit({ op: "binary", operator: "+" });
-      this.emit({ op: "store-local", binding });
+      this.storeBinding(ref.binding, ref.depth);
     }
   }
 
@@ -461,7 +477,6 @@ export class IRBuilder {
     this.emit({ op: "get-property" });
   }
 
-  /** 压入成员访问的键：计算属性求值，否则压字符串常量。 */
   private compileComputedKey(node: Node): void {
     if (field(node, "computed") === true) {
       this.compileExpression(asNode(field(node, "property"))!);
@@ -477,10 +492,9 @@ export class IRBuilder {
     const argc = Array.isArray(args) ? args.length : 0;
 
     if (callee.type === "Identifier") {
-      this.emit({ op: "push-undefined" }); // thisArg
+      this.emit({ op: "push-undefined" });
       this.compileExpression(callee);
     } else if (callee.type === "MemberExpression") {
-      // thisArg = 对象；callee = 对象.方法
       this.compileExpression(asNode(field(callee, "object"))!);
       this.emit({ op: "dup" });
       this.compileComputedKey(callee);
@@ -504,7 +518,7 @@ export class IRBuilder {
       this.emit({ op: "push-const", value: index });
       const el = asNode(element);
       if (el) this.compileExpression(el);
-      else this.emit({ op: "push-undefined" }); // 数组空位
+      else this.emit({ op: "push-undefined" });
       this.emit({ op: "set-property" });
     });
   }

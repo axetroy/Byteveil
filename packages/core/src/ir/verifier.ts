@@ -18,9 +18,12 @@ function stackEffect(instruction: IRInstruction): number {
     case "load-this":
     case "new-object":
     case "new-array":
+    case "load-up":
+    case "make-closure":
     case "dup":
       return 1;
     case "store-local":
+    case "store-up":
     case "pop":
     case "get-property":
     case "binary":

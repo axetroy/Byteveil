@@ -218,6 +218,23 @@ export class BytecodeBuilder {
     this.emit(OP.VOID);
     return this;
   }
+  loadUp(depth: number, binding: number): this {
+    this.emit(OP.LOAD_UP);
+    this.emitU32(depth);
+    this.emitU32(binding);
+    return this;
+  }
+  storeUp(depth: number, binding: number): this {
+    this.emit(OP.STORE_UP);
+    this.emitU32(depth);
+    this.emitU32(binding);
+    return this;
+  }
+  makeClosure(functionId: number): this {
+    this.emit(OP.MAKE_CLOSURE);
+    this.emitU32(functionId);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

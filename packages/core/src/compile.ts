@@ -1,13 +1,14 @@
 /**
- * M2 编译入口：受限 JS 函数 → IR → 字节码。
+ * M2/M4 编译入口：受限 JS 函数 → 作用域分析 → IR → 字节码。
  *
- * 流程：解析 → 选择目标函数 → 作用域分析 → 降级为 IR → 验证 → 编译为字节码。
- * 返回的字节码模块可直接交给 M1 的解释器执行，用于差分测试。
+ * 一个目标函数的嵌套函数（闭包）会被一并分析并编译进同一个模块，共享常量池与
+ * 代码段；模块的函数 #0 即目标函数。
  */
 
 import { ScopeAnalyzer } from "./analysis/scope.js";
+import type { BindingId } from "./analysis/binding.js";
 import { collectFunctions } from "./ast/visitor.js";
-import { compileIR } from "./bytecode/compiler.js";
+import { compileFunctionIRs } from "./bytecode/compiler.js";
 import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import type { FunctionIR } from "./ir/nodes.js";
@@ -22,7 +23,6 @@ import type {
 export interface CompileOptions {
   sourceType?: SourceType;
   ecmaVersion?: ParseOptions["ecmaVersion"];
-  /** 指定要编译的函数名。 */
   functionName?: string;
 }
 
@@ -37,25 +37,40 @@ export function functionName(fn: FunctionLikeNode): string {
   return id && typeof id.name === "string" ? id.name : "<anonymous>";
 }
 
-/** 编译一个已解析的函数节点（供 compile 与 obfuscate 复用，避免重复解析）。 */
+/** 编译一个函数节点及其嵌套闭包（供 compile 与 obfuscate 复用）。 */
 export function compileFunctionNode(
   fn: FunctionLikeNode,
-  functionId = 0,
+  _functionId = 0,
 ): CompileResult {
-  const name = functionName(fn);
-  const analyzed = new ScopeAnalyzer().analyze(fn);
+  const analyzer = new ScopeAnalyzer();
+  const root = analyzer.analyze(fn);
 
-  const builder = new IRBuilder(analyzed, fn, functionId, name);
-  builder.compileBody();
-  const ir = builder.build();
+  const irs: FunctionIR[] = analyzer.allFunctions.map((analyzed) => {
+    const builder = new IRBuilder(analyzed, analyzed.fn);
+    builder.compileBody();
+    const ir = builder.build();
+    verifyFunctionIR(ir);
+    return ir;
+  });
 
-  verifyFunctionIR(ir);
-  const module = compileIR(ir);
+  // 全局 绑定 → 槽位 映射：既包含真实绑定（含祖先），也包含 IR 临时绑定。
+  const slotMap = new Map<BindingId, number>();
+  for (const ir of irs) {
+    [...ir.params, ...ir.locals].forEach((binding, index) =>
+      slotMap.set(binding, index),
+    );
+  }
+  for (const analyzed of analyzer.allFunctions) {
+    for (const binding of analyzed.bindings.values()) {
+      slotMap.set(binding.id, binding.slot);
+    }
+  }
 
-  return { module, ir, name };
+  const module = compileFunctionIRs(irs, slotMap);
+  return { module, ir: irs[0]!, name: root.name };
 }
 
-/** 编译单个受限函数。遇到不支持的语法时抛出错误（由上层决定回退策略）。 */
+/** 编译单个受限函数。遇到不支持语法时抛错（由上层决定回退策略）。 */
 export function compile(
   source: string,
   options: CompileOptions = {},

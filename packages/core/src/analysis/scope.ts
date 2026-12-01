@@ -1,9 +1,10 @@
 /**
- * 作用域分析器（M2 基础版）。
+ * 作用域分析器（M4：闭包版）。
  *
- * 为单个普通函数构建作用域链与绑定表，并把每个标识符引用解析到 BindingId
- * （无法解析的标识符记为 null，交由 IR 层作为宿主全局读取）。M2 不支持嵌套
- * 函数 / 闭包，遇到嵌套函数声明直接报错。
+ * 为单个函数构建作用域链与绑定表，并为每个函数分配独立的“环境单元”槽位
+ * （参数从 0 开始）。标识符引用解析为 {binding, depth}：depth 表示从当前函数
+ * 到绑定所属函数跨越的函数边界数（0 表示本函数）。depth>0 的绑定会被标记为
+ * captured，运行时通过共享 Cell 读写。支持嵌套函数（形成分析树）。
  */
 
 import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
@@ -15,20 +16,45 @@ export interface Scope {
   readonly id: ScopeId;
   readonly kind: ScopeKind;
   readonly parentId?: ScopeId;
+  /** 该作用域所属函数编号。 */
+  readonly functionId: number;
   readonly bindings: Map<string, BindingId>;
   readonly children: ScopeId[];
 }
 
-/** 分析结果：绑定表、参数/局部列表，以及标识符引用解析表。 */
+/** 解析后的引用：绑定 + 相对当前函数的函数边界深度。 */
+export interface ResolvedRef {
+  readonly binding: BindingId;
+  readonly depth: number;
+}
+
+/** 单个函数的分析结果（构成树）。 */
 export interface AnalyzedFunction {
+  readonly id: number;
+  readonly fn: FunctionLikeNode;
+  readonly name: string;
   readonly params: BindingId[];
   readonly locals: BindingId[];
   readonly bindings: Map<BindingId, Binding>;
-  /** Identifier 节点 → 绑定；null 表示未解析（全局）。 */
-  readonly references: Map<Node, BindingId | null>;
+  /** 本函数内 Identifier 节点 → 解析结果；null 表示全局。 */
+  readonly references: Map<Node, ResolvedRef | null>;
+  readonly children: AnalyzedFunction[];
+  /** 嵌套函数节点 → 子分析结果。 */
+  readonly childByNode: Map<Node, AnalyzedFunction>;
+  readonly parentId?: number;
 }
 
-/** 读取节点的任意字段（AST 节点为普通对象）。 */
+interface FuncContext {
+  id: number;
+  parent?: FuncContext;
+  /** 在父函数中定义本函数时所处的作用域。 */
+  definingScope?: Scope;
+  functionScope: Scope;
+  currentScope: Scope;
+  nextSlot: number;
+  analyzed: AnalyzedFunction;
+}
+
 function field(node: Node, key: string): unknown {
   return (node as unknown as Record<string, unknown>)[key];
 }
@@ -41,56 +67,33 @@ function asNode(value: unknown): Node | undefined {
 }
 
 export class ScopeAnalyzer {
-  private readonly bindings = new Map<BindingId, Binding>();
-  private readonly references = new Map<Node, BindingId | null>();
   private readonly scopes: Scope[] = [];
-  private readonly params: BindingId[] = [];
-  private readonly locals: BindingId[] = [];
+  private readonly bindings = new Map<BindingId, Binding>();
+  private readonly functions: AnalyzedFunction[] = [];
 
   private nextBindingId = 0;
   private nextScopeId = 0;
-  private nextSlot = 0;
-  private functionScopeId: ScopeId | undefined;
 
+  /** 分析入口函数，返回根分析结果；全部函数可通过 .functions 获取。 */
   analyze(fn: FunctionLikeNode): AnalyzedFunction {
-    const fnScope = this.createScope("function", undefined);
-    this.functionScopeId = fnScope.id;
-
-    // 形参绑定到函数作用域，槽位 0..n-1。
-    const params = field(fn, "params");
-    if (Array.isArray(params)) {
-      for (const param of params) {
-        const p = asNode(param);
-        if (!p || p.type !== "Identifier") {
-          throw new Error("M2 仅支持简单标识符参数");
-        }
-        const name = String(field(p, "name"));
-        const id = this.declare(fnScope, name, "parameter");
-        this.params.push(id);
-        this.references.set(p, id);
-      }
-    }
-
-    const body = asNode(field(fn, "body"));
-    if (!body || body.type !== "BlockStatement") {
-      throw new Error("M2 仅支持块体函数");
-    }
-    this.visitStatements(field(body, "body"), fnScope, true);
-
-    return {
-      params: this.params,
-      locals: this.locals,
-      bindings: this.bindings,
-      references: this.references,
-    };
+    return this.analyzeFunction(fn, undefined, undefined);
   }
 
-  // —— 作用域管理 ——
-  private createScope(kind: ScopeKind, parentId: ScopeId | undefined): Scope {
+  /** 所有已分析函数（索引即 functionId，根在 0）。 */
+  get allFunctions(): readonly AnalyzedFunction[] {
+    return this.functions;
+  }
+
+  private createScope(
+    kind: ScopeKind,
+    parentId: ScopeId | undefined,
+    functionId: number,
+  ): Scope {
     const scope: Scope = {
       id: this.nextScopeId++,
       kind,
       parentId,
+      functionId,
       bindings: new Map(),
       children: [],
     };
@@ -99,11 +102,16 @@ export class ScopeAnalyzer {
     return scope;
   }
 
-  private declare(scope: Scope, name: string, kind: BindingKind): BindingId {
-    // var 与函数声明提升到函数作用域；同名 var 复用既有绑定。
+  private declare(
+    ctx: FuncContext,
+    scope: Scope,
+    name: string,
+    kind: BindingKind,
+  ): BindingId {
+    // var / 函数声明提升到本函数的函数作用域；同名 var 复用既有绑定。
     let target = scope;
     if (kind === "var" || kind === "function") {
-      target = this.scopes[this.functionScopeId!]!;
+      target = ctx.functionScope;
       const existing = target.bindings.get(name);
       if (existing !== undefined) return existing;
     }
@@ -114,54 +122,126 @@ export class ScopeAnalyzer {
       name,
       kind,
       scopeId: target.id,
-      slot: this.nextSlot++,
+      functionId: ctx.id,
+      slot: ctx.nextSlot++,
       captured: false,
     };
     this.bindings.set(id, binding);
     target.bindings.set(name, id);
-    if (kind !== "parameter") this.locals.push(id);
+    ctx.analyzed.bindings.set(id, binding);
+    if (kind !== "parameter") ctx.analyzed.locals.push(id);
     return id;
   }
 
-  private resolve(scope: Scope, name: string): BindingId | null {
-    let current: Scope | undefined = scope;
-    while (current) {
-      const found = current.bindings.get(name);
-      if (found !== undefined) return found;
-      current =
-        current.parentId !== undefined
-          ? this.scopes[current.parentId]
-          : undefined;
+  /** 解析名字：先本函数作用域链，再逐层父函数（depth 递增）。 */
+  private resolve(ctx: FuncContext, name: string): ResolvedRef | null {
+    let current: FuncContext = ctx;
+    let scope: Scope | undefined = ctx.currentScope;
+    let depth = 0;
+
+    for (;;) {
+      while (scope) {
+        const found = scope.bindings.get(name);
+        if (found !== undefined) {
+          if (depth > 0) this.bindings.get(found)!.captured = true;
+          return { binding: found, depth };
+        }
+        scope =
+          scope.parentId !== undefined
+            ? this.scopes[scope.parentId]
+            : undefined;
+      }
+      if (!current.parent) return null; // 全局
+      // 跨越到父函数：从“当前函数在父作用域中的定义位置”继续查找。
+      scope = current.definingScope;
+      current = current.parent;
+      depth++;
     }
-    return null;
+  }
+
+  private analyzeFunction(
+    fn: FunctionLikeNode,
+    parent: FuncContext | undefined,
+    definingScope: Scope | undefined,
+  ): AnalyzedFunction {
+    const id = this.functions.length;
+    const functionScope = this.createScope("function", undefined, id);
+
+    const analyzed: AnalyzedFunction = {
+      id,
+      fn,
+      name: functionName(fn),
+      params: [],
+      locals: [],
+      bindings: new Map(),
+      references: new Map(),
+      children: [],
+      childByNode: new Map(),
+      parentId: parent?.id,
+    };
+    this.functions.push(analyzed);
+
+    const ctx: FuncContext = {
+      id,
+      parent,
+      definingScope,
+      functionScope,
+      currentScope: functionScope,
+      nextSlot: 0,
+      analyzed,
+    };
+
+    const params = field(fn, "params");
+    if (Array.isArray(params)) {
+      for (const param of params) {
+        const p = asNode(param);
+        if (!p || p.type !== "Identifier") {
+          throw new Error("M4 仅支持简单标识符参数");
+        }
+        const name = String(field(p, "name"));
+        const bid = this.declare(ctx, functionScope, name, "parameter");
+        analyzed.params.push(bid);
+        analyzed.references.set(p, { binding: bid, depth: 0 });
+      }
+    }
+
+    const body = asNode(field(fn, "body"));
+    if (!body || body.type !== "BlockStatement") {
+      throw new Error("M4 仅支持块体函数");
+    }
+    this.visitStatements(field(body, "body"), ctx, true);
+
+    return analyzed;
   }
 
   // —— 语句遍历 ——
   private visitStatements(
     statements: unknown,
-    scope: Scope,
+    ctx: FuncContext,
     isFunctionBody: boolean,
   ): void {
     if (!Array.isArray(statements)) return;
     for (const statement of statements) {
       const node = asNode(statement);
-      if (node) this.visitStatement(node, scope, isFunctionBody);
+      if (node) this.visitStatement(node, ctx, isFunctionBody);
     }
   }
 
   private visitStatement(
     node: Node,
-    scope: Scope,
+    ctx: FuncContext,
     isFunctionBody: boolean,
   ): void {
     switch (node.type) {
       case "BlockStatement":
-        // 函数体块直接复用函数作用域；嵌套块新建块作用域。
         if (isFunctionBody) {
-          this.visitStatements(field(node, "body"), scope, true);
+          this.visitStatements(field(node, "body"), ctx, true);
         } else {
-          const inner = this.createScope("block", scope.id);
-          this.visitStatements(field(node, "body"), inner, false);
+          const inner = this.createScope("block", ctx.currentScope.id, ctx.id);
+          const prev = ctx.currentScope;
+          ctx.currentScope = inner;
+          this.visitStatements(field(node, "body"), ctx, false);
+          ctx.currentScope = prev;
         }
         return;
 
@@ -174,56 +254,76 @@ export class ScopeAnalyzer {
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"));
           if (!idNode || idNode.type !== "Identifier") {
-            throw new Error("M2 仅支持简单标识符声明（不支持解构）");
+            throw new Error("M4 仅支持简单标识符声明（不支持解构）");
           }
           const name = String(field(idNode, "name"));
-          const bindingId = this.declare(scope, name, kind);
-          this.references.set(idNode, bindingId);
-          this.visitExpression(asNode(field(declarator, "init")), scope);
+          const bid = this.declare(ctx, ctx.currentScope, name, kind);
+          ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
+          this.visitExpression(asNode(field(declarator, "init")), ctx);
         }
         return;
       }
 
-      case "FunctionDeclaration":
-        throw new Error("M2 不支持嵌套函数声明（闭包留待 M4）");
+      case "FunctionDeclaration": {
+        const idNode = asNode(field(node, "id"));
+        const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
+        const bid = this.declare(ctx, ctx.functionScope, name, "function");
+        if (idNode) {
+          ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
+        }
+        const child = this.analyzeFunction(
+          node as FunctionLikeNode,
+          ctx,
+          ctx.currentScope,
+        );
+        ctx.analyzed.childByNode.set(node, child);
+        ctx.analyzed.children.push(child);
+        return;
+      }
 
       case "ReturnStatement":
-        this.visitExpression(asNode(field(node, "argument")), scope);
+        this.visitExpression(asNode(field(node, "argument")), ctx);
         return;
 
       case "ExpressionStatement":
-        this.visitExpression(asNode(field(node, "expression")), scope);
+        this.visitExpression(asNode(field(node, "expression")), ctx);
         return;
 
       case "IfStatement": {
-        this.visitExpression(asNode(field(node, "test")), scope);
+        this.visitExpression(asNode(field(node, "test")), ctx);
         const consequent = asNode(field(node, "consequent"));
-        if (consequent) this.visitStatement(consequent, scope, false);
+        if (consequent) this.visitStatement(consequent, ctx, false);
         const alternate = asNode(field(node, "alternate"));
-        if (alternate) this.visitStatement(alternate, scope, false);
+        if (alternate) this.visitStatement(alternate, ctx, false);
         return;
       }
 
       case "WhileStatement": {
-        this.visitExpression(asNode(field(node, "test")), scope);
+        this.visitExpression(asNode(field(node, "test")), ctx);
         const body = asNode(field(node, "body"));
-        if (body) this.visitStatement(body, scope, false);
+        if (body) this.visitStatement(body, ctx, false);
         return;
       }
 
       case "ForStatement": {
-        // for 语句拥有独立块作用域（let/const 限于循环内）。
-        const loopScope = this.createScope("block", scope.id);
+        const loopScope = this.createScope(
+          "block",
+          ctx.currentScope.id,
+          ctx.id,
+        );
+        const prev = ctx.currentScope;
+        ctx.currentScope = loopScope;
         const init = asNode(field(node, "init"));
         if (init && init.type === "VariableDeclaration") {
-          this.visitStatement(init, loopScope, false);
+          this.visitStatement(init, ctx, false);
         } else {
-          this.visitExpression(init, loopScope);
+          this.visitExpression(init, ctx);
         }
-        this.visitExpression(asNode(field(node, "test")), loopScope);
-        this.visitExpression(asNode(field(node, "update")), loopScope);
+        this.visitExpression(asNode(field(node, "test")), ctx);
+        this.visitExpression(asNode(field(node, "update")), ctx);
         const body = asNode(field(node, "body"));
-        if (body) this.visitStatement(body, loopScope, false);
+        if (body) this.visitStatement(body, ctx, false);
+        ctx.currentScope = prev;
         return;
       }
 
@@ -231,18 +331,18 @@ export class ScopeAnalyzer {
         return;
 
       default:
-        throw new Error(`M2 不支持的语句类型: ${node.type}`);
+        throw new Error(`M4 不支持的语句类型: ${node.type}`);
     }
   }
 
   // —— 表达式遍历 ——
-  private visitExpression(node: Node | undefined, scope: Scope): void {
+  private visitExpression(node: Node | undefined, ctx: FuncContext): void {
     if (!node) return;
 
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
-        this.references.set(node, this.resolve(scope, name));
+        ctx.analyzed.references.set(node, this.resolve(ctx, name));
         return;
       }
 
@@ -251,50 +351,49 @@ export class ScopeAnalyzer {
 
       case "BinaryExpression":
       case "LogicalExpression":
-        this.visitExpression(asNode(field(node, "left")), scope);
-        this.visitExpression(asNode(field(node, "right")), scope);
+        this.visitExpression(asNode(field(node, "left")), ctx);
+        this.visitExpression(asNode(field(node, "right")), ctx);
         return;
 
       case "UnaryExpression":
-        this.visitExpression(asNode(field(node, "argument")), scope);
+        this.visitExpression(asNode(field(node, "argument")), ctx);
         return;
 
       case "AssignmentExpression":
-        this.visitAssignmentTarget(asNode(field(node, "left")), scope);
-        this.visitExpression(asNode(field(node, "right")), scope);
+        this.visitAssignmentTarget(asNode(field(node, "left")), ctx);
+        this.visitExpression(asNode(field(node, "right")), ctx);
         return;
 
       case "UpdateExpression":
-        this.visitUpdateTarget(asNode(field(node, "argument")), scope);
+        this.visitUpdateTarget(asNode(field(node, "argument")), ctx);
         return;
 
       case "MemberExpression":
-        this.visitExpression(asNode(field(node, "object")), scope);
+        this.visitExpression(asNode(field(node, "object")), ctx);
         if (field(node, "computed") === true) {
-          this.visitExpression(asNode(field(node, "property")), scope);
+          this.visitExpression(asNode(field(node, "property")), ctx);
         }
         return;
 
       case "CallExpression":
-        this.visitExpression(asNode(field(node, "callee")), scope);
-        this.visitArguments(field(node, "arguments"), scope);
+        this.visitExpression(asNode(field(node, "callee")), ctx);
+        this.visitArguments(field(node, "arguments"), ctx);
         return;
 
       case "ConditionalExpression":
-        this.visitExpression(asNode(field(node, "test")), scope);
-        this.visitExpression(asNode(field(node, "consequent")), scope);
-        this.visitExpression(asNode(field(node, "alternate")), scope);
+        this.visitExpression(asNode(field(node, "test")), ctx);
+        this.visitExpression(asNode(field(node, "consequent")), ctx);
+        this.visitExpression(asNode(field(node, "alternate")), ctx);
         return;
 
       case "ThisExpression":
-        // this 不是绑定，交由 IR 层用 LOAD_THIS 读取帧的 thisValue。
         return;
 
       case "ArrayExpression": {
         const elements = field(node, "elements");
         if (Array.isArray(elements)) {
           for (const element of elements) {
-            this.visitExpression(asNode(element), scope);
+            this.visitExpression(asNode(element), ctx);
           }
         }
         return;
@@ -312,45 +411,65 @@ export class ScopeAnalyzer {
               throw new Error("M4 暂不支持 getter / setter");
             }
             if (field(prop, "computed") === true) {
-              this.visitExpression(asNode(field(prop, "key")), scope);
+              this.visitExpression(asNode(field(prop, "key")), ctx);
             }
-            this.visitExpression(asNode(field(prop, "value")), scope);
+            this.visitExpression(asNode(field(prop, "value")), ctx);
           }
         }
         return;
       }
 
+      case "FunctionExpression":
+      case "ArrowFunctionExpression": {
+        const child = this.analyzeFunction(
+          node as FunctionLikeNode,
+          ctx,
+          ctx.currentScope,
+        );
+        ctx.analyzed.childByNode.set(node, child);
+        ctx.analyzed.children.push(child);
+        return;
+      }
+
       default:
-        throw new Error(`M2 不支持的表达式类型: ${node.type}`);
+        throw new Error(`M4 不支持的表达式类型: ${node.type}`);
     }
   }
 
-  private visitAssignmentTarget(node: Node | undefined, scope: Scope): void {
+  private visitAssignmentTarget(
+    node: Node | undefined,
+    ctx: FuncContext,
+  ): void {
     if (!node) return;
     if (node.type === "Identifier") {
       const name = String(field(node, "name"));
-      this.references.set(node, this.resolve(scope, name));
+      ctx.analyzed.references.set(node, this.resolve(ctx, name));
     } else if (node.type === "MemberExpression") {
-      this.visitExpression(asNode(field(node, "object")), scope);
+      this.visitExpression(asNode(field(node, "object")), ctx);
       if (field(node, "computed") === true) {
-        this.visitExpression(asNode(field(node, "property")), scope);
+        this.visitExpression(asNode(field(node, "property")), ctx);
       }
     } else {
-      throw new Error("M2 不支持的赋值目标");
+      throw new Error("M4 不支持的赋值目标");
     }
   }
 
-  private visitUpdateTarget(node: Node | undefined, scope: Scope): void {
+  private visitUpdateTarget(node: Node | undefined, ctx: FuncContext): void {
     if (node && node.type === "Identifier") {
       const name = String(field(node, "name"));
-      this.references.set(node, this.resolve(scope, name));
+      ctx.analyzed.references.set(node, this.resolve(ctx, name));
     } else {
-      throw new Error("M2 的 ++/-- 仅支持标识符");
+      throw new Error("M4 的 ++/-- 仅支持标识符");
     }
   }
 
-  private visitArguments(args: unknown, scope: Scope): void {
+  private visitArguments(args: unknown, ctx: FuncContext): void {
     if (!Array.isArray(args)) return;
-    for (const arg of args) this.visitExpression(asNode(arg), scope);
+    for (const arg of args) this.visitExpression(asNode(arg), ctx);
   }
+}
+
+function functionName(fn: FunctionLikeNode): string {
+  const id = fn.id as { name?: unknown } | null;
+  return id && typeof id.name === "string" ? id.name : "<anonymous>";
 }

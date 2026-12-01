@@ -1,21 +1,26 @@
 /**
- * VM 帧（VM Frame）定义。
+ * VM 帧与环境记录（M4：闭包版）。
  *
- * 采用“每帧独立操作数栈 + 局部槽位”的模型：实现简单、便于测试；是否改为
- * 共享栈 + stackBase 应由性能基准决定，而非在设计阶段预设。
+ * 每个函数调用拥有一个环境记录，其 cells 对应本函数的参数与局部变量。闭包捕获
+ * 定义处的环境；被捕获的绑定通过共享 Cell 读写，从而正确表达共享可变状态。
  */
 
 import type { BytecodeReader } from "../bytecode/reader.js";
 
+export interface Cell {
+  value: unknown;
+  initialized: boolean;
+}
+
+export interface EnvironmentRecord {
+  parent?: EnvironmentRecord;
+  cells: Cell[];
+}
+
 export interface VMFrame {
-  /** 当前执行的函数索引。 */
   functionId: number;
-  /** 代码读取游标（其 pos 即指令指针 ip，end 为函数代码末尾）。 */
   reader: BytecodeReader;
-  /** 局部槽位数组，索引 0..paramCount-1 为形参。 */
-  locals: unknown[];
-  /** 操作数栈。 */
+  environment: EnvironmentRecord;
   stack: unknown[];
-  /** 调用时的 this 绑定。 */
   thisValue: unknown;
 }

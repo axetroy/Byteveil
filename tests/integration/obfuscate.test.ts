@@ -64,6 +64,18 @@ console.log(build());`;
     expect((await runNode(code)).trim()).toBe("4");
   });
 
+  it("闭包输出正确", async () => {
+    const src = `/* @virtualize */
+function f() {
+  var n = 0;
+  function inc() { n += 1; return n; }
+  return [inc(), inc(), inc()].join(",");
+}
+console.log(f());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("1,2,3");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }
