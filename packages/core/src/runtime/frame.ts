@@ -25,4 +25,6 @@ export interface VMFrame {
   thisValue: unknown;
   /** 本次调用的完整实参数组（供 rest 参数收集）。 */
   args: unknown[];
+  /** 若本帧由 `new` 构造调用建立，则记录待返回的实例。 */
+  constructResult?: unknown;
 }

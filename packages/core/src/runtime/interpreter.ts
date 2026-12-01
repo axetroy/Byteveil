@@ -8,6 +8,7 @@
 
 import { ByteveilError } from "../diagnostics/diagnostic.js";
 import type { BytecodeModule } from "../bytecode/container.js";
+import { NO_NAME } from "../bytecode/container.js";
 import { isOpcode, opcodeName, OP } from "../bytecode/isa.js";
 import { BytecodeFormatError, BytecodeReader } from "../bytecode/reader.js";
 import type { EnvironmentRecord, VMFrame } from "./frame.js";
@@ -37,6 +38,21 @@ export function isVMFunctionHandle(value: unknown): value is VMFunctionHandle {
     typeof value === "object" &&
     value !== null &&
     (value as { __byteveilVM?: unknown }).__byteveilVM === true
+  );
+}
+
+/** VM 类句柄：持有原型对象与构造函数编号。 */
+export interface VMClassHandle {
+  readonly __byteveilClass: true;
+  readonly prototype: object;
+  readonly ctor: number;
+}
+
+export function isVMClassHandle(value: unknown): value is VMClassHandle {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { __byteveilClass?: unknown }).__byteveilClass === true
   );
 }
 
@@ -147,7 +163,8 @@ export function executeFunction(
 
     if (reader.remaining() === 0) {
       frames.pop();
-      const value: unknown = undefined;
+      const value: unknown =
+        frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) frames[frames.length - 1]!.stack.push(value);
       else return value;
       continue;
@@ -215,6 +232,33 @@ export function executeFunction(
         case OP.REST: {
           const start = reader.readU32();
           frame.stack.push(frame.args.slice(start));
+          break;
+        }
+
+        case OP.MAKE_CLASS: {
+          const ctor = reader.readU32();
+          const proto = popStack(frame);
+          frame.stack.push({ __byteveilClass: true, prototype: proto, ctor });
+          break;
+        }
+
+        case OP.CONSTRUCT: {
+          const argc = reader.readU32();
+          const args = frame.stack.splice(frame.stack.length - argc, argc);
+          const callee = popStack(frame);
+          if (isVMClassHandle(callee)) {
+            const instance = Object.create(callee.prototype as object);
+            if (callee.ctor !== NO_NAME) {
+              pushFrame(frames, module, callee.ctor, instance, args);
+              frames[frames.length - 1]!.constructResult = instance;
+            } else {
+              frame.stack.push(instance);
+            }
+          } else if (typeof callee === "function") {
+            frame.stack.push(Reflect.construct(callee, args));
+          } else {
+            throw new TypeError("Byteveil VM: 构造目标不可构造");
+          }
           break;
         }
 
@@ -394,7 +438,10 @@ export function executeFunction(
         }
 
         case OP.RETURN: {
-          const value = frame.stack.pop();
+          const value =
+            frame.constructResult !== undefined
+              ? frame.constructResult
+              : frame.stack.pop();
           frames.pop();
           if (frames.length > 0) frames[frames.length - 1]!.stack.push(value);
           else return value;

@@ -96,6 +96,20 @@ console.log(f(5));`;
     expect((await runNode(code)).trim()).toBe("15");
   });
 
+  it("类 / new 输出正确", async () => {
+    const src = `/* @virtualize */
+function f() {
+  class C {
+    constructor(x) { this.x = x; }
+    get() { return this.x; }
+  }
+  return new C(7).get();
+}
+console.log(f());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("7");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }

@@ -44,6 +44,8 @@ export type IRInstruction =
       readonly binding: BindingId;
     }
   | { readonly op: "make-closure"; readonly function: number }
+  | { readonly op: "make-class"; readonly ctor: number }
+  | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "load-this" }

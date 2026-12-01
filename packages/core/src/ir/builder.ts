@@ -7,6 +7,7 @@
 
 import type { AnalyzedFunction, ParamPattern } from "../analysis/scope.js";
 import type { Binding, BindingId } from "../analysis/binding.js";
+import { NO_NAME } from "../bytecode/container.js";
 import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
 import type {
   BasicBlock,
@@ -69,6 +70,8 @@ export class IRBuilder {
     this.compilePrologue();
     const body = asNode(field(this.fn, "body"));
     if (body) this.compileStatements(field(body, "body"));
+    // 函数体自然结束：显式返回（构造函数由运行时替换为 constructResult）。
+    if (!this.isClosed(this.current.id)) this.terminate({ op: "return" });
   }
 
   // —— 参数初始化（默认 / rest / 解构）——
@@ -203,7 +206,9 @@ export class IRBuilder {
   }
 
   private newTemp(): BindingId {
-    const id = TEMP_BINDING_BASE + this.tempCount++;
+    // 临时绑定 ID 需跨函数唯一（全局 slot 映射按 BindingId 归并）。
+    const id =
+      TEMP_BINDING_BASE + this.analyzed.id * 0x10000 + this.tempCount++;
     this.tempBindings.push({
       id,
       name: `@tmp${this.tempCount}`,
@@ -267,6 +272,15 @@ export class IRBuilder {
         const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
         if (!ref) throw new Error("IR 构建错误：函数声明缺少绑定");
         this.storeBinding(ref.binding, 0);
+        return;
+      }
+
+      case "ClassDeclaration": {
+        this.compileClass(node);
+        const idNode = asNode(field(node, "id"));
+        const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
+        if (!ref) throw new Error("IR 构建错误：类声明缺少绑定");
+        this.storeBinding(ref.binding, ref.depth);
         return;
       }
 
@@ -530,6 +544,14 @@ export class IRBuilder {
         return;
       }
 
+      case "ClassExpression":
+        this.compileClass(node);
+        return;
+
+      case "NewExpression":
+        this.compileNew(node);
+        return;
+
       default:
         throw new Error(`IR 构建错误：不支持的表达式 ${node.type}`);
     }
@@ -690,6 +712,31 @@ export class IRBuilder {
       for (const arg of args) this.compileExpression(asNode(arg)!);
     }
     this.emit({ op: "call", argc });
+  }
+
+  private compileClass(node: Node): void {
+    const info = this.analyzed.classByNode.get(node);
+    if (!info) throw new Error("IR 构建错误：缺少类信息");
+    // 构建原型对象并挂载方法（方法值为 VM 闭包句柄）。
+    this.emit({ op: "new-object" });
+    for (const method of info.methods) {
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: method.name });
+      this.emit({ op: "make-closure", function: method.id });
+      this.emit({ op: "set-property" });
+    }
+    // 原型留在栈顶，生成类句柄（含构造函数编号）。
+    this.emit({ op: "make-class", ctor: info.ctor ?? NO_NAME });
+  }
+
+  private compileNew(node: Node): void {
+    this.compileExpression(asNode(field(node, "callee"))!);
+    const args = field(node, "arguments");
+    const argc = Array.isArray(args) ? args.length : 0;
+    if (Array.isArray(args)) {
+      for (const arg of args) this.compileExpression(asNode(arg)!);
+    }
+    this.emit({ op: "construct", argc });
   }
 
   private compileArray(node: Node): void {

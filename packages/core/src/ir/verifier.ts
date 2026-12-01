@@ -24,6 +24,10 @@ function stackEffect(instruction: IRInstruction): number {
     case "rest":
     case "dup":
       return 1;
+    case "make-class":
+      return 0;
+    case "construct":
+      return -instruction.argc;
     case "store-local":
     case "store-up":
     case "pop":
@@ -131,9 +135,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         propagate(term.else, depth - 1);
         break;
       case "return":
+        // 允许空栈返回 undefined（函数自然结束）。
+        break;
       case "throw":
         if (depth < 1) {
-          throw new Error(`IR 验证失败：块 ${id} 的 ${term.op} 缺少栈顶值`);
+          throw new Error(`IR 验证失败：块 ${id} 的 throw 缺少栈顶值`);
         }
         break;
       case "unreachable":

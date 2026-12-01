@@ -28,6 +28,12 @@ export interface ResolvedRef {
   readonly depth: number;
 }
 
+/** 类信息：构造函数编号与方法表。 */
+export interface ClassInfo {
+  ctor?: number;
+  readonly methods: { readonly name: string; readonly id: number }[];
+}
+
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
 export type ParamPattern =
   | { readonly kind: "identifier"; readonly binding: BindingId }
@@ -67,6 +73,8 @@ export interface AnalyzedFunction {
   readonly paramTemps: (BindingId | undefined)[];
   /** 固定形参数量（不含 rest），即函数表 paramCount。 */
   fixedParamCount: number;
+  /** 类节点 → 类信息（构造函数 / 方法）。 */
+  readonly classByNode: Map<Node, ClassInfo>;
 }
 
 interface FuncContext {
@@ -206,6 +214,7 @@ export class ScopeAnalyzer {
       paramPatterns: [],
       paramTemps: [],
       fixedParamCount: 0,
+      classByNode: new Map(),
     };
     this.functions.push(analyzed);
 
@@ -344,6 +353,44 @@ export class ScopeAnalyzer {
     }
   }
 
+  /** 分析类体：构造函数与方法（拒绝字段 / 静态 / 计算名）。 */
+  private analyzeClass(node: Node, ctx: FuncContext): ClassInfo {
+    const info: ClassInfo = { methods: [] };
+    const bodyNode = asNode(field(node, "body"));
+    const methodNodes = bodyNode ? field(bodyNode, "body") : [];
+    if (!Array.isArray(methodNodes)) return info;
+
+    for (const m of methodNodes) {
+      const method = asNode(m);
+      if (!method || method.type !== "MethodDefinition") {
+        throw new Error("M4 仅支持方法定义（不支持类字段）");
+      }
+      if (field(method, "static") === true) {
+        throw new Error("M4 暂不支持静态方法");
+      }
+      if (field(method, "computed") === true) {
+        throw new Error("M4 暂不支持计算方法名");
+      }
+      const key = asNode(field(method, "key"))!;
+      const name =
+        key.type === "Identifier"
+          ? String(field(key, "name"))
+          : String(field(key, "value"));
+      const value = asNode(field(method, "value"))!;
+      const child = this.analyzeFunction(
+        value as FunctionLikeNode,
+        ctx,
+        ctx.currentScope,
+      );
+      if (String(field(method, "kind")) === "constructor") {
+        info.ctor = child.id;
+      } else {
+        info.methods.push({ name, id: child.id });
+      }
+    }
+    return info;
+  }
+
   // —— 语句遍历 ——
   private visitStatements(
     statements: unknown,
@@ -408,6 +455,18 @@ export class ScopeAnalyzer {
         );
         ctx.analyzed.childByNode.set(node, child);
         ctx.analyzed.children.push(child);
+        return;
+      }
+
+      case "ClassDeclaration": {
+        const idNode = asNode(field(node, "id"));
+        const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
+        const bid = this.declare(ctx, ctx.currentScope, name, "let");
+        if (idNode) {
+          ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
+        }
+        const info = this.analyzeClass(node, ctx);
+        ctx.analyzed.classByNode.set(node, info);
         return;
       }
 
@@ -591,6 +650,17 @@ export class ScopeAnalyzer {
         ctx.analyzed.children.push(child);
         return;
       }
+
+      case "ClassExpression": {
+        const info = this.analyzeClass(node, ctx);
+        ctx.analyzed.classByNode.set(node, info);
+        return;
+      }
+
+      case "NewExpression":
+        this.visitExpression(asNode(field(node, "callee")), ctx);
+        this.visitArguments(field(node, "arguments"), ctx);
+        return;
 
       default:
         throw new Error(`M4 不支持的表达式类型: ${node.type}`);

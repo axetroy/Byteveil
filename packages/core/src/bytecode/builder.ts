@@ -253,6 +253,16 @@ export class BytecodeBuilder {
     this.emitU32(start);
     return this;
   }
+  makeClass(ctor: number): this {
+    this.emit(OP.MAKE_CLASS);
+    this.emitU32(ctor);
+    return this;
+  }
+  construct(argc: number): this {
+    this.emit(OP.CONSTRUCT);
+    this.emitU32(argc);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

@@ -115,6 +115,12 @@ function emitInstruction(
     case "rest":
       builder.rest(instruction.start);
       return;
+    case "make-class":
+      builder.makeClass(instruction.ctor);
+      return;
+    case "construct":
+      builder.construct(instruction.argc);
+      return;
     case "load-global":
       builder.loadGlobal(instruction.name);
       return;
