@@ -76,6 +76,18 @@ console.log(f());`;
     expect((await runNode(code)).trim()).toBe("1,2,3");
   });
 
+  it("try / catch / finally 输出正确", async () => {
+    const src = `/* @virtualize */
+function f() {
+  var log = "";
+  try { throw "e"; } catch (e) { log += "c"; } finally { log += "f"; }
+  return log;
+}
+console.log(f());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("cf");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }

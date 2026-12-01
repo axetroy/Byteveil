@@ -285,6 +285,10 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "argument")), ctx);
         return;
 
+      case "ThrowStatement":
+        this.visitExpression(asNode(field(node, "argument")), ctx);
+        return;
+
       case "ExpressionStatement":
         this.visitExpression(asNode(field(node, "expression")), ctx);
         return;
@@ -324,6 +328,33 @@ export class ScopeAnalyzer {
         const body = asNode(field(node, "body"));
         if (body) this.visitStatement(body, ctx, false);
         ctx.currentScope = prev;
+        return;
+      }
+
+      case "TryStatement": {
+        const block = asNode(field(node, "block"));
+        if (block) this.visitStatement(block, ctx, false);
+        const handler = asNode(field(node, "handler")); // CatchClause
+        if (handler) {
+          const catchScope = this.createScope(
+            "block",
+            ctx.currentScope.id,
+            ctx.id,
+          );
+          const prev = ctx.currentScope;
+          ctx.currentScope = catchScope;
+          const param = asNode(field(handler, "param"));
+          if (param && param.type === "Identifier") {
+            const name = String(field(param, "name"));
+            const bid = this.declare(ctx, catchScope, name, "let");
+            ctx.analyzed.references.set(param, { binding: bid, depth: 0 });
+          }
+          const body = asNode(field(handler, "body"));
+          if (body) this.visitStatement(body, ctx, false);
+          ctx.currentScope = prev;
+        }
+        const finalizer = asNode(field(node, "finalizer"));
+        if (finalizer) this.visitStatement(finalizer, ctx, false);
         return;
       }
 

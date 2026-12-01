@@ -9,6 +9,7 @@
 import type { BindingId } from "../analysis/binding.js";
 import type {
   BinaryOperator,
+  BlockId,
   FunctionIR,
   IRInstruction,
   Terminator,
@@ -46,12 +47,25 @@ export function compileFunctionIRs(
       localCount: ir.params.length + ir.locals.length,
     });
 
+    const offsets = new Map<BlockId, { start: number; end: number }>();
     for (const block of ir.blocks) {
+      const start = builder.currentFunctionLength;
       builder.label(blockLabel(block.id));
       for (const instruction of block.instructions) {
         emitInstruction(builder, instruction, slotOf);
       }
       emitTerminator(builder, block.terminator);
+      offsets.set(block.id, { start, end: builder.currentFunctionLength });
+    }
+
+    // 为带处理器的块生成异常表项。
+    for (const block of ir.blocks) {
+      if (block.handler === undefined) continue;
+      const region = offsets.get(block.id);
+      const handler = offsets.get(block.handler);
+      if (region && handler) {
+        builder.addException(region.start, region.end, handler.start);
+      }
     }
 
     builder.endFunction();

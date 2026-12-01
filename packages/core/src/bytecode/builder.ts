@@ -28,6 +28,7 @@ interface FunctionState {
   code: number[];
   labels: Map<string, number>;
   fixups: Fixup[];
+  exceptions: { start: number; end: number; handler: number }[];
 }
 
 export interface BeginFunctionOptions {
@@ -63,7 +64,19 @@ export class BytecodeBuilder {
       code: [],
       labels: new Map(),
       fixups: [],
+      exceptions: [],
     };
+    return this;
+  }
+
+  /** 当前正在构建的函数的代码长度（字节）。 */
+  get currentFunctionLength(): number {
+    return this.current ? this.current.code.length : 0;
+  }
+
+  /** 追加一条异常表项（区间 [start, end) 由 handler 处理）。 */
+  addException(start: number, end: number, handler: number): this {
+    this.fn().exceptions.push({ start, end, handler });
     return this;
   }
 
@@ -282,10 +295,16 @@ export class BytecodeBuilder {
     if (this.current) throw new Error("存在未结束的函数（缺少 endFunction()）");
 
     const functions: FunctionEntry[] = [];
+    const exceptions: {
+      functionId: number;
+      start: number;
+      end: number;
+      handler: number;
+    }[] = [];
     const codeParts: number[] = [];
     let base = 0;
 
-    for (const fn of this.functions) {
+    this.functions.forEach((fn, functionId) => {
       for (const fix of fn.fixups) {
         const labelPos = fn.labels.get(fix.label);
         if (labelPos === undefined) throw new Error(`未定义标签: ${fix.label}`);
@@ -303,15 +322,24 @@ export class BytecodeBuilder {
         codeLength: fn.code.length,
         flags: 0,
       });
+      for (const entry of fn.exceptions) {
+        exceptions.push({
+          functionId,
+          start: entry.start,
+          end: entry.end,
+          handler: entry.handler,
+        });
+      }
       codeParts.push(...fn.code);
       base += fn.code.length;
-    }
+    });
 
     return {
       version: FORMAT_VERSION,
       featureFlags: 0,
       constants: this.constants,
       functions,
+      exceptions,
       code: Uint8Array.from(codeParts),
     };
   }

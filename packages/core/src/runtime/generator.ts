@@ -8,7 +8,7 @@
 
 const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   var MAGIC = [66, 86, 66, 67];
-  var FORMAT_VERSION = 1;
+  var FORMAT_VERSION = 2;
   var NO_NAME = 4294967295;
 
   function Reader(bytes, start, end) {
@@ -57,8 +57,13 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         codeOffset: r.u32(), codeLength: r.u32(), flags: r.u32()
       });
     }
+    var ec = r.u32();
+    var exceptions = [];
+    for (var e = 0; e < ec; e++) {
+      exceptions.push({ functionId: r.u32(), start: r.u32(), end: r.u32(), handler: r.u32() });
+    }
     var code = r.raw(r.remaining());
-    return { version: version, featureFlags: featureFlags, constants: constants, functions: functions, code: code };
+    return { version: version, featureFlags: featureFlags, constants: constants, functions: functions, exceptions: exceptions, code: code };
   }
 
   function decodeBase64(b64) {
@@ -84,6 +89,13 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (!cell) { throw new Error("Byteveil VM: 单元索引越界 " + index); }
     return cell;
   }
+  function findHandler(module, functionId, ip) {
+    for (var i = 0; i < module.exceptions.length; i++) {
+      var e = module.exceptions[i];
+      if (e.functionId === functionId && ip >= e.start && ip < e.end) { return e; }
+    }
+    return undefined;
+  }
 
   function execute(module, functionId, args, thisValue, globalObject, nameToFunc) {
     globalObject = globalObject || (typeof globalThis !== "undefined" ? globalThis : {});
@@ -95,7 +107,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
       var n = Math.min(argv.length, fn.paramCount);
       for (var j = 0; j < n; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-      frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg });
+      frames.push({ functionId: fid, reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg });
     }
     pushFrame(functionId, thisValue, args || [], undefined);
 
@@ -108,6 +120,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         continue;
       }
       var op = r.u8();
+      try {
       switch (op) {
         case 0: break;
         case 1: { var idx = r.u32(); if (idx >= module.constants.length) { throw new Error("常量索引越界"); } frame.stack.push(module.constants[idx]); break; }
@@ -149,6 +162,17 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
         case 38: { var f38 = r.u32(); frame.stack.push({ __byteveilVM: true, functionId: f38, environment: frame.environment }); break; }
         default: throw new Error("非法 Opcode: " + op);
+      }
+      } catch (err) {
+        var handled = false;
+        while (frames.length > 0) {
+          var fr = frames[frames.length - 1];
+          var entry = findHandler(module, fr.functionId, fr.reader.pos - 1);
+          if (entry) { fr.stack.push(err); fr.reader.pos = entry.handler; handled = true; break; }
+          frames.pop();
+        }
+        if (!handled) { throw err; }
+        continue;
       }
     }
     return undefined;

@@ -35,9 +35,11 @@ export class IRBuilder {
   private readonly blocks: BasicBlock[] = [];
   private readonly closed = new Set<BlockId>();
   private readonly tempBindings: Binding[] = [];
+  private readonly handlerStack: (BlockId | undefined)[] = [];
   private current: BasicBlock;
   private nextSlot: number;
   private tempCount = 0;
+  private tryDepth = 0;
 
   constructor(
     private readonly analyzed: AnalyzedFunction,
@@ -74,9 +76,14 @@ export class IRBuilder {
       id: this.blocks.length,
       instructions: [],
       terminator: { op: "unreachable" },
+      handler: this.currentHandler(),
     };
     this.blocks.push(block);
     return block;
+  }
+
+  private currentHandler(): BlockId | undefined {
+    return this.handlerStack[this.handlerStack.length - 1];
   }
 
   private start(id: BlockId): void {
@@ -171,12 +178,26 @@ export class IRBuilder {
       }
 
       case "ReturnStatement": {
+        if (this.tryDepth > 0) {
+          throw new Error(
+            "IR 构建错误：M4 暂不支持 try/catch/finally 内的 return",
+          );
+        }
         const argument = asNode(field(node, "argument"));
         if (argument) this.compileExpression(argument);
         else this.emit({ op: "push-undefined" });
         this.terminate({ op: "return" });
         return;
       }
+
+      case "ThrowStatement":
+        this.compileExpression(asNode(field(node, "argument"))!);
+        this.terminate({ op: "throw" });
+        return;
+
+      case "TryStatement":
+        this.compileTry(node);
+        return;
 
       case "ExpressionStatement":
         this.compileExpression(asNode(field(node, "expression"))!);
@@ -201,6 +222,71 @@ export class IRBuilder {
       default:
         throw new Error(`IR 构建错误：不支持的语句 ${node.type}`);
     }
+  }
+
+  private compileTry(node: Node): void {
+    const handlerNode = asNode(field(node, "handler")); // CatchClause
+    const finalizer = asNode(field(node, "finalizer")); // BlockStatement
+    const hasCatch = !!handlerNode;
+    const hasFinally = !!finalizer;
+
+    const blockNode = asNode(field(node, "block"))!;
+    if (!hasCatch && !hasFinally) {
+      this.compileStatement(blockNode); // 无 catch/finally：等价于普通块
+      return;
+    }
+
+    // 先创建 catch / rethrow / end 块（此时 handler 栈仍为外层，正确继承外层处理器）。
+    const catchBlock = hasCatch ? this.newBlock() : undefined;
+    const rethrowBlock = this.newBlock();
+    const endBlock = this.newBlock();
+    const handlerId = hasCatch ? catchBlock!.id : rethrowBlock.id;
+
+    // try 体：起始块标记为 handler，并在编译期间压栈（嵌套块自动继承）。
+    this.current.handler = handlerId;
+    this.handlerStack.push(handlerId);
+    if (hasFinally) this.tryDepth++;
+    this.compileStatement(blockNode);
+    if (hasFinally) this.tryDepth--;
+    this.handlerStack.pop();
+
+    // 正常完成：运行 finally 后跳到 end。
+    if (!this.isClosed(this.current.id)) {
+      if (hasFinally) this.compileStatement(finalizer!);
+      this.terminate({ op: "jump", target: endBlock.id });
+    }
+
+    // catch 块：入口栈顶为异常值；catch 体内异常也要经过 finally。
+    if (catchBlock && handlerNode) {
+      this.start(catchBlock.id);
+      catchBlock.handler = rethrowBlock.id;
+      this.handlerStack.push(rethrowBlock.id);
+      if (hasFinally) this.tryDepth++;
+      const param = asNode(field(handlerNode, "param"));
+      const ref = param ? this.analyzed.references.get(param) : undefined;
+      if (ref) this.storeBinding(ref.binding, ref.depth);
+      else this.emit({ op: "pop" });
+      const body = asNode(field(handlerNode, "body"));
+      if (body) this.compileStatement(body);
+      if (hasFinally) this.tryDepth--;
+      this.handlerStack.pop();
+      if (!this.isClosed(catchBlock.id)) {
+        if (hasFinally) this.compileStatement(finalizer!);
+        this.terminate({ op: "jump", target: endBlock.id });
+      }
+    }
+
+    // rethrow 块：入口栈顶为异常值；运行 finally 后重新抛出。
+    this.start(rethrowBlock.id);
+    if (hasFinally) {
+      const tmp = this.newTemp();
+      this.emit({ op: "store-local", binding: tmp });
+      this.compileStatement(finalizer!);
+      this.emit({ op: "load-local", binding: tmp });
+    }
+    this.terminate({ op: "throw" });
+
+    this.start(endBlock.id);
   }
 
   private compileIf(node: Node): void {
@@ -438,11 +524,15 @@ export class IRBuilder {
     }
 
     if (left.type === "MemberExpression" && operator === "=") {
+      // 用临时槽保存右值：先 [obj, key, value] → 存 tmp → 回填 value → set → 取回 tmp 作为表达式结果。
       this.compileExpression(asNode(field(left, "object"))!);
       this.compileComputedKey(left);
       this.compileExpression(right);
-      this.emit({ op: "dup" });
+      const tmp = this.newTemp();
+      this.emit({ op: "store-local", binding: tmp });
+      this.emit({ op: "load-local", binding: tmp });
       this.emit({ op: "set-property" });
+      this.emit({ op: "load-local", binding: tmp });
       return;
     }
 

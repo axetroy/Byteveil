@@ -67,6 +67,8 @@ export interface BasicBlock {
   readonly id: BlockId;
   readonly instructions: IRInstruction[];
   terminator: Terminator;
+  /** 若该块属于某个 try 体，则记录其异常处理器块。 */
+  handler?: BlockId;
 }
 
 export interface FunctionIR {

@@ -11,6 +11,7 @@ import {
   NO_NAME,
   type BytecodeModule,
   type Constant,
+  type ExceptionEntry,
   type FunctionEntry,
 } from "./container.js";
 import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
@@ -88,10 +89,30 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     });
   }
 
+  const exceptionCount = reader.readU32();
+  if (exceptionCount > MAX_ENTRIES) {
+    throw new BytecodeFormatError(`异常表过大: ${exceptionCount}`);
+  }
+  const exceptions: ExceptionEntry[] = [];
+  for (let e = 0; e < exceptionCount; e++) {
+    const functionId = reader.readU32();
+    const start = reader.readU32();
+    const end = reader.readU32();
+    const handler = reader.readU32();
+    exceptions.push({ functionId, start, end, handler });
+  }
+
   // 剩余字节即代码段。
   const code = reader.readBytes(reader.remaining());
 
-  return { version, featureFlags, constants, functions, code };
+  return {
+    version,
+    featureFlags,
+    constants,
+    functions,
+    exceptions,
+    code,
+  };
 }
 
 /**

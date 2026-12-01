@@ -108,6 +108,24 @@ function resolveCell(
   return cell;
 }
 
+/** 在函数的异常表中查找覆盖 ip 的处理器。 */
+function findHandler(
+  module: BytecodeModule,
+  functionId: number,
+  ip: number,
+): { handler: number } | undefined {
+  for (const entry of module.exceptions) {
+    if (
+      entry.functionId === functionId &&
+      ip >= entry.start &&
+      ip < entry.end
+    ) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
 /** 在指定模块中执行某个函数，返回其返回值或抛出异常。 */
 export function executeFunction(
   module: BytecodeModule,
@@ -139,247 +157,268 @@ export function executeFunction(
       throw new BytecodeFormatError(`非法 Opcode ${op} @ ${reader.pos - 1}`);
     }
 
-    switch (op) {
-      case OP.NOP:
-        break;
+    try {
+      switch (op) {
+        case OP.NOP:
+          break;
 
-      case OP.PUSH_CONST: {
-        const index = reader.readU32();
-        if (index >= module.constants.length) {
-          throw new BytecodeFormatError(`常量索引越界: ${index}`);
+        case OP.PUSH_CONST: {
+          const index = reader.readU32();
+          if (index >= module.constants.length) {
+            throw new BytecodeFormatError(`常量索引越界: ${index}`);
+          }
+          frame.stack.push(module.constants[index]);
+          break;
         }
-        frame.stack.push(module.constants[index]);
-        break;
-      }
 
-      case OP.PUSH_UNDEFINED:
-        frame.stack.push(undefined);
-        break;
+        case OP.PUSH_UNDEFINED:
+          frame.stack.push(undefined);
+          break;
 
-      case OP.LOAD_LOCAL: {
-        const slot = reader.readU32();
-        frame.stack.push(resolveCell(frame, 0, slot).value);
-        break;
-      }
-
-      case OP.STORE_LOCAL: {
-        const slot = reader.readU32();
-        const cell = resolveCell(frame, 0, slot);
-        cell.value = popStack(frame);
-        cell.initialized = true;
-        break;
-      }
-
-      case OP.LOAD_UP: {
-        const depth = reader.readU32();
-        const slot = reader.readU32();
-        frame.stack.push(resolveCell(frame, depth, slot).value);
-        break;
-      }
-
-      case OP.STORE_UP: {
-        const depth = reader.readU32();
-        const slot = reader.readU32();
-        const cell = resolveCell(frame, depth, slot);
-        cell.value = popStack(frame);
-        cell.initialized = true;
-        break;
-      }
-
-      case OP.MAKE_CLOSURE: {
-        const fid = reader.readU32();
-        frame.stack.push(makeVMFunction(fid, frame.environment));
-        break;
-      }
-
-      case OP.LOAD_GLOBAL: {
-        const nameIndex = reader.readU32();
-        const name = module.constants[nameIndex];
-        if (nameIndex >= module.constants.length || typeof name !== "string") {
-          throw new BytecodeFormatError(`非法的全局名索引: ${nameIndex}`);
+        case OP.LOAD_LOCAL: {
+          const slot = reader.readU32();
+          frame.stack.push(resolveCell(frame, 0, slot).value);
+          break;
         }
-        frame.stack.push(getGlobal(globalObject, name));
-        break;
-      }
 
-      case OP.GET_PROP: {
-        const key = popStack(frame);
-        const object = popStack(frame);
-        frame.stack.push(getProperty(object, key));
-        break;
-      }
+        case OP.STORE_LOCAL: {
+          const slot = reader.readU32();
+          const cell = resolveCell(frame, 0, slot);
+          cell.value = popStack(frame);
+          cell.initialized = true;
+          break;
+        }
 
-      case OP.SET_PROP: {
-        const value = popStack(frame);
-        const key = popStack(frame);
-        const object = popStack(frame);
-        setProperty(object, key, value);
-        break;
-      }
+        case OP.LOAD_UP: {
+          const depth = reader.readU32();
+          const slot = reader.readU32();
+          frame.stack.push(resolveCell(frame, depth, slot).value);
+          break;
+        }
 
-      case OP.DUP: {
-        const top = frame.stack[frame.stack.length - 1];
-        frame.stack.push(top);
-        break;
-      }
+        case OP.STORE_UP: {
+          const depth = reader.readU32();
+          const slot = reader.readU32();
+          const cell = resolveCell(frame, depth, slot);
+          cell.value = popStack(frame);
+          cell.initialized = true;
+          break;
+        }
 
-      case OP.POP:
-        popStack(frame);
-        break;
+        case OP.MAKE_CLOSURE: {
+          const fid = reader.readU32();
+          frame.stack.push(makeVMFunction(fid, frame.environment));
+          break;
+        }
 
-      case OP.ADD: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) + (right as number));
-        break;
-      }
-      case OP.SUB: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) - (right as number));
-        break;
-      }
-      case OP.MUL: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) * (right as number));
-        break;
-      }
-      case OP.DIV: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) / (right as number));
-        break;
-      }
-      case OP.MOD: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) % (right as number));
-        break;
-      }
-      case OP.STRICT_EQ: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push(left === right);
-        break;
-      }
-      case OP.STRICT_NEQ: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push(left !== right);
-        break;
-      }
-      case OP.EQ: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        // eslint-disable-next-line eqeqeq
-        frame.stack.push((left as never) == (right as never));
-        break;
-      }
-      case OP.NEQ: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        // eslint-disable-next-line eqeqeq
-        frame.stack.push((left as never) != (right as never));
-        break;
-      }
-      case OP.LT: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) < (right as number));
-        break;
-      }
-      case OP.GT: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) > (right as number));
-        break;
-      }
-      case OP.LTE: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) <= (right as number));
-        break;
-      }
-      case OP.GTE: {
-        const right = popStack(frame);
-        const left = popStack(frame);
-        frame.stack.push((left as number) >= (right as number));
-        break;
-      }
-      case OP.LOAD_THIS:
-        frame.stack.push(frame.thisValue);
-        break;
-      case OP.NEW_OBJECT:
-        frame.stack.push({});
-        break;
-      case OP.NEW_ARRAY: {
-        const length = reader.readU32();
-        frame.stack.push(new Array(length));
-        break;
-      }
-      case OP.TYPEOF:
-        frame.stack.push(typeof popStack(frame));
-        break;
-      case OP.VOID:
-        popStack(frame);
-        frame.stack.push(undefined);
-        break;
-      case OP.NOT:
-        frame.stack.push(!popStack(frame));
-        break;
-      case OP.NEG:
-        frame.stack.push(-(popStack(frame) as number));
-        break;
+        case OP.LOAD_GLOBAL: {
+          const nameIndex = reader.readU32();
+          const name = module.constants[nameIndex];
+          if (
+            nameIndex >= module.constants.length ||
+            typeof name !== "string"
+          ) {
+            throw new BytecodeFormatError(`非法的全局名索引: ${nameIndex}`);
+          }
+          frame.stack.push(getGlobal(globalObject, name));
+          break;
+        }
 
-      case OP.JUMP: {
-        const target = reader.readU32();
-        reader.pos = target;
-        break;
-      }
-      case OP.JUMP_IF_FALSE: {
-        const target = reader.readU32();
-        if (!popStack(frame)) reader.pos = target;
-        break;
-      }
+        case OP.GET_PROP: {
+          const key = popStack(frame);
+          const object = popStack(frame);
+          frame.stack.push(getProperty(object, key));
+          break;
+        }
 
-      case OP.CALL: {
-        // 调用约定：栈布局 [thisArg, callee, ...args]。
-        const argc = reader.readU32();
-        const args = frame.stack.splice(frame.stack.length - argc, argc);
-        const callee = popStack(frame);
-        const thisArg = popStack(frame);
-        if (isVMFunctionHandle(callee)) {
-          pushFrame(
-            frames,
-            module,
-            callee.functionId,
-            thisArg,
-            args,
-            callee.environment,
+        case OP.SET_PROP: {
+          const value = popStack(frame);
+          const key = popStack(frame);
+          const object = popStack(frame);
+          setProperty(object, key, value);
+          break;
+        }
+
+        case OP.DUP: {
+          const top = frame.stack[frame.stack.length - 1];
+          frame.stack.push(top);
+          break;
+        }
+
+        case OP.POP:
+          popStack(frame);
+          break;
+
+        case OP.ADD: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) + (right as number));
+          break;
+        }
+        case OP.SUB: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) - (right as number));
+          break;
+        }
+        case OP.MUL: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) * (right as number));
+          break;
+        }
+        case OP.DIV: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) / (right as number));
+          break;
+        }
+        case OP.MOD: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) % (right as number));
+          break;
+        }
+        case OP.STRICT_EQ: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push(left === right);
+          break;
+        }
+        case OP.STRICT_NEQ: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push(left !== right);
+          break;
+        }
+        case OP.EQ: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          // eslint-disable-next-line eqeqeq
+          frame.stack.push((left as never) == (right as never));
+          break;
+        }
+        case OP.NEQ: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          // eslint-disable-next-line eqeqeq
+          frame.stack.push((left as never) != (right as never));
+          break;
+        }
+        case OP.LT: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) < (right as number));
+          break;
+        }
+        case OP.GT: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) > (right as number));
+          break;
+        }
+        case OP.LTE: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) <= (right as number));
+          break;
+        }
+        case OP.GTE: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) >= (right as number));
+          break;
+        }
+        case OP.LOAD_THIS:
+          frame.stack.push(frame.thisValue);
+          break;
+        case OP.NEW_OBJECT:
+          frame.stack.push({});
+          break;
+        case OP.NEW_ARRAY: {
+          const length = reader.readU32();
+          frame.stack.push(new Array(length));
+          break;
+        }
+        case OP.TYPEOF:
+          frame.stack.push(typeof popStack(frame));
+          break;
+        case OP.VOID:
+          popStack(frame);
+          frame.stack.push(undefined);
+          break;
+        case OP.NOT:
+          frame.stack.push(!popStack(frame));
+          break;
+        case OP.NEG:
+          frame.stack.push(-(popStack(frame) as number));
+          break;
+
+        case OP.JUMP: {
+          const target = reader.readU32();
+          reader.pos = target;
+          break;
+        }
+        case OP.JUMP_IF_FALSE: {
+          const target = reader.readU32();
+          if (!popStack(frame)) reader.pos = target;
+          break;
+        }
+
+        case OP.CALL: {
+          // 调用约定：栈布局 [thisArg, callee, ...args]。
+          const argc = reader.readU32();
+          const args = frame.stack.splice(frame.stack.length - argc, argc);
+          const callee = popStack(frame);
+          const thisArg = popStack(frame);
+          if (isVMFunctionHandle(callee)) {
+            pushFrame(
+              frames,
+              module,
+              callee.functionId,
+              thisArg,
+              args,
+              callee.environment,
+            );
+          } else {
+            frame.stack.push(callHost(callee, thisArg, args));
+          }
+          break;
+        }
+
+        case OP.RETURN: {
+          const value = frame.stack.pop();
+          frames.pop();
+          if (frames.length > 0) frames[frames.length - 1]!.stack.push(value);
+          else return value;
+          break;
+        }
+        case OP.THROW:
+          throw popStack(frame);
+        case OP.HALT:
+          return undefined;
+
+        default:
+          throw new BytecodeFormatError(
+            `未实现的 Opcode: ${opcodeName(op)} (${op})`,
           );
-        } else {
-          frame.stack.push(callHost(callee, thisArg, args));
+      }
+    } catch (err) {
+      // 异常处理：在当前帧及其调用者中查找处理器；找到则跳转，否则继续向上传播。
+      let handled = false;
+      while (frames.length > 0) {
+        const f = frames[frames.length - 1]!;
+        const entry = findHandler(module, f.functionId, f.reader.pos - 1);
+        if (entry) {
+          f.stack.push(err);
+          f.reader.pos = entry.handler;
+          handled = true;
+          break;
         }
-        break;
-      }
-
-      case OP.RETURN: {
-        const value = frame.stack.pop();
         frames.pop();
-        if (frames.length > 0) frames[frames.length - 1]!.stack.push(value);
-        else return value;
-        break;
       }
-      case OP.THROW:
-        throw popStack(frame);
-      case OP.HALT:
-        return undefined;
-
-      default:
-        throw new BytecodeFormatError(
-          `未实现的 Opcode: ${opcodeName(op)} (${op})`,
-        );
+      if (!handled) throw err;
+      continue;
     }
   }
 

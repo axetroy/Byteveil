@@ -1,12 +1,13 @@
 /**
  * IR 验证器。
  *
- * 在 IR → 字节码之前运行，检查：绑定 / 块 / 跳转目标合法，以及每个基本块的
- * 操作数栈深度自洽（无下溢、终结时栈平衡）。它能在编译期发现大量降级错误。
+ * 在 IR → 字节码之前运行，检查：绑定 / 块 / 跳转目标 / 异常处理器合法，以及
+ * 操作数栈深度自洽。由于表达式求值期间中间值可能跨基本块存活（逻辑短路 / 三元），
+ * 这里采用跨块的栈深度数据流分析，而非逐块独立假设栈为空。
  */
 
 import type { BindingId } from "../analysis/binding.js";
-import type { FunctionIR, IRInstruction, Terminator } from "./nodes.js";
+import type { FunctionIR, IRInstruction } from "./nodes.js";
 
 /** 计算单条指令对操作数栈的净影响（入栈为正，出栈为负）。 */
 function stackEffect(instruction: IRInstruction): number {
@@ -44,76 +45,98 @@ export function verifyFunctionIR(ir: FunctionIR): void {
 
   const validBindings = new Set<BindingId>([...ir.params, ...ir.locals]);
   const blockIds = new Set(ir.blocks.map((block) => block.id));
+  const blocks = new Map(ir.blocks.map((block) => [block.id, block]));
+
+  // 异常处理器块进入时栈顶带有异常值。
+  const handlerIds = new Set<number>();
+  for (const block of ir.blocks) {
+    if (block.handler !== undefined) handlerIds.add(block.handler);
+  }
 
   const assertBinding = (binding: BindingId, where: string): void => {
     if (!validBindings.has(binding)) {
       throw new Error(`IR 验证失败：${where} 引用了未知绑定 ${binding}`);
     }
   };
+  const requireBlock = (target: number, where: string): void => {
+    if (!blockIds.has(target)) {
+      throw new Error(`IR 验证失败：${where} 的目标块 ${target} 不存在`);
+    }
+  };
 
+  // 结构检查：绑定、跳转 / 处理器目标。
   for (const block of ir.blocks) {
-    let depth = 0;
-
     for (const instruction of block.instructions) {
-      switch (instruction.op) {
-        case "load-local":
-        case "store-local":
-          assertBinding(instruction.binding, `块 ${block.id}`);
-          break;
-        default:
-          break;
+      if (instruction.op === "load-local" || instruction.op === "store-local") {
+        assertBinding(instruction.binding, `块 ${block.id}`);
       }
+    }
+    if (block.handler !== undefined) {
+      requireBlock(block.handler, `块 ${block.id} 的处理器`);
+    }
+    const term = block.terminator;
+    if (term.op === "jump") requireBlock(term.target, `块 ${block.id}`);
+    if (term.op === "branch") {
+      requireBlock(term.then, `块 ${block.id}`);
+      requireBlock(term.else, `块 ${block.id}`);
+    }
+  }
+
+  // 栈深度数据流：entry 深度，handler 块初始为 1，其余由前驱传播。
+  const entryDepth = new Map<number, number>();
+  entryDepth.set(ir.entry, 0);
+  for (const id of handlerIds) {
+    entryDepth.set(id, Math.max(entryDepth.get(id) ?? 0, 1));
+  }
+
+  const queue: number[] = [...entryDepth.keys()];
+  const queued = new Set(queue);
+
+  const propagate = (target: number, depth: number): void => {
+    const current = entryDepth.get(target);
+    if (current === undefined || depth > current) {
+      entryDepth.set(target, depth);
+      if (!queued.has(target)) {
+        queued.add(target);
+        queue.push(target);
+      }
+    }
+  };
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    queued.delete(id);
+    const block = blocks.get(id);
+    if (!block) continue;
+
+    let depth = entryDepth.get(id)!;
+    for (const instruction of block.instructions) {
       depth += stackEffect(instruction);
       if (depth < 0) {
-        throw new Error(`IR 验证失败：块 ${block.id} 操作数栈下溢`);
+        throw new Error(`IR 验证失败：块 ${id} 操作数栈下溢`);
       }
     }
 
-    const terminator: Terminator = block.terminator;
-    switch (terminator.op) {
+    const term = block.terminator;
+    switch (term.op) {
       case "jump":
-        requireDepth(terminator.op, depth, 0, block.id);
-        requireBlock(terminator.target, blockIds, block.id);
+        propagate(term.target, depth);
         break;
       case "branch":
-        requireDepth(terminator.op, depth, 1, block.id);
-        requireBlock(terminator.then, blockIds, block.id);
-        requireBlock(terminator.else, blockIds, block.id);
+        if (depth < 1) {
+          throw new Error(`IR 验证失败：块 ${id} 的 branch 缺少条件值`);
+        }
+        propagate(term.then, depth - 1);
+        propagate(term.else, depth - 1);
         break;
       case "return":
       case "throw":
-        requireDepth(terminator.op, depth, 1, block.id);
+        if (depth < 1) {
+          throw new Error(`IR 验证失败：块 ${id} 的 ${term.op} 缺少栈顶值`);
+        }
         break;
       case "unreachable":
-        requireDepth(terminator.op, depth, 0, block.id);
         break;
     }
-  }
-
-  if (!blockIds.has(ir.entry)) {
-    throw new Error(`IR 验证失败：入口块 ${ir.entry} 不存在`);
-  }
-}
-
-function requireDepth(
-  op: string,
-  actual: number,
-  expected: number,
-  blockId: number,
-): void {
-  if (actual !== expected) {
-    throw new Error(
-      `IR 验证失败：块 ${blockId} 的 ${op} 期望栈深 ${expected}，实际 ${actual}`,
-    );
-  }
-}
-
-function requireBlock(
-  target: number,
-  blockIds: Set<number>,
-  blockId: number,
-): void {
-  if (!blockIds.has(target)) {
-    throw new Error(`IR 验证失败：块 ${blockId} 跳转目标 ${target} 不存在`);
   }
 }

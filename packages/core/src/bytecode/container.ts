@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 /** 常量池可存储的值类型。 */
 export type Constant = undefined | null | boolean | number | string;
@@ -33,12 +33,21 @@ export interface FunctionEntry {
 /** nameIndex 为“无名称”时的哨兵值。 */
 export const NO_NAME = 0xffffffff;
 
+/** 异常表项：函数内 [start, end) 代码区间的异常由 handler 处理。 */
+export interface ExceptionEntry {
+  readonly functionId: number;
+  readonly start: number;
+  readonly end: number;
+  readonly handler: number;
+}
+
 /** 解码后的字节码模块，供反汇编器与解释器使用。 */
 export interface BytecodeModule {
   readonly version: number;
   readonly featureFlags: number;
   readonly constants: readonly Constant[];
   readonly functions: readonly FunctionEntry[];
+  readonly exceptions: readonly ExceptionEntry[];
   readonly code: Uint8Array;
 }
 

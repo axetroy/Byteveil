@@ -100,6 +100,14 @@ export function serialize(module: BytecodeModule): Uint8Array {
     writer.u32(fn.flags);
   }
 
+  writer.u32(module.exceptions.length);
+  for (const entry of module.exceptions) {
+    writer.u32(entry.functionId);
+    writer.u32(entry.start);
+    writer.u32(entry.end);
+    writer.u32(entry.handler);
+  }
+
   writer.bytes(module.code);
   return writer.toUint8Array();
 }
