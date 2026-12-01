@@ -69,7 +69,7 @@ pnpm run release        # 构建并通过 Changesets 发布
 - **M1（已完成）**：最小 VM 执行闭环——逻辑指令集、序列化 / 反序列化、反汇编器、栈式 VM，手写测试字节码并执行；含差分测试。
 - **M2（已完成）**：受限 JS → 作用域分析 → 栈式 IR → 验证 → 字节码编译；支持算术/比较/逻辑、局部变量、if/while/for、返回、成员访问与调用（含递归），并接入差分测试。
 - **M3（已完成）**：源码局部替换（不重叠范围编辑）+ 固定 VM Runtime 生成 + IIFE/ESM 自包含输出；`obfuscate()` 与 `byteveil build` 可用，Node 集成测试通过。
-- **M4（进行中）**：已支持对象 / 数组字面量、`this` 绑定与方法调用、`typeof` / `void`、**闭包与共享 Cell（嵌套函数 + 环境链）**、**`try/catch/finally`（异常表 + VM 异常桥接）**、**默认 / rest / 解构参数**、**类与 `new`（原型方法 + 构造调用）**；待办：`async/await`、ESM 模块边界。
+- **M4（进行中）**：已支持对象 / 数组字面量、`this` 绑定与方法调用、`typeof` / `void`、**闭包与共享 Cell（嵌套函数 + 环境链）**、**`try/catch/finally`（异常表 + VM 异常桥接）**、**默认 / rest / 解构参数**、**类与 `new`（原型方法 + 构造调用）**、**ESM 模块边界（import 作为宿主全局 + 保留 export）**；待办：`async/await`。
 - M5：混淆增强与工程化（Opcode 随机化、Runtime 裁剪、构建插件）。
 
 ## 7. 关键原则（摘自 DESIGN.md）
