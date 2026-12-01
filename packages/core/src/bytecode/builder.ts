@@ -161,12 +161,40 @@ export class BytecodeBuilder {
     this.emit(OP.DIV);
     return this;
   }
+  mod(): this {
+    this.emit(OP.MOD);
+    return this;
+  }
   strictEq(): this {
     this.emit(OP.STRICT_EQ);
     return this;
   }
+  strictNeq(): this {
+    this.emit(OP.STRICT_NEQ);
+    return this;
+  }
+  eq(): this {
+    this.emit(OP.EQ);
+    return this;
+  }
+  neq(): this {
+    this.emit(OP.NEQ);
+    return this;
+  }
   lt(): this {
     this.emit(OP.LT);
+    return this;
+  }
+  gt(): this {
+    this.emit(OP.GT);
+    return this;
+  }
+  lte(): this {
+    this.emit(OP.LTE);
+    return this;
+  }
+  gte(): this {
+    this.emit(OP.GTE);
     return this;
   }
   not(): this {

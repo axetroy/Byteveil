@@ -214,6 +214,58 @@ export function executeFunction(
         break;
       }
 
+      case OP.GT: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) > (right as number));
+        break;
+      }
+
+      case OP.LTE: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) <= (right as number));
+        break;
+      }
+
+      case OP.GTE: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) >= (right as number));
+        break;
+      }
+
+      case OP.MOD: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push((left as number) % (right as number));
+        break;
+      }
+
+      case OP.STRICT_NEQ: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        frame.stack.push(left !== right);
+        break;
+      }
+
+      case OP.EQ: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        // 抽象相等：直接复用宿主 JS 的 == 语义（此处需要 == 而非 ===）。
+        // eslint-disable-next-line eqeqeq
+        frame.stack.push((left as never) == (right as never));
+        break;
+      }
+
+      case OP.NEQ: {
+        const right = popStack(frame);
+        const left = popStack(frame);
+        // eslint-disable-next-line eqeqeq
+        frame.stack.push((left as never) != (right as never));
+        break;
+      }
+
       case OP.NOT:
         frame.stack.push(!popStack(frame));
         break;

@@ -33,6 +33,13 @@ export const OP = {
   RETURN: 21,
   THROW: 22,
   HALT: 23,
+  MOD: 24,
+  STRICT_NEQ: 25,
+  EQ: 26,
+  NEQ: 27,
+  GT: 28,
+  LTE: 29,
+  GTE: 30,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -77,6 +84,13 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },
   [OP.HALT]: { name: "HALT", operand: "none" },
+  [OP.MOD]: { name: "MOD", operand: "none" },
+  [OP.STRICT_NEQ]: { name: "STRICT_NEQ", operand: "none" },
+  [OP.EQ]: { name: "EQ", operand: "none" },
+  [OP.NEQ]: { name: "NEQ", operand: "none" },
+  [OP.GT]: { name: "GT", operand: "none" },
+  [OP.LTE]: { name: "LTE", operand: "none" },
+  [OP.GTE]: { name: "GTE", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

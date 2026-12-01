@@ -91,3 +91,29 @@ export {
   getProperty,
   setProperty,
 } from "./runtime/host-interop.js";
+
+// —— M2：作用域分析、IR 与编译器 ——
+export { ScopeAnalyzer } from "./analysis/scope.js";
+export type { AnalyzedFunction, Scope, ScopeKind } from "./analysis/scope.js";
+export type {
+  Binding,
+  BindingId,
+  BindingKind,
+  ScopeId,
+} from "./analysis/binding.js";
+
+export { IRBuilder } from "./ir/builder.js";
+export { verifyFunctionIR } from "./ir/verifier.js";
+export type {
+  BasicBlock,
+  BinaryOperator,
+  BlockId,
+  FunctionIR,
+  IRInstruction,
+  Terminator,
+  UnaryOperator,
+} from "./ir/nodes.js";
+
+export { compileIR } from "./bytecode/compiler.js";
+export { compile } from "./compile.js";
+export type { CompileOptions, CompileResult } from "./compile.js";

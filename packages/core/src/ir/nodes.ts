@@ -1,0 +1,66 @@
+/**
+ * 中间表示（IR）节点定义（M2）。
+ *
+ * M2 采用“与逻辑指令同构的栈式 IR”：指令通过操作数栈传递中间值，局部变量
+ * 用 BindingId 表达（而非物理槽位），控制流用基本块 + 终结指令表达。它是不
+ * 依赖 Acorn 的稳定边界，便于验证、测试与后续升级为 SSA / 三地址。
+ */
+
+import type { BindingId } from "../analysis/binding.js";
+import type { Constant } from "../bytecode/container.js";
+
+export type BlockId = number;
+
+export type BinaryOperator =
+  | "+"
+  | "-"
+  | "*"
+  | "/"
+  | "%"
+  | "==="
+  | "!=="
+  | "=="
+  | "!="
+  | "<"
+  | ">"
+  | "<="
+  | ">=";
+
+export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void";
+
+export type IRInstruction =
+  | { readonly op: "push-const"; readonly value: Constant }
+  | { readonly op: "push-undefined" }
+  | { readonly op: "load-local"; readonly binding: BindingId }
+  | { readonly op: "store-local"; readonly binding: BindingId }
+  | { readonly op: "load-global"; readonly name: string }
+  | { readonly op: "get-property" }
+  | { readonly op: "set-property" }
+  | { readonly op: "binary"; readonly operator: BinaryOperator }
+  | { readonly op: "unary"; readonly operator: UnaryOperator }
+  | { readonly op: "dup" }
+  | { readonly op: "pop" }
+  | { readonly op: "call"; readonly argc: number };
+
+export type Terminator =
+  | { readonly op: "jump"; readonly target: BlockId }
+  | { readonly op: "branch"; readonly then: BlockId; readonly else: BlockId }
+  | { readonly op: "return" }
+  | { readonly op: "throw" }
+  | { readonly op: "unreachable" };
+
+export interface BasicBlock {
+  readonly id: BlockId;
+  readonly instructions: IRInstruction[];
+  terminator: Terminator;
+}
+
+export interface FunctionIR {
+  readonly id: number;
+  readonly name?: string;
+  readonly params: BindingId[];
+  readonly locals: BindingId[];
+  readonly blocks: BasicBlock[];
+  readonly entry: BlockId;
+  readonly sourceRange: { start: number; end: number };
+}
