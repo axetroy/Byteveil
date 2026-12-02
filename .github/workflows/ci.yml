@@ -53,3 +53,50 @@ jobs:
           name: coverage
           path: coverage/
           if-no-files-found: ignore
+
+  test262:
+    name: Test262 (ES5, VM mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Test262 以 submodule 固定 commit；浅克隆即可。
+      - name: Init Test262 submodule
+        run: git submodule update --init --depth 1 test262
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Run Test262 (ES5, VM mode)
+        run: |
+          node tests/test262/runner.mjs \
+            --root test262 \
+            --mode vm \
+            --es5 \
+            --concurrency 8 \
+            --summary-out test262-summary-es5.json \
+            --per-file test262-results-es5.jsonl
+
+      - name: Compare with baseline (gate)
+        run: node tests/test262/gate.mjs test262-summary-es5.json
+
+      - name: Upload Test262 results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test262-es5
+          path: |
+            test262-summary-es5.json
+            test262-results-es5.jsonl
+          if-no-files-found: ignore

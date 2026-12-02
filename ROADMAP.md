@@ -21,16 +21,19 @@ Byteveil 把受限的 JavaScript 函数子集编译成自定义字节码，并�
 统一使用 `tests/test262/runner.mjs --mode vm`：
 
 ```
-coverage = pass / (total - skip - ignored)
+coverage = pass / total
+total    = collected - out
 ```
 
 - `pass`：用例在 VM 化执行下与原生语义一致（含约定为「原生也失败」的 negative 用例）。
 - `mismatch`：能编译但运行结果/异常与原生不一致 —— **语义缺陷，必须修**。
 - `unsupported`：编译期即不支持 —— **语法缺口，按优先级补**。
-- `skip`：`module` / `async` 等 runner 暂无法承载的用例。
-- `ignored`：明确不做的用例（见 §6），**不计入分母**。
+- `skip`：`module` / `async` 等 runner 暂无法承载的用例，**计入 total**。
+- `ignored`：`ignore.txt` 中明确不做的用例，**计入 total**。
+- `out`：因 `--version` / `--es5` / `--features` 过滤而不在本次范围，不计入 total。
 
-> 覆盖率只作为进度指标，不能替代「mismatch 归零」这一工程质量目标。
+> 关键性质：**忽略用例会拉低覆盖率**，因此不能靠扩大忽略来凑指标。
+> 覆盖率是进度指标，不能替代「mismatch 逐类清零」这一工程质量目标。
 
 ### 2.2 阶段目标
 
@@ -42,15 +45,20 @@ coverage = pass / (total - skip - ignored)
 | P4   | ES2021+       | 每版 ≥ 80% → 90% | `--version <year>`                       |
 | P5   | 全量          | ≥ 90%            | 无 `--version`/`--es5` 限制              |
 
+> 因为 `ignored` 计入分母，P1 的 90% 实际要求**收回大部分忽略用例**（见 §6），
+> 而不是只修当前 mismatch。
+
 ### 2.3 当前状态（2026-12-03，ES5）
 
 ```
-total 54100  pass 8006  mismatch 1639  unsupported 119
-skip 457     ignored 43879            coverage 81.99%
+collected 54100   out 32495   total 21605
+pass 8006   mismatch 1639   unsupported 119   skip 457   ignored 11384
+coverage 37.06%
 ```
 
-可测分母 = 54100 − 457 − 43879 = 9764。距 P1 的 90% 还需 **+782 pass**
-（约 8788/9764），要么修语义、要么补语法；不允许靠扩大 `ignored` 凑数。
+按 `pass / total` 口径，P1 的 90% 需要 **pass ≥ 19445**（当前 8006）。
+只修完 mismatch + unsupported 也只能到 9764（45.2%）——因为 `ignored` 的 11384 个
+用例仍在分母里。**因此 P1 的真正前置是 M6（realm 隔离）与 M7（收回忽略项）**。
 
 分版本用例规模（`node tests/test262/version-groups.mjs`）：
 
@@ -167,24 +175,26 @@ node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
 | `tests/test262/baseline/feature-backlog.md`  | 按错误/目录分组的待办    |
 | `tests/test262/baseline/version-groups.json` | 按 ES 版本分组的用例规模 |
 | `tests/test262/ignore.txt`                   | 忽略清单（必须带注释）   |
+| `tests/test262/gate.mjs`                     | 覆盖率门禁（CI 使用）    |
 
-报告时必须同时给出 `pass / mismatch / unsupported / ignored`，单看百分比不算数。
+报告时必须同时给出 `pass / mismatch / unsupported / ignored / out`，单看百分比不算数。
 
 ## 6. 忽略列表治理
 
 只允许三类原因：
 
 1. **明确不实现的语法**：`with`、直接 `eval`（若最终判定不做）。
-2. **非目标版本**：由 `--es5` / `--version` 自动归入，不需要手工条目。
+2. **非目标版本**：由 `--es5` / `--version` 自动归入 `out`，不需要手工条目。
 3. **环境限制**：需要真实 realm 隔离、宿主特有能力等（应为临时项，M6 后清除）。
 
 规则：
 
 - 每条忽略必须有注释说明原因与复审条件。
 - 每个里程碑结束复审一次；能撤销的必须撤销。
-- 禁止用忽略提升覆盖率；评审时对比 `ignored` 数量变化。
+- **忽略项计入 `total`**：新增忽略会直接降低覆盖率，因此无法用忽略提升指标；
+  评审时对比 `ignored` 数量与 `total` 变化。
 
-当前忽略项：`with`、getter/setter（待 M7 撤销）、`super`（待 M7 撤销）、
+当前忽略项（11384 个，计入分母）：`with`、getter/setter（待 M7 撤销）、`super`（待 M7 撤销）、
 类字段（待 M10）、`YieldExpression`（待 M8）、`eval`、污染内置原型的用例（待 M6 撤销）。
 
 ## 7. 风险
@@ -194,10 +204,12 @@ node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
 | realm 隔离成本高（M6） | 阻塞大量内置对象用例     | 先做 worker 级隔离验证，再决定是否下沉到用例级 |
 | `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 明确边界，优先保证间接 eval/`Function` 可用    |
 | 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                     |
-| 覆盖率被忽略项美化     | 指标失真                 | §6 治理 + 报告强制列出 ignored                 |
+| 忽略项拖低覆盖率       | 90% 目标难以达成         | 把「收回忽略」列入 M6/M7 的明确交付物          |
 
 ## 8. 近期计划（未来 3 个迭代）
 
 1. **迭代 1**：M6 隔离方案验证（worker 内独立 realm + 同 realm 自洽），撤销污染类忽略。
 2. **迭代 2**：M7 的求值顺序、getter/setter（复用 host-callable 能力）。
-3. **迭代 3**：CI 门禁（ES5 基线对比）+ ES2015 首次全量测量，产出 P2 缺口清单。
+3. **迭代 3**：ES2015 首次全量测量，产出 P2 缺口清单；补齐 CI 矩阵与报告可视化。
+
+> CI 门禁（ES5 基线对比）已在 `.github/workflows/ci.yml` 的 `test262` job 落地。

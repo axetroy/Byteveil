@@ -1,50 +1,33 @@
-# Test262 VM 模式基线
+# Test262 基线说明
 
-> 由 `tests/test262/runner.mjs --mode vm`（wrap-main + 正确 frontmatter）全量运行生成。
+本目录只保留**权威且可机器校验**的基线文件，说明见 [ROADMAP.md](../../../ROADMAP.md)。
+历史汇总数字不再重复记录，避免与实测漂移。
 
-## 汇总
+| 文件 | 内容 |
+| --- | --- |
+| `summary-es5.json` | ES5 运行汇总（CI 门禁比对基准） |
+| `unsupported-es5.txt` | 编译期不支持的用例清单 |
+| `feature-backlog.md` | 按错误类型 / 目录分组的待办与忽略分布 |
+| `version-groups.json` | 按 ECMAScript 版本分组的用例规模 |
 
-```json
-{
-  "total": 54100,
-  "pass": 8402,
-  "mismatch": 26485,
-  "unsupported": 12870,
-  "native-fail": 0,
-  "skip": 6343,
-  "ignored": 0,
-  "error": 0,
-  "coverage": 0.17593232405720627
-}
+## 口径
+
+```
+coverage = pass / total
+total    = collected - out
 ```
 
-- 覆盖率 = pass / (total - skip - ignored) = **17.59%**
-- 说明：vm 模式把顶层脚本包进函数后虚拟化，测试主体真正在 VM 执行；
-  因此这是“VM 实际能跑通”的比例，而非“产物未崩溃”的差分通过率。
-- `unsupported` 清单见 `unsupported.txt`（编译阶段即不支持）。
-- `mismatch` 为编译通过但运行结果/异常与原生不一致（语义差异），需逐个修。
+- `skip`、`ignored` **计入** `total`：忽略用例会拉低覆盖率，不能靠忽略刷分。
+- `out` 是版本/特性过滤排除的用例，不计入。
 
-## ES5 分组（`--es5`，非 ES5 记为 ignored、不计入覆盖率）
+## 生成与校验
 
-```json
-{
-  "total": 54100,
-  "pass": 8006,
-  "mismatch": 1639,
-  "unsupported": 119,
-  "skip": 461,
-  "ignored": 34945,
-  "coverage": 0.25890660104846475
-}
+```bash
+node tests/test262/runner.mjs --root test262 --mode vm --es5 \
+  --concurrency 8 --summary-out test262-summary-es5.json \
+  --per-file test262-results-es5.jsonl --unsupported-out test262-unsupported-es5.txt
+
+node tests/test262/gate.mjs test262-summary-es5.json   # 与基线比对
 ```
 
-> 注：此前 ES5 数字（25.89%）因沙箱缺少 `atob`（生成产物解码 base64 失败）而严重偏低；
-> 补齐 `atob`/`btoa` 后的真实结果如下。
-
-明细：`summary-es5.json` / `unsupported-es5.txt` / `feature-backlog.md`。
-
-## ES5 已知未支持大类（示例）
-
-- `eval` 直接/间接求值、`with` 的 unscopables 语义、`delete` 未限定标识符
-- `Function` 构造器、`new.target`、全局对象细节
-- 类字段 / 私有成员 / 可选链 / 模板字符串等 M4+ 语法
+CI 中由 `.github/workflows/ci.yml` 的 `test262` job 执行，低于基线即失败。

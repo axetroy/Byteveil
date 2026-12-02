@@ -62,7 +62,7 @@ node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/ex
 # 只跑某个特性（按 frontmatter 的 features 标签）
 node tests/test262/runner.mjs --root test262 --mode vm --features class-fields
 
-# 按 ES 版本分组测试（其余版本记为 ignored，不计入覆盖率）
+# 按 ES 版本分组测试（其余版本记为 out，不计入 total）
 node tests/test262/version-groups.mjs                 # 先看各组数量
 node tests/test262/runner.mjs --root test262 --mode vm --version 2015
 
@@ -82,9 +82,25 @@ node tests/test262/runner.mjs --root test262 --mode vm --resume test262-results.
 
 ## 状态与忽略列表
 
-- 状态：`pass` / `mismatch` / `unsupported` / `native-fail` / `skip` / `ignored`。
-- `module` / `async` 用例默认 `skip`（需要 ESM/异步 harness）。
-- `ignore.txt`：每行一个 glob（`*` 通配），`/` 开头按正则；匹配到的用例记为 `ignored`。
-- 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL（中途中断也保留）；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单；`--concurrency N` 并发运行（默认 1）；`--resume <jsonl>` 跳过已完成文件、追加续跑。
+- 状态：`pass` / `mismatch` / `unsupported` / `native-fail` / `skip` / `ignored` / `out`。
+- `out`：因 `--version` / `--es5` / `--features` 过滤而**不在本次范围**，不计入 `total`。
+- `skip`：`module` / `async` 用例（runner 暂无法承载），**计入** `total`。
+- `ignore.txt`：每行一个 glob（`*` 通配），`/` 开头按正则；匹配到的用例记为 `ignored`，**计入** `total`。
+- 覆盖率口径：`coverage = pass / total`，其中 `total = 收集数 - out`。
+  忽略用例会拉低覆盖率，因此不能用忽略刷分。
+- 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL（中途中断也保留）；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单；`--concurrency N` 并发运行（默认 worker 数）；`--resume <jsonl>` 跳过已完成文件、追加续跑。
 
-CI 中由 `.github/workflows/test262.yml`（手动/每周，非阻塞）执行差分。子模块固定 commit，升级只需 `git submodule update --remote test262` 并提交指针变更。
+## CI 门禁
+
+`.github/workflows/ci.yml` 的 `test262` job 会：
+
+1. 初始化 Test262 submodule（浅克隆）；
+2. 构建并跑 `--mode vm --es5` 全量；
+3. 用 `tests/test262/gate.mjs` 对比 `tests/test262/baseline/summary-es5.json`：
+   `pass` 下降、`mismatch`/`unsupported` 上升、`coverage` 下降或 `total` 变化都会失败。
+
+基线更新流程：确认本地全量结果后，把 `test262-summary-es5.json` 复制到
+`tests/test262/baseline/summary-es5.json`，并在 PR 中说明原因（新增特性 / 调整忽略清单）。
+
+另外 `.github/workflows/test262.yml`（手动 / 每周）仍保留**非阻塞差分**运行，用于观察趋势。
+子模块固定 commit，升级只需 `git submodule update --remote test262` 并提交指针变更。

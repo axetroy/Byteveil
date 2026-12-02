@@ -183,14 +183,16 @@ export async function runFile(file, root, options = {}) {
       return { file, status: "skip", reason: `feature:${options.features}` };
     }
 
-    // ES 版本分组：不属于目标版本的用例标记为 ignored（不计入覆盖率）。
+    // ES 版本分组：不属于目标版本的用例记为 out（不计入 total）。
     if (options.version && versionOf(features) !== Number(options.version)) {
-      return { file, status: "ignored", reason: `version:${versionOf(features)}` };
+      // 不在本次版本范围内：记为 out（不计入 total）。
+      return { file, status: "out", reason: `version:${versionOf(features)}` };
     }
 
-    // ES5 模式：带任意 features 标签的用例视为 ES6+，标记为 ignored（不计入覆盖率）。
+    // ES5 模式：带任意 features 标签的用例视为 ES6+，记为 out（不计入 total）。
     if (options.es5 && features.length > 0) {
-      return { file, status: "ignored", reason: `es5:${features.join(",")}` };
+      // 非 ES5（带 features 标签）：记为 out（不计入 total）。
+      return { file, status: "out", reason: `es5:${features.join(",")}` };
     }
 
     // 跳过 module / async 用例（需要 ESM/异步 harness，暂不支持）。
@@ -396,7 +398,8 @@ export async function runDir(root, filter, options = {}) {
 
 function summarize(results) {
   const counts = {
-    total: results.length,
+    collected: results.length,
+    total: 0,
     pass: 0,
     mismatch: 0,
     unsupported: 0,
@@ -404,10 +407,13 @@ function summarize(results) {
     skip: 0,
     ignored: 0,
     error: 0,
+    out: 0,
   };
   for (const r of results) counts[r.status]++;
-  const runnable = counts.total - counts.skip - counts.ignored;
-  counts.coverage = runnable > 0 ? counts.pass / runnable : 0;
+  // total 只统计本次范围内的用例；out（版本/特性过滤排除）不算。
+  // ignored（ignore.txt 明确不做）仍计入 total —— 忽略会拉低覆盖率，防止刷分。
+  counts.total = counts.collected - counts.out;
+  counts.coverage = counts.total > 0 ? counts.pass / counts.total : 0;
   return counts;
 }
 
