@@ -656,7 +656,15 @@ export class IRBuilder {
     }
 
     const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
-    if (!ref) throw new Error("IR 构建错误：循环变量缺少绑定");
+    if (!ref) {
+      // 未声明标识符（隐式全局）：写全局对象。
+      if (idNode?.type === "Identifier") {
+        this.emitWriteGlobal(String(field(idNode, "name")));
+        this.emit({ op: "pop" });
+        return;
+      }
+      throw new Error("IR 构建错误：循环变量缺少绑定");
+    }
     this.emit({ op: "store-local", binding: ref.binding });
   }
 
