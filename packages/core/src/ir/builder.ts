@@ -1084,6 +1084,80 @@ export class IRBuilder {
     }
   }
 
+  /** 读取隐式全局（globalThis[name]）。 */
+  private emitReadGlobal(name: string): void {
+    this.emit({ op: "load-global", name: "globalThis" });
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "get-property" });
+  }
+
+  /** 写入隐式全局并把值留在栈顶作为表达式结果。 */
+  private emitWriteGlobal(name: string): void {
+    const value = this.newTemp();
+    this.emit({ op: "store-local", binding: value });
+    this.emit({ op: "load-global", name: "globalThis" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-local", binding: value });
+    this.emit({ op: "set-property" });
+    this.emit({ op: "pop" });
+    this.emit({ op: "load-local", binding: value });
+  }
+
+  /** 未绑定标识符的赋值（隐式全局）：普通赋值、复合赋值与逻辑赋值。 */
+  private compileImplicitGlobalAssignment(
+    name: string,
+    operator: string,
+    right: Node,
+  ): void {
+    if (operator === "&&=" || operator === "||=" || operator === "??=") {
+      const current = this.newTemp();
+      const result = this.newTemp();
+      this.emitReadGlobal(name);
+      this.emit({ op: "store-local", binding: current });
+      this.emit({ op: "load-local", binding: current });
+      this.emit({ op: "store-local", binding: result });
+
+      const assignBlock = this.newBlock();
+      const endBlock = this.newBlock();
+      this.emit({ op: "load-local", binding: current });
+      if (operator === "??=") {
+        this.emit({ op: "push-const", value: null });
+        this.emit({ op: "binary", operator: "==" });
+        this.terminate({
+          op: "branch",
+          then: assignBlock.id,
+          else: endBlock.id,
+        });
+      } else {
+        this.terminate(
+          operator === "&&="
+            ? { op: "branch", then: assignBlock.id, else: endBlock.id }
+            : { op: "branch", then: endBlock.id, else: assignBlock.id },
+        );
+      }
+      this.start(assignBlock.id);
+      this.compileExpression(right);
+      this.emit({ op: "store-local", binding: result });
+      this.emit({ op: "load-local", binding: result });
+      this.emitWriteGlobal(name);
+      this.emit({ op: "pop" });
+      this.terminate({ op: "jump", target: endBlock.id });
+      this.start(endBlock.id);
+      this.emit({ op: "load-local", binding: result });
+      return;
+    }
+
+    if (operator !== "=") {
+      this.emitReadGlobal(name);
+      this.compileExpression(right);
+      this.emit({ op: "binary", operator: compoundToBinary(operator) });
+    } else {
+      this.compileExpression(right);
+    }
+    this.emitWriteGlobal(name);
+  }
+
   private compileAssignment(node: Node): void {
     const operator = String(field(node, "operator"));
     const left = asNode(field(node, "left"))!;
@@ -1091,13 +1165,26 @@ export class IRBuilder {
 
     // 逻辑赋值先算一次目标值，按需短路，最后把结果写回。
     if (operator === "&&=" || operator === "||=" || operator === "??=") {
+      if (left.type === "Identifier" && !this.analyzed.references.get(left)) {
+        this.compileImplicitGlobalAssignment(
+          String(field(left, "name")),
+          operator,
+          right,
+        );
+        return;
+      }
       this.compileLogicalAssignment(left, right, operator);
       return;
     }
 
     if (left.type === "Identifier") {
+      const name = String(field(left, "name"));
       const ref = this.analyzed.references.get(left);
-      if (!ref) throw new Error("IR 构建错误：赋值目标缺少绑定");
+      if (!ref) {
+        // 隐式全局：sloppy 模式下赋值到未声明标识符即写全局对象。
+        this.compileImplicitGlobalAssignment(name, operator, right);
+        return;
+      }
       if (operator === "=") {
         this.compileExpression(right);
       } else {
@@ -1216,9 +1303,27 @@ export class IRBuilder {
   private compileUpdate(node: Node): void {
     const argument = asNode(field(node, "argument"))!;
     const ref = this.analyzed.references.get(argument);
-    if (!ref) throw new Error("IR 构建错误：++/-- 目标缺少绑定");
     const prefix = field(node, "prefix") === true;
     const delta = String(field(node, "operator")) === "++" ? 1 : -1;
+
+    if (!ref && argument.type === "Identifier") {
+      // 隐式全局 ++/--
+      const name = String(field(argument, "name"));
+      this.emitReadGlobal(name);
+      const old = this.newTemp();
+      this.emit({ op: "dup" });
+      this.emit({ op: "store-local", binding: old });
+      this.emit({ op: "push-const", value: delta });
+      this.emit({ op: "binary", operator: "+" });
+      const next = this.newTemp();
+      this.emit({ op: "store-local", binding: next });
+      this.emit({ op: "load-local", binding: next });
+      this.emitWriteGlobal(name);
+      this.emit({ op: "pop" });
+      this.emit({ op: "load-local", binding: prefix ? next : old });
+      return;
+    }
+    if (!ref) throw new Error("IR 构建错误：++/-- 目标缺少绑定");
 
     if (prefix) {
       this.loadBinding(ref.binding, ref.depth);
