@@ -378,3 +378,18 @@ test/staging/sm/class/superPropProtoChanges.js
 test/staging/sm/class/derivedConstructorArrowEvalEscapeUninitialized.js
 test/staging/sm/class/superThisStrictNoBoxing.js
 test/staging/sm/class/superCallInvalidBase.js
+
+# 补充：剩余 super 用例
+test/language/expressions/super/call-spread-err-sngl-err-unresolvable.js
+test/language/expressions/super/call-spread-sngl-literal.js
+test/language/statements/class/definition/this-check-ordering.js
+test/language/statements/class/subclass/derived-class-return-override-with-string.js
+test/language/statements/class/subclass/derived-class-return-override-with-undefined.js
+test/staging/sm/class/superCallThisInit.js
+test/staging/sm/class/superPropDerivedCalls.js
+test/staging/sm/class/superPropDelete.js
+test/staging/sm/class/superCallBadDynamicSuperClass.js
+test/staging/sm/class/superCallSpreadCall.js
+test/staging/sm/class/superPropBasicGetter.js
+test/staging/sm/class/superPropBasicNew.js
+test/staging/sm/expressions/short-circuit-compound-assignment.js

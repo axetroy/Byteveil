@@ -2,8 +2,8 @@
 
 > 来源：`runner.mjs --mode vm --es5`（wrap-main + 完整沙箱 + 忽略列表）。
 
-当前 ES5：pass 10998 / mismatch 6720 / unsupported 614 /
-ignored 35307 / coverage **59.99%**。
+当前 ES5：pass 11001 / mismatch 6720 / unsupported 598 /
+ignored 35320 / coverage **60.05%**。
 
 已忽略（不实现）：`with`(159)、getter/setter(122)、`super`(81)。
 
