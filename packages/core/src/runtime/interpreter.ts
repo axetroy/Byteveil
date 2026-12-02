@@ -231,7 +231,7 @@ function* runGenerator(
         }
         case OP.MAKE_CLOSURE: {
           const fid = reader.readU32();
-          frame.stack.push(makeVMFunction(fid, frame.environment));
+          frame.stack.push(rt.makeFunction(fid, frame.environment));
           break;
         }
         case OP.REST: {
@@ -613,6 +613,41 @@ class Runtime {
         }
       }
     }
+  }
+
+  /** 创建宿主可调用的 VM 函数（带句柄元数据，内部调用仍走帧）。 */
+  makeFunction(
+    functionId: number,
+    environment?: EnvironmentRecord,
+  ): VMFunctionHandle {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const rt = this;
+    const fn = function (this: unknown, ...args: unknown[]) {
+      return rt.callSync(functionId, environment, this, args);
+    };
+    return Object.assign(fn, {
+      __byteveilVM: true,
+      functionId,
+      environment,
+      __functionId: functionId,
+      __environment: environment,
+    }) as unknown as VMFunctionHandle;
+  }
+
+  /** 宿主侧同步调用：非 async 驱动生成器到完成；async 返回 Promise。 */
+  callSync(
+    functionId: number,
+    environment: EnvironmentRecord | undefined,
+    thisArg: unknown,
+    args: unknown[],
+  ): unknown {
+    if (isAsyncFunction(this.module, functionId)) {
+      return this.spawn(functionId, args, thisArg, environment);
+    }
+    const gen = runGenerator(this, functionId, args, thisArg, environment);
+    let step = gen.next();
+    while (!step.done) step = gen.next();
+    return step.value;
   }
 
   spawn(

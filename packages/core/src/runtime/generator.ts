@@ -169,7 +169,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 35: pop(frame.stack); frame.stack.push(undefined); break;
         case 36: { var d36 = r.u32(); var s36 = r.u32(); frame.stack.push(resolveCell(frame, d36, s36).value); break; }
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
-        case 38: { var f38 = r.u32(); frame.stack.push({ __byteveilVM: true, functionId: f38, environment: frame.environment }); break; }
+        case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
         case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push({ __byteveilClass: true, prototype: proto, ctor: mc }); break; }
         case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: 构造目标不可构造"); } break; }
@@ -227,6 +227,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var gen = run(this, fid, argv, thisArg, captured);
     this.tasks.push({ gen: gen, done: false, waiting: false, hasResume: false, resumeIsError: false, resumeValue: undefined, resumeError: undefined, resolve: resolve, reject: reject });
     return promise;
+  };
+  Runtime.prototype.makeFunction = function (fid, env) {
+    var rt = this;
+    var fn = function () { return rt.callSync(fid, env, this, arguments); };
+    fn.__byteveilVM = true; fn.functionId = fid; fn.environment = env;
+    fn.__functionId = fid; fn.__environment = env;
+    return fn;
+  };
+  Runtime.prototype.callSync = function (fid, env, thisArg, args) {
+    if (isAsync(this.module, fid)) { return this.spawn(fid, Array.from(args), thisArg, env); }
+    var gen = run(this, fid, Array.from(args), thisArg, env);
+    var step = gen.next();
+    while (!step.done) { step = gen.next(); }
+    return step.value;
   };
   Runtime.prototype.drive = async function () {
     for (;;) {
