@@ -757,6 +757,21 @@ export class ScopeAnalyzer {
         return;
       }
 
+      case "TemplateLiteral": {
+        const expressions = field(node, "expressions");
+        if (Array.isArray(expressions)) {
+          for (const expr of expressions)
+            this.visitExpression(asNode(expr), ctx);
+        }
+        return;
+      }
+
+      case "TaggedTemplateExpression": {
+        this.visitExpression(asNode(field(node, "tag")), ctx);
+        this.visitExpression(asNode(field(node, "quasi")), ctx);
+        return;
+      }
+
       case "AwaitExpression":
         this.visitExpression(asNode(field(node, "argument")), ctx);
         return;

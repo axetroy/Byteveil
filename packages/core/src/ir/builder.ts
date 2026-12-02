@@ -974,6 +974,14 @@ export class IRBuilder {
         return;
       }
 
+      case "TaggedTemplateExpression":
+        this.compileTaggedTemplate(node);
+        return;
+
+      case "TemplateLiteral":
+        this.compileTemplateLiteral(node);
+        return;
+
       case "AwaitExpression":
         this.compileExpression(asNode(field(node, "argument"))!);
         this.emit({ op: "await" });
@@ -1375,6 +1383,81 @@ export class IRBuilder {
       }
     }
     this.emit({ op: "load-local", binding: obj });
+  }
+
+  /** 模板元素文本：优先 cooked，缺失时回退 raw。 */
+  private quasiText(node: Node, raw = false): string {
+    const value = field(node, "value") as
+      { cooked?: unknown; raw?: unknown } | undefined;
+    if (!value) return "";
+    const text = raw ? value.raw : (value.cooked ?? value.raw);
+    return text === null || text === undefined ? "" : String(text);
+  }
+
+  private compileTemplateLiteral(node: Node): void {
+    const quasis = field(node, "quasis");
+    const expressions = field(node, "expressions");
+    const qs = Array.isArray(quasis) ? quasis : [];
+    const ex = Array.isArray(expressions) ? expressions : [];
+    this.emit({ op: "push-const", value: "" });
+    qs.forEach((item, index) => {
+      const quasi = asNode(item);
+      if (quasi) {
+        this.emit({ op: "push-const", value: this.quasiText(quasi) });
+        this.emit({ op: "binary", operator: "+" });
+      }
+      if (index < ex.length) {
+        this.compileExpression(asNode(ex[index])!);
+        this.emit({ op: "push-const", value: "" });
+        this.emit({ op: "binary", operator: "+" });
+        this.emit({ op: "binary", operator: "+" });
+      }
+    });
+  }
+
+  private compileTaggedTemplate(node: Node): void {
+    const tag = asNode(field(node, "tag"))!;
+    const quasi = asNode(field(node, "quasi"))!;
+
+    // [thisArg, tag]：成员标签保留接收者，其余 this 为 undefined。
+    if (tag.type === "MemberExpression") {
+      // 保留接收者作为 this（GET_PROP 会消费对象与键）。
+      this.compileExpression(asNode(field(tag, "object"))!);
+      this.emit({ op: "dup" });
+      this.compileComputedKey(tag);
+      this.emit({ op: "get-property" });
+    } else {
+      this.emit({ op: "push-undefined" });
+      this.compileExpression(tag);
+    }
+
+    // 模板字符串数组：元素为 cooked 字符串，raw 为原始文本数组。
+    const quasis = field(quasi, "quasis");
+    const qs = Array.isArray(quasis) ? quasis : [];
+    this.emit({ op: "new-array", length: qs.length });
+    qs.forEach((item, index) => {
+      const q = asNode(item);
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: index });
+      this.emit({ op: "push-const", value: q ? this.quasiText(q) : "" });
+      this.emit({ op: "set-property" });
+    });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "raw" });
+    this.emit({ op: "new-array", length: qs.length });
+    qs.forEach((item, index) => {
+      const q = asNode(item);
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: index });
+      this.emit({ op: "push-const", value: q ? this.quasiText(q, true) : "" });
+      this.emit({ op: "set-property" });
+    });
+    this.emit({ op: "set-property" });
+
+    const expressions = field(quasi, "expressions");
+    const ex = Array.isArray(expressions) ? expressions : [];
+    for (const item of ex) this.compileExpression(asNode(item)!);
+    this.emit({ op: "call", argc: ex.length + 1 });
   }
 
   private compileConditional(node: Node): void {
