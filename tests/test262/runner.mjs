@@ -28,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { obfuscate } from "../../packages/core/dist/index.js";
+import { versionOf } from "./versions.mjs";
 
 // 同进程模式下，异步用例的 rejection 可能在 runInContext 返回后才触发；
 // 吞掉未处理拒绝，避免一个用例拖垮整轮（结果以同步部分判定）。
@@ -181,6 +182,16 @@ export async function runFile(file, root, options = {}) {
       return { file, status: "skip", reason: `feature:${options.features}` };
     }
 
+    // ES 版本分组：不属于目标版本的用例标记为 ignored（不计入覆盖率）。
+    if (options.version && versionOf(features) !== Number(options.version)) {
+      return { file, status: "ignored", reason: `version:${versionOf(features)}` };
+    }
+
+    // ES5 模式：带任意 features 标签的用例视为 ES6+，标记为 ignored（不计入覆盖率）。
+    if (options.es5 && features.length > 0) {
+      return { file, status: "ignored", reason: `es5:${features.join(",")}` };
+    }
+
     // 跳过 module / async 用例（需要 ESM/异步 harness，暂不支持）。
     if (flags.includes("module") || flags.includes("async")) {
       return { file, status: "skip", reason: flags.join(",") };
@@ -308,6 +319,8 @@ export async function runDir(root, filter, options = {}) {
       exec: "inprocess",
       wrapMain: options.wrapMain,
       features: options.features,
+      es5: options.es5,
+      version: options.version,
     };
     const tasks = [];
     for (const file of files) {
@@ -428,6 +441,8 @@ const concurrency = Number(
 const resumeFile = argValue(args, "--resume");
 const exec = argValue(args, "--exec") ?? "inprocess";
 const features = argValue(args, "--features");
+const es5 = args.includes("--es5");
+const version = argValue(args, "--version");
 const limit = Number(argValue(args, "--limit") ?? "0");
 
 const ignore = await loadIgnore(ignoreFile);
@@ -476,6 +491,8 @@ const results = await runDir(root, filter, {
   doneSet,
   exec,
   features,
+  es5,
+  version,
   limit,
 });
 const summary = summarize(results);

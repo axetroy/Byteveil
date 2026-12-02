@@ -62,6 +62,10 @@ node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/ex
 # 只跑某个特性（按 frontmatter 的 features 标签）
 node tests/test262/runner.mjs --root test262 --mode vm --features class-fields
 
+# 按 ES 版本分组测试（其余版本记为 ignored，不计入覆盖率）
+node tests/test262/version-groups.mjs                 # 先看各组数量
+node tests/test262/runner.mjs --root test262 --mode vm --version 2015
+
 # 只跑某个子树
 node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/delete/
 

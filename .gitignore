@@ -12,6 +12,9 @@ coverage/
 /test262-results.jsonl
 /test262-summary.json
 /test262-unsupported.txt
+/test262-results-es5.jsonl
+/test262-summary-es5.json
+/test262-unsupported-es5.txt
 
 # Logs
 *.log
