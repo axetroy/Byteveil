@@ -19,6 +19,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:262": "node tests/test262/runner.mjs",
+    "test:262:vm": "node tests/test262/runner.mjs --mode vm",
     "bench": "node benchmarks/bench.mjs",
     "clean": "pnpm -r run clean && rimraf node_modules",
     "changeset": "changeset",

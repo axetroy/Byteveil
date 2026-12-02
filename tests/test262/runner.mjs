@@ -1,12 +1,16 @@
 /**
- * Test262 差分运行器（复用官方 Test262 检出或本仓库 fixtures）。
+ * Test262 运行器（复用官方 Test262 子模块或本仓库 fixtures）。
+ *
+ * 两种模式：
+ *   --mode differential（默认）：虚拟化用 fallback:"native"，比较原生/虚拟化是否一致。
+ *   --mode vm：真正把用例虚拟化后跑在 VM 上；编译失败记为 unsupported（不再回退原生），
+ *              运行期抛错/结果与原生不一致记为 mismatch。unsupported 可写入忽略列表逐个消化。
  *
  * 用法：
- *   node tests/test262/runner.mjs --root /path/to/test262 [--filter test/language/]
- *   node tests/test262/runner.mjs            # 运行本仓库 fixtures/es5
+ *   node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/
+ *   node tests/test262/runner.mjs                       # 本仓库 fixtures/es5，differential
  *
- * 对每个用例：原生执行 + 虚拟化（fallback: native）执行，比较是否都通过。
- * 会读取 Test262 的 frontmatter 与 harness（assert.js），并跳过 module/async 用例。
+ * 会读取 frontmatter 与 harness（assert.js），默认跳过 module/async 用例。
  * 依赖已构建的 packages/core/dist（先 `pnpm run build`）。
  */
 
@@ -20,9 +24,10 @@ import { obfuscate } from "../../packages/core/dist/index.js";
 
 /** 解析 Test262 frontmatter（--- ... --- 之间的简单 YAML）。 */
 function parseFrontmatter(source) {
-  if (!source.startsWith("---")) return { flags: [], features: [] };
+  if (!source.startsWith("---"))
+    return { flags: [], features: [], includes: [], body: source };
   const end = source.indexOf("\n---", 3);
-  if (end < 0) return { flags: [], features: [] };
+  if (end < 0) return { flags: [], features: [], includes: [], body: source };
   const yaml = source.slice(3, end);
   const body = source.slice(end + 4);
   const list = (key) => {
@@ -33,16 +38,25 @@ function parseFrontmatter(source) {
       .map((s) => s.trim())
       .filter(Boolean);
   };
-  return { flags: list("flags"), features: list("features"), body };
+  return {
+    flags: list("flags"),
+    features: list("features"),
+    includes: list("includes"),
+    body,
+  };
 }
 
-async function loadHarness(root) {
+async function loadHarness(root, includes = []) {
+  if (!root) return "";
+  const dir = join(root, "harness");
+  // 始终加载 assert.js，再按 frontmatter 的 includes 加载所需 harness。
+  const names = ["assert.js", ...includes];
   const parts = [];
-  for (const name of ["assert.js", "done.js"]) {
+  for (const name of names) {
     try {
-      parts.push(await readFile(join(root, "harness", name), "utf8"));
+      parts.push(await readFile(join(dir, name), "utf8"));
     } catch {
-      // 无 harness（如本仓库 fixtures）
+      // 缺失的 harness 忽略
     }
   }
   return parts.join("\n");
@@ -50,24 +64,69 @@ async function loadHarness(root) {
 
 function runNode(file) {
   try {
-    execFileSync(process.execPath, [file], { encoding: "utf8" });
+    // 用 -e + 直接 eval 执行，使顶层 this 为 globalThis（与 test262 期望一致，
+    // 避免 Node CJS 包装把顶层 this 变成 module.exports）。
+    execFileSync(
+      process.execPath,
+      ["-e", "eval(require('fs').readFileSync(process.argv[1],'utf8'))", file],
+      { encoding: "utf8" },
+    );
     return { ok: true, error: "" };
   } catch (err) {
     return { ok: false, error: String(err.stderr || err.message) };
   }
 }
 
-export async function runFile(file, root) {
+/** 读取忽略列表：每行一个 glob（`*` 通配），`/` 开头视为正则。 */
+export async function loadIgnore(file) {
+  let text = "";
+  try {
+    text = await readFile(file, "utf8");
+  } catch {
+    return [];
+  }
+  return text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith("#"));
+}
+
+/** 判断相对路径是否命中忽略规则。 */
+function isIgnored(relPath, patterns) {
+  const posix = relPath.split("\\").join("/");
+  for (const p of patterns) {
+    if (p.startsWith("/")) {
+      try {
+        if (new RegExp(p.slice(1)).test(posix)) return true;
+      } catch {
+        // 无效正则忽略
+      }
+    } else {
+      const re = new RegExp(
+        "^" + p.split("*").map((s) => s.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join(".*") + "$",
+      );
+      if (re.test(posix)) return true;
+    }
+  }
+  return false;
+}
+
+export async function runFile(file, root, options = {}) {
+  const mode = options.mode ?? "differential";
   const raw = await readFile(file, "utf8");
-  const { flags, body } = parseFrontmatter(raw);
-  const harness = root ? await loadHarness(root) : "";
+  const { flags, includes, body } = parseFrontmatter(raw);
+  const harness = root ? await loadHarness(root, includes) : "";
 
   // 跳过 module / async 用例（需要 ESM/异步 harness，暂不支持）。
   if (flags.includes("module") || flags.includes("async")) {
     return { file, status: "skip", reason: flags.join(",") };
   }
 
-  const prefix = (flags.includes("strict") ? '"use strict";\n' : "") + harness;
+  // 最小 $262 宿主桩：部分 harness（detachArrayBuffer/atomicsHelper）依赖它。
+  const hostStub =
+    'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n';
+  const prefix =
+    hostStub + (flags.includes("strict") ? '"use strict";\n' : "") + harness;
   const source = prefix + body;
 
   const dir = await mkdtemp(join(tmpdir(), "bv262-"));
@@ -77,25 +136,37 @@ export async function runFile(file, root) {
     const native = runNode(nativeFile);
 
     let vm = { ok: true, error: "" };
+    let compileError = "";
     try {
+      // vm 模式：编译失败即 unsupported，不回退原生。
       const { code } = obfuscate(source, {
-        fallback: "native",
+        fallback: mode === "vm" ? "error" : "native",
         format: "iife",
       });
       const vmFile = join(dir, "vm.js");
       await writeFile(vmFile, code);
       vm = runNode(vmFile);
     } catch (err) {
-      vm = { ok: false, error: `compile: ${String(err.message || err)}` };
+      compileError = String(err.message || err);
+      vm = { ok: false, error: `compile: ${compileError}` };
     }
 
-    const status =
-      native.ok && vm.ok
-        ? "pass"
-        : native.ok && !vm.ok
-          ? "mismatch"
-          : "native-fail";
-    return { file, status, native, vm };
+    let status;
+    if (mode === "vm") {
+      if (!native.ok && (compileError || !vm.ok)) status = "pass"; // 预期失败（negative）
+      else if (compileError) status = "unsupported";
+      else if (native.ok && !vm.ok) status = "mismatch";
+      else if (native.ok && vm.ok) status = "pass";
+      else status = "mismatch"; // 原生失败但 VM 通过
+    } else {
+      status =
+        native.ok && vm.ok
+          ? "pass"
+          : native.ok && !vm.ok
+            ? "mismatch"
+            : "native-fail";
+    }
+    return { file, status, native, vm, compileError };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -116,10 +187,18 @@ async function collect(dir, filter) {
   return out;
 }
 
-export async function runDir(root, filter) {
+export async function runDir(root, filter, options = {}) {
   const files = await collect(root, filter);
+  const ignore = options.ignore ?? [];
   const results = [];
-  for (const file of files) results.push(await runFile(file, root));
+  for (const file of files) {
+    const rel = relative(root, file);
+    if (isIgnored(rel, ignore)) {
+      results.push({ file, status: "ignored", reason: rel });
+      continue;
+    }
+    results.push(await runFile(file, root, options));
+  }
   return results;
 }
 
@@ -128,30 +207,60 @@ function summarize(results) {
     total: results.length,
     pass: 0,
     mismatch: 0,
+    unsupported: 0,
     "native-fail": 0,
     skip: 0,
+    ignored: 0,
   };
   for (const r of results) counts[r.status]++;
   return counts;
 }
 
-const args = process.argv.slice(2);
-const rootArg = args.indexOf("--root");
-const filterArg = args.indexOf("--filter");
-const root =
-  rootArg >= 0
-    ? args[rootArg + 1]
-    : fileURLToPath(new URL("./fixtures/es5", import.meta.url));
-const filter = filterArg >= 0 ? args[filterArg + 1] : undefined;
+function argValue(args, name) {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
 
-const results = await runDir(root, filter);
-console.log(JSON.stringify(summarize(results), null, 2));
+const args = process.argv.slice(2);
+const root =
+  argValue(args, "--root") ??
+  fileURLToPath(new URL("./fixtures/es5", import.meta.url));
+const filter = argValue(args, "--filter");
+const mode = argValue(args, "--mode") ?? "differential";
+const ignoreFile =
+  argValue(args, "--ignore") ??
+  fileURLToPath(new URL("./ignore.txt", import.meta.url));
+const reportFile = argValue(args, "--report");
+const unsupportedOut = argValue(args, "--unsupported-out");
+
+const ignore = await loadIgnore(ignoreFile);
+const results = await runDir(root, filter, { mode, ignore });
+const summary = summarize(results);
+
+console.log(JSON.stringify(summary, null, 2));
 for (const r of results.filter(
-  (x) => x.status === "mismatch" || x.status === "native-fail",
+  (x) => x.status === "mismatch" || x.status === "unsupported" || x.status === "native-fail",
 )) {
   console.log(`${r.status}: ${relative(root, r.file)}`);
+  if (r.status === "unsupported" && r.compileError)
+    console.log(`  compile: ${r.compileError.split("\n")[0]}`);
   if (r.native && !r.native.ok)
     console.log(`  native: ${r.native.error.split("\n")[0]}`);
   if (r.vm && !r.vm.ok) console.log(`  vm: ${r.vm.error.split("\n")[0]}`);
 }
-process.exitCode = results.some((r) => r.status === "mismatch") ? 1 : 0;
+
+if (reportFile) {
+  await writeFile(reportFile, JSON.stringify({ summary, results }, null, 2));
+}
+if (unsupportedOut) {
+  const list = results
+    .filter((r) => r.status === "unsupported")
+    .map((r) => relative(root, r.file).split("\\").join("/"));
+  await writeFile(unsupportedOut, list.join("\n") + (list.length ? "\n" : ""));
+}
+
+process.exitCode = results.some(
+  (r) => r.status === "mismatch" || r.status === "unsupported",
+)
+  ? 1
+  : 0;

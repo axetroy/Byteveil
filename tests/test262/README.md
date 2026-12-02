@@ -1,13 +1,36 @@
-# Test262 差分（复用官方套件）
+# Test262 差分 / VM 运行（复用官方套件）
 
-本目录用于复用 [Test262](https://github.com/tc39/test262) 做差分回归，而非重复造轮子。
-官方套件以 **git submodule** 形式固定在 `test262/`（锁定 commit，可复现）。
+本目录复用 [Test262](https://github.com/tc39/test262) 做回归，官方套件以 **git submodule** 固定在 `test262/`（锁定 commit，可复现）。
 
 ## 组成
 
-- `runner.mjs`：差分运行器。读取 frontmatter 与 `harness/assert.js`，原生执行 + 虚拟化执行（`fallback: "native"`），比较结果。
+- `runner.mjs`：运行器，支持两种模式（见下）。
+- `ignore.txt`：忽略列表（vm 模式下跳过已知未支持用例）。
 - `fixtures/es5/`：仓库内精选 ES5 用例（无 Test262 检出时用于 CI 冒烟）。
 - `differential.test.ts`：对 `fixtures/es5` 的 vitest 差分（随 `pnpm run test` 运行）。
+
+## 两种模式
+
+### 1. 差分模式（默认）
+虚拟化用 `fallback: "native"`，比较“原生执行”与“虚拟化执行”是否一致。
+适合回归：不支持的语法会回退原生，多数用例 pass，`mismatch` 才是语义差异。
+
+```bash
+node tests/test262/runner.mjs --root test262 --filter test/language/expressions/
+```
+
+### 2. VM 模式（逐个修复未支持项）
+真正把用例虚拟化后跑在 VM 上，**编译失败记为 `unsupported`（不回退原生）**，
+运行期抛错或与原生不一致记为 `mismatch`。配合忽略列表逐个消化：
+
+```bash
+# 跑一个子集，导出未支持清单
+node tests/test262/runner.mjs --root test262 --mode vm \
+  --filter test/language/expressions/ \
+  --unsupported-out unsupported.txt
+
+# 把确认暂不处理的条目加入 ignore.txt（每行一个 glob），修复后删除对应行
+```
 
 ## 用法
 
@@ -18,16 +41,18 @@ git submodule update --init --depth 1 test262
 # 2) 构建（runner 依赖 dist）
 pnpm run build
 
-# 3) 运行差分（可加 --filter 缩小范围）
+# 3) 运行（差分 / VM）
 node tests/test262/runner.mjs --root test262 --filter test/language/expressions/
+node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/
 ```
 
 首次克隆仓库时也可直接 `git clone --recursive` 一并拉取子模块。
 
-输出为 JSON 汇总（total/pass/mismatch/native-fail/skip）与失败清单。CI 中由 `.github/workflows/test262.yml`（手动/每周，非阻塞）执行。
+## 状态与忽略列表
 
-## 说明
+- 状态：`pass` / `mismatch` / `unsupported` / `native-fail` / `skip` / `ignored`。
+- `module` / `async` 用例默认 `skip`（需要 ESM/异步 harness）。
+- `ignore.txt`：每行一个 glob（`*` 通配），`/` 开头按正则；匹配到的用例记为 `ignored`。
+- 常用参数：`--report <file>` 输出完整 JSON 报告；`--unsupported-out <file>` 导出未支持清单。
 
-- `module` / `async` 用例暂跳过（需要 ESM/异步 harness）。
-- 不支持的语法会 `fallback: native`，因此多数用例应与原生一致（pass）；`mismatch` 才是需要关注的语义差异。
-- 子模块固定 commit，升级 Test262 只需 `git submodule update --remote test262` 并提交指针变更。
+CI 中由 `.github/workflows/test262.yml`（手动/每周，非阻塞）执行差分。子模块固定 commit，升级只需 `git submodule update --remote test262` 并提交指针变更。

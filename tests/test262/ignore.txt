@@ -1,0 +1,11 @@
+# Test262 忽略列表（vm 模式）
+#
+# 每行一个 glob（`*` 通配任意字符），匹配相对 root 的 POSIX 路径；
+# 以 `/` 开头则按正则匹配。`#` 开头为注释。
+#
+# 用法：先跑 vm 模式，用 --unsupported-out 导出未支持用例，再把确认
+# 暂不处理的条目粘贴到这里。修复后删除对应行即可重新纳入。
+#
+# 示例：
+# test/language/types/with/*
+# /test\/language\/.*\/direct-eval/
