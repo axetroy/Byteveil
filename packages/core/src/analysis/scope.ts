@@ -557,6 +557,10 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "test")), ctx);
         return;
 
+      case "LabeledStatement":
+        this.visitStatement(asNode(field(node, "body"))!, ctx, false);
+        return;
+
       case "BreakStatement":
       case "ContinueStatement":
         return;

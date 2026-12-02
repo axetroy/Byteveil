@@ -45,6 +45,12 @@ export class IRBuilder {
   private readonly finallyStack: Node[] = [];
   /** >0 表示正在编译 finally 体（其中 return 不支持）。 */
   private inFinally = 0;
+  /** 标签目标栈：标签名 → { break, continue? }。 */
+  private readonly labelStack: {
+    name: string;
+    break: BlockId;
+    continue?: BlockId;
+  }[] = [];
 
   constructor(
     private readonly analyzed: AnalyzedFunction,
@@ -187,6 +193,15 @@ export class IRBuilder {
     return this.handlerStack[this.handlerStack.length - 1];
   }
 
+  private findLabel(
+    name: string,
+  ): { name: string; break: BlockId; continue?: BlockId } | undefined {
+    for (let i = this.labelStack.length - 1; i >= 0; i--) {
+      if (this.labelStack[i]!.name === name) return this.labelStack[i];
+    }
+    return undefined;
+  }
+
   private start(id: BlockId): void {
     this.current = this.blocks[id]!;
   }
@@ -241,6 +256,8 @@ export class IRBuilder {
   private compileStatements(statements: unknown): void {
     if (!Array.isArray(statements)) return;
     for (const statement of statements) {
+      // 块已终结（如 break/return/throw）后，后续语句不可达，停止编译。
+      if (this.isClosed(this.current.id)) break;
       const node = asNode(statement);
       if (node) this.compileStatement(node);
     }
@@ -326,7 +343,41 @@ export class IRBuilder {
         this.compileFor(node);
         return;
 
-      case "BreakStatement":
+      case "LabeledStatement": {
+        const labelName = String(field(asNode(field(node, "label"))!, "name"));
+        const body = asNode(field(node, "body"))!;
+        if (body.type === "WhileStatement") {
+          this.compileWhile(body, labelName);
+          return;
+        }
+        if (body.type === "DoWhileStatement") {
+          this.compileDoWhile(body, labelName);
+          return;
+        }
+        if (body.type === "ForStatement") {
+          this.compileFor(body, labelName);
+          return;
+        }
+        // 非循环标签：break 目标为语句之后的块。
+        const breakBlock = this.newBlock();
+        this.labelStack.push({ name: labelName, break: breakBlock.id });
+        this.compileStatement(body);
+        this.labelStack.pop();
+        if (!this.isClosed(this.current.id))
+          this.terminate({ op: "jump", target: breakBlock.id });
+        this.start(breakBlock.id);
+        return;
+      }
+
+      case "BreakStatement": {
+        const labelNode = asNode(field(node, "label"));
+        if (labelNode) {
+          const name = String(field(labelNode, "name"));
+          const entry = this.findLabel(name);
+          if (!entry) throw new Error(`IR 构建错误：未定义的标签 ${name}`);
+          this.terminate({ op: "jump", target: entry.break });
+          return;
+        }
         if (this.breakStack.length === 0) {
           throw new Error("IR 构建错误：break 不在循环或 switch 内");
         }
@@ -335,8 +386,19 @@ export class IRBuilder {
           target: this.breakStack[this.breakStack.length - 1]!,
         });
         return;
+      }
 
-      case "ContinueStatement":
+      case "ContinueStatement": {
+        const labelNode = asNode(field(node, "label"));
+        if (labelNode) {
+          const name = String(field(labelNode, "name"));
+          const entry = this.findLabel(name);
+          if (!entry || entry.continue === undefined) {
+            throw new Error(`IR 构建错误：标签 ${name} 不是可 continue 的循环`);
+          }
+          this.terminate({ op: "jump", target: entry.continue });
+          return;
+        }
         if (this.continueStack.length === 0) {
           throw new Error("IR 构建错误：continue 不在循环内");
         }
@@ -345,6 +407,7 @@ export class IRBuilder {
           target: this.continueStack[this.continueStack.length - 1]!,
         });
         return;
+      }
 
       case "SwitchStatement":
         this.compileSwitch(node);
@@ -479,7 +542,7 @@ export class IRBuilder {
     this.start(mergeBlock.id);
   }
 
-  private compileWhile(node: Node): void {
+  private compileWhile(node: Node, label?: string): void {
     const testBlock = this.newBlock();
     const bodyBlock = this.newBlock();
     const exitBlock = this.newBlock();
@@ -492,16 +555,23 @@ export class IRBuilder {
     this.start(bodyBlock.id);
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(testBlock.id);
+    if (label)
+      this.labelStack.push({
+        name: label,
+        break: exitBlock.id,
+        continue: testBlock.id,
+      });
     this.compileStatement(asNode(field(node, "body"))!);
     this.breakStack.pop();
     this.continueStack.pop();
+    if (label) this.labelStack.pop();
     if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: testBlock.id });
 
     this.start(exitBlock.id);
   }
 
-  private compileDoWhile(node: Node): void {
+  private compileDoWhile(node: Node, label?: string): void {
     // do { body } while (test);  —— 先执行一次再判断。
     const bodyBlock = this.newBlock();
     const testBlock = this.newBlock();
@@ -511,9 +581,16 @@ export class IRBuilder {
     this.start(bodyBlock.id);
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(testBlock.id);
+    if (label)
+      this.labelStack.push({
+        name: label,
+        break: exitBlock.id,
+        continue: testBlock.id,
+      });
     this.compileStatement(asNode(field(node, "body"))!);
     this.breakStack.pop();
     this.continueStack.pop();
+    if (label) this.labelStack.pop();
     if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: testBlock.id });
 
@@ -524,7 +601,7 @@ export class IRBuilder {
     this.start(exitBlock.id);
   }
 
-  private compileFor(node: Node): void {
+  private compileFor(node: Node, label?: string): void {
     const init = asNode(field(node, "init"));
     if (init) {
       if (init.type === "VariableDeclaration") this.compileStatement(init);
@@ -552,9 +629,16 @@ export class IRBuilder {
     this.start(bodyBlock.id);
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
+    if (label)
+      this.labelStack.push({
+        name: label,
+        break: exitBlock.id,
+        continue: updateBlock.id,
+      });
     this.compileStatement(asNode(field(node, "body"))!);
     this.breakStack.pop();
     this.continueStack.pop();
+    if (label) this.labelStack.pop();
     if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: updateBlock.id });
 
