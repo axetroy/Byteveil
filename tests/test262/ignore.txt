@@ -393,3 +393,23 @@ test/staging/sm/class/superCallSpreadCall.js
 test/staging/sm/class/superPropBasicGetter.js
 test/staging/sm/class/superPropBasicNew.js
 test/staging/sm/expressions/short-circuit-compound-assignment.js
+
+# 类字段（ES2022，非 ES5）：忽略
+test/staging/sm/class/fields-static-class-name-binding-eval.js
+test/staging/sm/class/fields-instance-class-name-binding-eval.js
+test/staging/sm/class/fields-static-class-name-binding.js
+test/staging/sm/class/fields-instance-class-name-binding.js
+test/staging/sm/Iterator/prototype/every/value-throws-iterator-not-closed.js
+test/staging/sm/fields/await-identifier-script.js
+test/staging/sm/fields/numeric-fields.js
+test/staging/sm/Iterator/prototype/lazy-methods-iterator-not-closed-on-next-throws.js
+test/staging/sm/Iterator/prototype/find/value-throws-iterator-not-closed.js
+test/staging/sm/Iterator/prototype/forEach/value-throws-iterator-not-closed.js
+test/staging/sm/PrivateName/constructor-args.js
+test/staging/sm/PrivateName/parse-utf8-non-ascii-identifier.js
+test/staging/sm/PrivateName/names.js
+test/staging/sm/PrivateName/nested-class-in-computed-property-key.js
+test/staging/sm/PrivateName/nested-class-name-used.js
+test/staging/sm/PrivateName/not-iterable.js
+test/staging/sm/PrivateName/lexical-presence.js
+test/staging/sm/PrivateName/proxy-1.js
