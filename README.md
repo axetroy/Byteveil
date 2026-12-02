@@ -13,10 +13,11 @@ analysis — not to provide cryptographic secrecy. See
 
 ## Packages
 
-| Package         | npm name         | Purpose                          |
-| --------------- | ---------------- | -------------------------------- |
-| `packages/core` | `@byteveil/core` | Compiler pipeline & public API   |
-| `packages/cli`  | `byteveil`       | `byteveil` CLI + re-exported API |
+| Package           | npm name           | Purpose                          |
+| ----------------- | ------------------ | -------------------------------- |
+| `packages/core`   | `@byteveil/core`   | Compiler pipeline & public API   |
+| `packages/cli`    | `byteveil`         | `byteveil` CLI + re-exported API |
+| `packages/plugin` | `@byteveil/plugin` | Vite / Rollup / Webpack 构建插件 |
 
 ## Requirements
 
