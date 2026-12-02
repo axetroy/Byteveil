@@ -51,14 +51,16 @@ total    = collected - out
 ### 2.3 当前状态（2026-12-03，ES5）
 
 ```
-collected 54100   out 32495   total 21605
-pass 8006   mismatch 1639   unsupported 119   skip 457   ignored 11384
-coverage 37.06%
+collected 54100   out 34941   total 19159
+pass 16011   mismatch 1977   unsupported 137   skip 461   ignored 573
+coverage 83.57%
 ```
 
-按 `pass / total` 口径，P1 的 90% 需要 **pass ≥ 19445**（当前 8006）。
-只修完 mismatch + unsupported 也只能到 9764（45.2%）——因为 `ignored` 的 11384 个
-用例仍在分母里。**因此 P1 的真正前置是 M6（realm 隔离）与 M7（收回忽略项）**。
+按 `pass / total` 口径，P1 的 90% 需要 **pass ≥ 17244**，当前还差 **1233**。
+
+> 2026-12-03 的重要修正：vm 模式改为**每个用例独立 realm**，并撤销了此前因
+> 「污染内置原型」而忽略的 built-ins 目录（M6 的主要部分已完成）。此前 37% 的数字
+> 同时受「共享 realm 污染」与「过度忽略」影响，不可与当前数字直接比较。
 
 分版本用例规模（`node tests/test262/version-groups.mjs`）：
 
@@ -87,21 +89,26 @@ M0 骨架与函数发现 → M1 字节码 + 栈式 VM → M2 受限 JS 编译 �
 → M4 语言语义扩展 → M5 混淆与工程化（opcode 随机化、可复现构建、常量池扰动、
 Runtime 裁剪、指令融合、构建插件、基准）。
 
-### M6：realm 隔离与宿主互操作
+### M6：realm 隔离与宿主互操作（✅ 主体已完成）
 
-**问题**：当前 VM 与测试共享同一个 realm，测试用例对内置原型的改写/冻结会污染后续用例
-（例如 `Object.defineProperty(Array.prototype, "0", ...)` 会让 VM 运行时自身报错）。
-因此一批「检验内置对象行为」的用例被整体忽略，成为覆盖率的隐性天花板。
+**问题**：VM 与测试共享同一 realm 时，测试对内置原型的改写/删除会污染后续用例。
+典型例子：`propertyHelper.verifyProperty` 会**删除属性**来验证 `configurable`，
+于是「先跑 native 再跑 VM」会让 `String.prototype.big.name` 消失，出现大量
+"name should be an own property" 假失败。
 
-**任务**
+**已落地**
 
-- 设计 **用例级隔离**：每个用例在独立 realm 执行，同时保证 VM 句柄、内置对象、
-  `instanceof` 身份在同一 realm 内自洽（此前「每用例新建 vm context」因跨 realm 身份不一致失败）。
-- 候选方案
-  1. 在独立 `vm.Context` 内运行「VM 产物 + 测试」，通过注入的桥接对象访问宿主能力；
-  2. 以 worker 为隔离单元，worker 内创建 context 并保证 VM Runtime 与测试同 realm；
-  3. 运行期快照/恢复被污染的内置对象（成本低但覆盖不全）。
-- 交付验收：撤销 §6 中「污染内置原型」类忽略项后，ES5 mismatch 不升反降。
+- vm 模式**每个用例独立 realm**（`--fresh-realm`，默认开启）：native 与 VM 各自新建
+  `vm.Context`，互不污染。
+- harness 在每个 realm 的**全局作用域**先执行一次，测试通过全局名访问
+  `assert` / `verifyProperty`（与官方 runner 一致）。
+- 撤销了此前因「污染内置原型」而忽略的 built-ins 目录（Array / String / Object /
+  Date / Function / Set / Map / RegExp / DataView 等）。
+
+**效果**：`test/annexB/built-ins` 从 97 pass / 59 mismatch → **156/156 全通过**；
+ES5 整体 pass 8006 → **16011**。
+
+**遗留**：`--shared-realm` 仅保留作快速冒烟；仍需支持 `module` / `async` 用例的执行环境。
 
 ### M7：ES5 收口到 90%+
 
@@ -194,8 +201,11 @@ node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
 - **忽略项计入 `total`**：新增忽略会直接降低覆盖率，因此无法用忽略提升指标；
   评审时对比 `ignored` 数量与 `total` 变化。
 
-当前忽略项（11384 个，计入分母）：`with`、getter/setter（待 M7 撤销）、`super`（待 M7 撤销）、
-类字段（待 M10）、`YieldExpression`（待 M8）、`eval`、污染内置原型的用例（待 M6 撤销）。
+当前忽略项（573 个，计入分母）：`with`、getter/setter（待 M7 撤销）、`super`（待 M7 撤销）、
+类字段（待 M10）、`YieldExpression`（待 M8）、`eval`。污染内置原型类忽略已在 M6 撤销。
+
+忽略机制支持两类条目：路径 glob，以及 `@reason <编译错误子串>`（按整类语法忽略，
+新增文件会自动纳入，避免遗漏）。
 
 ## 7. 风险
 

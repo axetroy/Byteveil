@@ -155,12 +155,21 @@ export async function loadIgnore(file) {
   try {
     text = await readFile(file, "utf8");
   } catch {
-    return [];
+    return { patterns: [], reasons: [] };
   }
-  return text
-    .split("\n")
-    .map((s) => s.trim())
-    .filter((s) => s && !s.startsWith("#"));
+  const patterns = [];
+  const reasons = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    // `@reason <substring>`：按编译错误信息忽略（覆盖整类语法，含新增文件）。
+    if (line.startsWith("@reason ")) {
+      reasons.push(line.slice("@reason ".length).trim());
+      continue;
+    }
+    patterns.push(line);
+  }
+  return { patterns, reasons };
 }
 
 /** 判断相对路径是否命中忽略规则。 */
@@ -274,8 +283,13 @@ export async function runFile(file, root, options = {}) {
     let status;
     if (mode === "vm") {
       if (!native.ok && (compileError || !vm.ok)) status = "pass"; // 预期失败（negative）
-      else if (compileError) status = "unsupported";
-      else if (native.ok && !vm.ok) status = "mismatch";
+      else if (compileError) {
+        // 按 ignore.txt 的 @reason 忽略整类不支持语法（忽略仍计入 total）。
+        const reason = (options.ignoreReasons ?? []).find((r) =>
+          compileError.includes(r),
+        );
+        status = reason ? "ignored" : "unsupported";
+      } else if (native.ok && !vm.ok) status = "mismatch";
       else if (native.ok && vm.ok) status = "pass";
       else status = "mismatch"; // 原生失败但 VM 通过
     } else {
@@ -310,7 +324,7 @@ async function collect(dir, filter) {
 export async function runDir(root, filter, options = {}) {
   let files = await collect(root, filter);
   if (options.limit) files = files.slice(0, options.limit);
-  const ignore = options.ignore ?? [];
+  const ignore = options.ignore ?? { patterns: [], reasons: [] };
   const done = options.doneSet ?? new Set();
   const concurrency = Math.max(1, options.concurrency ?? 1);
   const dir = concurrency === 1 ? await mkdtemp(join(tmpdir(), "bv262-")) : undefined;
@@ -320,11 +334,15 @@ export async function runDir(root, filter, options = {}) {
     const rel = relative(root, file).split("\\").join("/");
     if (done.has(rel)) return null;
     let result;
-    if (isIgnored(rel, ignore)) {
+    if (isIgnored(rel, ignore.patterns)) {
       result = { file, status: "ignored", reason: rel };
     } else {
       try {
-        result = await runFile(file, root, { ...options, dir });
+        result = await runFile(file, root, {
+          ...options,
+          dir,
+          ignoreReasons: ignore.reasons,
+        });
       } catch (err) {
         // 单例异常不中断整轮。
         result = { file, status: "error", error: String(err.stack || err) };
@@ -347,12 +365,13 @@ export async function runDir(root, filter, options = {}) {
       es5: options.es5,
       version: options.version,
       freshRealm: options.freshRealm,
+      ignoreReasons: ignore.reasons,
     };
     const tasks = [];
     for (const file of files) {
       const rel = relative(root, file).split("\\").join("/");
       if (done.has(rel)) continue;
-      if (isIgnored(rel, ignore)) {
+      if (isIgnored(rel, ignore.patterns)) {
         const r = { file, status: "ignored", reason: rel };
         results.push(r);
         if (options.onResult) await options.onResult(r);
