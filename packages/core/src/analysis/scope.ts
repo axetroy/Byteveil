@@ -279,10 +279,13 @@ export class ScopeAnalyzer {
     ).length;
 
     const body = asNode(field(fn, "body"));
-    if (!body || body.type !== "BlockStatement") {
-      throw new Error("M4 仅支持块体函数");
+    if (!body) throw new Error("M4 缺少函数体");
+    if (body.type === "BlockStatement") {
+      this.visitStatements(field(body, "body"), ctx, true);
+    } else {
+      // 简洁体箭头函数：函数体是一个表达式，按返回值遍历。
+      this.visitExpression(body, ctx);
     }
-    this.visitStatements(field(body, "body"), ctx, true);
 
     return analyzed;
   }

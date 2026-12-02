@@ -80,7 +80,13 @@ export class IRBuilder {
   compileBody(): void {
     this.compilePrologue();
     const body = asNode(field(this.fn, "body"));
-    if (body) this.compileStatements(field(body, "body"));
+    if (body?.type === "BlockStatement") {
+      this.compileStatements(field(body, "body"));
+    } else if (body) {
+      // 简洁体箭头函数：表达式即返回值。
+      this.compileExpression(body);
+      this.terminate({ op: "return" });
+    }
     // 函数体自然结束：显式返回（构造函数由运行时替换为 constructResult）。
     if (!this.isClosed(this.current.id)) this.terminate({ op: "return" });
   }

@@ -132,7 +132,7 @@ describe("M2：不支持语法应报错", () => {
     expect(runVM(src, "f", [5, 1])).toBe(6);
   });
 
-  it("表达式体箭头函数被拒绝", () => {
-    expect(() => compile(`const f = (a) => a + 1;`)).toThrow(/块体/);
+  it("表达式体箭头函数已支持", () => {
+    expect(() => compile(`const f = (a) => a + 1;`)).not.toThrow();
   });
 });
