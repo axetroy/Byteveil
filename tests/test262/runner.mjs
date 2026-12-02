@@ -204,27 +204,51 @@ async function collect(dir, filter) {
 export async function runDir(root, filter, options = {}) {
   const files = await collect(root, filter);
   const ignore = options.ignore ?? [];
-  const dir = await mkdtemp(join(tmpdir(), "bv262-"));
+  const done = options.doneSet ?? new Set();
+  const concurrency = Math.max(1, options.concurrency ?? 1);
+  const dir = concurrency === 1 ? await mkdtemp(join(tmpdir(), "bv262-")) : undefined;
   const results = [];
-  try {
-    for (const file of files) {
-      const rel = relative(root, file).split("\\").join("/");
-      let result;
-      if (isIgnored(rel, ignore)) {
-        result = { file, status: "ignored", reason: rel };
-      } else {
-        try {
-          result = await runFile(file, root, { ...options, dir });
-        } catch (err) {
-          // 单例异常不中断整轮。
-          result = { file, status: "error", error: String(err.stack || err) };
-        }
+
+  const handle = async (file) => {
+    const rel = relative(root, file).split("\\").join("/");
+    if (done.has(rel)) return null;
+    let result;
+    if (isIgnored(rel, ignore)) {
+      result = { file, status: "ignored", reason: rel };
+    } else {
+      try {
+        result = await runFile(file, root, { ...options, dir });
+      } catch (err) {
+        // 单例异常不中断整轮。
+        result = { file, status: "error", error: String(err.stack || err) };
       }
-      results.push(result);
-      if (options.onResult) await options.onResult(result);
+    }
+    if (options.onResult) await options.onResult(result);
+    return result;
+  };
+
+  try {
+    if (concurrency === 1) {
+      for (const file of files) {
+        const r = await handle(file);
+        if (r) results.push(r);
+      }
+    } else {
+      // 并发：每个任务独立临时目录，避免 native.js/vm.js 互相覆盖。
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < files.length) {
+          const file = files[cursor++];
+          const r = await handle(file);
+          if (r) results.push(r);
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, files.length) }, worker),
+      );
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true });
   }
   return results;
 }
@@ -264,8 +288,29 @@ const reportFile = argValue(args, "--report");
 const summaryOut = argValue(args, "--summary-out");
 const perFile = argValue(args, "--per-file");
 const unsupportedOut = argValue(args, "--unsupported-out");
+const concurrency = Number(argValue(args, "--concurrency") ?? "1");
+const resumeFile = argValue(args, "--resume");
 
 const ignore = await loadIgnore(ignoreFile);
+
+// 断点续跑：读取已完成的文件集合，跳过它们。
+const doneSet = new Set();
+if (resumeFile) {
+  let text = "";
+  try {
+    text = await readFile(resumeFile, "utf8");
+  } catch {
+    // 无已完成文件
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      doneSet.add(JSON.parse(line).file);
+    } catch {
+      // 忽略坏行
+    }
+  }
+}
 
 // 逐文件流式写入（JSONL），中途中断也能保留已完成结果。
 const onResult = perFile
@@ -283,8 +328,14 @@ const onResult = perFile
       )
   : undefined;
 
-if (perFile) await writeFile(perFile, "");
-const results = await runDir(root, filter, { mode, ignore, onResult });
+if (perFile && !resumeFile) await writeFile(perFile, "");
+const results = await runDir(root, filter, {
+  mode,
+  ignore,
+  onResult,
+  concurrency,
+  doneSet,
+});
 const summary = summarize(results);
 
 console.log(JSON.stringify(summary, null, 2));

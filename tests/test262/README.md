@@ -53,6 +53,6 @@ node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/ex
 - 状态：`pass` / `mismatch` / `unsupported` / `native-fail` / `skip` / `ignored`。
 - `module` / `async` 用例默认 `skip`（需要 ESM/异步 harness）。
 - `ignore.txt`：每行一个 glob（`*` 通配），`/` 开头按正则；匹配到的用例记为 `ignored`。
-- 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL（中途中断也保留）；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单。
+- 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL（中途中断也保留）；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单；`--concurrency N` 并发运行（默认 1）；`--resume <jsonl>` 跳过已完成文件、追加续跑。
 
 CI 中由 `.github/workflows/test262.yml`（手动/每周，非阻塞）执行差分。子模块固定 commit，升级只需 `git submodule update --remote test262` 并提交指针变更。
