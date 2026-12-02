@@ -30,8 +30,8 @@
 {
   "total": 54100,
   "pass": 4840,
-  "mismatch": 11741,
-  "unsupported": 2113,
+  "mismatch": 12549,
+  "unsupported": 1305,
   "skip": 461,
   "ignored": 34945,
   "coverage": 0.25890660104846475

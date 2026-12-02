@@ -1120,16 +1120,16 @@ export class IRBuilder {
     const args = field(node, "arguments");
     const argc = Array.isArray(args) ? args.length : 0;
 
-    if (callee.type === "Identifier") {
-      this.emit({ op: "push-undefined" });
-      this.compileExpression(callee);
-    } else if (callee.type === "MemberExpression") {
+    if (callee.type === "MemberExpression") {
       this.compileExpression(asNode(field(callee, "object"))!);
       this.emit({ op: "dup" });
       this.compileComputedKey(callee);
       this.emit({ op: "get-property" });
     } else {
-      throw new Error("IR 构建错误：不支持的调用目标");
+      // 其余调用目标（IIFE、间接 eval、链式调用结果等）按普通表达式编译，
+      // this 为 undefined；成员表达式才需要绑定对象作为 receiver。
+      this.emit({ op: "push-undefined" });
+      this.compileExpression(callee);
     }
 
     if (Array.isArray(args)) {
