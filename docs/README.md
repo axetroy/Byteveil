@@ -3,5 +3,6 @@
 Additional documentation lives here as the project evolves.
 
 - Architecture: [../DESIGN.md](../DESIGN.md)
-- Support matrix (Supported / Experimental / Unsupported): to be added with M2
-- CLI reference: to be added with M3
+- Roadmap & quality goals: [../ROADMAP.md](../ROADMAP.md)
+- Support matrix: [supported-syntax.md](./supported-syntax.md)
+- Test262 differential / VM suite: [../tests/test262/README.md](../tests/test262/README.md)

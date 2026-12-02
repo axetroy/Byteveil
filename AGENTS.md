@@ -73,7 +73,7 @@ pnpm run release        # 构建并通过 Changesets 发布
 - **M4（已完成）**：对象 / 数组字面量、`this` 与方法调用、`typeof` / `void`、闭包与共享 Cell、`try/catch/finally`、默认 / rest / 解构参数、类与 `new`、ESM 模块边界、**`async/await`（生成器式挂起/恢复 + 任务调度器）**。
 - **M5（已完成）**：Opcode 随机化（种子化）、可复现构建（`--seed`）、常量池布局扰动、Runtime Feature 裁剪、指令融合（`*-CONST`）、构建插件（Vite / Rollup / Webpack，`@byteveil/plugin`）、性能基准（`pnpm run bench`）。
 
-> **里程碑 M0–M5 全部完成。** 后续为持续迭代（更多语言语义、更强混淆、性能优化、生态插件）。
+> **里程碑 M0–M5 全部完成。** 后续路线与质量目标（Test262 通过率）见 [ROADMAP.md](./ROADMAP.md)。
 
 ## 7. 关键原则（摘自 DESIGN.md）
 

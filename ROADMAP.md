@@ -1,0 +1,203 @@
+# Byteveil 路线图（ROADMAP）
+
+本文件记录项目的长期方向、质量目标与执行方法。架构细节见 [DESIGN.md](./DESIGN.md)，
+当前能力边界见 [docs/supported-syntax.md](./docs/supported-syntax.md)。
+
+## 1. 愿景与定位
+
+Byteveil 把受限的 JavaScript 函数子集编译成自定义字节码，并嵌入自包含的栈式 VM Runtime，
+用**提高静态分析成本**的方式保护逻辑。它不提供密码学意义上的机密性，也不追求
+「任何 JS 都能跑」——而是在**语义正确**的前提下选择性虚拟化。
+
+由此得出两条不可让步的原则：
+
+1. **语义正确优先于混淆强度**：跑不通的语法就拒绝或回退，不能产出错误结果。
+2. **度量要诚实**：通过率必须可复现、口径一致，且必须同时报告忽略数。
+
+## 2. 质量目标：Test262 通过率
+
+### 2.1 口径
+
+统一使用 `tests/test262/runner.mjs --mode vm`：
+
+```
+coverage = pass / (total - skip - ignored)
+```
+
+- `pass`：用例在 VM 化执行下与原生语义一致（含约定为「原生也失败」的 negative 用例）。
+- `mismatch`：能编译但运行结果/异常与原生不一致 —— **语义缺陷，必须修**。
+- `unsupported`：编译期即不支持 —— **语法缺口，按优先级补**。
+- `skip`：`module` / `async` 等 runner 暂无法承载的用例。
+- `ignored`：明确不做的用例（见 §6），**不计入分母**。
+
+> 覆盖率只作为进度指标，不能替代「mismatch 归零」这一工程质量目标。
+
+### 2.2 阶段目标
+
+| 阶段 | 范围          | 目标             | 判定方式                                 |
+| ---- | ------------- | ---------------- | ---------------------------------------- |
+| P1   | ES5           | ≥ 90%            | `--es5` 全量 ≥ 90%，且 mismatch 逐类清零 |
+| P2   | ES2015        | ≥ 90%            | `--version 2015`                         |
+| P3   | ES2016–ES2020 | 每版 ≥ 90%       | `--version <year>`                       |
+| P4   | ES2021+       | 每版 ≥ 80% → 90% | `--version <year>`                       |
+| P5   | 全量          | ≥ 90%            | 无 `--version`/`--es5` 限制              |
+
+### 2.3 当前状态（2026-12-03，ES5）
+
+```
+total 54100  pass 8006  mismatch 1639  unsupported 119
+skip 457     ignored 43879            coverage 81.99%
+```
+
+可测分母 = 54100 − 457 − 43879 = 9764。距 P1 的 90% 还需 **+782 pass**
+（约 8788/9764），要么修语义、要么补语法；不允许靠扩大 `ignored` 凑数。
+
+分版本用例规模（`node tests/test262/version-groups.mjs`）：
+
+| ES 版本 | 用例数 | 其中 module | 其中 async |
+| ------- | -----: | ----------: | ---------: |
+| ES5     |  19066 |         256 |        199 |
+| ES2015  |   7946 |          35 |         69 |
+| ES2016  |    113 |           0 |          0 |
+| ES2017  |    558 |           0 |        184 |
+| ES2018  |   4798 |           0 |       2892 |
+| ES2019  |     68 |           0 |          0 |
+| ES2020  |   1743 |          75 |        433 |
+| ES2021  |    285 |           0 |         65 |
+| ES2022  |   5421 |         271 |       1262 |
+| ES2023  |    262 |           1 |          0 |
+| ES2024  |   5903 |           0 |          0 |
+| ES2025  |   7837 |         194 |        503 |
+
+> 版本归属由 frontmatter 的 `features` 推断（`tests/test262/versions.mjs`），是近似值。
+
+## 3. 里程碑
+
+### 已完成（M0–M5）
+
+M0 骨架与函数发现 → M1 字节码 + 栈式 VM → M2 受限 JS 编译 → M3 源码替换与自包含输出
+→ M4 语言语义扩展 → M5 混淆与工程化（opcode 随机化、可复现构建、常量池扰动、
+Runtime 裁剪、指令融合、构建插件、基准）。
+
+### M6：realm 隔离与宿主互操作
+
+**问题**：当前 VM 与测试共享同一个 realm，测试用例对内置原型的改写/冻结会污染后续用例
+（例如 `Object.defineProperty(Array.prototype, "0", ...)` 会让 VM 运行时自身报错）。
+因此一批「检验内置对象行为」的用例被整体忽略，成为覆盖率的隐性天花板。
+
+**任务**
+
+- 设计 **用例级隔离**：每个用例在独立 realm 执行，同时保证 VM 句柄、内置对象、
+  `instanceof` 身份在同一 realm 内自洽（此前「每用例新建 vm context」因跨 realm 身份不一致失败）。
+- 候选方案
+  1. 在独立 `vm.Context` 内运行「VM 产物 + 测试」，通过注入的桥接对象访问宿主能力；
+  2. 以 worker 为隔离单元，worker 内创建 context 并保证 VM Runtime 与测试同 realm；
+  3. 运行期快照/恢复被污染的内置对象（成本低但覆盖不全）。
+- 交付验收：撤销 §6 中「污染内置原型」类忽略项后，ES5 mismatch 不升反降。
+
+### M7：ES5 收口到 90%+
+
+按「一处修复覆盖多例」的原则排序：
+
+1. **内置对象语义**（Array / String / Object.defineProperty / Date / Function.prototype 等）
+   —— 依赖 M6 的隔离能力。
+2. **求值顺序细节**：MemberExpression 的 `base` 检查与 `ToPropertyKey` 顺序（compound assignment 系列）。
+3. **getter / setter**：VM 函数已可被宿主调用，可重新实现访问器（此前因句柄不可调用而放弃）。
+4. **`super` 与完整类继承**：`extends` 原型链、home object、父构造调用。
+5. **mapped arguments**：形参与 `arguments` 的双向映射。
+6. **annexB / global-code / function-code**：块级函数声明、全局代码语义。
+7. **`eval`**：仅在能保证作用域注入正确时才做；否则永久忽略（见 §6）。
+
+### M8：ES2015 达标
+
+- `class` 完整语义（继承、super、静态块外的静态成员）
+- 生成器 / 迭代器协议（`yield*`、`Symbol.iterator`）
+- 解构、默认参数、rest/spread 的剩余边界
+- 模块（ESM）边界与 TDZ
+- `Proxy` / `Reflect` 常用路径
+
+### M9：ES2016–ES2020
+
+`async` 迭代、`Object` 新方法、可选链、空值合并、`BigInt`、`Promise` 组合子、
+动态 `import()`、`import.meta`。
+
+### M10：ES2021–ES2025
+
+逻辑赋值、类字段与私有成员、`Array.prototype.at`/`findLast`、`Object.hasOwn`、
+`Set` 方法、`Temporal`（如纳入范围）、装饰器（如纳入范围）。
+
+### M11：工程化与生态
+
+- **CI 门禁**：Test262 `--es5` 全量对比基线，覆盖率下降即失败（当前 workflow 仅非阻塞差分）。
+- 报告可视化：每版本 summary + 趋势
+- 性能：VM 执行开销基准与优化（解释器热路径、常量池布局）
+- 生态：Vite/Rollup/Webpack 插件完善、sourcemap 支持、CLI 增量构建
+
+## 4. 每个特性的闭环流程
+
+```bash
+# 1) 圈定范围（秒级反馈）
+node tests/test262/runner.mjs --root test262 --mode vm --version 2015
+node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/delete/
+node tests/test262/runner.mjs --root test262 --mode vm --features class-fields
+
+# 2) 导出缺口
+node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
+  --unsupported-out gap.txt --per-file results.jsonl
+
+# 3) 修语法/语义 + 补差分测试（packages/core/test/*.test.ts）
+
+# 4) 复跑该分组，确认 mismatch 减少且无回归
+
+# 5) 更新基线（tests/test262/baseline/）+ 提交
+```
+
+约定：
+
+- 新增语法前先更新 [docs/supported-syntax.md](./docs/supported-syntax.md) 的支持矩阵。
+- 每个修复都要有**差分测试**（原生 vs VM 比对返回值、异常与副作用）。
+- 大范围改动后跑一次 `--es5` 全量（约 6 分钟，16 并发）。
+
+## 5. 度量与报告
+
+| 文件                                         | 内容                     |
+| -------------------------------------------- | ------------------------ |
+| `tests/test262/baseline/summary-es5.json`    | ES5 汇总（含 coverage）  |
+| `tests/test262/baseline/unsupported-es5.txt` | 编译期缺口清单           |
+| `tests/test262/baseline/feature-backlog.md`  | 按错误/目录分组的待办    |
+| `tests/test262/baseline/version-groups.json` | 按 ES 版本分组的用例规模 |
+| `tests/test262/ignore.txt`                   | 忽略清单（必须带注释）   |
+
+报告时必须同时给出 `pass / mismatch / unsupported / ignored`，单看百分比不算数。
+
+## 6. 忽略列表治理
+
+只允许三类原因：
+
+1. **明确不实现的语法**：`with`、直接 `eval`（若最终判定不做）。
+2. **非目标版本**：由 `--es5` / `--version` 自动归入，不需要手工条目。
+3. **环境限制**：需要真实 realm 隔离、宿主特有能力等（应为临时项，M6 后清除）。
+
+规则：
+
+- 每条忽略必须有注释说明原因与复审条件。
+- 每个里程碑结束复审一次；能撤销的必须撤销。
+- 禁止用忽略提升覆盖率；评审时对比 `ignored` 数量变化。
+
+当前忽略项：`with`、getter/setter（待 M7 撤销）、`super`（待 M7 撤销）、
+类字段（待 M10）、`YieldExpression`（待 M8）、`eval`、污染内置原型的用例（待 M6 撤销）。
+
+## 7. 风险
+
+| 风险                   | 影响                     | 应对                                           |
+| ---------------------- | ------------------------ | ---------------------------------------------- |
+| realm 隔离成本高（M6） | 阻塞大量内置对象用例     | 先做 worker 级隔离验证，再决定是否下沉到用例级 |
+| `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 明确边界，优先保证间接 eval/`Function` 可用    |
+| 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                     |
+| 覆盖率被忽略项美化     | 指标失真                 | §6 治理 + 报告强制列出 ignored                 |
+
+## 8. 近期计划（未来 3 个迭代）
+
+1. **迭代 1**：M6 隔离方案验证（worker 内独立 realm + 同 realm 自洽），撤销污染类忽略。
+2. **迭代 2**：M7 的求值顺序、getter/setter（复用 host-callable 能力）。
+3. **迭代 3**：CI 门禁（ES5 基线对比）+ ES2015 首次全量测量，产出 P2 缺口清单。
