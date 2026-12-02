@@ -26,14 +26,15 @@ import { fileURLToPath } from "node:url";
 
 import { obfuscate } from "../../packages/core/dist/index.js";
 
-/** 解析 Test262 frontmatter（--- ... --- 之间的简单 YAML）。 */
+/** 解析 Test262 frontmatter（以 /*--- 开始、以 ---* / 结束的块注释，允许前置版权注释）。 */
 function parseFrontmatter(source) {
-  if (!source.startsWith("---"))
-    return { flags: [], features: [], includes: [], body: source };
-  const end = source.indexOf("\n---", 3);
+  const start = source.indexOf("/*---");
+  if (start < 0) return { flags: [], features: [], includes: [], body: source };
+  const yamlStart = start + 4;
+  const end = source.indexOf("---*/", yamlStart);
   if (end < 0) return { flags: [], features: [], includes: [], body: source };
-  const yaml = source.slice(3, end);
-  const body = source.slice(end + 4);
+  const yaml = source.slice(yamlStart, end);
+  const body = source.slice(end + 5);
   const list = (key) => {
     const m = new RegExp(`${key}:\\s*\\[([^\\]]*)\\]`).exec(yaml);
     if (!m) return [];
@@ -139,9 +140,21 @@ export async function runFile(file, root, options = {}) {
     // 最小 $262 宿主桩：部分 harness（detachArrayBuffer/atomicsHelper）依赖它。
     const hostStub =
       'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n';
-    const prefix =
-      hostStub + (flags.includes("strict") ? '"use strict";\n' : "") + harness;
-    const source = prefix + body;
+    const strictPrefix = flags.includes("strict") ? '"use strict";\n' : "";
+    const harnessPart = hostStub + harness;
+    const source = harnessPart + strictPrefix + body;
+
+    // vm 模式默认把顶层脚本包进函数并虚拟化它，使测试主体真正在 VM 执行
+    // （否则 obfuscate 会优先虚拟化 harness 里的 assert 等函数，测试逻辑仍跑原生）。
+    const wrapMain = mode === "vm" && options.wrapMain !== false;
+    const targetSource = wrapMain
+      ? harnessPart +
+        strictPrefix +
+        "(function __bv_main(){\n" +
+        body +
+        "\n}).call(globalThis);"
+      : source;
+    const targetName = wrapMain ? "__bv_main" : undefined;
 
     const nativeFile = join(dir, "native.js");
     await writeFile(nativeFile, source);
@@ -152,10 +165,11 @@ export async function runFile(file, root, options = {}) {
     try {
       // vm 模式：编译失败即 unsupported，不回退原生。
       // 非 module 用例按 script（sloppy）解析，避免把 sloppy 脚本误判为严格模式。
-      const { code } = obfuscate(source, {
+      const { code } = obfuscate(targetSource, {
         fallback: mode === "vm" ? "error" : "native",
         format: "iife",
         sourceType: flags.includes("module") ? "module" : "script",
+        functionName: targetName,
       });
       const vmFile = join(dir, "vm.js");
       await writeFile(vmFile, code);

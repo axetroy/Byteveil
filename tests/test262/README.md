@@ -21,7 +21,7 @@ node tests/test262/runner.mjs --root test262 --filter test/language/expressions/
 
 ### 2. VM 模式（逐个修复未支持项）
 真正把用例虚拟化后跑在 VM 上，**编译失败记为 `unsupported`（不回退原生）**，
-运行期抛错或与原生不一致记为 `mismatch`。配合忽略列表逐个消化：
+运行期抛错/结果与原生不一致记为 `mismatch`。配合忽略列表逐个消化：
 
 ```bash
 # 跑一个子集，导出未支持清单
@@ -31,6 +31,11 @@ node tests/test262/runner.mjs --root test262 --mode vm \
 
 # 把确认暂不处理的条目加入 ignore.txt（每行一个 glob），修复后删除对应行
 ```
+
+> **口径说明**：vm 模式默认 `--wrap-main`，把顶层脚本包进一个函数并虚拟化它，
+> 使测试主体真正在 VM 执行（否则 `obfuscate` 会优先虚拟化 harness 的 `assert`，
+> 测试逻辑仍跑原生，覆盖率会虚高）。因此这里的 `coverage` 才是“VM 实际能跑通”的比例。
+> 用 `--no-wrap-main` 可关闭包装（回到只虚拟化单个函数）。
 
 ## 用法
 
