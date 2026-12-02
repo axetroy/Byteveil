@@ -6,8 +6,8 @@
 
 - `runner.mjs`：运行器，支持两种模式（见下）。
 - `ignore.txt`：忽略列表（vm 模式下跳过已知未支持用例）。
-- `fixtures/es5/`：仓库内精选 ES5 用例（无 Test262 检出时用于 CI 冒烟）。
-- `differential.test.ts`：对 `fixtures/es5` 的 vitest 差分（随 `pnpm run test` 运行）。
+- `baseline/`：一次全量 vm 模式的结果基线（summary / unsupported / mismatch / 报告）。
+- 官方用例来自 `test262/` 子模块（需先 `git submodule update --init --depth 1 test262`）。
 
 ## 两种模式
 

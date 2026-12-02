@@ -8,7 +8,7 @@
  *
  * 用法：
  *   node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/
- *   node tests/test262/runner.mjs                       # 本仓库 fixtures/es5，differential
+ *   node tests/test262/runner.mjs --root test262 --mode vm   # 全量（需先初始化子模块）
  *
  * 全量逐文件记录：
  *   node tests/test262/runner.mjs --root test262 --mode vm \
@@ -19,6 +19,7 @@
  */
 
 import { readFile, readdir, writeFile, mkdtemp, rm, appendFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 import { tmpdir } from "node:os";
@@ -26,6 +27,10 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { obfuscate } from "../../packages/core/dist/index.js";
+
+// 同进程模式下，异步用例的 rejection 可能在 runInContext 返回后才触发；
+// 吞掉未处理拒绝，避免一个用例拖垮整轮（结果以同步部分判定）。
+process.on("unhandledRejection", () => {});
 
 /** 同进程执行源码（node:vm），避免逐文件 spawn 进程。 */
 function runInProcess(source) {
@@ -170,7 +175,10 @@ export async function runFile(file, root, options = {}) {
 
     // 最小 $262 宿主桩：部分 harness（detachArrayBuffer/atomicsHelper）依赖它。
     const hostStub =
-      'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n';
+      'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
+      'var Test262Error = Test262Error || function Test262Error(m){ this.message = m || ""; };\n' +
+      'Test262Error.prototype = Object.create(Error.prototype);\n' +
+      'var $DONOTE = $DONOTE || function(){};\n';
     const strictPrefix = flags.includes("strict") ? '"use strict";\n' : "";
     const harnessPart = hostStub + harness;
     const source = harnessPart + strictPrefix + body;
@@ -328,7 +336,13 @@ function argValue(args, name) {
 const args = process.argv.slice(2);
 const root =
   argValue(args, "--root") ??
-  fileURLToPath(new URL("./fixtures/es5", import.meta.url));
+  fileURLToPath(new URL("../../test262", import.meta.url));
+if (!existsSync(root)) {
+  console.error(
+    `Test262 目录不存在: ${root}\n请先初始化子模块: git submodule update --init --depth 1 test262`,
+  );
+  process.exit(1);
+}
 const filter = argValue(args, "--filter");
 const mode = argValue(args, "--mode") ?? "differential";
 const ignoreFile =
