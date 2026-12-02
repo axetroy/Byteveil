@@ -69,6 +69,8 @@ export interface AnalyzedFunction {
   readonly parentId?: number;
   /** 每个形参的模式（顺序与源码一致；rest 仅可出现在末尾）。 */
   readonly paramPatterns: ParamPattern[];
+  /** 变量声明的解构模式（key 为 declarator 的 id 节点）。 */
+  readonly declarationPatterns: Map<Node, ParamPattern>;
   /** 固定形参（非 rest）的隐藏临时槽绑定，与 paramPatterns 对齐。 */
   readonly paramTemps: (BindingId | undefined)[];
   /** 固定形参数量（不含 rest），即函数表 paramCount。 */
@@ -215,6 +217,7 @@ export class ScopeAnalyzer {
       childByNode: new Map(),
       parentId: parent?.id,
       paramPatterns: [],
+      declarationPatterns: new Map(),
       paramTemps: [],
       fixedParamCount: 0,
       classByNode: new Map(),
@@ -289,11 +292,12 @@ export class ScopeAnalyzer {
     node: Node,
     ctx: FuncContext,
     scope: Scope,
+    kind: BindingKind = "let",
   ): ParamPattern {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
-        const bid = this.declare(ctx, scope, name, "let");
+        const bid = this.declare(ctx, scope, name, kind);
         ctx.analyzed.references.set(node, { binding: bid, depth: 0 });
         return { kind: "identifier", binding: bid };
       }
@@ -302,6 +306,7 @@ export class ScopeAnalyzer {
           asNode(field(node, "left"))!,
           ctx,
           scope,
+          kind,
         );
         const def = asNode(field(node, "right"))!;
         this.visitExpression(def, ctx);
@@ -312,6 +317,7 @@ export class ScopeAnalyzer {
           asNode(field(node, "argument"))!,
           ctx,
           scope,
+          kind,
         );
         return { kind: "rest", argument };
       }
@@ -336,6 +342,7 @@ export class ScopeAnalyzer {
               asNode(field(p, "value"))!,
               ctx,
               scope,
+              kind,
             );
             properties.push({ key: asNode(field(p, "key"))!, computed, value });
           }
@@ -348,7 +355,7 @@ export class ScopeAnalyzer {
         if (Array.isArray(elems)) {
           for (const el of elems) {
             const e = asNode(el);
-            elements.push(e ? this.declarePattern(e, ctx, scope) : null);
+            elements.push(e ? this.declarePattern(e, ctx, scope, kind) : null);
           }
         }
         return { kind: "array", elements };
@@ -435,12 +442,20 @@ export class ScopeAnalyzer {
           const declarator = asNode(declaration);
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"));
-          if (!idNode || idNode.type !== "Identifier") {
-            throw new Error("M4 仅支持简单标识符声明（不支持解构）");
+          if (!idNode) continue;
+          if (idNode.type !== "Identifier") {
+            const pattern = this.declarePattern(
+              idNode,
+              ctx,
+              ctx.currentScope,
+              kind,
+            );
+            ctx.analyzed.declarationPatterns.set(idNode, pattern);
+          } else {
+            const name = String(field(idNode, "name"));
+            const bid = this.declare(ctx, ctx.currentScope, name, kind);
+            ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
           }
-          const name = String(field(idNode, "name"));
-          const bid = this.declare(ctx, ctx.currentScope, name, kind);
-          ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
           this.visitExpression(asNode(field(declarator, "init")), ctx);
         }
         return;
@@ -692,7 +707,12 @@ export class ScopeAnalyzer {
         if (Array.isArray(properties)) {
           for (const property of properties) {
             const prop = asNode(property);
-            if (!prop || prop.type !== "Property") {
+            if (!prop) continue;
+            if (prop.type === "SpreadElement") {
+              this.visitExpression(asNode(field(prop, "argument")), ctx);
+              continue;
+            }
+            if (prop.type !== "Property") {
               throw new Error("M4 暂不支持的对象属性类型");
             }
             if (String(field(prop, "kind")) !== "init") {
@@ -735,6 +755,10 @@ export class ScopeAnalyzer {
       }
 
       case "AwaitExpression":
+        this.visitExpression(asNode(field(node, "argument")), ctx);
+        return;
+
+      case "SpreadElement":
         this.visitExpression(asNode(field(node, "argument")), ctx);
         return;
 

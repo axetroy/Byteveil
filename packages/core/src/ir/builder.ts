@@ -166,6 +166,17 @@ export class IRBuilder {
         const arrTemp = this.newTemp();
         this.emit({ op: "store-local", binding: arrTemp });
         pattern.elements.forEach((element, index) => {
+          if (element?.kind === "rest") {
+            // 剩余元素切片：arr.slice(index)
+            this.emit({ op: "load-local", binding: arrTemp });
+            this.emit({ op: "dup" });
+            this.emit({ op: "push-const", value: "slice" });
+            this.emit({ op: "get-property" });
+            this.emit({ op: "push-const", value: index });
+            this.emit({ op: "call", argc: 1 });
+            this.initPattern(element.argument);
+            return;
+          }
           this.emit({ op: "load-local", binding: arrTemp });
           this.emit({ op: "push-const", value: index });
           this.emit({ op: "get-property" });
@@ -276,11 +287,18 @@ export class IRBuilder {
           const declarator = asNode(declaration);
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"))!;
-          const ref = this.analyzed.references.get(idNode);
-          if (!ref) throw new Error("IR 构建错误：声明缺少绑定");
           const init = asNode(field(declarator, "init"));
           if (init) this.compileExpression(init);
           else this.emit({ op: "push-undefined" });
+
+          const pattern = this.analyzed.declarationPatterns.get(idNode);
+          if (pattern) {
+            this.initPattern(pattern);
+            continue;
+          }
+
+          const ref = this.analyzed.references.get(idNode);
+          if (!ref) throw new Error("IR 构建错误：声明缺少绑定");
           this.storeBinding(ref.binding, 0);
         }
         return;
@@ -1211,7 +1229,7 @@ export class IRBuilder {
   private compileCall(node: Node): void {
     const callee = asNode(field(node, "callee"))!;
     const args = field(node, "arguments");
-    const argc = Array.isArray(args) ? args.length : 0;
+    const list = Array.isArray(args) ? args : [];
 
     if (callee.type === "MemberExpression") {
       this.compileExpression(asNode(field(callee, "object"))!);
@@ -1225,10 +1243,56 @@ export class IRBuilder {
       this.compileExpression(callee);
     }
 
+    if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+      // [thisArg, fn] → Reflect.apply(fn, thisArg, argsArray)
+      const thisArg = this.newTemp();
+      const fn = this.newTemp();
+      this.emit({ op: "store-local", binding: fn });
+      this.emit({ op: "store-local", binding: thisArg });
+      this.emit({ op: "load-global", name: "Reflect" });
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: "apply" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "load-local", binding: fn });
+      this.emit({ op: "load-local", binding: thisArg });
+      this.compileArgumentArray(list);
+      this.emit({ op: "call", argc: 3 });
+      return;
+    }
+
     if (Array.isArray(args)) {
       for (const arg of args) this.compileExpression(asNode(arg)!);
     }
-    this.emit({ op: "call", argc });
+    this.emit({ op: "call", argc: list.length });
+  }
+
+  /** 把参数列表编译为一个数组（栈顶），支持其中含 SpreadElement。 */
+  private compileArgumentArray(args: unknown[]): void {
+    const arr = this.newTemp();
+    this.emit({ op: "new-array", length: 0 });
+    this.emit({ op: "store-local", binding: arr });
+    for (const arg of args) {
+      const node = asNode(arg);
+      if (node?.type === "SpreadElement") {
+        // 用 concat 展开类数组/数组。
+        this.emit({ op: "load-local", binding: arr });
+        this.emit({ op: "dup" });
+        this.emit({ op: "push-const", value: "concat" });
+        this.emit({ op: "get-property" });
+        this.compileExpression(asNode(field(node, "argument"))!);
+        this.emit({ op: "call", argc: 1 });
+        this.emit({ op: "store-local", binding: arr });
+      } else {
+        this.emit({ op: "load-local", binding: arr });
+        this.emit({ op: "load-local", binding: arr });
+        this.emit({ op: "push-const", value: "length" });
+        this.emit({ op: "get-property" });
+        if (node) this.compileExpression(node);
+        else this.emit({ op: "push-undefined" });
+        this.emit({ op: "set-property" });
+      }
+    }
+    this.emit({ op: "load-local", binding: arr });
   }
 
   private compileClass(node: Node): void {
@@ -1259,40 +1323,52 @@ export class IRBuilder {
   private compileArray(node: Node): void {
     const elements = field(node, "elements");
     const list = Array.isArray(elements) ? elements : [];
-    this.emit({ op: "new-array", length: list.length });
-    list.forEach((element, index) => {
-      this.emit({ op: "dup" });
-      this.emit({ op: "push-const", value: index });
-      const el = asNode(element);
-      if (el) this.compileExpression(el);
-      else this.emit({ op: "push-undefined" });
-      this.emit({ op: "set-property" });
-    });
+    this.compileArgumentArray(list);
   }
 
   private compileObject(node: Node): void {
+    const obj = this.newTemp();
     this.emit({ op: "new-object" });
+    this.emit({ op: "store-local", binding: obj });
     const properties = field(node, "properties");
-    if (!Array.isArray(properties)) return;
-    for (const property of properties) {
-      const prop = asNode(property);
-      if (!prop || prop.type !== "Property") {
-        throw new Error("IR 构建错误：不支持的对象属性类型");
-      }
-      this.emit({ op: "dup" });
-      if (field(prop, "computed") === true) {
-        this.compileExpression(asNode(field(prop, "key"))!);
-      } else {
-        const key = asNode(field(prop, "key"))!;
-        if (key.type === "Identifier") {
-          this.emit({ op: "push-const", value: String(field(key, "name")) });
-        } else {
-          this.emit({ op: "push-const", value: field(key, "value") as never });
+    if (Array.isArray(properties)) {
+      for (const property of properties) {
+        const prop = asNode(property);
+        if (!prop) continue;
+        if (prop.type === "SpreadElement") {
+          // 对象展开：Object.assign(target, source)。
+          this.emit({ op: "load-global", name: "Object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "assign" });
+          this.emit({ op: "get-property" });
+          this.emit({ op: "load-local", binding: obj });
+          this.compileExpression(asNode(field(prop, "argument"))!);
+          this.emit({ op: "call", argc: 2 });
+          this.emit({ op: "pop" });
+          continue;
         }
+        if (prop.type !== "Property") {
+          throw new Error("IR 构建错误：不支持的对象属性类型");
+        }
+        this.emit({ op: "load-local", binding: obj });
+        if (field(prop, "computed") === true) {
+          this.compileExpression(asNode(field(prop, "key"))!);
+        } else {
+          const key = asNode(field(prop, "key"))!;
+          if (key.type === "Identifier") {
+            this.emit({ op: "push-const", value: String(field(key, "name")) });
+          } else {
+            this.emit({
+              op: "push-const",
+              value: field(key, "value") as never,
+            });
+          }
+        }
+        this.compileExpression(asNode(field(prop, "value"))!);
+        this.emit({ op: "set-property" });
       }
-      this.compileExpression(asNode(field(prop, "value"))!);
-      this.emit({ op: "set-property" });
     }
+    this.emit({ op: "load-local", binding: obj });
   }
 
   private compileConditional(node: Node): void {
