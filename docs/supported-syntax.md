@@ -29,7 +29,7 @@
 **❌ 不支持（会回退/报错）**
 
 - 函数：箭头函数、生成器 `function*` / `yield`
-- 语句：`for...in` / `for...of`、解构变量声明、标签、`with`
+- 语句：`for...in` / `for...of`、解构变量声明、`with`
 - 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
 - 类：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
 - 其它：`eval` / `Function`、顶层 `await`、`BigInt`、正则字面量
@@ -62,7 +62,7 @@
 | `if / else`、`while`、`for(;;)`                         | ✅   |                                                                            |
 | `do...while`                                            | ✅   |                                                                            |
 | `switch`                                                | ✅   |                                                                            |
-| `break` / `continue`                                    | ✅   | 标签语句不支持                                                             |
+| `break` / `continue`                                    | ✅   | 支持 break/continue label                                                  |
 | `return`、`throw`                                       | ✅   | `try`/`catch` 内 `return` 会先执行 `finally`；`finally` 内 `return` 不支持 |
 | `try / catch / finally`                                 | ✅   |                                                                            |
 | `with`                                                  | ❌   |                                                                            |
@@ -168,7 +168,7 @@
 以下语法**一律拒绝虚拟化**（保留原生或报错）：
 
 - **函数**：箭头函数、生成器、`async` 生成器
-- **语句**：`for...in`、`for...of`、标签、`with`
+- **语句**：`for...in`、`for...of`、`with`
 - **声明**：解构变量声明（`var/let/const {a}=...`）
 - **表达式**：模板字符串、展开 `...`、可选链 `?.`、空值合并 `??`、指数 `**`、`new.target`、`super`、动态 `import()`、`yield`
 - **类**：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
