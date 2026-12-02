@@ -54,9 +54,17 @@ class ByteWriter {
   }
 
   string(value: string): void {
-    const encoded = new TextEncoder().encode(value);
-    this.u32(encoded.length);
-    this.bytes(encoded);
+    // 以 UTF-16 码元序列写入，保证孤立代理项（lone surrogate）可精确往返，
+    // 不能用 UTF-8（会把孤立代理项替换为 U+FFFD）。
+    const units = value.length;
+    this.u32(units);
+    const out = new Uint8Array(units * 2);
+    for (let i = 0; i < units; i++) {
+      const code = value.charCodeAt(i);
+      out[i * 2] = code & 0xff;
+      out[i * 2 + 1] = code >>> 8;
+    }
+    this.bytes(out);
   }
 
   toUint8Array(): Uint8Array {

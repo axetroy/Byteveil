@@ -34,30 +34,48 @@ import { versionOf } from "./versions.mjs";
 // 吞掉未处理拒绝，避免一个用例拖垮整轮（结果以同步部分判定）。
 process.on("unhandledRejection", () => {});
 
-/** 同进程执行源码（node:vm）。共享 context：VM 句柄/内置对象需与测试同 realm。 */
+/** 同进程执行源码（node:vm）。共享 context 仅用于 --shared-realm 模式。 */
 let sharedSandbox;
-function runInProcess(source) {
-  if (!sharedSandbox) {
-    sharedSandbox = {
-      console,
-      setTimeout,
-      clearTimeout,
-      setInterval,
-      clearInterval,
-      TextDecoder,
-      TextEncoder,
-      URL,
-      URLSearchParams,
-      Buffer,
-      structuredClone,
-      atob,
-      btoa,
-    };
-    // 注意：不要显式设置 sandbox.globalThis —— 那会覆盖 context 的真实全局对象。
-    vm.createContext(sharedSandbox);
+
+/** 创建（或复用）vm context。fresh=true 时每次新建独立 realm。 */
+function createSandbox() {
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    TextDecoder,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    Buffer,
+    structuredClone,
+    atob,
+    btoa,
+  };
+  // 注意：不要显式设置 sandbox.globalThis —— 那会覆盖 context 的真实全局对象。
+  vm.createContext(sandbox);
+  return sandbox;
+}
+
+/** 已注入过 prelude 的共享 sandbox（避免重复执行 harness）。 */
+const injectedPreludes = new Set();
+
+function runInProcess(source, fresh = false, prelude = "") {
+  if (!fresh && !sharedSandbox) {
+    sharedSandbox = createSandbox();
+    injectedPreludes.clear();
   }
-  const sandbox = sharedSandbox;
+  const sandbox = fresh ? createSandbox() : sharedSandbox;
   try {
+    if (prelude && (fresh || !injectedPreludes.has(prelude))) {
+      vm.runInContext(prelude, sandbox, {
+        timeout: 5000,
+        filename: "harness.js",
+      });
+      if (!fresh) injectedPreludes.add(prelude);
+    }
     vm.runInContext(source, sandbox, {
       timeout: 5000,
       filename: "test262.js",
@@ -207,15 +225,16 @@ export async function runFile(file, root, options = {}) {
       'Test262Error.prototype = Object.create(Error.prototype);\n' +
       'var $DONOTE = $DONOTE || function(){};\n';
     const strictPrefix = flags.includes("strict") ? '"use strict";\n' : "";
-    const harnessPart = hostStub + harness;
-    const source = harnessPart + strictPrefix + body;
+    // harness 与测试同一 realm 的全局作用域（模拟 test262 官方 runner：
+    // harness 先于测试执行，测试通过全局名访问 assert / verifyProperty 等）。
+    const prelude = hostStub + harness;
+    const source = strictPrefix + body;
 
     // vm 模式默认把顶层脚本包进函数并虚拟化它，使测试主体真正在 VM 执行
     // （否则 obfuscate 会优先虚拟化 harness 里的 assert 等函数，测试逻辑仍跑原生）。
     const wrapMain = mode === "vm" && options.wrapMain !== false;
     const targetSource = wrapMain
-      ? harnessPart +
-        strictPrefix +
+      ? strictPrefix +
         "(function __bv_main(){\n" +
         body +
         "\n}).call(globalThis);"
@@ -223,10 +242,13 @@ export async function runFile(file, root, options = {}) {
     const targetName = wrapMain ? "__bv_main" : undefined;
 
     const exec = options.exec ?? "inprocess";
+    // vm 模式下默认每个用例独立 realm：test262 的 propertyHelper 会删除属性来验证
+    // configurable，同一 realm 内先跑 native 再跑 VM 会互相污染（如 String.prototype.big.name 被删）。
+    const freshRealm = options.freshRealm ?? mode === "vm";
     const runSource = async (src, name) => {
-      if (exec === "inprocess") return runInProcess(src);
+      if (exec === "inprocess") return runInProcess(src, freshRealm, prelude);
       const f = join(dir, name);
-      await writeFile(f, src);
+      await writeFile(f, prelude + "\n" + src);
       return runNode(f);
     };
 
@@ -324,6 +346,7 @@ export async function runDir(root, filter, options = {}) {
       features: options.features,
       es5: options.es5,
       version: options.version,
+      freshRealm: options.freshRealm,
     };
     const tasks = [];
     for (const file of files) {
@@ -450,6 +473,11 @@ const exec = argValue(args, "--exec") ?? "inprocess";
 const features = argValue(args, "--features");
 const es5 = args.includes("--es5");
 const version = argValue(args, "--version");
+const freshRealm = args.includes("--fresh-realm")
+  ? true
+  : args.includes("--shared-realm")
+    ? false
+    : undefined;
 const limit = Number(argValue(args, "--limit") ?? "0");
 
 const ignore = await loadIgnore(ignoreFile);
@@ -500,6 +528,7 @@ const results = await runDir(root, filter, {
   features,
   es5,
   version,
+  freshRealm,
   limit,
 });
 const summary = summarize(results);

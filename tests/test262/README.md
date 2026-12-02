@@ -90,6 +90,21 @@ node tests/test262/runner.mjs --root test262 --mode vm --resume test262-results.
   忽略用例会拉低覆盖率，因此不能用忽略刷分。
 - 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL（中途中断也保留）；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单；`--concurrency N` 并发运行（默认 worker 数）；`--resume <jsonl>` 跳过已完成文件、追加续跑。
 
+## realm 隔离
+
+Test262 的 `propertyHelper.verifyProperty` 会**删除属性**来验证 `configurable`（只有传
+`{ restore: true }` 才恢复），因此同一 realm 内先跑 native 再跑 VM 会互相污染——
+典型症状是 `String.prototype.big.name` 被删后，VM 侧报 "name should be an own property"。
+
+因此 vm 模式默认**每个用例独立 realm**（`--fresh-realm`，默认开启）：
+
+- native 与 VM 各在一个新建的 `vm.Context` 中执行，互不影响；
+- harness 在每个 realm 的**全局作用域**先执行一次，测试通过全局名访问
+  `assert` / `verifyProperty`（与官方 runner 一致）；
+- 需要回到共享 realm（更快、但会被污染）时用 `--shared-realm`。
+
+> 注意：共享 realm 下的覆盖率会虚高或虚低，仅用于快速冒烟，不应作为基线。
+
 ## CI 门禁
 
 `.github/workflows/ci.yml` 的 `test262` job 会：

@@ -79,10 +79,15 @@ export class BytecodeReader {
     return out;
   }
 
-  /** 读取长度前缀为 u32 的 UTF-8 字符串。 */
+  /** 读取长度前缀为 u32 的 UTF-16 码元序列。 */
   readString(): string {
-    const length = this.readU32();
-    const bytes = this.readBytes(length);
-    return new TextDecoder().decode(bytes);
+    // 与序列化端一致：UTF-16 码元序列（支持孤立代理项）。
+    const units = this.readU32();
+    const bytes = this.readBytes(units * 2);
+    let out = "";
+    for (let i = 0; i < units; i++) {
+      out += String.fromCharCode(bytes[i * 2]! | (bytes[i * 2 + 1]! << 8));
+    }
+    return out;
   }
 }

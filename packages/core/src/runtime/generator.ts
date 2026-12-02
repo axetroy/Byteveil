@@ -10,7 +10,7 @@ import type { OpcodeMap } from "../bytecode/opcode-map.js";
 
 const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   var MAGIC = [66, 86, 66, 67];
-  var FORMAT_VERSION = 2;
+  var FORMAT_VERSION = 3;
   var NO_NAME = 4294967295;
 
   function Reader(bytes, start, end) {
@@ -28,7 +28,16 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   Reader.prototype.u32 = function () { this.ensure(4); var v = this.view.getUint32(this.pos, true); this.pos += 4; return v; };
   Reader.prototype.f64 = function () { this.ensure(8); var v = this.view.getFloat64(this.pos, true); this.pos += 8; return v; };
   Reader.prototype.raw = function (n) { this.ensure(n); var out = this.bytes.subarray(this.pos, this.pos + n); this.pos += n; return out; };
-  Reader.prototype.str = function () { var len = this.u32(); return new TextDecoder().decode(this.raw(len)); };
+  Reader.prototype.str = function () {
+    var n = this.u32();
+    this.ensure(n * 2);
+    var out = "";
+    for (var i = 0; i < n; i++) {
+      out += String.fromCharCode(this.bytes[this.pos] | (this.bytes[this.pos + 1] << 8));
+      this.pos += 2;
+    }
+    return out;
+  };
 
   function readConstant(r) {
     var t = r.u8();

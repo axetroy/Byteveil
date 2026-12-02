@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 /** 常量池可存储的值类型。 */
 export type Constant = undefined | null | boolean | number | string | RegExp;

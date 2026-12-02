@@ -28,11 +28,11 @@
 
 **❌ 不支持（会回退/报错）**
 
-- 函数：箭头函数、生成器 `function*` / `yield`
-- 语句：解构变量声明、`with`
-- 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
-- 类：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
-- 其它：`eval` / `Function`、顶层 `await`、`BigInt`
+- 生成器 `function*` / `yield`、`for await`
+- 语句：`with`
+- 表达式：`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
+- 类：类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
+- 其它：`eval` 直接调用、顶层 `await`、`BigInt`
 
 ---
 
@@ -79,18 +79,18 @@
 | `let` / `const`                    | ✅   | 块级作用域；TDZ 暂不强制         |
 | 默认参数 `function f(a = 1)`       | ✅   |                                  |
 | rest 参数 `function f(...xs)`      | ✅   |                                  |
-| 解构参数 `function f({a}, [b])`    | ✅   | 含默认值；不支持嵌套解构         |
-| 解构变量声明 `const {a} = o`       | ❌   |                                  |
-| 箭头函数 `() => {}`                | ❌   | 词法 this 未建模                 |
-| 模板字符串 `` `x${y}` ``           | ❌   |                                  |
-| 展开 / 剩余 `...x`                 | ❌   |                                  |
+| 解构参数 `function f({a}, [b])`    | ✅   | 含默认值、嵌套、rest             |
+| 解构变量声明 `const {a} = o`       | ✅   | 数组 / 对象、嵌套、默认、rest    |
+| 箭头函数 `() => {}`                | ✅   | 块体与表达式体；词法 this 近似   |
+| 模板字符串 `` `x${y}` ``           | ✅   | 含标签模板（`raw`）              |
+| 展开 / 剩余 `...x`                 | ✅   | 数组 / 对象 / 调用 / `new`       |
 | `class` 声明 / 表达式              | ✅   | `constructor` + 实例方法         |
-| `new` 构造 VM 类                   | ✅   |                                  |
+| `new` 构造 VM 类                   | ✅   | 类为可构造函数                   |
 | 计算属性名 `{ [k]: v }` / `obj[k]` | ✅   |                                  |
-| 对象方法简写 `{ m() {} }`          | ❌   |                                  |
-| getter / setter                    | ❌   |                                  |
-| `static` 方法 / 字段               | ❌   |                                  |
-| `extends` / `super`                | ❌   |                                  |
+| 对象方法简写 `{ m() {} }`          | ✅   |                                  |
+| getter / setter                    | ❌   | VM 句柄无法作为宿主访问器回调    |
+| `static` 方法 / 字段               | ⚠️   | 静态方法支持；静态字段不支持     |
+| `extends` / `super`                | ❌   | 缺 home-object 与父构造调用      |
 | 生成器 `function*` / `yield`       | ❌   |                                  |
 | `for...in` / `for...of`            | ✅   | 数组/字符串/可迭代对象           |
 | ESM `import` / `export`            | ✅   | import 作为宿主全局；export 保留 |
