@@ -416,6 +416,14 @@ export class IRBuilder {
       case "DebuggerStatement":
         return;
 
+      case "ForInStatement":
+        this.compileForIn(node);
+        return;
+
+      case "ForOfStatement":
+        this.compileForOf(node);
+        return;
+
       case "DoWhileStatement":
         this.compileDoWhile(node);
         return;
@@ -597,6 +605,136 @@ export class IRBuilder {
     this.start(testBlock.id);
     this.compileExpression(asNode(field(node, "test"))!);
     this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
+
+    this.start(exitBlock.id);
+  }
+
+  /** 把栈顶值赋给 for-in/of 的循环变量。 */
+  private assignLoopTarget(left: Node): void {
+    let idNode: Node | undefined;
+    if (left.type === "VariableDeclaration") {
+      const declarations = field(left, "declarations");
+      const declarator = asNode(
+        Array.isArray(declarations) ? declarations[0] : undefined,
+      );
+      idNode = asNode(field(declarator!, "id"));
+    } else if (left.type === "Identifier") {
+      idNode = left;
+    }
+    const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
+    if (!ref) throw new Error("IR 构建错误：循环变量缺少绑定");
+    this.emit({ op: "store-local", binding: ref.binding });
+  }
+
+  private compileForIn(node: Node): void {
+    const left = asNode(field(node, "left"))!;
+    const right = asNode(field(node, "right"))!;
+    const body = asNode(field(node, "body"))!;
+    const objTemp = this.newTemp();
+    const keysTemp = this.newTemp();
+    const iTemp = this.newTemp();
+
+    // obj = right; keys = Object.keys(obj); i = 0
+    this.compileExpression(right);
+    this.emit({ op: "store-local", binding: objTemp });
+    this.emit({ op: "load-global", name: "Object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "keys" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: objTemp });
+    this.emit({ op: "call", argc: 1 });
+    this.emit({ op: "store-local", binding: keysTemp });
+    this.emit({ op: "push-const", value: 0 });
+    this.emit({ op: "store-local", binding: iTemp });
+
+    const testBlock = this.newBlock();
+    const bodyBlock = this.newBlock();
+    const updateBlock = this.newBlock();
+    const exitBlock = this.newBlock();
+    this.terminate({ op: "jump", target: testBlock.id });
+
+    this.start(testBlock.id);
+    this.emit({ op: "load-local", binding: iTemp });
+    this.emit({ op: "load-local", binding: keysTemp });
+    this.emit({ op: "push-const", value: "length" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "binary", operator: "<" });
+    this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
+
+    this.start(bodyBlock.id);
+    this.emit({ op: "load-local", binding: keysTemp });
+    this.emit({ op: "load-local", binding: iTemp });
+    this.emit({ op: "get-property" });
+    this.assignLoopTarget(left);
+    this.breakStack.push(exitBlock.id);
+    this.continueStack.push(updateBlock.id);
+    this.compileStatement(body);
+    this.breakStack.pop();
+    this.continueStack.pop();
+    if (!this.isClosed(this.current.id))
+      this.terminate({ op: "jump", target: updateBlock.id });
+
+    this.start(updateBlock.id);
+    this.emit({ op: "load-local", binding: iTemp });
+    this.emit({ op: "push-const", value: 1 });
+    this.emit({ op: "binary", operator: "+" });
+    this.emit({ op: "store-local", binding: iTemp });
+    this.terminate({ op: "jump", target: testBlock.id });
+
+    this.start(exitBlock.id);
+  }
+
+  private compileForOf(node: Node): void {
+    const left = asNode(field(node, "left"))!;
+    const right = asNode(field(node, "right"))!;
+    const body = asNode(field(node, "body"))!;
+    const iterTemp = this.newTemp();
+    const itTemp = this.newTemp();
+    const resultTemp = this.newTemp();
+
+    // iterator = right[Symbol.iterator]()
+    this.compileExpression(right);
+    this.emit({ op: "store-local", binding: iterTemp });
+    this.emit({ op: "load-local", binding: iterTemp });
+    this.emit({ op: "dup" });
+    this.emit({ op: "load-global", name: "Symbol" });
+    this.emit({ op: "push-const", value: "iterator" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "call", argc: 0 });
+    this.emit({ op: "store-local", binding: itTemp });
+
+    const loopBlock = this.newBlock();
+    const bodyBlock = this.newBlock();
+    const exitBlock = this.newBlock();
+    this.terminate({ op: "jump", target: loopBlock.id });
+
+    this.start(loopBlock.id);
+    // result = it.next()
+    this.emit({ op: "load-local", binding: itTemp });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "next" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "call", argc: 0 });
+    this.emit({ op: "store-local", binding: resultTemp });
+    // if (result.done) exit
+    this.emit({ op: "load-local", binding: resultTemp });
+    this.emit({ op: "push-const", value: "done" });
+    this.emit({ op: "get-property" });
+    this.terminate({ op: "branch", then: exitBlock.id, else: bodyBlock.id });
+
+    this.start(bodyBlock.id);
+    this.emit({ op: "load-local", binding: resultTemp });
+    this.emit({ op: "push-const", value: "value" });
+    this.emit({ op: "get-property" });
+    this.assignLoopTarget(left);
+    this.breakStack.push(exitBlock.id);
+    this.continueStack.push(loopBlock.id);
+    this.compileStatement(body);
+    this.breakStack.pop();
+    this.continueStack.pop();
+    if (!this.isClosed(this.current.id))
+      this.terminate({ op: "jump", target: loopBlock.id });
 
     this.start(exitBlock.id);
   }

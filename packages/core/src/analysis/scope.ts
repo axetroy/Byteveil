@@ -552,6 +552,28 @@ export class ScopeAnalyzer {
         return;
       }
 
+      case "ForInStatement":
+      case "ForOfStatement": {
+        const loopScope = this.createScope(
+          "block",
+          ctx.currentScope.id,
+          ctx.id,
+        );
+        const prev = ctx.currentScope;
+        ctx.currentScope = loopScope;
+        const left = asNode(field(node, "left"));
+        if (left && left.type === "VariableDeclaration") {
+          this.visitStatement(left, ctx, false);
+        } else {
+          this.visitAssignmentTarget(left, ctx);
+        }
+        this.visitExpression(asNode(field(node, "right")), ctx);
+        const body = asNode(field(node, "body"));
+        if (body) this.visitStatement(body, ctx, false);
+        ctx.currentScope = prev;
+        return;
+      }
+
       case "DoWhileStatement":
         this.visitStatement(asNode(field(node, "body"))!, ctx, false);
         this.visitExpression(asNode(field(node, "test")), ctx);
