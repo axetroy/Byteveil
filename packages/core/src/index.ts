@@ -75,6 +75,10 @@ export type { BeginFunctionOptions } from "./bytecode/builder.js";
 export { disassemble } from "./bytecode/disassembler.js";
 export { createOpcodeMap } from "./bytecode/opcode-map.js";
 export type { OpcodeMap } from "./bytecode/opcode-map.js";
+export {
+  permuteConstantPool,
+  collectUsedOpcodes,
+} from "./bytecode/transform.js";
 
 export type { Cell, EnvironmentRecord, VMFrame } from "./runtime/frame.js";
 export {

@@ -18,6 +18,10 @@ import {
 } from "./output/bundle.js";
 import { serialize } from "./bytecode/serializer.js";
 import { createOpcodeMap } from "./bytecode/opcode-map.js";
+import {
+  collectUsedOpcodes,
+  permuteConstantPool,
+} from "./bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
 import type {
@@ -33,8 +37,15 @@ export interface ObfuscateOptions {
   functionName?: string;
   /** 输出格式，默认 iife。 */
   format?: OutputFormat;
-  /** 随机种子：相同种子产生相同物理 Opcode 映射，保证可复现构建。 */
+  /** 随机种子：相同种子产生相同物理 Opcode 映射与常量布局，保证可复现构建。 */
   seed?: number;
+  /** 混淆变换开关。 */
+  obfuscation?: {
+    /** 常量池布局扰动（需配合 seed）。 */
+    constantPoolShuffle?: boolean;
+    /** Runtime Feature 裁剪（仅保留用到的 Opcode 分支）。 */
+    trimRuntime?: boolean;
+  };
 }
 
 export interface ObfuscateResult {
@@ -148,13 +159,23 @@ export function obfuscate(
   }
 
   const name = functionName(target);
-  const { module } = compileFunctionNode(target, 0);
+  let { module } = compileFunctionNode(target, 0);
+
+  // 常量池布局扰动（需种子，保持语义）。
+  if (options.obfuscation?.constantPoolShuffle && options.seed !== undefined) {
+    module = permuteConstantPool(module, options.seed);
+  }
+
+  // Runtime Feature 裁剪：仅保留用到的 Opcode 分支。
+  const used = options.obfuscation?.trimRuntime
+    ? collectUsedOpcodes(module)
+    : undefined;
 
   // 物理 Opcode 映射：仅在提供种子时启用随机化（相同种子可复现）。
   const map =
     options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
   const base64 = toBase64(serialize(module, map));
-  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast), map);
+  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast), map, used);
 
   const wrapper = makeWrapper(target, 0, source);
   const patched = applyEdits(source, [

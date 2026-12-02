@@ -270,12 +270,58 @@ function applyOpcodeMap(source: string, map: OpcodeMap): string {
   });
 }
 
-/** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）与可选全局对象初始化代码。 */
+/** 用 `case N: break;` 替换未使用的 case 块（Runtime Feature 裁剪）。 */
+function trimRuntimeCases(source: string, used: Set<number>): string {
+  const marker = "switch (op) {";
+  const start = source.indexOf(marker);
+  if (start < 0) return source;
+  const regionStart = start + marker.length;
+
+  // 花括号配对，定位 switch 的结束。
+  let depth = 1;
+  let i = regionStart;
+  for (; i < source.length && depth > 0; i++) {
+    const ch = source[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+  }
+  const regionEnd = i - 1; // 指向 switch 的闭合 }
+  const region = source.slice(regionStart, regionEnd);
+
+  const caseRe = /case (\d+):/g;
+  const cases: { n: number; start: number; label: string }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = caseRe.exec(region))) {
+    cases.push({ n: Number(m[1]), start: m.index, label: m[0] });
+  }
+  const defaultIdx = region.indexOf("default:");
+
+  let out = "";
+  for (let k = 0; k < cases.length; k++) {
+    const c = cases[k]!;
+    const segEnd =
+      k + 1 < cases.length
+        ? cases[k + 1]!.start
+        : defaultIdx >= 0
+          ? defaultIdx
+          : region.length;
+    const segment = region.slice(c.start, segEnd);
+    out += used.has(c.n) ? segment : `${c.label} break; `;
+  }
+  if (defaultIdx >= 0) out += region.slice(defaultIdx);
+
+  return source.slice(0, regionStart) + out + source.slice(regionEnd);
+}
+
+/** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）与可选配置。 */
 export function generateRuntime(
   base64: string,
   globalsInit = "",
   map?: OpcodeMap,
+  usedOpcodes?: Set<number>,
 ): string {
-  const source = map ? applyOpcodeMap(RUNTIME_SOURCE, map) : RUNTIME_SOURCE;
+  let source = RUNTIME_SOURCE;
+  if (usedOpcodes) source = trimRuntimeCases(source, usedOpcodes);
+  if (map) source = applyOpcodeMap(source, map);
   return `${source}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined);\n`;
 }

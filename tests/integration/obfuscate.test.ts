@@ -131,6 +131,15 @@ console.log(add(2, 3));`;
     expect((await runNode(a)).trim()).toBe("5");
   });
 
+  it("常量池扰动 + Runtime 裁剪输出可运行", async () => {
+    const src = `/* @virtualize */ function f(a) { return a + 1; }\nconsole.log(f(41));`;
+    const { code } = obfuscate(src, {
+      seed: 1,
+      obfuscation: { constantPoolShuffle: true, trimRuntime: true },
+    });
+    expect((await runNode(code)).trim()).toBe("42");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }

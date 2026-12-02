@@ -21,13 +21,14 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** 生成“运行时 + 实例”源码（可注入全局对象初始化代码与物理 Opcode 映射）。 */
+/** 生成“运行时 + 实例”源码（可注入全局对象初始化、物理映射与裁剪集合）。 */
 export function buildRuntime(
   base64: string,
   globalsInit = "",
   map?: OpcodeMap,
+  usedOpcodes?: Set<number>,
 ): string {
-  return generateRuntime(base64, globalsInit, map);
+  return generateRuntime(base64, globalsInit, map, usedOpcodes);
 }
 
 /** 拆分可选的 hashbang（#!...）与正文。 */
