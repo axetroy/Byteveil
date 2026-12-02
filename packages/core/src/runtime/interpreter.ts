@@ -47,9 +47,41 @@ export interface VMClassHandle {
   readonly ctor: number;
 }
 
+/** 运行时构造类的可构造函数（typeof 为 "function"，可 new，原型 constructor 自指）。 */
+export function buildClassFunction(
+  rt: {
+    callSync(
+      functionId: number,
+      env: undefined,
+      thisArg: unknown,
+      args: unknown[],
+    ): unknown;
+  },
+  proto: object,
+  ctor: number,
+): unknown {
+  const C = function (this: unknown, ...args: unknown[]) {
+    // 宿主侧 new C()：创建实例并执行构造函数。
+    const instance = this instanceof C ? this : Object.create(proto);
+    if (ctor !== NO_NAME) rt.callSync(ctor, undefined, instance, args);
+    return instance;
+  };
+  Object.defineProperty(C, "prototype", { value: proto, writable: false });
+  Object.defineProperty(proto, "constructor", {
+    value: C,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+  // __byteveilClass / ctor 以不可枚举属性挂载（prototype 已单独定义）。
+  Object.defineProperty(C, "__byteveilClass", { value: true });
+  Object.defineProperty(C, "ctor", { value: ctor });
+  return C;
+}
+
 export function isVMClassHandle(value: unknown): value is VMClassHandle {
   return (
-    typeof value === "object" &&
+    (typeof value === "object" || typeof value === "function") &&
     value !== null &&
     (value as { __byteveilClass?: unknown }).__byteveilClass === true
   );
@@ -242,7 +274,7 @@ function* runGenerator(
         case OP.MAKE_CLASS: {
           const ctor = reader.readU32();
           const proto = popStack(frame);
-          frame.stack.push({ __byteveilClass: true, prototype: proto, ctor });
+          frame.stack.push(buildClassFunction(rt, proto as object, ctor));
           break;
         }
         case OP.CONSTRUCT: {

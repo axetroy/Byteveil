@@ -77,8 +77,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   }
 
   function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: 操作数栈下溢"); } return stack.pop(); }
-  function isHandle(v) { return typeof v === "object" && v !== null && v.__byteveilVM === true; }
-  function isClassHandle(v) { return typeof v === "object" && v !== null && v.__byteveilClass === true; }
+  function isHandle(v) { return v != null && (typeof v === "function" || typeof v === "object") && v.__byteveilVM === true; }
+  function isClassHandle(v) { return (typeof v === "function" || typeof v === "object") && v !== null && v.__byteveilClass === true; }
+  function buildClass(rt, proto, ctor) {
+    var C = function () {
+      var instance = this instanceof C ? this : Object.create(proto);
+      if (ctor !== NO_NAME) { rt.callSync(ctor, undefined, instance, Array.from(arguments)); }
+      return instance;
+    };
+    Object.defineProperty(C, "prototype", { value: proto, writable: false });
+    Object.defineProperty(proto, "constructor", { value: C, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(C, "__byteveilClass", { value: true });
+    Object.defineProperty(C, "ctor", { value: ctor });
+    return C;
+  }
   function callHost(fn, thisArg, args) {
     if (typeof fn !== "function") { throw new TypeError("Byteveil VM: 尝试调用非函数值"); }
     return Reflect.apply(fn, thisArg, args);
@@ -136,7 +148,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 2: frame.stack.push(undefined); break;
         case 3: { var s3 = r.u32(); frame.stack.push(resolveCell(frame, 0, s3).value); break; }
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
-        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("非法的全局名索引"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push({ __byteveilVM: true, functionId: rt.nameToFunc[gname] }); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
+        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("非法的全局名索引"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
         case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
@@ -171,9 +183,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
         case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
-        case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push({ __byteveilClass: true, prototype: proto, ctor: mc }); break; }
-        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: 构造目标不可构造"); } break; }
-        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc)); break; }
+        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: 构造目标不可构造"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
         case 44: { var i44 = r.u32(); var l44 = pop(frame.stack); frame.stack.push(l44 - module.constants[i44]); break; }
         case 45: { var i45 = r.u32(); var l45 = pop(frame.stack); frame.stack.push(l45 * module.constants[i45]); break; }
