@@ -32,7 +32,7 @@
 - 语句：`for...in` / `for...of`、解构变量声明、`with`
 - 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
 - 类：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
-- 其它：`eval` / `Function`、顶层 `await`、`BigInt`、正则字面量
+- 其它：`eval` / `Function`、顶层 `await`、`BigInt`
 
 ---
 
@@ -42,7 +42,7 @@
 | ------------------------------------------------------- | ---- | -------------------------------------------------------------------------- |
 | `var` 声明                                              | ✅   | 函数级作用域                                                               |
 | 标识符 / 字面量（number/string/boolean/null/undefined） | ✅   |                                                                            |
-| 正则字面量 `/re/`                                       | ❌   |                                                                            |
+| 正则字面量 `/re/`                                       | ✅   | 常量池支持 RegExp                                                          |
 | 一元 `- + ! typeof void`                                | ✅   |                                                                            |
 | 一元 `~`                                                | ✅   | 按位取反                                                                   |
 | 一元 `delete`                                           | ✅   | 成员目标                                                                   |
@@ -172,7 +172,7 @@
 - **声明**：解构变量声明（`var/let/const {a}=...`）
 - **表达式**：模板字符串、展开 `...`、可选链 `?.`、空值合并 `??`、指数 `**`、`new.target`、`super`、动态 `import()`、`yield`
 - **类**：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
-- **其它**：`eval` / `Function`、顶层 `await`、`BigInt`、正则字面量
+- **其它**：`eval` / `Function`、顶层 `await`、`BigInt`
 - **限制**：`finally` 内不允许 `return`（`try`/`catch` 内的 `return` 会先执行 `finally` 再返回）
 
 ## 12. 备注
