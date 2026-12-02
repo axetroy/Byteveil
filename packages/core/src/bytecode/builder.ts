@@ -336,6 +336,10 @@ export class BytecodeBuilder {
     this.emit(OP.DELETE);
     return this;
   }
+  loadArguments(): this {
+    this.emit(OP.LOAD_ARGUMENTS);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

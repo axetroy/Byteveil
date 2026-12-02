@@ -709,6 +709,11 @@ export class IRBuilder {
       return;
     }
     const ref = this.analyzed.references.get(node);
+    if (name === "arguments" && !ref) {
+      // 普通函数中的 arguments 对象（未绑定到局部变量时）。
+      this.emit({ op: "load-arguments" });
+      return;
+    }
     if (!ref) this.emit({ op: "load-global", name });
     else this.loadBinding(ref.binding, ref.depth);
   }

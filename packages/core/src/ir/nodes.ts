@@ -56,6 +56,7 @@ export type IRInstruction =
   | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "await" }
   | { readonly op: "delete" }
+  | { readonly op: "load-arguments" }
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "load-this" }

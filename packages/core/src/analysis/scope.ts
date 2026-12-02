@@ -88,6 +88,7 @@ interface FuncContext {
   currentScope: Scope;
   nextSlot: number;
   analyzed: AnalyzedFunction;
+  isArrow: boolean;
 }
 
 function field(node: Node, key: string): unknown {
@@ -229,6 +230,7 @@ export class ScopeAnalyzer {
       currentScope: functionScope,
       nextSlot: 0,
       analyzed,
+      isArrow: fn.type === "ArrowFunctionExpression",
     };
 
     const params = field(fn, "params");
@@ -599,6 +601,9 @@ export class ScopeAnalyzer {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
+        if (name === "arguments" && ctx.isArrow) {
+          throw new Error("M4 暂不支持箭头函数中的 arguments");
+        }
         ctx.analyzed.references.set(node, this.resolve(ctx, name));
         return;
       }

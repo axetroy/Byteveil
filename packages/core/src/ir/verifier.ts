@@ -38,6 +38,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "delete":
       return -1;
+    case "load-arguments":
+      return 1;
     case "set-property":
       return -3;
     case "unary":

@@ -67,6 +67,7 @@ export const OP = {
   INSTANCEOF: 55,
   IN: 56,
   DELETE: 57,
+  LOAD_ARGUMENTS: 58,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -146,6 +147,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.INSTANCEOF]: { name: "INSTANCEOF", operand: "none" },
   [OP.IN]: { name: "IN", operand: "none" },
   [OP.DELETE]: { name: "DELETE", operand: "none" },
+  [OP.LOAD_ARGUMENTS]: { name: "LOAD_ARGUMENTS", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

@@ -128,6 +128,9 @@ function emitInstruction(
     case "delete":
       builder.delete_();
       return;
+    case "load-arguments":
+      builder.loadArguments();
+      return;
     case "load-global":
       builder.loadGlobal(instruction.name);
       return;

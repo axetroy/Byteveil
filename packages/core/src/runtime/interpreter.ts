@@ -548,6 +548,9 @@ function* runGenerator(
           );
           break;
         }
+        case OP.LOAD_ARGUMENTS:
+          frame.stack.push(Array.from(frame.args));
+          break;
         case OP.RETURN: {
           const value =
             frame.constructResult !== undefined
