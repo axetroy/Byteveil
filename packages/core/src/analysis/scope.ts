@@ -812,8 +812,13 @@ export class ScopeAnalyzer {
     if (node && node.type === "Identifier") {
       const name = String(field(node, "name"));
       ctx.analyzed.references.set(node, this.resolve(ctx, name));
+    } else if (node && node.type === "MemberExpression") {
+      this.visitExpression(asNode(field(node, "object")), ctx);
+      if (field(node, "computed") === true) {
+        this.visitExpression(asNode(field(node, "property")), ctx);
+      }
     } else {
-      throw new Error("M4 的 ++/-- 仅支持标识符");
+      throw new Error("M4 的 ++/-- 目标不支持");
     }
   }
 

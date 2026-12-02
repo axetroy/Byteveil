@@ -1330,6 +1330,34 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: prefix ? next : old });
       return;
     }
+    if (!ref && argument.type === "MemberExpression") {
+      // 成员目标 ++/--：对象与键只求值一次。
+      const obj = this.newTemp();
+      const key = this.newTemp();
+      this.compileExpression(asNode(field(argument, "object"))!);
+      this.emit({ op: "store-local", binding: obj });
+      this.compileComputedKey(argument);
+      this.emit({ op: "store-local", binding: key });
+
+      this.emit({ op: "load-local", binding: obj });
+      this.emit({ op: "load-local", binding: key });
+      this.emit({ op: "get-property" });
+      const old = this.newTemp();
+      this.emit({ op: "store-local", binding: old });
+
+      this.emit({ op: "load-local", binding: old });
+      this.emit({ op: "push-const", value: delta });
+      this.emit({ op: "binary", operator: "+" });
+      const next = this.newTemp();
+      this.emit({ op: "store-local", binding: next });
+
+      this.emit({ op: "load-local", binding: obj });
+      this.emit({ op: "load-local", binding: key });
+      this.emit({ op: "load-local", binding: next });
+      this.emit({ op: "set-property" });
+      this.emit({ op: "load-local", binding: prefix ? next : old });
+      return;
+    }
     if (!ref) throw new Error("IR 构建错误：++/-- 目标缺少绑定");
 
     if (prefix) {

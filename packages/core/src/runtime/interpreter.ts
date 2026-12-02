@@ -549,7 +549,9 @@ function* runGenerator(
           break;
         }
         case OP.LOAD_ARGUMENTS:
-          frame.stack.push(Array.from(frame.args));
+          if (!frame.argumentsObject)
+            frame.argumentsObject = Array.from(frame.args);
+          frame.stack.push(frame.argumentsObject);
           break;
         case OP.RETURN: {
           const value =
