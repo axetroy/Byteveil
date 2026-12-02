@@ -6,7 +6,8 @@
     "declarationMap": false,
     "baseUrl": ".",
     "paths": {
-      "byteveil": ["../cli/src/index.ts"]
+      "byteveil": ["../cli/src/index.ts"],
+      "@byteveil/core": ["../core/src/index.ts"]
     }
   },
   "include": ["src", "test"]
