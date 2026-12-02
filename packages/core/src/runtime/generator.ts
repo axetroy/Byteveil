@@ -231,6 +231,10 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   Runtime.prototype.makeFunction = function (fid, env) {
     var rt = this;
     var fn = function () { return rt.callSync(fid, env, this, arguments); };
+    var meta = this.module.functions[fid];
+    var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
+    Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
+    Object.defineProperty(fn, "name", { value: nm, configurable: true });
     fn.__byteveilVM = true; fn.functionId = fid; fn.environment = env;
     fn.__functionId = fid; fn.__environment = env;
     return fn;

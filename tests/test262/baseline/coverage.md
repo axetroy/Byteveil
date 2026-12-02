@@ -29,8 +29,8 @@
 ```json
 {
   "total": 54100,
-  "pass": 8330,
-  "mismatch": 2023,
+  "pass": 8346,
+  "mismatch": 2007,
   "unsupported": 110,
   "skip": 461,
   "ignored": 34945,

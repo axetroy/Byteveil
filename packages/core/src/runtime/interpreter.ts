@@ -625,6 +625,16 @@ class Runtime {
     const fn = function (this: unknown, ...args: unknown[]) {
       return rt.callSync(functionId, environment, this, args);
     };
+    const meta = this.module.functions[functionId];
+    const name =
+      meta && meta.nameIndex !== NO_NAME
+        ? String(this.module.constants[meta.nameIndex])
+        : "";
+    Object.defineProperty(fn, "length", {
+      value: meta ? meta.paramCount : 0,
+      configurable: true,
+    });
+    Object.defineProperty(fn, "name", { value: name, configurable: true });
     return Object.assign(fn, {
       __byteveilVM: true,
       functionId,
