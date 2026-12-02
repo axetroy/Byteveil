@@ -51,6 +51,7 @@ describe("IR 构建与验证", () => {
       entry: 0,
       sourceRange: { start: 0, end: 0 },
       async: false,
+      strict: false,
     };
     expect(() => verifyFunctionIR(ir)).toThrow(/下溢/);
   });
@@ -70,6 +71,7 @@ describe("IR 构建与验证", () => {
       entry: 0,
       sourceRange: { start: 0, end: 0 },
       async: false,
+      strict: false,
     };
     expect(() => verifyFunctionIR(ir)).toThrow(/未知绑定/);
   });
@@ -85,6 +87,7 @@ describe("IR 构建与验证", () => {
       entry: 0,
       sourceRange: { start: 0, end: 0 },
       async: false,
+      strict: false,
     };
     expect(() => verifyFunctionIR(ir)).toThrow(/目标块 5 不存在/);
   });

@@ -80,6 +80,8 @@ export interface AnalyzedFunction {
   readonly classByNode: Map<Node, ClassInfo>;
   /** 是否为 async 函数。 */
   readonly async: boolean;
+  /** 是否为严格模式函数（自身含 "use strict" 指令）。 */
+  strict: boolean;
 }
 
 interface FuncContext {
@@ -223,6 +225,7 @@ export class ScopeAnalyzer {
       fixedParamCount: 0,
       classByNode: new Map(),
       async: fn.async,
+      strict: false,
     };
     this.functions.push(analyzed);
 
@@ -282,6 +285,15 @@ export class ScopeAnalyzer {
     const body = asNode(field(fn, "body"));
     if (!body) throw new Error("M4 缺少函数体");
     if (body.type === "BlockStatement") {
+      // 检测函数体首条指令是否为 "use strict"。
+      const stmts = field(body, "body");
+      const first = asNode(Array.isArray(stmts) ? stmts[0] : undefined);
+      if (first && first.type === "ExpressionStatement") {
+        const expr = asNode(field(first, "expression"));
+        const directive = expr ? field(expr, "value") : undefined;
+        analyzed.strict =
+          expr?.type === "Literal" && directive === "use strict";
+      }
       this.visitStatements(field(body, "body"), ctx, true);
     } else {
       // 简洁体箭头函数：函数体是一个表达式，按返回值遍历。

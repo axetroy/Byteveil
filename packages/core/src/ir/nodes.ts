@@ -100,4 +100,6 @@ export interface FunctionIR {
   readonly sourceRange: { start: number; end: number };
   /** 是否为 async 函数（调用返回 Promise，可含 await）。 */
   readonly async: boolean;
+  /** 是否为严格模式函数。 */
+  readonly strict: boolean;
 }

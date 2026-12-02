@@ -33,4 +33,14 @@ describe("宿主可调用 VM 函数", () => {
     const src = `function f() { function applyTwice(fn) { return fn() + fn(); } return applyTwice(function() { return 21; }); }`;
     expect(runVM(src, "f")).toBe(native(src, "f")());
   });
+
+  it("严格模式函数 this 为 undefined", () => {
+    const src = `function f() { function g() { "use strict"; return this === undefined; } return g(); }`;
+    expect(runVM(src, "f")).toBe(native(src, "f")());
+  });
+
+  it("严格模式函数禁止访问 arguments", () => {
+    const src = `function f() { function g() { "use strict"; } try { return g.arguments; } catch (e) { return e instanceof TypeError; } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f")());
+  });
 });

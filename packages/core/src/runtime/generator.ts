@@ -230,16 +230,25 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   };
   Runtime.prototype.makeFunction = function (fid, env) {
     var rt = this;
-    var fn = function () { return rt.callSync(fid, env, this, arguments); };
     var meta = this.module.functions[fid];
+    var strict = meta ? (meta.flags & 2) !== 0 : false;
+    var fn = function () { return rt.callSync(fid, env, this, arguments); };
     var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
     Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
+    if (strict) {
+      var poison = function () { throw new TypeError("'arguments' / 'caller' 不可访问"); };
+      Object.defineProperty(fn, "arguments", { get: poison, configurable: true });
+      Object.defineProperty(fn, "caller", { get: poison, configurable: true });
+    }
     fn.__byteveilVM = true; fn.functionId = fid; fn.environment = env;
     fn.__functionId = fid; fn.__environment = env;
     return fn;
   };
   Runtime.prototype.callSync = function (fid, env, thisArg, args) {
+    var meta = this.module.functions[fid];
+    var strict = meta ? (meta.flags & 2) !== 0 : false;
+    if (strict && (thisArg === globalThis || thisArg === this.globals)) { thisArg = undefined; }
     if (isAsync(this.module, fid)) { return this.spawn(fid, Array.from(args), thisArg, env); }
     var gen = run(this, fid, Array.from(args), thisArg, env);
     var step = gen.next();

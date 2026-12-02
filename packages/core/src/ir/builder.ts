@@ -74,6 +74,7 @@ export class IRBuilder {
       entry: 0,
       sourceRange: { start: this.fn.start, end: this.fn.end },
       async: this.analyzed.async,
+      strict: this.analyzed.strict,
     };
   }
 

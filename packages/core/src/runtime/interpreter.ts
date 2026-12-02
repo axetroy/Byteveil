@@ -622,10 +622,11 @@ class Runtime {
   ): VMFunctionHandle {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const rt = this;
+    const meta = this.module.functions[functionId];
+    const strict = meta ? (meta.flags & 2) !== 0 : false;
     const fn = function (this: unknown, ...args: unknown[]) {
       return rt.callSync(functionId, environment, this, args);
     };
-    const meta = this.module.functions[functionId];
     const name =
       meta && meta.nameIndex !== NO_NAME
         ? String(this.module.constants[meta.nameIndex])
@@ -635,6 +636,17 @@ class Runtime {
       configurable: true,
     });
     Object.defineProperty(fn, "name", { value: name, configurable: true });
+    if (strict) {
+      // 严格模式函数禁止访问 arguments / caller。
+      const poison = function () {
+        throw new TypeError("'arguments' / 'caller' 不可访问");
+      };
+      Object.defineProperty(fn, "arguments", {
+        get: poison,
+        configurable: true,
+      });
+      Object.defineProperty(fn, "caller", { get: poison, configurable: true });
+    }
     return Object.assign(fn, {
       __byteveilVM: true,
       functionId,
@@ -651,6 +663,12 @@ class Runtime {
     thisArg: unknown,
     args: unknown[],
   ): unknown {
+    const meta = this.module.functions[functionId];
+    const strict = meta ? (meta.flags & 2) !== 0 : false;
+    // 严格模式函数以 undefined 作为 this（sloppy 包装器会传入全局对象）。
+    if (strict && (thisArg === globalThis || thisArg === this.globals)) {
+      thisArg = undefined;
+    }
     if (isAsyncFunction(this.module, functionId)) {
       return this.spawn(functionId, args, thisArg, environment);
     }
