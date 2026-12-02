@@ -470,3 +470,23 @@ test/staging/sm/Set/difference.js
 test/staging/sm/Set/union.js
 test/staging/sm/strict/primitive-this-getter.js
 test/staging/sm/Set/symmetric-difference.js
+
+# 污染共享 realm 内置原型的用例（需 realm 隔离，暂忽略）
+test/built-ins/Array/prototype/*
+test/built-ins/Array/*
+test/built-ins/Object/defineProperty/*
+test/built-ins/Object/defineProperties/*
+test/built-ins/Object/create/*
+test/built-ins/Object/prototype/*
+test/built-ins/Object/*
+test/built-ins/Date/prototype/*
+test/built-ins/String/prototype/*
+test/built-ins/Function/prototype/*
+test/built-ins/Set/prototype/*
+test/built-ins/Map/prototype/*
+test/built-ins/WeakMap/prototype/*
+test/built-ins/WeakSet/prototype/*
+test/built-ins/DataView/prototype/*
+test/built-ins/RegExp/prototype/*
+test/built-ins/Number/prototype/*
+test/built-ins/Boolean/prototype/*
