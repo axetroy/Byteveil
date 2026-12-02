@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@byteveil/core": ["./packages/core/src/index.ts"],
+      "@byteveil/plugin": ["./packages/plugin/src/index.ts"],
+      "byteveil": ["./packages/cli/src/index.ts"]
+    }
+  },
+  "include": ["tests"]
+}
