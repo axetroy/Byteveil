@@ -55,6 +55,11 @@ export type IRInstruction =
   | { readonly op: "get-property" }
   | { readonly op: "set-property" }
   | { readonly op: "binary"; readonly operator: BinaryOperator }
+  | {
+      readonly op: "binary-const";
+      readonly operator: BinaryOperator;
+      readonly value: Constant;
+    }
   | { readonly op: "unary"; readonly operator: UnaryOperator }
   | { readonly op: "dup" }
   | { readonly op: "pop" }

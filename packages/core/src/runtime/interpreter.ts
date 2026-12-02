@@ -448,6 +448,46 @@ function* runGenerator(
           frame.stack.push(resolved);
           break;
         }
+        case OP.ADD_CONST: {
+          const index = reader.readU32();
+          const left = popStack(frame);
+          frame.stack.push(
+            (left as number) + (module.constants[index] as number),
+          );
+          break;
+        }
+        case OP.SUB_CONST: {
+          const index = reader.readU32();
+          const left = popStack(frame);
+          frame.stack.push(
+            (left as number) - (module.constants[index] as number),
+          );
+          break;
+        }
+        case OP.MUL_CONST: {
+          const index = reader.readU32();
+          const left = popStack(frame);
+          frame.stack.push(
+            (left as number) * (module.constants[index] as number),
+          );
+          break;
+        }
+        case OP.DIV_CONST: {
+          const index = reader.readU32();
+          const left = popStack(frame);
+          frame.stack.push(
+            (left as number) / (module.constants[index] as number),
+          );
+          break;
+        }
+        case OP.MOD_CONST: {
+          const index = reader.readU32();
+          const left = popStack(frame);
+          frame.stack.push(
+            (left as number) % (module.constants[index] as number),
+          );
+          break;
+        }
         case OP.RETURN: {
           const value =
             frame.constructResult !== undefined

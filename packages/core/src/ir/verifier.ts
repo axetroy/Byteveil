@@ -34,6 +34,8 @@ function stackEffect(instruction: IRInstruction): number {
     case "get-property":
     case "binary":
       return -1;
+    case "binary-const":
+      return 0;
     case "set-property":
       return -3;
     case "unary":

@@ -146,6 +146,11 @@ function emitInstruction(
     case "binary":
       emitBinary(builder, instruction.operator);
       return;
+    case "binary-const": {
+      const index = builder.addConstant(instruction.value);
+      emitBinaryConst(builder, instruction.operator, index);
+      return;
+    }
     case "unary":
       emitUnary(builder, instruction.operator);
       return;
@@ -223,6 +228,32 @@ function emitBinary(builder: BytecodeBuilder, operator: BinaryOperator): void {
     case ">=":
       builder.gte();
       return;
+  }
+}
+
+function emitBinaryConst(
+  builder: BytecodeBuilder,
+  operator: BinaryOperator,
+  index: number,
+): void {
+  switch (operator) {
+    case "+":
+      builder.addConst(index);
+      return;
+    case "-":
+      builder.subConst(index);
+      return;
+    case "*":
+      builder.mulConst(index);
+      return;
+    case "/":
+      builder.divConst(index);
+      return;
+    case "%":
+      builder.modConst(index);
+      return;
+    default:
+      throw new Error(`指令融合错误：不支持的运算符 ${operator}`);
   }
 }
 

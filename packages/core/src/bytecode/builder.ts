@@ -271,6 +271,31 @@ export class BytecodeBuilder {
     this.emit(OP.AWAIT);
     return this;
   }
+  addConst(index: number): this {
+    this.emit(OP.ADD_CONST);
+    this.emitU32(index);
+    return this;
+  }
+  subConst(index: number): this {
+    this.emit(OP.SUB_CONST);
+    this.emitU32(index);
+    return this;
+  }
+  mulConst(index: number): this {
+    this.emit(OP.MUL_CONST);
+    this.emitU32(index);
+    return this;
+  }
+  divConst(index: number): this {
+    this.emit(OP.DIV_CONST);
+    this.emitU32(index);
+    return this;
+  }
+  modConst(index: number): this {
+    this.emit(OP.MOD_CONST);
+    this.emitU32(index);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

@@ -29,7 +29,7 @@ describe("M5：字节码变换", () => {
   it("常量池扰动保持常量多重集不变", () => {
     const mod = sample();
     const permuted = permuteConstantPool(mod, 5);
-    const norm = (arr: unknown[]) => arr.map((v) => String(v)).sort();
+    const norm = (arr: readonly unknown[]) => arr.map((v) => String(v)).sort();
     expect(norm(permuted.constants)).toEqual(norm(mod.constants));
   });
 

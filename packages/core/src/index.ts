@@ -109,6 +109,7 @@ export type {
 } from "./analysis/binding.js";
 
 export { IRBuilder } from "./ir/builder.js";
+export { fuseConstantBinary } from "./ir/optimizer.js";
 export { verifyFunctionIR } from "./ir/verifier.js";
 export type {
   BasicBlock,

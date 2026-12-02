@@ -52,6 +52,11 @@ export const OP = {
   MAKE_CLASS: 40,
   CONSTRUCT: 41,
   AWAIT: 42,
+  ADD_CONST: 43,
+  SUB_CONST: 44,
+  MUL_CONST: 45,
+  DIV_CONST: 46,
+  MOD_CONST: 47,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -116,6 +121,11 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "argc" },
   [OP.CONSTRUCT]: { name: "CONSTRUCT", operand: "argc" },
   [OP.AWAIT]: { name: "AWAIT", operand: "none" },
+  [OP.ADD_CONST]: { name: "ADD_CONST", operand: "const" },
+  [OP.SUB_CONST]: { name: "SUB_CONST", operand: "const" },
+  [OP.MUL_CONST]: { name: "MUL_CONST", operand: "const" },
+  [OP.DIV_CONST]: { name: "DIV_CONST", operand: "const" },
+  [OP.MOD_CONST]: { name: "MOD_CONST", operand: "const" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */
