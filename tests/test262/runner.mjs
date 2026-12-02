@@ -151,9 +151,11 @@ export async function runFile(file, root, options = {}) {
     let compileError = "";
     try {
       // vm 模式：编译失败即 unsupported，不回退原生。
+      // 非 module 用例按 script（sloppy）解析，避免把 sloppy 脚本误判为严格模式。
       const { code } = obfuscate(source, {
         fallback: mode === "vm" ? "error" : "native",
         format: "iife",
+        sourceType: flags.includes("module") ? "module" : "script",
       });
       const vmFile = join(dir, "vm.js");
       await writeFile(vmFile, code);
