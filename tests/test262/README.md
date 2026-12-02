@@ -53,6 +53,29 @@ node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/ex
 
 首次克隆仓库时也可直接 `git clone --recursive` 一并拉取子模块。
 
+## 快速迭代（不必每次全量）
+
+默认 `--exec inprocess`（`node:vm` 同进程执行，约 6ms/文件，全量约 5–6 分钟；
+`--exec spawn` 可回退到逐文件子进程，慢约 60 倍）。配合过滤把内层循环降到秒级：
+
+```bash
+# 只跑某个特性（按 frontmatter 的 features 标签）
+node tests/test262/runner.mjs --root test262 --mode vm --features class-fields
+
+# 只跑某个子树
+node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/delete/
+
+# 快速冒烟（前 N 个）
+node tests/test262/runner.mjs --root test262 --mode vm --limit 200
+
+# 断点续跑（跳过已完成）
+node tests/test262/runner.mjs --root test262 --mode vm --resume test262-results.jsonl \
+  --per-file test262-results.jsonl
+```
+
+建议：**日常用 `--features`/`--filter` 跑相关子集**，修完一个特性再跑一次全量确认；
+全量只在 CI/定时任务里跑。
+
 ## 状态与忽略列表
 
 - 状态：`pass` / `mismatch` / `unsupported` / `native-fail` / `skip` / `ignored`。

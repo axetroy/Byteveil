@@ -20,11 +20,37 @@
 
 import { readFile, readdir, writeFile, mkdtemp, rm, appendFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import vm from "node:vm";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { obfuscate } from "../../packages/core/dist/index.js";
+
+/** 同进程执行源码（node:vm），避免逐文件 spawn 进程。 */
+function runInProcess(source) {
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    TextDecoder,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    Buffer,
+    structuredClone,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  try {
+    vm.runInContext(source, sandbox, { timeout: 5000, filename: "test262.js" });
+    return { ok: true, error: "" };
+  } catch (err) {
+    return { ok: false, error: String((err && err.stack) || err) };
+  }
+}
 
 /** 解析 Test262 frontmatter（以 /*--- 开始、以 ---* / 结束的块注释，允许前置版权注释）。 */
 function parseFrontmatter(source) {
@@ -129,8 +155,13 @@ export async function runFile(file, root, options = {}) {
   const ownDir = !options.dir;
   try {
     const raw = await readFile(file, "utf8");
-    const { flags, includes, body } = parseFrontmatter(raw);
+    const { flags, features, includes, body } = parseFrontmatter(raw);
     const harness = root ? await loadHarness(root, includes) : "";
+
+    // 按 features 过滤（开发时只跑某个特性）。
+    if (options.features && !features.includes(options.features)) {
+      return { file, status: "skip", reason: `feature:${options.features}` };
+    }
 
     // 跳过 module / async 用例（需要 ESM/异步 harness，暂不支持）。
     if (flags.includes("module") || flags.includes("async")) {
@@ -156,9 +187,15 @@ export async function runFile(file, root, options = {}) {
       : source;
     const targetName = wrapMain ? "__bv_main" : undefined;
 
-    const nativeFile = join(dir, "native.js");
-    await writeFile(nativeFile, source);
-    const native = runNode(nativeFile);
+    const exec = options.exec ?? "inprocess";
+    const runSource = async (src, name) => {
+      if (exec === "inprocess") return runInProcess(src);
+      const f = join(dir, name);
+      await writeFile(f, src);
+      return runNode(f);
+    };
+
+    const native = await runSource(source, "native.js");
 
     let vm = { ok: true, error: "" };
     let compileError = "";
@@ -171,9 +208,7 @@ export async function runFile(file, root, options = {}) {
         sourceType: flags.includes("module") ? "module" : "script",
         functionName: targetName,
       });
-      const vmFile = join(dir, "vm.js");
-      await writeFile(vmFile, code);
-      vm = runNode(vmFile);
+      vm = await runSource(code, "vm.js");
     } catch (err) {
       compileError = String(err.message || err);
       vm = { ok: false, error: `compile: ${compileError}` };
@@ -216,7 +251,8 @@ async function collect(dir, filter) {
 }
 
 export async function runDir(root, filter, options = {}) {
-  const files = await collect(root, filter);
+  let files = await collect(root, filter);
+  if (options.limit) files = files.slice(0, options.limit);
   const ignore = options.ignore ?? [];
   const done = options.doneSet ?? new Set();
   const concurrency = Math.max(1, options.concurrency ?? 1);
@@ -304,6 +340,9 @@ const perFile = argValue(args, "--per-file");
 const unsupportedOut = argValue(args, "--unsupported-out");
 const concurrency = Number(argValue(args, "--concurrency") ?? "1");
 const resumeFile = argValue(args, "--resume");
+const exec = argValue(args, "--exec") ?? "inprocess";
+const features = argValue(args, "--features");
+const limit = Number(argValue(args, "--limit") ?? "0");
 
 const ignore = await loadIgnore(ignoreFile);
 
@@ -349,6 +388,9 @@ const results = await runDir(root, filter, {
   onResult,
   concurrency,
   doneSet,
+  exec,
+  features,
+  limit,
 });
 const summary = summarize(results);
 
