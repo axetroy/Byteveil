@@ -34,11 +34,9 @@ import { versionOf } from "./versions.mjs";
 // 吞掉未处理拒绝，避免一个用例拖垮整轮（结果以同步部分判定）。
 process.on("unhandledRejection", () => {});
 
-/** 同进程执行源码（node:vm），避免逐文件 spawn 进程。 */
+/** 同进程执行源码（node:vm）。共享 context：VM 句柄/内置对象需与测试同 realm。 */
 let sharedSandbox;
 function runInProcess(source) {
-  // 复用同一个 context：wrap-main 下测试主体的 var 在函数内，全局污染极小，
-  // 避免每文件新建 context 导致的 OOM。
   if (!sharedSandbox) {
     sharedSandbox = {
       console,
@@ -58,8 +56,9 @@ function runInProcess(source) {
     sharedSandbox.globalThis = sharedSandbox;
     vm.createContext(sharedSandbox);
   }
+  const sandbox = sharedSandbox;
   try {
-    vm.runInContext(source, sharedSandbox, {
+    vm.runInContext(source, sandbox, {
       timeout: 5000,
       filename: "test262.js",
     });
