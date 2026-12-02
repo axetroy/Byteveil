@@ -16,7 +16,6 @@ import type {
   FunctionIR,
   IRInstruction,
   Terminator,
-  UnaryOperator,
 } from "./nodes.js";
 
 function field(node: Node, key: string): unknown {
@@ -324,6 +323,13 @@ export class IRBuilder {
         this.compileFor(node);
         return;
 
+      case "DebuggerStatement":
+        return;
+
+      case "DoWhileStatement":
+        this.compileDoWhile(node);
+        return;
+
       case "EmptyStatement":
         return;
 
@@ -432,6 +438,25 @@ export class IRBuilder {
     this.compileStatement(asNode(field(node, "body"))!);
     if (!this.isClosed(bodyBlock.id))
       this.terminate({ op: "jump", target: testBlock.id });
+
+    this.start(exitBlock.id);
+  }
+
+  private compileDoWhile(node: Node): void {
+    // do { body } while (test);  —— 先执行一次再判断。
+    const bodyBlock = this.newBlock();
+    const testBlock = this.newBlock();
+    const exitBlock = this.newBlock();
+    this.terminate({ op: "jump", target: bodyBlock.id });
+
+    this.start(bodyBlock.id);
+    this.compileStatement(asNode(field(node, "body"))!);
+    if (!this.isClosed(bodyBlock.id))
+      this.terminate({ op: "jump", target: testBlock.id });
+
+    this.start(testBlock.id);
+    this.compileExpression(asNode(field(node, "test"))!);
+    this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
 
     this.start(exitBlock.id);
   }
@@ -549,6 +574,17 @@ export class IRBuilder {
         this.compileClass(node);
         return;
 
+      case "SequenceExpression": {
+        const expressions = field(node, "expressions");
+        if (Array.isArray(expressions)) {
+          expressions.forEach((expr, index) => {
+            this.compileExpression(asNode(expr)!);
+            if (index < expressions.length - 1) this.emit({ op: "pop" });
+          });
+        }
+        return;
+      }
+
       case "AwaitExpression":
         this.compileExpression(asNode(field(node, "argument"))!);
         this.emit({ op: "await" });
@@ -609,10 +645,22 @@ export class IRBuilder {
   }
 
   private compileUnary(node: Node): void {
-    const operator = String(field(node, "operator")) as UnaryOperator;
+    const operator = String(field(node, "operator"));
+    if (operator === "delete") {
+      // delete 仅支持成员目标：delete obj[key]
+      const argument = asNode(field(node, "argument"))!;
+      if (argument.type !== "MemberExpression") {
+        throw new Error("IR 构建错误：delete 仅支持成员表达式");
+      }
+      this.compileExpression(asNode(field(argument, "object"))!);
+      this.compileComputedKey(argument);
+      this.emit({ op: "delete" });
+      return;
+    }
     this.compileExpression(asNode(field(node, "argument"))!);
     if (operator === "-") this.emit({ op: "unary", operator: "-" });
     else if (operator === "!") this.emit({ op: "unary", operator: "!" });
+    else if (operator === "~") this.emit({ op: "unary", operator: "~" });
     else if (operator === "+") {
       // 一元加：恒等，无需指令。
     } else if (operator === "typeof") {

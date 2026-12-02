@@ -488,6 +488,66 @@ function* runGenerator(
           );
           break;
         }
+        case OP.BIT_AND: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) & (right as number));
+          break;
+        }
+        case OP.BIT_OR: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) | (right as number));
+          break;
+        }
+        case OP.BIT_XOR: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) ^ (right as number));
+          break;
+        }
+        case OP.SHL: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) << (right as number));
+          break;
+        }
+        case OP.SHR: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) >> (right as number));
+          break;
+        }
+        case OP.USHR: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as number) >>> (right as number));
+          break;
+        }
+        case OP.BIT_NOT:
+          frame.stack.push(~(popStack(frame) as number));
+          break;
+        case OP.INSTANCEOF: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
+          frame.stack.push((left as object) instanceof (right as Function));
+          break;
+        }
+        case OP.IN: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          frame.stack.push((left as PropertyKey) in (right as object));
+          break;
+        }
+        case OP.DELETE: {
+          const key = popStack(frame);
+          const object = popStack(frame);
+          frame.stack.push(
+            Reflect.deleteProperty(object as object, key as PropertyKey),
+          );
+          break;
+        }
         case OP.RETURN: {
           const value =
             frame.constructResult !== undefined

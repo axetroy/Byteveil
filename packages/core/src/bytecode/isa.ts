@@ -57,6 +57,16 @@ export const OP = {
   MUL_CONST: 45,
   DIV_CONST: 46,
   MOD_CONST: 47,
+  BIT_AND: 48,
+  BIT_OR: 49,
+  BIT_XOR: 50,
+  SHL: 51,
+  SHR: 52,
+  USHR: 53,
+  BIT_NOT: 54,
+  INSTANCEOF: 55,
+  IN: 56,
+  DELETE: 57,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -126,6 +136,16 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MUL_CONST]: { name: "MUL_CONST", operand: "const" },
   [OP.DIV_CONST]: { name: "DIV_CONST", operand: "const" },
   [OP.MOD_CONST]: { name: "MOD_CONST", operand: "const" },
+  [OP.BIT_AND]: { name: "BIT_AND", operand: "none" },
+  [OP.BIT_OR]: { name: "BIT_OR", operand: "none" },
+  [OP.BIT_XOR]: { name: "BIT_XOR", operand: "none" },
+  [OP.SHL]: { name: "SHL", operand: "none" },
+  [OP.SHR]: { name: "SHR", operand: "none" },
+  [OP.USHR]: { name: "USHR", operand: "none" },
+  [OP.BIT_NOT]: { name: "BIT_NOT", operand: "none" },
+  [OP.INSTANCEOF]: { name: "INSTANCEOF", operand: "none" },
+  [OP.IN]: { name: "IN", operand: "none" },
+  [OP.DELETE]: { name: "DELETE", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

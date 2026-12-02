@@ -296,6 +296,46 @@ export class BytecodeBuilder {
     this.emitU32(index);
     return this;
   }
+  bitAnd(): this {
+    this.emit(OP.BIT_AND);
+    return this;
+  }
+  bitOr(): this {
+    this.emit(OP.BIT_OR);
+    return this;
+  }
+  bitXor(): this {
+    this.emit(OP.BIT_XOR);
+    return this;
+  }
+  shl(): this {
+    this.emit(OP.SHL);
+    return this;
+  }
+  shr(): this {
+    this.emit(OP.SHR);
+    return this;
+  }
+  ushr(): this {
+    this.emit(OP.USHR);
+    return this;
+  }
+  bitNot(): this {
+    this.emit(OP.BIT_NOT);
+    return this;
+  }
+  instanceof_(): this {
+    this.emit(OP.INSTANCEOF);
+    return this;
+  }
+  in_(): this {
+    this.emit(OP.IN);
+    return this;
+  }
+  delete_(): this {
+    this.emit(OP.DELETE);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;

@@ -178,6 +178,16 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 45: { var i45 = r.u32(); var l45 = pop(frame.stack); frame.stack.push(l45 * module.constants[i45]); break; }
         case 46: { var i46 = r.u32(); var l46 = pop(frame.stack); frame.stack.push(l46 / module.constants[i46]); break; }
         case 47: { var i47 = r.u32(); var l47 = pop(frame.stack); frame.stack.push(l47 % module.constants[i47]); break; }
+        case 48: { var r48 = pop(frame.stack); var l48 = pop(frame.stack); frame.stack.push(l48 & r48); break; }
+        case 49: { var r49 = pop(frame.stack); var l49 = pop(frame.stack); frame.stack.push(l49 | r49); break; }
+        case 50: { var r50 = pop(frame.stack); var l50 = pop(frame.stack); frame.stack.push(l50 ^ r50); break; }
+        case 51: { var r51 = pop(frame.stack); var l51 = pop(frame.stack); frame.stack.push(l51 << r51); break; }
+        case 52: { var r52 = pop(frame.stack); var l52 = pop(frame.stack); frame.stack.push(l52 >> r52); break; }
+        case 53: { var r53 = pop(frame.stack); var l53 = pop(frame.stack); frame.stack.push(l53 >>> r53); break; }
+        case 54: frame.stack.push(~pop(frame.stack)); break;
+        case 55: { var r55 = pop(frame.stack); var l55 = pop(frame.stack); frame.stack.push(l55 instanceof r55); break; }
+        case 56: { var r56 = pop(frame.stack); var l56 = pop(frame.stack); frame.stack.push(l56 in r56); break; }
+        case 57: { var k57 = pop(frame.stack); var o57 = pop(frame.stack); frame.stack.push(Reflect.deleteProperty(o57, k57)); break; }
         default: throw new Error("非法 Opcode: " + op);
       }
       } catch (err) {

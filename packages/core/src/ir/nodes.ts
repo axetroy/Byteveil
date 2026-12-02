@@ -24,9 +24,17 @@ export type BinaryOperator =
   | "<"
   | ">"
   | "<="
-  | ">=";
+  | ">="
+  | "&"
+  | "|"
+  | "^"
+  | "<<"
+  | ">>"
+  | ">>>"
+  | "instanceof"
+  | "in";
 
-export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void";
+export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void" | "~";
 
 export type IRInstruction =
   | { readonly op: "push-const"; readonly value: Constant }
@@ -47,6 +55,7 @@ export type IRInstruction =
   | { readonly op: "make-class"; readonly ctor: number }
   | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "await" }
+  | { readonly op: "delete" }
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "load-this" }

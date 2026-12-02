@@ -550,6 +550,14 @@ export class ScopeAnalyzer {
         return;
       }
 
+      case "DoWhileStatement":
+        this.visitStatement(asNode(field(node, "body"))!, ctx, false);
+        this.visitExpression(asNode(field(node, "test")), ctx);
+        return;
+
+      case "DebuggerStatement":
+        return;
+
       case "EmptyStatement":
         return;
 
@@ -657,6 +665,15 @@ export class ScopeAnalyzer {
       case "ClassExpression": {
         const info = this.analyzeClass(node, ctx);
         ctx.analyzed.classByNode.set(node, info);
+        return;
+      }
+
+      case "SequenceExpression": {
+        const expressions = field(node, "expressions");
+        if (Array.isArray(expressions)) {
+          for (const expr of expressions)
+            this.visitExpression(asNode(expr), ctx);
+        }
         return;
       }
 

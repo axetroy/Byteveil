@@ -125,6 +125,9 @@ function emitInstruction(
     case "await":
       builder.await_();
       return;
+    case "delete":
+      builder.delete_();
+      return;
     case "load-global":
       builder.loadGlobal(instruction.name);
       return;
@@ -228,6 +231,30 @@ function emitBinary(builder: BytecodeBuilder, operator: BinaryOperator): void {
     case ">=":
       builder.gte();
       return;
+    case "&":
+      builder.bitAnd();
+      return;
+    case "|":
+      builder.bitOr();
+      return;
+    case "^":
+      builder.bitXor();
+      return;
+    case "<<":
+      builder.shl();
+      return;
+    case ">>":
+      builder.shr();
+      return;
+    case ">>>":
+      builder.ushr();
+      return;
+    case "instanceof":
+      builder.instanceof_();
+      return;
+    case "in":
+      builder.in_();
+      return;
   }
 }
 
@@ -272,6 +299,9 @@ function emitUnary(builder: BytecodeBuilder, operator: UnaryOperator): void {
       return;
     case "void":
       builder.void_();
+      return;
+    case "~":
+      builder.bitNot();
       return;
   }
 }
