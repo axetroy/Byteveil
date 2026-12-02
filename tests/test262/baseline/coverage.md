@@ -24,7 +24,23 @@
 - `unsupported` 清单见 `unsupported.txt`（编译阶段即不支持）。
 - `mismatch` 为编译通过但运行结果/异常与原生不一致（语义差异），需逐个修。
 
-## 已知未支持大类（示例）
+## ES5 分组（`--es5`，非 ES5 记为 ignored、不计入覆盖率）
+
+```json
+{
+  "total": 54100,
+  "pass": 4840,
+  "mismatch": 11741,
+  "unsupported": 2113,
+  "skip": 461,
+  "ignored": 34945,
+  "coverage": 0.25890660104846475
+}
+```
+
+明细：`summary-es5.json` / `unsupported-es5.txt`。
+
+## ES5 已知未支持大类（示例）
 
 - `eval` 直接/间接求值、`with` 的 unscopables 语义、`delete` 未限定标识符
 - `Function` 构造器、`new.target`、全局对象细节
