@@ -29,7 +29,7 @@
 **❌ 不支持（会回退/报错）**
 
 - 函数：箭头函数、生成器 `function*` / `yield`
-- 语句：`for...in` / `for...of`、解构变量声明、`with`
+- 语句：解构变量声明、`with`
 - 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
 - 类：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
 - 其它：`eval` / `Function`、顶层 `await`、`BigInt`
@@ -92,7 +92,7 @@
 | `static` 方法 / 字段               | ❌   |                                  |
 | `extends` / `super`                | ❌   |                                  |
 | 生成器 `function*` / `yield`       | ❌   |                                  |
-| `for...in` / `for...of`            | ❌   |                                  |
+| `for...in` / `for...of`            | ✅   | 数组/字符串/可迭代对象           |
 | ESM `import` / `export`            | ✅   | import 作为宿主全局；export 保留 |
 | 动态 `import()`                    | ❌   |                                  |
 | `new.target`                       | ❌   |                                  |
@@ -168,7 +168,7 @@
 以下语法**一律拒绝虚拟化**（保留原生或报错）：
 
 - **函数**：箭头函数、生成器、`async` 生成器
-- **语句**：`for...in`、`for...of`、`with`
+- **语句**：`with`
 - **声明**：解构变量声明（`var/let/const {a}=...`）
 - **表达式**：模板字符串、展开 `...`、可选链 `?.`、空值合并 `??`、指数 `**`、`new.target`、`super`、动态 `import()`、`yield`
 - **类**：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
