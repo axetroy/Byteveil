@@ -1492,11 +1492,24 @@ export class IRBuilder {
   private compileNew(node: Node): void {
     this.compileExpression(asNode(field(node, "callee"))!);
     const args = field(node, "arguments");
-    const argc = Array.isArray(args) ? args.length : 0;
-    if (Array.isArray(args)) {
-      for (const arg of args) this.compileExpression(asNode(arg)!);
+    const list = Array.isArray(args) ? args : [];
+
+    if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+      // new C(...args) → Reflect.construct(C, argsArray)
+      const fn = this.newTemp();
+      this.emit({ op: "store-local", binding: fn });
+      this.emit({ op: "load-global", name: "Reflect" });
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: "construct" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "load-local", binding: fn });
+      this.compileArgumentArray(list);
+      this.emit({ op: "call", argc: 2 });
+      return;
     }
-    this.emit({ op: "construct", argc });
+
+    for (const arg of list) this.compileExpression(asNode(arg)!);
+    this.emit({ op: "construct", argc: list.length });
   }
 
   private compileArray(node: Node): void {

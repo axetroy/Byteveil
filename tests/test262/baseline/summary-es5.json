@@ -1,8 +1,8 @@
 {
   "total": 54100,
   "pass": 11203,
-  "mismatch": 6932,
-  "unsupported": 166,
+  "mismatch": 6944,
+  "unsupported": 154,
   "native-fail": 0,
   "skip": 461,
   "ignored": 35338,
