@@ -1,11 +1,11 @@
 {
   "total": 54100,
-  "pass": 11139,
-  "mismatch": 6917,
-  "unsupported": 263,
+  "pass": 11168,
+  "mismatch": 6927,
+  "unsupported": 224,
   "native-fail": 0,
   "skip": 461,
   "ignored": 35320,
   "error": 0,
-  "coverage": 0.6080572083629019
+  "coverage": 0.6096402642065615
 }

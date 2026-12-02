@@ -1059,14 +1059,21 @@ export class IRBuilder {
   private compileUnary(node: Node): void {
     const operator = String(field(node, "operator"));
     if (operator === "delete") {
-      // delete 仅支持成员目标：delete obj[key]
       const argument = asNode(field(node, "argument"))!;
-      if (argument.type !== "MemberExpression") {
-        throw new Error("IR 构建错误：delete 仅支持成员表达式");
+      if (argument.type === "MemberExpression") {
+        this.compileExpression(asNode(field(argument, "object"))!);
+        this.compileComputedKey(argument);
+        this.emit({ op: "delete" });
+        return;
       }
-      this.compileExpression(asNode(field(argument, "object"))!);
-      this.compileComputedKey(argument);
-      this.emit({ op: "delete" });
+      // delete 标识符：sloppy 返回 false；delete 其它表达式：求值后返回 true。
+      if (argument.type === "Identifier") {
+        this.emit({ op: "push-const", value: false });
+        return;
+      }
+      this.compileExpression(argument);
+      this.emit({ op: "pop" });
+      this.emit({ op: "push-const", value: true });
       return;
     }
     this.compileExpression(asNode(field(node, "argument"))!);
