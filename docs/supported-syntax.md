@@ -20,7 +20,7 @@
 - 变量：`var` / `let` / `const`
 - 字面量：数字、字符串、布尔、`null`、`undefined`、对象、数组
 - 运算符：算术 `+ - * / %`、比较 `=== !== == != < > <= >=`、逻辑与/或、位运算 `& | ^ << >> >>> ~`、一元 `- + ! typeof void delete`、`instanceof`、`in`、赋值 `= += -= *= /= %=`、`++ --`、逗号
-- 控制流：`if/else`、`while`、`do...while`、`for(;;)`、`return`、`throw`、`try/catch/finally`、三元
+- 控制流：`if/else`、`while`、`do...while`、`for(;;)`、`switch`、`break`/`continue`、`return`、`throw`、`try/catch/finally`、三元
 - 函数：普通函数声明/表达式、默认参数、rest 参数、解构参数、`async/await`
 - 对象/类：对象字面量、成员读写、方法调用、`this`、`class`（`constructor` + 实例方法）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）
@@ -29,7 +29,7 @@
 **❌ 不支持（会回退/报错）**
 
 - 函数：箭头函数、生成器 `function*` / `yield`
-- 语句：`for...in` / `for...of`、解构变量声明、`switch`、`break` / `continue`、标签、`with`
+- 语句：`for...in` / `for...of`、解构变量声明、标签、`with`
 - 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
 - 类：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
 - 其它：`eval` / `Function`、`arguments`、顶层 `await`、`BigInt`、正则字面量
@@ -61,8 +61,8 @@
 | 对象 / 数组字面量                                       | ✅           |                              |
 | `if / else`、`while`、`for(;;)`                         | ✅           |                              |
 | `do...while`                                            | ✅           |                              |
-| `switch`                                                | ❌           |                              |
-| `break` / `continue` / 标签                             | ❌           |                              |
+| `switch`                                                | ✅           |                              |
+| `break` / `continue`                                    | ✅           | 标签语句不支持               |
 | `return`、`throw`                                       | ✅           | `finally` 内 `return` 不支持 |
 | `try / catch / finally`                                 | ✅           |                              |
 | `with`                                                  | ❌           |                              |
@@ -168,7 +168,7 @@
 以下语法**一律拒绝虚拟化**（保留原生或报错）：
 
 - **函数**：箭头函数、生成器、`async` 生成器
-- **语句**：`switch`、`for...in`、`for...of`、`break`、`continue`、标签、`with`
+- **语句**：`for...in`、`for...of`、标签、`with`
 - **声明**：解构变量声明（`var/let/const {a}=...`）
 - **表达式**：模板字符串、展开 `...`、可选链 `?.`、空值合并 `??`、指数 `**`、`new.target`、`super`、动态 `import()`、`yield`
 - **类**：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
