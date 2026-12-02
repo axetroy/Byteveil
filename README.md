@@ -63,6 +63,11 @@ byteveil list src.js --quiet
 - **CI:** GitHub Actions (Node 20 / 22 / 24: format → lint → typecheck → test → build)
 - **Release:** Changesets → automated versioning & npm publish
 
+## 语法支持
+
+按 ECMAScript 版本（ES5 / ES2015 / ES2016 …）分类的语法支持矩阵见
+[`docs/supported-syntax.md`](./docs/supported-syntax.md)。
+
 ## License
 
 MIT — see [LICENSE](./LICENSE).

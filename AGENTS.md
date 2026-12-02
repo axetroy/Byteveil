@@ -62,6 +62,7 @@ pnpm run release        # 构建并通过 Changesets 发布
 - 跨包 / 集成 / 差分测试放在根 `tests/`。
 - 差分测试需对比“原生 JS 执行”与“VM 执行”的返回值、异常与副作用，不能只比较 JSON。
 - 新增语法或 VM 能力前，先更新支持矩阵（Supported / Experimental / Unsupported），再实现并补差分测试。
+- 按 ECMAScript 版本的语法支持矩阵见 [docs/supported-syntax.md](docs/supported-syntax.md)。
 
 ## 6. 里程碑与当前进度
 
