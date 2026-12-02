@@ -11,6 +11,8 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/*.tsbuildinfo",
       "tests/fixtures/**",
+      // Test262 风格 ES5 用例是测试数据（故意使用 var 等 ES5 语法）。
+      "tests/test262/fixtures/**",
     ],
   },
   eslint.configs.recommended,
@@ -53,6 +55,7 @@ export default tseslint.config(
         setTimeout: "readonly",
         clearTimeout: "readonly",
         Buffer: "readonly",
+        URL: "readonly",
         globalThis: "readonly",
       },
     },

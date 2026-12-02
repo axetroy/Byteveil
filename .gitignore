@@ -8,6 +8,7 @@ dist/
 
 # Test / coverage
 coverage/
+.test262/
 
 # Logs
 *.log

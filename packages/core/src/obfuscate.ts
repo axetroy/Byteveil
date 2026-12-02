@@ -1,8 +1,8 @@
 /**
- * M3 混淆入口：受限 JS → 字节码 → 自包含输出。
+ * M3/M4 混淆入口：受限 JS → 字节码 → 自包含 .js。
  *
- * 选择目标函数（注解 / 名称 / 第一个），编译为字节码，生成固定 VM Runtime，
- * 用 VM 调用包装器替换目标函数源码，最后拼装为自包含 .js。
+ * 支持 `fallback: "native"` 选择模式：在候选函数中挑选可成功编译者进行虚拟化，
+ * 其余保持原生（源码不变）。默认 `fallback: "error"` 保持严格行为。
  */
 
 import { resolveDirective } from "./ast/directives.js";
@@ -27,23 +27,20 @@ import { AcornParserAdapter } from "./parser/acorn-adapter.js";
 import type {
   FunctionLikeNode,
   ParseOptions,
+  ProgramNode,
   SourceType,
 } from "./parser/ast-types.js";
 
 export interface ObfuscateOptions {
   sourceType?: SourceType;
   ecmaVersion?: ParseOptions["ecmaVersion"];
-  /** 指定目标；缺省优先取第一个 @virtualize，其次第一个函数。 */
   functionName?: string;
-  /** 输出格式，默认 iife。 */
   format?: OutputFormat;
-  /** 随机种子：相同种子产生相同物理 Opcode 映射与常量布局，保证可复现构建。 */
   seed?: number;
-  /** 混淆变换开关。 */
+  /** 回退策略：native=保留原生；error=报错（默认）。 */
+  fallback?: "native" | "error";
   obfuscation?: {
-    /** 常量池布局扰动（需配合 seed）。 */
     constantPoolShuffle?: boolean;
-    /** Runtime Feature 裁剪（仅保留用到的 Opcode 分支）。 */
     trimRuntime?: boolean;
   };
 }
@@ -57,7 +54,7 @@ function field(node: FunctionLikeNode, key: string): unknown {
   return (node as unknown as Record<string, unknown>)[key];
 }
 
-/** 取原始源码中的形参列表文本（保留默认 / rest / 解构写法）。 */
+/** 取原始源码中的形参列表文本。 */
 function paramListText(fn: FunctionLikeNode, source: string): string {
   const params = field(fn, "params");
   if (!Array.isArray(params) || params.length === 0) return "";
@@ -66,20 +63,18 @@ function paramListText(fn: FunctionLikeNode, source: string): string {
   return source.slice(first.start, last.end);
 }
 
-/** 生成替换目标函数源码的 VM 调用包装器。 */
+/** 生成 VM 调用包装器。 */
 function makeWrapper(
   fn: FunctionLikeNode,
   functionId: number,
   source: string,
 ): string {
   const params = paramListText(fn, source);
-  // 通过 arguments 转发全部实参，兼容默认 / rest / 解构参数。
   const call = `__byteveil.call(${functionId}, Array.prototype.slice.call(arguments), this)`;
   const id = field(fn, "id") as { name?: unknown } | null;
   const name = id && typeof id.name === "string" ? id.name : "";
 
   if (fn.type === "FunctionDeclaration") {
-    // 匿名函数声明只可能出现在 `export default function () {}`。
     return `function ${name}(${params}) { return ${call}; }`;
   }
   if (fn.type === "FunctionExpression") {
@@ -88,7 +83,7 @@ function makeWrapper(
   throw new Error("M3 暂不支持箭头函数虚拟化");
 }
 
-/** 收集 import 声明的本地绑定名（作为 VM 可访问的宿主全局）。 */
+/** 收集 import 本地绑定名。 */
 function collectImportedNames(ast: {
   readonly body: readonly unknown[];
 }): string[] {
@@ -96,9 +91,8 @@ function collectImportedNames(ast: {
   for (const item of ast.body) {
     const node = item as { type?: string; specifiers?: unknown };
     if (node.type !== "ImportDeclaration") continue;
-    const specifiers = node.specifiers;
-    if (!Array.isArray(specifiers)) continue;
-    for (const spec of specifiers) {
+    if (!Array.isArray(node.specifiers)) continue;
+    for (const spec of node.specifiers) {
       const local = (spec as { local?: { name?: unknown } }).local;
       if (local && typeof local.name === "string") names.push(local.name);
     }
@@ -116,20 +110,38 @@ function buildGlobalsInit(ast: { readonly body: readonly unknown[] }): string {
   return `var __bv_globals = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
-/** 选择目标函数。 */
-function pickTarget(
-  functions: FunctionLikeNode[],
-  comments: Parameters<typeof resolveDirective>[1],
+/** 用给定目标构建自包含输出。 */
+function buildWithTarget(
   source: string,
-  functionNameOption?: string,
-): FunctionLikeNode | undefined {
-  if (functionNameOption) {
-    return functions.find((fn) => functionName(fn) === functionNameOption);
+  target: FunctionLikeNode,
+  options: ObfuscateOptions,
+  ast: ProgramNode,
+): ObfuscateResult {
+  const name = functionName(target);
+  let { module } = compileFunctionNode(target, 0);
+
+  if (options.obfuscation?.constantPoolShuffle && options.seed !== undefined) {
+    module = permuteConstantPool(module, options.seed);
   }
-  const annotated = functions.find(
-    (fn) => resolveDirective(fn, comments, source) === "virtualize",
-  );
-  return annotated ?? functions[0];
+  const used = options.obfuscation?.trimRuntime
+    ? collectUsedOpcodes(module)
+    : undefined;
+  const map =
+    options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
+  const base64 = toBase64(serialize(module, map));
+  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast), map, used);
+
+  const wrapper = makeWrapper(target, 0, source);
+  const patched = applyEdits(source, [
+    { start: target.start, end: target.end, replacement: wrapper },
+  ]);
+  const format = options.format ?? "iife";
+  const code = assembleOutput(runtimeSource, patched, format);
+
+  return {
+    code,
+    diagnostics: [info("BYV100", `已虚拟化函数: ${name} (${format})`)],
+  };
 }
 
 /** 混淆入口。 */
@@ -148,57 +160,34 @@ export function obfuscate(
     parseOptions,
   );
   const functions = collectFunctions(ast);
-  const target = pickTarget(functions, comments, source, options.functionName);
+  const annotated = functions.filter(
+    (fn) => resolveDirective(fn, comments, source) === "virtualize",
+  );
 
-  if (!target) {
-    throw new Error(
-      options.functionName
-        ? `未找到函数: ${options.functionName}`
-        : "源码中没有可虚拟化的函数",
-    );
+  const candidates = options.functionName
+    ? functions.filter((fn) => functionName(fn) === options.functionName)
+    : annotated.length > 0
+      ? annotated
+      : functions;
+
+  const fallback = options.fallback ?? "error";
+  const errors: unknown[] = [];
+
+  for (const target of candidates) {
+    try {
+      return buildWithTarget(source, target, options, ast);
+    } catch (err) {
+      errors.push(err);
+      if (fallback === "error") throw err;
+    }
   }
 
-  const name = functionName(target);
-  let { module } = compileFunctionNode(target, 0);
-
-  // 常量池布局扰动（需种子，保持语义）。
-  if (options.obfuscation?.constantPoolShuffle && options.seed !== undefined) {
-    module = permuteConstantPool(module, options.seed);
+  if (fallback === "native") {
+    return {
+      code: source,
+      diagnostics: [warning("BYV102", "没有可虚拟化的函数，已回退为原生代码")],
+    };
   }
 
-  // Runtime Feature 裁剪：仅保留用到的 Opcode 分支。
-  const used = options.obfuscation?.trimRuntime
-    ? collectUsedOpcodes(module)
-    : undefined;
-
-  // 物理 Opcode 映射：仅在提供种子时启用随机化（相同种子可复现）。
-  const map =
-    options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
-  const base64 = toBase64(serialize(module, map));
-  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast), map, used);
-
-  const wrapper = makeWrapper(target, 0, source);
-  const patched = applyEdits(source, [
-    { start: target.start, end: target.end, replacement: wrapper },
-  ]);
-
-  const format = options.format ?? "iife";
-  const code = assembleOutput(runtimeSource, patched, format);
-
-  const diagnostics: Diagnostic[] = [
-    info("BYV100", `已虚拟化函数 ${name}（${format} 输出）`),
-  ];
-  if (
-    !options.functionName &&
-    resolveDirective(target, comments, source) !== "virtualize"
-  ) {
-    diagnostics.push(
-      warning(
-        "BYV101",
-        `函数 ${name} 未标注 @virtualize，已作为默认目标虚拟化`,
-      ),
-    );
-  }
-
-  return { code, diagnostics };
+  throw errors[0] ?? new Error("没有可编译的函数");
 }
