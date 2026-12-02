@@ -51,6 +51,7 @@ export const OP = {
   REST: 39,
   MAKE_CLASS: 40,
   CONSTRUCT: 41,
+  AWAIT: 42,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -114,6 +115,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.REST]: { name: "REST", operand: "argc" },
   [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "argc" },
   [OP.CONSTRUCT]: { name: "CONSTRUCT", operand: "argc" },
+  [OP.AWAIT]: { name: "AWAIT", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

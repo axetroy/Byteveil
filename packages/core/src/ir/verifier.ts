@@ -38,6 +38,8 @@ function stackEffect(instruction: IRInstruction): number {
       return -3;
     case "unary":
       return 0;
+    case "await":
+      return 0;
     case "call":
       return -instruction.argc - 1;
   }

@@ -75,6 +75,8 @@ export interface AnalyzedFunction {
   fixedParamCount: number;
   /** 类节点 → 类信息（构造函数 / 方法）。 */
   readonly classByNode: Map<Node, ClassInfo>;
+  /** 是否为 async 函数。 */
+  readonly async: boolean;
 }
 
 interface FuncContext {
@@ -215,6 +217,7 @@ export class ScopeAnalyzer {
       paramTemps: [],
       fixedParamCount: 0,
       classByNode: new Map(),
+      async: fn.async,
     };
     this.functions.push(analyzed);
 
@@ -656,6 +659,10 @@ export class ScopeAnalyzer {
         ctx.analyzed.classByNode.set(node, info);
         return;
       }
+
+      case "AwaitExpression":
+        this.visitExpression(asNode(field(node, "argument")), ctx);
+        return;
 
       case "NewExpression":
         this.visitExpression(asNode(field(node, "callee")), ctx);

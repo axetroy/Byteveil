@@ -46,6 +46,7 @@ export type IRInstruction =
   | { readonly op: "make-closure"; readonly function: number }
   | { readonly op: "make-class"; readonly ctor: number }
   | { readonly op: "construct"; readonly argc: number }
+  | { readonly op: "await" }
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "load-this" }
@@ -82,4 +83,6 @@ export interface FunctionIR {
   readonly blocks: BasicBlock[];
   readonly entry: BlockId;
   readonly sourceRange: { start: number; end: number };
+  /** 是否为 async 函数（调用返回 Promise，可含 await）。 */
+  readonly async: boolean;
 }

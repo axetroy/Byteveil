@@ -1,14 +1,13 @@
 /**
- * 栈式虚拟机解释器（M4：闭包版）。
+ * 栈式虚拟机解释器（M4：async/await 版）。
  *
- * 变量访问基于环境单元（Cell）：本函数用 LOAD_LOCAL/STORE_LOCAL，祖先函数用
- * LOAD_UP/STORE_UP（按深度）。嵌套函数通过 MAKE_CLOSURE 捕获当前环境；调用闭包
- * 时新帧的 parent 指向捕获环境，实现词法作用域与共享可变状态。
+ * 解释器主体是一个生成器：遇到 AWAIT 时 `yield` 挂起，由 {@link Runtime} 的
+ * 任务调度器在 Promise settle 后恢复。async 函数调用返回 Promise；同步函数
+ * 在同一生成器内执行到底。变量访问基于环境单元（Cell），支持闭包与 this。
  */
 
 import { ByteveilError } from "../diagnostics/diagnostic.js";
-import type { BytecodeModule } from "../bytecode/container.js";
-import { NO_NAME } from "../bytecode/container.js";
+import { NO_NAME, type BytecodeModule } from "../bytecode/container.js";
 import { isOpcode, opcodeName, OP } from "../bytecode/isa.js";
 import { BytecodeFormatError, BytecodeReader } from "../bytecode/reader.js";
 import type { EnvironmentRecord, VMFrame } from "./frame.js";
@@ -19,7 +18,7 @@ import {
   setProperty,
 } from "./host-interop.js";
 
-/** VM 函数值句柄：携带定义处环境，CALL 时据此建立新帧。 */
+/** VM 函数值句柄：携带定义处环境，CALL 时分派到对应 VM 帧。 */
 export interface VMFunctionHandle {
   readonly __byteveilVM: true;
   readonly functionId: number;
@@ -125,7 +124,6 @@ function resolveCell(
   return cell;
 }
 
-/** 在函数的异常表中查找覆盖 ip 的处理器。 */
 function findHandler(
   module: BytecodeModule,
   functionId: number,
@@ -143,19 +141,34 @@ function findHandler(
   return undefined;
 }
 
-/** 在指定模块中执行某个函数，返回其返回值或抛出异常。 */
-export function executeFunction(
-  module: BytecodeModule,
-  functionId: number,
-  options: ExecuteOptions = {},
-): unknown {
-  if (module.functions.length === 0) {
-    throw new ByteveilError("Byteveil VM: 模块中没有可执行函数");
-  }
+function isAsyncFunction(module: BytecodeModule, functionId: number): boolean {
+  const fn = module.functions[functionId];
+  return !!fn && (fn.flags & 1) !== 0;
+}
 
-  const globalObject = options.globalObject ?? globalThis;
+interface Task {
+  readonly gen: Generator<unknown, unknown, unknown>;
+  done: boolean;
+  waiting: boolean;
+  hasResume: boolean;
+  resumeIsError: boolean;
+  resumeValue: unknown;
+  resumeError: unknown;
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+/** 生成器形式的解释器主体：遇到 AWAIT 时挂起。 */
+function* runGenerator(
+  rt: Runtime,
+  functionId: number,
+  args: unknown[],
+  thisValue: unknown,
+  captured?: EnvironmentRecord,
+): Generator<unknown, unknown, unknown> {
+  const module = rt.module;
   const frames: VMFrame[] = [];
-  pushFrame(frames, module, functionId, options.thisValue, options.args ?? []);
+  pushFrame(frames, module, functionId, thisValue, args, captured);
 
   while (frames.length > 0) {
     const frame = frames[frames.length - 1]!;
@@ -179,7 +192,6 @@ export function executeFunction(
       switch (op) {
         case OP.NOP:
           break;
-
         case OP.PUSH_CONST: {
           const index = reader.readU32();
           if (index >= module.constants.length) {
@@ -188,17 +200,14 @@ export function executeFunction(
           frame.stack.push(module.constants[index]);
           break;
         }
-
         case OP.PUSH_UNDEFINED:
           frame.stack.push(undefined);
           break;
-
         case OP.LOAD_LOCAL: {
           const slot = reader.readU32();
           frame.stack.push(resolveCell(frame, 0, slot).value);
           break;
         }
-
         case OP.STORE_LOCAL: {
           const slot = reader.readU32();
           const cell = resolveCell(frame, 0, slot);
@@ -206,14 +215,12 @@ export function executeFunction(
           cell.initialized = true;
           break;
         }
-
         case OP.LOAD_UP: {
           const depth = reader.readU32();
           const slot = reader.readU32();
           frame.stack.push(resolveCell(frame, depth, slot).value);
           break;
         }
-
         case OP.STORE_UP: {
           const depth = reader.readU32();
           const slot = reader.readU32();
@@ -222,46 +229,47 @@ export function executeFunction(
           cell.initialized = true;
           break;
         }
-
         case OP.MAKE_CLOSURE: {
           const fid = reader.readU32();
           frame.stack.push(makeVMFunction(fid, frame.environment));
           break;
         }
-
         case OP.REST: {
           const start = reader.readU32();
           frame.stack.push(frame.args.slice(start));
           break;
         }
-
         case OP.MAKE_CLASS: {
           const ctor = reader.readU32();
           const proto = popStack(frame);
           frame.stack.push({ __byteveilClass: true, prototype: proto, ctor });
           break;
         }
-
         case OP.CONSTRUCT: {
           const argc = reader.readU32();
-          const args = frame.stack.splice(frame.stack.length - argc, argc);
+          const argv = frame.stack.splice(frame.stack.length - argc, argc);
           const callee = popStack(frame);
           if (isVMClassHandle(callee)) {
             const instance = Object.create(callee.prototype as object);
             if (callee.ctor !== NO_NAME) {
-              pushFrame(frames, module, callee.ctor, instance, args);
-              frames[frames.length - 1]!.constructResult = instance;
+              if (isAsyncFunction(module, callee.ctor)) {
+                // 异步构造函数（罕见）：返回 Promise<实例>。
+                const p = rt.spawn(callee.ctor, argv, instance, undefined);
+                frame.stack.push(p);
+              } else {
+                pushFrame(frames, module, callee.ctor, instance, argv);
+                frames[frames.length - 1]!.constructResult = instance;
+              }
             } else {
               frame.stack.push(instance);
             }
           } else if (typeof callee === "function") {
-            frame.stack.push(Reflect.construct(callee, args));
+            frame.stack.push(Reflect.construct(callee, argv));
           } else {
             throw new TypeError("Byteveil VM: 构造目标不可构造");
           }
           break;
         }
-
         case OP.LOAD_GLOBAL: {
           const nameIndex = reader.readU32();
           const name = module.constants[nameIndex];
@@ -271,17 +279,15 @@ export function executeFunction(
           ) {
             throw new BytecodeFormatError(`非法的全局名索引: ${nameIndex}`);
           }
-          frame.stack.push(getGlobal(globalObject, name));
+          frame.stack.push(getGlobal(rt.globals, name));
           break;
         }
-
         case OP.GET_PROP: {
           const key = popStack(frame);
           const object = popStack(frame);
           frame.stack.push(getProperty(object, key));
           break;
         }
-
         case OP.SET_PROP: {
           const value = popStack(frame);
           const key = popStack(frame);
@@ -289,17 +295,12 @@ export function executeFunction(
           setProperty(object, key, value);
           break;
         }
-
-        case OP.DUP: {
-          const top = frame.stack[frame.stack.length - 1];
-          frame.stack.push(top);
+        case OP.DUP:
+          frame.stack.push(frame.stack[frame.stack.length - 1]);
           break;
-        }
-
         case OP.POP:
           popStack(frame);
           break;
-
         case OP.ADD: {
           const right = popStack(frame);
           const left = popStack(frame);
@@ -404,7 +405,6 @@ export function executeFunction(
         case OP.NEG:
           frame.stack.push(-(popStack(frame) as number));
           break;
-
         case OP.JUMP: {
           const target = reader.readU32();
           reader.pos = target;
@@ -415,28 +415,39 @@ export function executeFunction(
           if (!popStack(frame)) reader.pos = target;
           break;
         }
-
         case OP.CALL: {
-          // 调用约定：栈布局 [thisArg, callee, ...args]。
           const argc = reader.readU32();
-          const args = frame.stack.splice(frame.stack.length - argc, argc);
+          const argv = frame.stack.splice(frame.stack.length - argc, argc);
           const callee = popStack(frame);
           const thisArg = popStack(frame);
           if (isVMFunctionHandle(callee)) {
-            pushFrame(
-              frames,
-              module,
-              callee.functionId,
-              thisArg,
-              args,
-              callee.environment,
-            );
+            if (isAsyncFunction(module, callee.functionId)) {
+              // 异步 VM 函数：立即返回 Promise，由调度器驱动。
+              frame.stack.push(
+                rt.spawn(callee.functionId, argv, thisArg, callee.environment),
+              );
+            } else {
+              pushFrame(
+                frames,
+                module,
+                callee.functionId,
+                thisArg,
+                argv,
+                callee.environment,
+              );
+            }
           } else {
-            frame.stack.push(callHost(callee, thisArg, args));
+            frame.stack.push(callHost(callee, thisArg, argv));
           }
           break;
         }
-
+        case OP.AWAIT: {
+          // 挂起当前任务，等待被 await 的 Promise settle。
+          const awaited = popStack(frame);
+          const resolved = yield awaited;
+          frame.stack.push(resolved);
+          break;
+        }
         case OP.RETURN: {
           const value =
             frame.constructResult !== undefined
@@ -451,14 +462,13 @@ export function executeFunction(
           throw popStack(frame);
         case OP.HALT:
           return undefined;
-
         default:
           throw new BytecodeFormatError(
             `未实现的 Opcode: ${opcodeName(op)} (${op})`,
           );
       }
     } catch (err) {
-      // 异常处理：在当前帧及其调用者中查找处理器；找到则跳转，否则继续向上传播。
+      // 异常处理：在当前帧及调用者中查找处理器；命中则跳转，否则继续传播。
       let handled = false;
       while (frames.length > 0) {
         const f = frames[frames.length - 1]!;
@@ -477,6 +487,130 @@ export function executeFunction(
   }
 
   return undefined;
+}
+
+/** 任务调度器：驱动一个或多个 async 任务直到全部完成。 */
+class Runtime {
+  readonly tasks: Task[] = [];
+  readonly nameToFunc: Record<string, number>;
+
+  constructor(
+    readonly module: BytecodeModule,
+    readonly globals: object,
+  ) {
+    this.nameToFunc = {};
+    for (let i = 0; i < module.functions.length; i++) {
+      const fn = module.functions[i]!;
+      if (fn.nameIndex !== NO_NAME) {
+        const name = module.constants[fn.nameIndex];
+        if (typeof name === "string" && !(name in this.nameToFunc)) {
+          this.nameToFunc[name] = i;
+        }
+      }
+    }
+  }
+
+  spawn(
+    functionId: number,
+    args: unknown[],
+    thisArg: unknown,
+    captured?: EnvironmentRecord,
+  ): Promise<unknown> {
+    let resolve!: (value: unknown) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<unknown>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    const gen = runGenerator(this, functionId, args, thisArg, captured);
+    this.tasks.push({
+      gen,
+      done: false,
+      waiting: false,
+      hasResume: false,
+      resumeIsError: false,
+      resumeValue: undefined,
+      resumeError: undefined,
+      resolve,
+      reject,
+    });
+    return promise;
+  }
+
+  async drive(): Promise<void> {
+    for (;;) {
+      for (const task of this.tasks) {
+        if (task.done || task.waiting) continue;
+        let step: IteratorResult<unknown, unknown>;
+        try {
+          if (task.hasResume) {
+            task.hasResume = false;
+            step = task.resumeIsError
+              ? task.gen.throw(task.resumeError)
+              : task.gen.next(task.resumeValue);
+          } else {
+            step = task.gen.next();
+          }
+        } catch (err) {
+          task.done = true;
+          task.reject(err);
+          continue;
+        }
+        if (step.done) {
+          task.done = true;
+          task.resolve(step.value);
+          continue;
+        }
+        task.waiting = true;
+        Promise.resolve(step.value).then(
+          (value) => {
+            task.waiting = false;
+            task.resumeIsError = false;
+            task.resumeValue = value;
+            task.hasResume = true;
+          },
+          (err) => {
+            task.waiting = false;
+            task.resumeIsError = true;
+            task.resumeError = err;
+            task.hasResume = true;
+          },
+        );
+      }
+      if (this.tasks.every((task) => task.done)) return;
+      // 让出事件循环，等待 Promise settle（避免忙等饿死宏任务）。
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+  }
+}
+
+/** 在指定模块中执行某个函数。async 入口返回 Promise，同步入口返回值。 */
+export function executeFunction(
+  module: BytecodeModule,
+  functionId: number,
+  options: ExecuteOptions = {},
+): unknown {
+  if (module.functions.length === 0) {
+    throw new ByteveilError("Byteveil VM: 模块中没有可执行函数");
+  }
+
+  const rt = new Runtime(module, options.globalObject ?? globalThis);
+  const args = options.args ?? [];
+
+  if (isAsyncFunction(module, functionId)) {
+    const promise = rt.spawn(functionId, args, options.thisValue);
+    // 后台驱动调度器；promise 在任务完成时 settle。
+    void rt.drive();
+    return promise;
+  }
+
+  // 同步函数：生成器不应挂起。
+  const gen = runGenerator(rt, functionId, args, options.thisValue);
+  const step = gen.next();
+  while (!step.done) {
+    throw new ByteveilError("Byteveil VM: 同步函数意外挂起");
+  }
+  return step.value;
 }
 
 /** 执行模块入口函数（函数 #0）。 */

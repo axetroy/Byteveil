@@ -110,6 +110,17 @@ console.log(f());`;
     expect((await runNode(code)).trim()).toBe("7");
   });
 
+  it("async / await 输出正确", async () => {
+    const src = `/* @virtualize */
+async function f() {
+  var v = await Promise.resolve(5);
+  return v + 1;
+}
+f().then((v) => console.log(v));`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("6");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }

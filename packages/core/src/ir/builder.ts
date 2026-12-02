@@ -63,6 +63,7 @@ export class IRBuilder {
       blocks: this.blocks,
       entry: 0,
       sourceRange: { start: this.fn.start, end: this.fn.end },
+      async: this.analyzed.async,
     };
   }
 
@@ -546,6 +547,11 @@ export class IRBuilder {
 
       case "ClassExpression":
         this.compileClass(node);
+        return;
+
+      case "AwaitExpression":
+        this.compileExpression(asNode(field(node, "argument"))!);
+        this.emit({ op: "await" });
         return;
 
       case "NewExpression":

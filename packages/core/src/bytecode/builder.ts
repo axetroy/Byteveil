@@ -29,12 +29,15 @@ interface FunctionState {
   labels: Map<string, number>;
   fixups: Fixup[];
   exceptions: { start: number; end: number; handler: number }[];
+  flags: number;
 }
 
 export interface BeginFunctionOptions {
   name?: string;
   paramCount?: number;
   localCount?: number;
+  /** 函数标志位（bit0 = async）。 */
+  flags?: number;
 }
 
 export class BytecodeBuilder {
@@ -65,6 +68,7 @@ export class BytecodeBuilder {
       labels: new Map(),
       fixups: [],
       exceptions: [],
+      flags: options.flags ?? 0,
     };
     return this;
   }
@@ -263,6 +267,10 @@ export class BytecodeBuilder {
     this.emitU32(argc);
     return this;
   }
+  await_(): this {
+    this.emit(OP.AWAIT);
+    return this;
+  }
   not(): this {
     this.emit(OP.NOT);
     return this;
@@ -335,7 +343,7 @@ export class BytecodeBuilder {
         localCount: fn.localCount,
         codeOffset: base,
         codeLength: fn.code.length,
-        flags: 0,
+        flags: fn.flags,
       });
       for (const entry of fn.exceptions) {
         exceptions.push({
