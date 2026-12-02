@@ -41,7 +41,10 @@ export class IRBuilder {
   private current: BasicBlock;
   private nextSlot: number;
   private tempCount = 0;
-  private tryDepth = 0;
+  /** 从内到外的 finally 块（用于 return 时依次执行）。 */
+  private readonly finallyStack: Node[] = [];
+  /** >0 表示正在编译 finally 体（其中 return 不支持）。 */
+  private inFinally = 0;
 
   constructor(
     private readonly analyzed: AnalyzedFunction,
@@ -287,15 +290,13 @@ export class IRBuilder {
       }
 
       case "ReturnStatement": {
-        if (this.tryDepth > 0) {
-          throw new Error(
-            "IR 构建错误：M4 暂不支持 try/catch/finally 内的 return",
-          );
+        if (this.inFinally > 0) {
+          throw new Error("IR 构建错误：finally 内暂不支持 return");
         }
         const argument = asNode(field(node, "argument"));
         if (argument) this.compileExpression(argument);
         else this.emit({ op: "push-undefined" });
-        this.terminate({ op: "return" });
+        this.compileReturn();
         return;
       }
 
@@ -385,15 +386,16 @@ export class IRBuilder {
     // try 体：起始块标记为 handler，并在编译期间压栈（嵌套块自动继承）。
     this.current.handler = handlerId;
     this.handlerStack.push(handlerId);
-    if (hasFinally) this.tryDepth++;
+    if (hasFinally) this.finallyStack.push(finalizer!);
     this.compileStatement(blockNode);
-    if (hasFinally) this.tryDepth--;
+    if (hasFinally) this.finallyStack.pop();
     this.handlerStack.pop();
 
     // 正常完成：运行 finally 后跳到 end。
     if (!this.isClosed(this.current.id)) {
-      if (hasFinally) this.compileStatement(finalizer!);
-      this.terminate({ op: "jump", target: endBlock.id });
+      if (hasFinally) this.inlineFinally(finalizer!);
+      if (!this.isClosed(this.current.id))
+        this.terminate({ op: "jump", target: endBlock.id });
     }
 
     // catch 块：入口栈顶为异常值；catch 体内异常也要经过 finally。
@@ -401,18 +403,19 @@ export class IRBuilder {
       this.start(catchBlock.id);
       catchBlock.handler = rethrowBlock.id;
       this.handlerStack.push(rethrowBlock.id);
-      if (hasFinally) this.tryDepth++;
+      if (hasFinally) this.finallyStack.push(finalizer!);
       const param = asNode(field(handlerNode, "param"));
       const ref = param ? this.analyzed.references.get(param) : undefined;
       if (ref) this.storeBinding(ref.binding, ref.depth);
       else this.emit({ op: "pop" });
       const body = asNode(field(handlerNode, "body"));
       if (body) this.compileStatement(body);
-      if (hasFinally) this.tryDepth--;
+      if (hasFinally) this.finallyStack.pop();
       this.handlerStack.pop();
-      if (!this.isClosed(catchBlock.id)) {
-        if (hasFinally) this.compileStatement(finalizer!);
-        this.terminate({ op: "jump", target: endBlock.id });
+      if (!this.isClosed(this.current.id)) {
+        if (hasFinally) this.inlineFinally(finalizer!);
+        if (!this.isClosed(this.current.id))
+          this.terminate({ op: "jump", target: endBlock.id });
       }
     }
 
@@ -421,12 +424,38 @@ export class IRBuilder {
     if (hasFinally) {
       const tmp = this.newTemp();
       this.emit({ op: "store-local", binding: tmp });
-      this.compileStatement(finalizer!);
-      this.emit({ op: "load-local", binding: tmp });
+      this.inlineFinally(finalizer!);
+      if (!this.isClosed(this.current.id))
+        this.emit({ op: "load-local", binding: tmp });
     }
-    this.terminate({ op: "throw" });
+    if (!this.isClosed(this.current.id)) this.terminate({ op: "throw" });
 
     this.start(endBlock.id);
+  }
+
+  /** 编译 return：若有外层 finally，则依次执行 finally 后再返回。 */
+  private compileReturn(): void {
+    if (this.finallyStack.length === 0) {
+      this.terminate({ op: "return" });
+      return;
+    }
+    // 暂存返回值，依次执行从内到外的 finally，再取回返回值。
+    const tmp = this.newTemp();
+    this.emit({ op: "store-local", binding: tmp });
+    const stack = this.finallyStack;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      this.inlineFinally(stack[i]!);
+      if (this.isClosed(this.current.id)) return; // finally 内 throw，return 被中止
+    }
+    this.emit({ op: "load-local", binding: tmp });
+    this.terminate({ op: "return" });
+  }
+
+  /** 内联执行 finally 体（其中 return 不支持，throw 允许）。 */
+  private inlineFinally(finalizer: Node): void {
+    this.inFinally++;
+    this.compileStatement(finalizer);
+    this.inFinally--;
   }
 
   private compileIf(node: Node): void {
