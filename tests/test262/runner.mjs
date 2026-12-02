@@ -80,7 +80,7 @@ function runNode(file) {
     execFileSync(
       process.execPath,
       ["-e", "eval(require('fs').readFileSync(process.argv[1],'utf8'))", file],
-      { encoding: "utf8" },
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
     return { ok: true, error: "" };
   } catch (err) {
