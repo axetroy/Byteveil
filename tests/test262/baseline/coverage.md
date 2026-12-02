@@ -29,16 +29,19 @@
 ```json
 {
   "total": 54100,
-  "pass": 4840,
-  "mismatch": 12549,
-  "unsupported": 1305,
+  "pass": 11073,
+  "mismatch": 6469,
+  "unsupported": 1152,
   "skip": 461,
   "ignored": 34945,
   "coverage": 0.25890660104846475
 }
 ```
 
-明细：`summary-es5.json` / `unsupported-es5.txt`。
+> 注：此前 ES5 数字（25.89%）因沙箱缺少 `atob`（生成产物解码 base64 失败）而严重偏低；
+> 补齐 `atob`/`btoa` 后的真实结果如下。
+
+明细：`summary-es5.json` / `unsupported-es5.txt` / `feature-backlog.md`。
 
 ## ES5 已知未支持大类（示例）
 

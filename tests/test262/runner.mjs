@@ -52,6 +52,8 @@ function runInProcess(source) {
       URLSearchParams,
       Buffer,
       structuredClone,
+      atob,
+      btoa,
     };
     sharedSandbox.globalThis = sharedSandbox;
     vm.createContext(sharedSandbox);

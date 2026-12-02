@@ -1047,6 +1047,12 @@ export class IRBuilder {
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
 
+    // 逻辑赋值先算一次目标值，按需短路，最后把结果写回。
+    if (operator === "&&=" || operator === "||=" || operator === "??=") {
+      this.compileLogicalAssignment(left, right, operator);
+      return;
+    }
+
     if (left.type === "Identifier") {
       const ref = this.analyzed.references.get(left);
       if (!ref) throw new Error("IR 构建错误：赋值目标缺少绑定");
@@ -1062,20 +1068,107 @@ export class IRBuilder {
       return;
     }
 
-    if (left.type === "MemberExpression" && operator === "=") {
-      // 用临时槽保存右值：先 [obj, key, value] → 存 tmp → 回填 value → set → 取回 tmp 作为表达式结果。
+    if (left.type === "MemberExpression") {
+      const obj = this.newTemp();
+      const key = this.newTemp();
+      // 目标对象与键只求值一次，存入临时槽。
       this.compileExpression(asNode(field(left, "object"))!);
+      this.emit({ op: "store-local", binding: obj });
       this.compileComputedKey(left);
-      this.compileExpression(right);
-      const tmp = this.newTemp();
-      this.emit({ op: "store-local", binding: tmp });
-      this.emit({ op: "load-local", binding: tmp });
+      this.emit({ op: "store-local", binding: key });
+
+      if (operator === "=") {
+        this.compileExpression(right);
+      } else {
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "get-property" });
+        this.compileExpression(right);
+        this.emit({ op: "binary", operator: compoundToBinary(operator) });
+      }
+
+      // 保存表达式结果，再回填 value 执行 set-property。
+      const value = this.newTemp();
+      this.emit({ op: "store-local", binding: value });
+      this.emit({ op: "load-local", binding: obj });
+      this.emit({ op: "load-local", binding: key });
+      this.emit({ op: "load-local", binding: value });
       this.emit({ op: "set-property" });
-      this.emit({ op: "load-local", binding: tmp });
+      this.emit({ op: "load-local", binding: value });
       return;
     }
 
     throw new Error("IR 构建错误：M4 不支持的赋值目标或复合赋值");
+  }
+
+  /** 逻辑赋值（&&= / ||= / ??=）：短路时不写回。 */
+  private compileLogicalAssignment(
+    left: Node,
+    right: Node,
+    operator: string,
+  ): void {
+    const current = this.newTemp();
+    const result = this.newTemp();
+    const obj = this.newTemp();
+    const key = this.newTemp();
+
+    if (left.type === "Identifier") {
+      const ref = this.analyzed.references.get(left);
+      if (!ref) throw new Error("IR 构建错误：赋值目标缺少绑定");
+      this.loadBinding(ref.binding, ref.depth);
+    } else if (left.type === "MemberExpression") {
+      this.compileExpression(asNode(field(left, "object"))!);
+      this.emit({ op: "store-local", binding: obj });
+      this.compileComputedKey(left);
+      this.emit({ op: "store-local", binding: key });
+      this.emit({ op: "load-local", binding: obj });
+      this.emit({ op: "load-local", binding: key });
+      this.emit({ op: "get-property" });
+    } else {
+      throw new Error("IR 构建错误：M4 不支持的赋值目标或复合赋值");
+    }
+
+    this.emit({ op: "store-local", binding: current });
+    this.emit({ op: "load-local", binding: current });
+    this.emit({ op: "store-local", binding: result });
+
+    const assignBlock = this.newBlock();
+    const endBlock = this.newBlock();
+
+    this.emit({ op: "load-local", binding: current });
+    if (operator === "??=") {
+      this.emit({ op: "push-const", value: null });
+      this.emit({ op: "binary", operator: "==" });
+      this.terminate({
+        op: "branch",
+        then: assignBlock.id,
+        else: endBlock.id,
+      });
+    } else {
+      this.terminate(
+        operator === "&&="
+          ? { op: "branch", then: assignBlock.id, else: endBlock.id }
+          : { op: "branch", then: endBlock.id, else: assignBlock.id },
+      );
+    }
+
+    this.start(assignBlock.id);
+    this.compileExpression(right);
+    this.emit({ op: "dup" });
+    this.emit({ op: "store-local", binding: result });
+    if (left.type === "Identifier") {
+      const ref = this.analyzed.references.get(left)!;
+      this.storeBinding(ref.binding, ref.depth);
+    } else {
+      this.emit({ op: "load-local", binding: obj });
+      this.emit({ op: "load-local", binding: key });
+      this.emit({ op: "load-local", binding: result });
+      this.emit({ op: "set-property" });
+    }
+    this.terminate({ op: "jump", target: endBlock.id });
+
+    this.start(endBlock.id);
+    this.emit({ op: "load-local", binding: result });
   }
 
   private compileUpdate(node: Node): void {
@@ -1237,6 +1330,18 @@ function compoundToBinary(operator: string): BinaryOperator {
       return "/";
     case "%=":
       return "%";
+    case "&=":
+      return "&";
+    case "|=":
+      return "|";
+    case "^=":
+      return "^";
+    case "<<=":
+      return "<<";
+    case ">>=":
+      return ">>";
+    case ">>>=":
+      return ">>>";
     default:
       throw new Error(`IR 构建错误：不支持的复合赋值 ${operator}`);
   }

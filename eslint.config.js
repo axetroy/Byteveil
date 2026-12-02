@@ -60,6 +60,8 @@ export default tseslint.config(
         URL: "readonly",
         URLSearchParams: "readonly",
         structuredClone: "readonly",
+        atob: "readonly",
+        btoa: "readonly",
         Buffer: "readonly",
         globalThis: "readonly",
       },
