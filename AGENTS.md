@@ -70,7 +70,7 @@ pnpm run release        # 构建并通过 Changesets 发布
 - **M2（已完成）**：受限 JS → 作用域分析 → 栈式 IR → 验证 → 字节码编译；支持算术/比较/逻辑、局部变量、if/while/for、返回、成员访问与调用（含递归），并接入差分测试。
 - **M3（已完成）**：源码局部替换（不重叠范围编辑）+ 固定 VM Runtime 生成 + IIFE/ESM 自包含输出；`obfuscate()` 与 `byteveil build` 可用，Node 集成测试通过。
 - **M4（已完成）**：对象 / 数组字面量、`this` 与方法调用、`typeof` / `void`、闭包与共享 Cell、`try/catch/finally`、默认 / rest / 解构参数、类与 `new`、ESM 模块边界、**`async/await`（生成器式挂起/恢复 + 任务调度器）**。
-- **M5（进行中）**：混淆增强与工程化（Opcode 随机化、Runtime 裁剪、构建插件）。
+- **M5（进行中）**：已完成 **Opcode 随机化（种子化物理映射）+ 可复现构建（`--seed`）**；待办：操作数 / 常量池布局扰动、指令融合、Runtime Feature 裁剪、Vite / Rollup / Webpack 插件、性能报告。
 
 ## 7. 关键原则（摘自 DESIGN.md）
 
