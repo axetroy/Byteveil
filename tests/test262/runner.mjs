@@ -103,12 +103,14 @@ export async function runFile(file, root) {
 
 async function collect(dir, filter) {
   const out = [];
+  // 统一为 POSIX 分隔符，避免 Windows 路径导致 --filter 匹配失败。
+  const needle = filter ? filter.split("\\").join("/") : undefined;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (entry.name === "harness") continue;
+    if (entry.name === "harness" || entry.name === "support") continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...(await collect(full, filter)));
     else if (entry.name.endsWith(".js")) {
-      if (!filter || full.includes(filter)) out.push(full);
+      if (!needle || full.split("\\").join("/").includes(needle)) out.push(full);
     }
   }
   return out;
