@@ -1,32 +1,31 @@
 # Test262 VM 模式基线
 
-> 由 `tests/test262/runner.mjs --mode vm` 全量运行生成，作为逐个修复的起点。
+> 由 `tests/test262/runner.mjs --mode vm`（wrap-main + 正确 frontmatter）全量运行生成。
 
 ## 汇总
 
 ```json
 {
   "total": 54100,
-  "pass": 53894,
-  "mismatch": 179,
-  "unsupported": 27,
-  "coverage": 0.9961922365988909
+  "pass": 8402,
+  "mismatch": 26485,
+  "unsupported": 12870,
+  "native-fail": 0,
+  "skip": 6343,
+  "ignored": 0,
+  "error": 0,
+  "coverage": 0.17593232405720627
 }
 ```
 
-- 覆盖率 = pass / (total - skip - ignored) = **99.62%**
-- 逐文件完整结果：`test262-results.jsonl`（仓库根，已 gitignore，可重跑生成）
+- 覆盖率 = pass / (total - skip - ignored) = **17.59%**
+- 说明：vm 模式把顶层脚本包进函数后虚拟化，测试主体真正在 VM 执行；
+  因此这是“VM 实际能跑通”的比例，而非“产物未崩溃”的差分通过率。
+- `unsupported` 清单见 `unsupported.txt`（编译阶段即不支持）。
+- `mismatch` 为编译通过但运行结果/异常与原生不一致（语义差异），需逐个修。
 
-## unsupported 分组（共 27）
+## 已知未支持大类（示例）
 
-- 20	The only valid meta property for import is 'import.meta'
-- 7	Assigning to rvalue
-
-## mismatch（共 179）
-
-清单见 `mismatch.txt`。主要集中在：
-
-- `eval` 直接/间接求值（annexB eval-code、class elements indirect-eval）
-- `with` 的 unscopables 语义
-- `delete` 未限定标识符
-- `Function` 构造器 / `new.target` / 全局对象细节
+- `eval` 直接/间接求值、`with` 的 unscopables 语义、`delete` 未限定标识符
+- `Function` 构造器、`new.target`、全局对象细节
+- 类字段 / 私有成员 / 可选链 / 模板字符串等 M4+ 语法

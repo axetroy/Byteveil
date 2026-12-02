@@ -9,3 +9,5 @@
 # 示例：
 # test/language/types/with/*
 # /test\/language\/.*\/direct-eval/
+# 故意分配超大内存、会撑爆同进程执行的用例
+test/built-ins/ArrayBuffer/*allocation*

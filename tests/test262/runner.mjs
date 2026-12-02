@@ -18,13 +18,14 @@
  * 依赖已构建的 packages/core/dist（先 `pnpm run build`）。
  */
 
-import { readFile, readdir, writeFile, mkdtemp, rm, appendFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { readFile, readdir, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { existsSync, appendFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
-import { tmpdir } from "node:os";
+import { tmpdir, cpus } from "node:os";
 import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 
 import { obfuscate } from "../../packages/core/dist/index.js";
 
@@ -33,24 +34,32 @@ import { obfuscate } from "../../packages/core/dist/index.js";
 process.on("unhandledRejection", () => {});
 
 /** 同进程执行源码（node:vm），避免逐文件 spawn 进程。 */
+let sharedSandbox;
 function runInProcess(source) {
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    TextDecoder,
-    TextEncoder,
-    URL,
-    URLSearchParams,
-    Buffer,
-    structuredClone,
-  };
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
+  // 复用同一个 context：wrap-main 下测试主体的 var 在函数内，全局污染极小，
+  // 避免每文件新建 context 导致的 OOM。
+  if (!sharedSandbox) {
+    sharedSandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      TextDecoder,
+      TextEncoder,
+      URL,
+      URLSearchParams,
+      Buffer,
+      structuredClone,
+    };
+    sharedSandbox.globalThis = sharedSandbox;
+    vm.createContext(sharedSandbox);
+  }
   try {
-    vm.runInContext(source, sandbox, { timeout: 5000, filename: "test262.js" });
+    vm.runInContext(source, sharedSandbox, {
+      timeout: 5000,
+      filename: "test262.js",
+    });
     return { ok: true, error: "" };
   } catch (err) {
     return { ok: false, error: String((err && err.stack) || err) };
@@ -159,6 +168,10 @@ export async function runFile(file, root, options = {}) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "bv262-")));
   const ownDir = !options.dir;
   try {
+    // 跳过超大用例（避免单个文件撑爆 worker 堆）。
+    if (statSync(file).size > 1_000_000) {
+      return { file, status: "skip", reason: "too-large" };
+    }
     const raw = await readFile(file, "utf8");
     const { flags, features, includes, body } = parseFrontmatter(raw);
     const harness = root ? await loadHarness(root, includes) : "";
@@ -285,6 +298,62 @@ export async function runDir(root, filter, options = {}) {
     return result;
   };
 
+  const useWorkers =
+    concurrency > 1 && (options.exec ?? "inprocess") === "inprocess";
+  if (useWorkers) {
+    // 多核并行：把文件切片分给多个 worker（同进程执行，无 spawn 开销）。
+    const workerUrl = new URL("./runner.worker.mjs", import.meta.url);
+    const plainOptions = {
+      mode: options.mode,
+      exec: "inprocess",
+      wrapMain: options.wrapMain,
+      features: options.features,
+    };
+    const tasks = [];
+    for (const file of files) {
+      const rel = relative(root, file).split("\\").join("/");
+      if (done.has(rel)) continue;
+      if (isIgnored(rel, ignore)) {
+        const r = { file, status: "ignored", reason: rel };
+        results.push(r);
+        if (options.onResult) await options.onResult(r);
+        continue;
+      }
+      tasks.push(file);
+    }
+    // 分批处理：每批重建 worker，内存有界，避免长跑 OOM。
+    const BATCH = 1000;
+    for (let start = 0; start < tasks.length; start += BATCH) {
+      const batch = tasks.slice(start, start + BATCH);
+      const n = Math.min(concurrency, batch.length);
+      const slices = Array.from({ length: n }, () => []);
+      batch.forEach((f, i) => slices[i % n].push(f));
+      await Promise.all(
+        slices.map(
+          (slice) =>
+            new Promise((resolve, reject) => {
+            let lastProgress = "";
+            const w = new Worker(workerUrl, {
+              workerData: { root, options: plainOptions, files: slice },
+              resourceLimits: { maxOldGenerationSizeMb: 2048, stackSizeMb: 32 },
+            });
+            w.on("message", (m) => {
+              if (m && m.progress) return void (lastProgress = m.progress);
+              if (m && m.done) return resolve();
+              results.push(m);
+              if (options.onResult) options.onResult(m);
+            });
+            w.on("error", (e) => {
+              console.error(`worker error at: ${lastProgress}`);
+              reject(e);
+            });
+          }),
+        ),
+      );
+    }
+    return results;
+  }
+
   try {
     if (concurrency === 1) {
       for (const file of files) {
@@ -333,6 +402,7 @@ function argValue(args, name) {
   return i >= 0 ? args[i + 1] : undefined;
 }
 
+async function main() {
 const args = process.argv.slice(2);
 const root =
   argValue(args, "--root") ??
@@ -352,7 +422,9 @@ const reportFile = argValue(args, "--report");
 const summaryOut = argValue(args, "--summary-out");
 const perFile = argValue(args, "--per-file");
 const unsupportedOut = argValue(args, "--unsupported-out");
-const concurrency = Number(argValue(args, "--concurrency") ?? "1");
+const concurrency = Number(
+  argValue(args, "--concurrency") ?? String(Math.min(16, cpus().length)),
+);
 const resumeFile = argValue(args, "--resume");
 const exec = argValue(args, "--exec") ?? "inprocess";
 const features = argValue(args, "--features");
@@ -382,7 +454,7 @@ if (resumeFile) {
 // 逐文件流式写入（JSONL），中途中断也能保留已完成结果。
 const onResult = perFile
   ? (r) =>
-      appendFile(
+      appendFileSync(
         perFile,
         JSON.stringify({
           file: relative(root, r.file).split("\\").join("/"),
@@ -438,3 +510,9 @@ process.exitCode = results.some(
 )
   ? 1
   : 0;
+}
+
+// 仅在直接运行时执行 CLI；被 worker 导入时只暴露函数。
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}
