@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - uses: pnpm/action-setup@v4
 
@@ -23,14 +25,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
 
-      - name: Clone Test262 (shallow)
-        run: node scripts/prepare-test262.mjs .test262
+      - name: Init Test262 submodule (shallow)
+        run: git submodule update --init --depth 1 test262
 
       - name: Run differential (curated ES5 subset)
         continue-on-error: true
         run: |
           node tests/test262/runner.mjs \
-            --root .test262 \
+            --root test262 \
             --filter test/language/expressions/ > test262-report.txt 2>&1 || true
           cat test262-report.txt
 
