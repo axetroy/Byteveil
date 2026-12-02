@@ -6,6 +6,8 @@
  * 能力（atob / TextDecoder / DataView / Reflect / globalThis / setTimeout / Promise）。
  */
 
+import type { OpcodeMap } from "../bytecode/opcode-map.js";
+
 const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   var MAGIC = [66, 86, 66, 67];
   var FORMAT_VERSION = 2;
@@ -260,7 +262,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   };
 })();`;
 
+/** 把模板中的逻辑 `case N:` 替换为物理编号（启用 Opcode 随机化）。 */
+function applyOpcodeMap(source: string, map: OpcodeMap): string {
+  return source.replace(/case (\d+):/g, (match, n: string) => {
+    const physical = map.logicalToPhysical[Number(n)];
+    return physical === undefined ? match : `case ${physical}:`;
+  });
+}
+
 /** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）与可选全局对象初始化代码。 */
-export function generateRuntime(base64: string, globalsInit = ""): string {
-  return `${RUNTIME_SOURCE}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined);\n`;
+export function generateRuntime(
+  base64: string,
+  globalsInit = "",
+  map?: OpcodeMap,
+): string {
+  const source = map ? applyOpcodeMap(RUNTIME_SOURCE, map) : RUNTIME_SOURCE;
+  return `${source}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined);\n`;
 }

@@ -7,6 +7,7 @@
  */
 
 import { generateRuntime } from "../runtime/generator.js";
+import type { OpcodeMap } from "../bytecode/opcode-map.js";
 
 export type OutputFormat = "iife" | "module";
 
@@ -20,9 +21,13 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** 生成“运行时 + 实例”源码（可注入全局对象初始化代码）。 */
-export function buildRuntime(base64: string, globalsInit = ""): string {
-  return generateRuntime(base64, globalsInit);
+/** 生成“运行时 + 实例”源码（可注入全局对象初始化代码与物理 Opcode 映射）。 */
+export function buildRuntime(
+  base64: string,
+  globalsInit = "",
+  map?: OpcodeMap,
+): string {
+  return generateRuntime(base64, globalsInit, map);
 }
 
 /** 拆分可选的 hashbang（#!...）与正文。 */

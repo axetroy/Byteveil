@@ -52,6 +52,7 @@ export type {
 export {
   OP,
   OPCODE_INFO,
+  OPCODE_COUNT,
   instructionSize,
   isOpcode,
   opcodeName,
@@ -72,6 +73,8 @@ export { decode, validateModule } from "./bytecode/decoder.js";
 export { BytecodeBuilder } from "./bytecode/builder.js";
 export type { BeginFunctionOptions } from "./bytecode/builder.js";
 export { disassemble } from "./bytecode/disassembler.js";
+export { createOpcodeMap } from "./bytecode/opcode-map.js";
+export type { OpcodeMap } from "./bytecode/opcode-map.js";
 
 export type { Cell, EnvironmentRecord, VMFrame } from "./runtime/frame.js";
 export {

@@ -11,6 +11,8 @@ import {
   type BytecodeModule,
   type Constant,
 } from "./container.js";
+import { instructionSize } from "./isa.js";
+import type { OpcodeMap } from "./opcode-map.js";
 
 /** 常量池条目的类型标签。 */
 const TAG = {
@@ -79,8 +81,24 @@ function writeConstant(writer: ByteWriter, value: Constant): void {
   }
 }
 
-/** 将模块序列化为字节数组。 */
-export function serialize(module: BytecodeModule): Uint8Array {
+/** 将逻辑代码翻译为物理代码（仅翻译 Opcode 字节，操作数原样保留）。 */
+function encodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
+  if (!map) return code;
+  const out: number[] = [];
+  let pos = 0;
+  while (pos < code.length) {
+    const op = code[pos]!;
+    const size = instructionSize(op);
+    if (size < 0) throw new Error(`序列化错误：非法 Opcode ${op}`);
+    out.push(map.logicalToPhysical[op]!);
+    for (let i = 1; i < size; i++) out.push(code[pos + i]!);
+    pos += size;
+  }
+  return Uint8Array.from(out);
+}
+
+/** 将模块序列化为字节数组。可传入物理 Opcode 映射以启用随机化。 */
+export function serialize(module: BytecodeModule, map?: OpcodeMap): Uint8Array {
   const writer = new ByteWriter();
 
   for (const byte of MAGIC) writer.u8(byte);
@@ -108,7 +126,7 @@ export function serialize(module: BytecodeModule): Uint8Array {
     writer.u32(entry.handler);
   }
 
-  writer.bytes(module.code);
+  writer.bytes(encodeCode(module.code, map));
   return writer.toUint8Array();
 }
 

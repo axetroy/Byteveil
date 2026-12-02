@@ -17,6 +17,7 @@ import {
   type OutputFormat,
 } from "./output/bundle.js";
 import { serialize } from "./bytecode/serializer.js";
+import { createOpcodeMap } from "./bytecode/opcode-map.js";
 import { compileFunctionNode, functionName } from "./compile.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
 import type {
@@ -32,6 +33,8 @@ export interface ObfuscateOptions {
   functionName?: string;
   /** 输出格式，默认 iife。 */
   format?: OutputFormat;
+  /** 随机种子：相同种子产生相同物理 Opcode 映射，保证可复现构建。 */
+  seed?: number;
 }
 
 export interface ObfuscateResult {
@@ -146,8 +149,12 @@ export function obfuscate(
 
   const name = functionName(target);
   const { module } = compileFunctionNode(target, 0);
-  const base64 = toBase64(serialize(module));
-  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast));
+
+  // 物理 Opcode 映射：仅在提供种子时启用随机化（相同种子可复现）。
+  const map =
+    options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
+  const base64 = toBase64(serialize(module, map));
+  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast), map);
 
   const wrapper = makeWrapper(target, 0, source);
   const patched = applyEdits(source, [

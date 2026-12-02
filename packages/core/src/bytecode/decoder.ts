@@ -15,6 +15,7 @@ import {
   type FunctionEntry,
 } from "./container.js";
 import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
+import type { OpcodeMap } from "./opcode-map.js";
 import { BytecodeFormatError, BytecodeReader } from "./reader.js";
 
 /** 单个容器允许的条目数量上限，防止输入炸弹。 */
@@ -40,8 +41,27 @@ function readConstant(reader: BytecodeReader): Constant {
   }
 }
 
+/** 将物理代码翻译回逻辑代码（仅翻译 Opcode 字节）。 */
+function decodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
+  if (!map) return code;
+  const out: number[] = [];
+  let pos = 0;
+  while (pos < code.length) {
+    const physical = code[pos]!;
+    const logical = map.physicalToLogical[physical]!;
+    if (logical === undefined || logical < 0) {
+      throw new BytecodeFormatError(`非法物理 Opcode ${physical} @ ${pos}`);
+    }
+    const size = instructionSize(logical);
+    out.push(logical);
+    for (let i = 1; i < size; i++) out.push(code[pos + i]!);
+    pos += size;
+  }
+  return Uint8Array.from(out);
+}
+
 /** 将字节数组解码为模块。魔数 / 版本 / 长度非法时抛错。 */
-export function decode(bytes: Uint8Array): BytecodeModule {
+export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
   const reader = new BytecodeReader(bytes, 0, bytes.length);
 
   const magic = reader.readBytes(MAGIC.length);
@@ -102,8 +122,8 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     exceptions.push({ functionId, start, end, handler });
   }
 
-  // 剩余字节即代码段。
-  const code = reader.readBytes(reader.remaining());
+  // 剩余字节即代码段（按映射翻译为逻辑代码）。
+  const code = decodeCode(reader.readBytes(reader.remaining()), map);
 
   return {
     version,

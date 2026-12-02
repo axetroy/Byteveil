@@ -121,6 +121,16 @@ f().then((v) => console.log(v));`;
     expect((await runNode(code)).trim()).toBe("6");
   });
 
+  it("seed 可复现且输出可运行", async () => {
+    const src = `/* @virtualize */
+function add(a, b) { return a + b; }
+console.log(add(2, 3));`;
+    const a = obfuscate(src, { seed: 123 }).code;
+    const b = obfuscate(src, { seed: 123 }).code;
+    expect(a).toBe(b);
+    expect((await runNode(a)).trim()).toBe("5");
+  });
+
   it("保留未修改的源码文本", async () => {
     const src = `/* @virtualize */
 function add(a, b) { return a + b; }

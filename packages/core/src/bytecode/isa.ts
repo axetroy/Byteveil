@@ -136,3 +136,6 @@ export function instructionSize(op: number): number {
   if (operand === "depth-index") return 9;
   return 5;
 }
+
+/** 逻辑 Opcode 的总数量（用于生成物理映射）。 */
+export const OPCODE_COUNT = Object.keys(OPCODE_INFO).length;
