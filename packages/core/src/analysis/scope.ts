@@ -555,6 +555,32 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "test")), ctx);
         return;
 
+      case "BreakStatement":
+      case "ContinueStatement":
+        return;
+
+      case "SwitchStatement": {
+        this.visitExpression(asNode(field(node, "discriminant")), ctx);
+        const switchScope = this.createScope(
+          "block",
+          ctx.currentScope.id,
+          ctx.id,
+        );
+        const prev = ctx.currentScope;
+        ctx.currentScope = switchScope;
+        const cases = field(node, "cases");
+        if (Array.isArray(cases)) {
+          for (const item of cases) {
+            const caseNode = asNode(item);
+            if (!caseNode || caseNode.type !== "SwitchCase") continue;
+            this.visitExpression(asNode(field(caseNode, "test")), ctx);
+            this.visitStatements(field(caseNode, "consequent"), ctx, false);
+          }
+        }
+        ctx.currentScope = prev;
+        return;
+      }
+
       case "DebuggerStatement":
         return;
 

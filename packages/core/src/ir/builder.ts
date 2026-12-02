@@ -36,6 +36,8 @@ export class IRBuilder {
   private readonly closed = new Set<BlockId>();
   private readonly tempBindings: Binding[] = [];
   private readonly handlerStack: (BlockId | undefined)[] = [];
+  private readonly breakStack: BlockId[] = [];
+  private readonly continueStack: BlockId[] = [];
   private current: BasicBlock;
   private nextSlot: number;
   private tempCount = 0;
@@ -323,6 +325,30 @@ export class IRBuilder {
         this.compileFor(node);
         return;
 
+      case "BreakStatement":
+        if (this.breakStack.length === 0) {
+          throw new Error("IR 构建错误：break 不在循环或 switch 内");
+        }
+        this.terminate({
+          op: "jump",
+          target: this.breakStack[this.breakStack.length - 1]!,
+        });
+        return;
+
+      case "ContinueStatement":
+        if (this.continueStack.length === 0) {
+          throw new Error("IR 构建错误：continue 不在循环内");
+        }
+        this.terminate({
+          op: "jump",
+          target: this.continueStack[this.continueStack.length - 1]!,
+        });
+        return;
+
+      case "SwitchStatement":
+        this.compileSwitch(node);
+        return;
+
       case "DebuggerStatement":
         return;
 
@@ -435,8 +461,12 @@ export class IRBuilder {
     this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
 
     this.start(bodyBlock.id);
+    this.breakStack.push(exitBlock.id);
+    this.continueStack.push(testBlock.id);
     this.compileStatement(asNode(field(node, "body"))!);
-    if (!this.isClosed(bodyBlock.id))
+    this.breakStack.pop();
+    this.continueStack.pop();
+    if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: testBlock.id });
 
     this.start(exitBlock.id);
@@ -450,8 +480,12 @@ export class IRBuilder {
     this.terminate({ op: "jump", target: bodyBlock.id });
 
     this.start(bodyBlock.id);
+    this.breakStack.push(exitBlock.id);
+    this.continueStack.push(testBlock.id);
     this.compileStatement(asNode(field(node, "body"))!);
-    if (!this.isClosed(bodyBlock.id))
+    this.breakStack.pop();
+    this.continueStack.pop();
+    if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: testBlock.id });
 
     this.start(testBlock.id);
@@ -487,8 +521,12 @@ export class IRBuilder {
     }
 
     this.start(bodyBlock.id);
+    this.breakStack.push(exitBlock.id);
+    this.continueStack.push(updateBlock.id);
     this.compileStatement(asNode(field(node, "body"))!);
-    if (!this.isClosed(bodyBlock.id))
+    this.breakStack.pop();
+    this.continueStack.pop();
+    if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: updateBlock.id });
 
     this.start(updateBlock.id);
@@ -498,6 +536,71 @@ export class IRBuilder {
       this.emit({ op: "pop" });
     }
     this.terminate({ op: "jump", target: testBlock.id });
+
+    this.start(exitBlock.id);
+  }
+
+  private compileSwitch(node: Node): void {
+    const discriminant = asNode(field(node, "discriminant"))!;
+    const cases = field(node, "cases");
+    const caseList: Node[] = Array.isArray(cases)
+      ? (cases.map(asNode).filter(Boolean) as Node[])
+      : [];
+
+    // 判别值存入临时槽，供逐个比较。
+    const tmp = this.newTemp();
+    this.compileExpression(discriminant);
+    this.emit({ op: "store-local", binding: tmp });
+
+    const exitBlock = this.newBlock();
+    const caseBlocks = caseList.map(() => this.newBlock());
+    const defaultOrExit = this.newBlock();
+
+    const testCases = caseList
+      .map((c) => ({ c, test: asNode(field(c, "test")) }))
+      .filter((x) => x.test);
+    const defaultIdx = caseList.findIndex(
+      (c) => asNode(field(c, "test")) === undefined,
+    );
+
+    // 逐个比较：相等跳对应 case，否则下一个比较 / defaultOrExit。
+    let nextCheck: BlockId | null = null;
+    for (let i = 0; i < testCases.length; i++) {
+      if (nextCheck !== null) this.start(nextCheck);
+      const tc = testCases[i]!;
+      const caseIndex = caseList.indexOf(tc.c);
+      this.emit({ op: "load-local", binding: tmp });
+      this.compileExpression(tc.test!);
+      this.emit({ op: "binary", operator: "===" });
+      const falseTarget =
+        i + 1 < testCases.length ? this.newBlock().id : defaultOrExit.id;
+      this.terminate({
+        op: "branch",
+        then: caseBlocks[caseIndex]!.id,
+        else: falseTarget,
+      });
+      nextCheck = i + 1 < testCases.length ? falseTarget : null;
+    }
+
+    // 无匹配：跳 default 或 exit。
+    this.start(defaultOrExit.id);
+    this.terminate({
+      op: "jump",
+      target: defaultIdx >= 0 ? caseBlocks[defaultIdx]!.id : exitBlock.id,
+    });
+
+    // 各 case 块按源码顺序，未 break 则顺序穿透到下一个。
+    caseList.forEach((c, i) => {
+      this.start(caseBlocks[i]!.id);
+      this.breakStack.push(exitBlock.id);
+      this.compileStatements(field(c, "consequent"));
+      this.breakStack.pop();
+      if (!this.isClosed(this.current.id)) {
+        const next =
+          i + 1 < caseList.length ? caseBlocks[i + 1]!.id : exitBlock.id;
+        this.terminate({ op: "jump", target: next });
+      }
+    });
 
     this.start(exitBlock.id);
   }
