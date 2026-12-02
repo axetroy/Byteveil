@@ -38,6 +38,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (t === 3) return false;
     if (t === 4) return r.f64();
     if (t === 5) return r.str();
+    if (t === 6) { var reSrc = r.str(); var reFlags = r.str(); return new RegExp(reSrc, reFlags); }
     throw new Error("未知常量标签: " + t);
   }
 

@@ -10,6 +10,7 @@ export default tseslint.config(
       "**/coverage/**",
       "**/node_modules/**",
       "**/*.tsbuildinfo",
+      "test262/**",
       "tests/fixtures/**",
       // Test262 风格 ES5 用例是测试数据（故意使用 var 等 ES5 语法）。
       "tests/test262/fixtures/**",
