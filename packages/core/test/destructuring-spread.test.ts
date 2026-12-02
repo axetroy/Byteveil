@@ -61,4 +61,36 @@ describe("A 类：解构声明 / spread", () => {
     };
     expect(runVM(src, "f", [obj, [1, 2]])).toBe(native(src, "f")(obj, [1, 2]));
   });
+
+  it("for-of 数组解构循环变量", () => {
+    const src = `function f(xs) { var s = 0; for (const [a, b] of xs) { s += a + b; } return s; }`;
+    expect(
+      runVM(src, "f", [
+        [
+          [1, 2],
+          [3, 4],
+        ],
+      ]),
+    ).toBe(
+      native(
+        src,
+        "f",
+      )([
+        [1, 2],
+        [3, 4],
+      ]),
+    );
+  });
+
+  it("for-of 对象解构循环变量", () => {
+    const src = `function f(xs) { var s = ""; for (const { x } of xs) { s += x; } return s; }`;
+    expect(runVM(src, "f", [[{ x: "a" }, { x: "b" }]])).toBe(
+      native(src, "f")([{ x: "a" }, { x: "b" }]),
+    );
+  });
+
+  it("for-of 解构默认值", () => {
+    const src = `function f(xs) { var s = 0; for (const [a = 1] of xs) { s += a; } return s; }`;
+    expect(runVM(src, "f", [[[], [5]]])).toBe(native(src, "f")([[], [5]]));
+  });
 });

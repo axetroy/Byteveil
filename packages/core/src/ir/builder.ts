@@ -641,10 +641,20 @@ export class IRBuilder {
       const declarator = asNode(
         Array.isArray(declarations) ? declarations[0] : undefined,
       );
-      idNode = asNode(field(declarator!, "id"));
+      idNode = declarator ? asNode(field(declarator, "id")) : undefined;
     } else if (left.type === "Identifier") {
       idNode = left;
     }
+
+    // 解构循环变量：按声明模式初始化（复用变量声明的绑定分析）。
+    const pattern = idNode
+      ? this.analyzed.declarationPatterns.get(idNode)
+      : undefined;
+    if (pattern) {
+      this.initPattern(pattern);
+      return;
+    }
+
     const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
     if (!ref) throw new Error("IR 构建错误：循环变量缺少绑定");
     this.emit({ op: "store-local", binding: ref.binding });
