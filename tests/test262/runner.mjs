@@ -3,18 +3,22 @@
  *
  * 两种模式：
  *   --mode differential（默认）：虚拟化用 fallback:"native"，比较原生/虚拟化是否一致。
- *   --mode vm：真正把用例虚拟化后跑在 VM 上；编译失败记为 unsupported（不再回退原生），
+ *   --mode vm：真正把用例虚拟化后跑在 VM 上；编译失败记为 unsupported（不回退原生），
  *              运行期抛错/结果与原生不一致记为 mismatch。unsupported 可写入忽略列表逐个消化。
  *
  * 用法：
  *   node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/
  *   node tests/test262/runner.mjs                       # 本仓库 fixtures/es5，differential
  *
- * 会读取 frontmatter 与 harness（assert.js），默认跳过 module/async 用例。
+ * 全量逐文件记录：
+ *   node tests/test262/runner.mjs --root test262 --mode vm \
+ *     --per-file test262-results.jsonl --summary-out test262-summary.json
+ *
+ * 会读取 frontmatter 与 harness（assert.js + includes），默认跳过 module/async 用例。
  * 依赖已构建的 packages/core/dist（先 `pnpm run build`）。
  */
 
-import { readFile, readdir, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, readdir, writeFile, mkdtemp, rm, appendFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -46,18 +50,25 @@ function parseFrontmatter(source) {
   };
 }
 
+/** harness 文件内容缓存，避免逐用例重复读盘。 */
+const harnessCache = new Map();
+
 async function loadHarness(root, includes = []) {
   if (!root) return "";
   const dir = join(root, "harness");
-  // 始终加载 assert.js，再按 frontmatter 的 includes 加载所需 harness。
   const names = ["assert.js", ...includes];
   const parts = [];
   for (const name of names) {
-    try {
-      parts.push(await readFile(join(dir, name), "utf8"));
-    } catch {
-      // 缺失的 harness 忽略
+    let text = harnessCache.get(name);
+    if (text === undefined) {
+      try {
+        text = await readFile(join(dir, name), "utf8");
+      } catch {
+        text = "";
+      }
+      harnessCache.set(name, text);
     }
+    if (text) parts.push(text);
   }
   return parts.join("\n");
 }
@@ -113,24 +124,25 @@ function isIgnored(relPath, patterns) {
 
 export async function runFile(file, root, options = {}) {
   const mode = options.mode ?? "differential";
-  const raw = await readFile(file, "utf8");
-  const { flags, includes, body } = parseFrontmatter(raw);
-  const harness = root ? await loadHarness(root, includes) : "";
-
-  // 跳过 module / async 用例（需要 ESM/异步 harness，暂不支持）。
-  if (flags.includes("module") || flags.includes("async")) {
-    return { file, status: "skip", reason: flags.join(",") };
-  }
-
-  // 最小 $262 宿主桩：部分 harness（detachArrayBuffer/atomicsHelper）依赖它。
-  const hostStub =
-    'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n';
-  const prefix =
-    hostStub + (flags.includes("strict") ? '"use strict";\n' : "") + harness;
-  const source = prefix + body;
-
-  const dir = await mkdtemp(join(tmpdir(), "bv262-"));
+  const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "bv262-")));
+  const ownDir = !options.dir;
   try {
+    const raw = await readFile(file, "utf8");
+    const { flags, includes, body } = parseFrontmatter(raw);
+    const harness = root ? await loadHarness(root, includes) : "";
+
+    // 跳过 module / async 用例（需要 ESM/异步 harness，暂不支持）。
+    if (flags.includes("module") || flags.includes("async")) {
+      return { file, status: "skip", reason: flags.join(",") };
+    }
+
+    // 最小 $262 宿主桩：部分 harness（detachArrayBuffer/atomicsHelper）依赖它。
+    const hostStub =
+      'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n';
+    const prefix =
+      hostStub + (flags.includes("strict") ? '"use strict";\n' : "") + harness;
+    const source = prefix + body;
+
     const nativeFile = join(dir, "native.js");
     await writeFile(nativeFile, source);
     const native = runNode(nativeFile);
@@ -168,7 +180,7 @@ export async function runFile(file, root, options = {}) {
     }
     return { file, status, native, vm, compileError };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (ownDir) await rm(dir, { recursive: true, force: true });
   }
 }
 
@@ -190,14 +202,27 @@ async function collect(dir, filter) {
 export async function runDir(root, filter, options = {}) {
   const files = await collect(root, filter);
   const ignore = options.ignore ?? [];
+  const dir = await mkdtemp(join(tmpdir(), "bv262-"));
   const results = [];
-  for (const file of files) {
-    const rel = relative(root, file);
-    if (isIgnored(rel, ignore)) {
-      results.push({ file, status: "ignored", reason: rel });
-      continue;
+  try {
+    for (const file of files) {
+      const rel = relative(root, file).split("\\").join("/");
+      let result;
+      if (isIgnored(rel, ignore)) {
+        result = { file, status: "ignored", reason: rel };
+      } else {
+        try {
+          result = await runFile(file, root, { ...options, dir });
+        } catch (err) {
+          // 单例异常不中断整轮。
+          result = { file, status: "error", error: String(err.stack || err) };
+        }
+      }
+      results.push(result);
+      if (options.onResult) await options.onResult(result);
     }
-    results.push(await runFile(file, root, options));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
   return results;
 }
@@ -211,8 +236,11 @@ function summarize(results) {
     "native-fail": 0,
     skip: 0,
     ignored: 0,
+    error: 0,
   };
   for (const r of results) counts[r.status]++;
+  const runnable = counts.total - counts.skip - counts.ignored;
+  counts.coverage = runnable > 0 ? counts.pass / runnable : 0;
   return counts;
 }
 
@@ -231,10 +259,30 @@ const ignoreFile =
   argValue(args, "--ignore") ??
   fileURLToPath(new URL("./ignore.txt", import.meta.url));
 const reportFile = argValue(args, "--report");
+const summaryOut = argValue(args, "--summary-out");
+const perFile = argValue(args, "--per-file");
 const unsupportedOut = argValue(args, "--unsupported-out");
 
 const ignore = await loadIgnore(ignoreFile);
-const results = await runDir(root, filter, { mode, ignore });
+
+// 逐文件流式写入（JSONL），中途中断也能保留已完成结果。
+const onResult = perFile
+  ? (r) =>
+      appendFile(
+        perFile,
+        JSON.stringify({
+          file: relative(root, r.file).split("\\").join("/"),
+          status: r.status,
+          reason: r.reason,
+          compile: r.compileError ? r.compileError.split("\n")[0] : undefined,
+          native: r.native && !r.native.ok ? r.native.error.split("\n")[0] : undefined,
+          vm: r.vm && !r.vm.ok ? r.vm.error.split("\n")[0] : undefined,
+        }) + "\n",
+      )
+  : undefined;
+
+if (perFile) await writeFile(perFile, "");
+const results = await runDir(root, filter, { mode, ignore, onResult });
 const summary = summarize(results);
 
 console.log(JSON.stringify(summary, null, 2));
@@ -251,6 +299,9 @@ for (const r of results.filter(
 
 if (reportFile) {
   await writeFile(reportFile, JSON.stringify({ summary, results }, null, 2));
+}
+if (summaryOut) {
+  await writeFile(summaryOut, JSON.stringify(summary, null, 2));
 }
 if (unsupportedOut) {
   const list = results
