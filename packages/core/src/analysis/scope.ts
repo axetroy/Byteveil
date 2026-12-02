@@ -32,6 +32,7 @@ export interface ResolvedRef {
 export interface ClassInfo {
   ctor?: number;
   readonly methods: { readonly name: string; readonly id: number }[];
+  readonly staticMethods: { readonly name: string; readonly id: number }[];
 }
 
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
@@ -370,7 +371,7 @@ export class ScopeAnalyzer {
 
   /** 分析类体：构造函数与方法（拒绝字段 / 静态 / 计算名）。 */
   private analyzeClass(node: Node, ctx: FuncContext): ClassInfo {
-    const info: ClassInfo = { methods: [] };
+    const info: ClassInfo = { methods: [], staticMethods: [] };
     const bodyNode = asNode(field(node, "body"));
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];
     if (!Array.isArray(methodNodes)) return info;
@@ -379,9 +380,6 @@ export class ScopeAnalyzer {
       const method = asNode(m);
       if (!method || method.type !== "MethodDefinition") {
         throw new Error("M4 仅支持方法定义（不支持类字段）");
-      }
-      if (field(method, "static") === true) {
-        throw new Error("M4 暂不支持静态方法");
       }
       if (field(method, "computed") === true) {
         throw new Error("M4 暂不支持计算方法名");
@@ -399,6 +397,8 @@ export class ScopeAnalyzer {
       );
       if (String(field(method, "kind")) === "constructor") {
         info.ctor = child.id;
+      } else if (field(method, "static") === true) {
+        info.staticMethods.push({ name, id: child.id });
       } else {
         info.methods.push({ name, id: child.id });
       }

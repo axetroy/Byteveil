@@ -1437,6 +1437,13 @@ export class IRBuilder {
     }
     // 原型留在栈顶，生成类句柄（含构造函数编号）。
     this.emit({ op: "make-class", ctor: info.ctor ?? NO_NAME });
+    // 静态方法挂在类句柄上（C.staticM 读取到 VM 闭包）。
+    for (const method of info.staticMethods) {
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: method.name });
+      this.emit({ op: "make-closure", function: method.id });
+      this.emit({ op: "set-property" });
+    }
   }
 
   private compileNew(node: Node): void {

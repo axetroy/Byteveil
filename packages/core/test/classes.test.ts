@@ -88,9 +88,9 @@ describe("M4：类与构造调用", () => {
     expect(runVM(src, "f")).toBe(native(src, "f")());
   });
 
-  it("拒绝静态方法", () => {
-    expect(() => compile(`function f(){ class C { static m() {} } }`)).toThrow(
-      /静态/,
-    );
+  it("支持静态方法", () => {
+    expect(() =>
+      compile(`function f(){ class C { static m() {} } }`),
+    ).not.toThrow();
   });
 });
