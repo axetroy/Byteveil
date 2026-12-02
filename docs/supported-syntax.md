@@ -1,9 +1,9 @@
 # Byteveil 语法支持矩阵（完整版，按 ECMAScript 版本）
 
-本文列出 Byteveil **当前实现**对 JavaScript 语法的支持情况，按 ECMAScript 版本分类，并在末尾给出**明确不支持清单**，便于用户判断边界。
+本文列出 Byteveil 当前实现的 JavaScript 语法支持情况，按 ECMAScript 版本分类，并在末尾给出**明确不支持清单**，便于用户判断边界。
 
 > **核心区分：Parser 能解析 ≠ VM 能执行。**
-> Byteveil 使用 Acorn（`ecmaVersion: latest`）解析标准 ECMAScript，但只有本文标记为 ✅ 的语法会被编译为字节码并在 VM 中运行。目标函数若使用 🟡/❌ 语法，会被资格分析拒绝（构建报错，是否回退由上层策略决定）。
+> Byteveil 使用 Acorn（`ecmaVersion: latest`）解析标准 ECMAScript，但只有本文标记为 ✅ 的语法会被编译为字节码并在 VM 中运行。目标函数若使用 🟡/❌ 语法，会被资格分析拒绝（构建报错）。
 
 **图例**
 
@@ -19,18 +19,18 @@
 
 - 变量：`var` / `let` / `const`
 - 字面量：数字、字符串、布尔、`null`、`undefined`、对象、数组
-- 运算符：算术 `+ - * / %`、比较 `=== !== == != < > <= >=`、逻辑 `&& ||`、一元 `- + ! typeof void`、赋值 `= += -= *= /= %=`、`++ --`
-- 控制流：`if/else`、`while`、`for(;;)`、`return`、`throw`、`try/catch/finally`、三元 `?:`
+- 运算符：算术 `+ - * / %`、比较 `=== !== == != < > <= >=`、逻辑与/或、位运算 `& | ^ << >> >>> ~`、一元 `- + ! typeof void delete`、`instanceof`、`in`、赋值 `= += -= *= /= %=`、`++ --`、逗号
+- 控制流：`if/else`、`while`、`do...while`、`for(;;)`、`return`、`throw`、`try/catch/finally`、三元
 - 函数：普通函数声明/表达式、默认参数、rest 参数、解构参数、`async/await`
 - 对象/类：对象字面量、成员读写、方法调用、`this`、`class`（`constructor` + 实例方法）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）
-- 其它：可选 catch 绑定、数字分隔符
+- 其它：可选 catch 绑定、数字分隔符、`debugger`（空操作）
 
 **❌ 不支持（会回退/报错）**
 
 - 函数：箭头函数、生成器 `function*` / `yield`
-- 声明：`for...in` / `for...of`、解构变量声明、`switch`、`do...while`、`break` / `continue`、标签语句、`with`、`debugger`
-- 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`instanceof`、`in`、`delete`、逗号运算符、位运算 `& | ^ << >> >>>`、`new.target`、`super`、动态 `import()`
+- 语句：`for...in` / `for...of`、解构变量声明、`switch`、`break` / `continue`、标签、`with`
+- 表达式：模板字符串、展开 `...`、`?.`、`??`、`**`、`new.target`、`super`、动态 `import()`
 - 类：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
 - 其它：`eval` / `Function`、`arguments`、顶层 `await`、`BigInt`、正则字面量
 
@@ -38,38 +38,39 @@
 
 ## 1. ECMAScript 5（ES5）
 
-| 语法                                                    | 状态 | 备注                         |
-| ------------------------------------------------------- | ---- | ---------------------------- |
-| `var` 声明                                              | ✅   | 函数级作用域                 |
-| 标识符 / 字面量（number/string/boolean/null/undefined） | ✅   |                              |
-| 正则字面量 `/re/`                                       | ❌   |                              |
-| 一元 `- + ! typeof void`                                | ✅   |                              |
-| 一元 `delete`                                           | ❌   |                              |
-| 二元 `+ - * / %`                                        | ✅   | 复用宿主 JS 语义             |
-| 二元 `=== !== == != < > <= >=`                          | ✅   |                              |
-| 位运算 `& \| ^ << >> >>>`                               | ❌   |                              |
-| `instanceof` / `in`                                     | ❌   |                              |
-| 逻辑 `&&                                                |      | `                            | ✅  | 短路 |
-| 赋值 `=` 与复合 `+= -= *= /= %=`                        | ✅   |                              |
-| 自增 / 自减 `++ --`（前缀 / 后缀）                      | ✅   | 仅标识符                     |
-| 成员 `a.b` / `a[b]`                                     | ✅   |                              |
-| 调用 `fn()` / `obj.method()`                            | ✅   | 保留 this                    |
-| 三元 `?:`                                               | ✅   |                              |
-| 逗号运算符 `(a, b)`                                     | ❌   |                              |
-| `this`                                                  | ✅   |                              |
-| 对象 / 数组字面量                                       | ✅   |                              |
-| `if / else`、`while`、`for(;;)`                         | ✅   |                              |
-| `do...while`                                            | ❌   |                              |
-| `switch`                                                | ❌   |                              |
-| `break` / `continue` / 标签                             | ❌   |                              |
-| `return`、`throw`                                       | ✅   | `finally` 内 `return` 不支持 |
-| `try / catch / finally`                                 | ✅   |                              |
-| `with`                                                  | ❌   |                              |
-| `debugger`                                              | ❌   |                              |
-| 函数声明 / 函数表达式                                   | ✅   | 简单标识符参数               |
-| `new` 构造（宿主构造器）                                | ✅   |                              |
-| `eval` / `Function`                                     | ❌   |                              |
-| `arguments`                                             | ❌   | 未建模                       |
+| 语法                                                    | 状态         | 备注                         |
+| ------------------------------------------------------- | ------------ | ---------------------------- |
+| `var` 声明                                              | ✅           | 函数级作用域                 |
+| 标识符 / 字面量（number/string/boolean/null/undefined） | ✅           |                              |
+| 正则字面量 `/re/`                                       | ❌           |                              |
+| 一元 `- + ! typeof void`                                | ✅           |                              |
+| 一元 `~`                                                | ✅           | 按位取反                     |
+| 一元 `delete`                                           | ✅           | 成员目标                     |
+| 二元 `+ - * / %`                                        | ✅           | 复用宿主 JS 语义             |
+| 二元 `=== !== == != < > <= >=`                          | ✅           |                              |
+| 位运算 `&                                               | ^ << >> >>>` | ✅                           | 复用宿主 JS 语义 |
+| `instanceof` / `in`                                     | ✅           |                              |
+| 逻辑与 / 逻辑或                                         | ✅           | 短路                         |
+| 赋值 `=` 与复合 `+= -= *= /= %=`                        | ✅           |                              |
+| 自增 / 自减 `++ --`（前缀 / 后缀）                      | ✅           | 仅标识符                     |
+| 成员 `a.b` / `a[b]`                                     | ✅           |                              |
+| 调用 `fn()` / `obj.method()`                            | ✅           | 保留 this                    |
+| 三元 `?:`                                               | ✅           |                              |
+| 逗号运算符 `(a, b)`                                     | ✅           |                              |
+| `this`                                                  | ✅           |                              |
+| 对象 / 数组字面量                                       | ✅           |                              |
+| `if / else`、`while`、`for(;;)`                         | ✅           |                              |
+| `do...while`                                            | ✅           |                              |
+| `switch`                                                | ❌           |                              |
+| `break` / `continue` / 标签                             | ❌           |                              |
+| `return`、`throw`                                       | ✅           | `finally` 内 `return` 不支持 |
+| `try / catch / finally`                                 | ✅           |                              |
+| `with`                                                  | ❌           |                              |
+| `debugger`                                              | ✅           | 空操作                       |
+| 函数声明 / 函数表达式                                   | ✅           | 简单标识符参数               |
+| `new` 构造（宿主构造器）                                | ✅           |                              |
+| `eval` / `Function`                                     | ❌           |                              |
+| `arguments`                                             | ❌           | 未建模                       |
 
 ## 2. ES2015（ES6）
 
@@ -110,7 +111,6 @@
 | --------------------------- | ---- | ------------------------------ |
 | `async` / `await`           | ✅   | 生成器式挂起/恢复 + 任务调度器 |
 | `Object.entries` / `values` | ✅   | 宿主方法                       |
-| 尾调用优化                  | ❌   |                                |
 
 ## 5. ES2018
 
@@ -136,7 +136,6 @@
 | 空值合并 `??`        | ❌   |          |
 | `BigInt`             | ❌   |          |
 | `Promise.allSettled` | ✅   | 宿主方法 |
-| 动态 `import()`      | ❌   |          |
 
 ## 8. ES2021
 
@@ -148,13 +147,12 @@
 
 ## 9. ES2022
 
-| 语法                                 | 状态 | 备注       |
-| ------------------------------------ | ---- | ---------- |
-| 类字段 `class C { x = 1 }`           | ❌   |            |
-| 私有字段 `#x`                        | ❌   |            |
-| 顶层 `await`                         | ❌   | 仅函数内部 |
-| `at()` / `Object.hasOwn`             | ✅   | 宿主方法   |
-| 错误 cause `new Error(x, { cause })` | ✅   | 宿主能力   |
+| 语法                       | 状态 | 备注       |
+| -------------------------- | ---- | ---------- |
+| 类字段 `class C { x = 1 }` | ❌   |            |
+| 私有字段 `#x`              | ❌   |            |
+| 顶层 `await`               | ❌   | 仅函数内部 |
+| `at()` / `Object.hasOwn`   | ✅   | 宿主方法   |
 
 ## 10. ES2023 及以后
 
@@ -167,12 +165,12 @@
 
 ## 11. 明确不支持清单（边界）
 
-以下语法**一律拒绝虚拟化**（保留原生或构建报错）：
+以下语法**一律拒绝虚拟化**（保留原生或报错）：
 
 - **函数**：箭头函数、生成器、`async` 生成器
-- **语句**：`switch`、`do...while`、`for...in`、`for...of`、`break`、`continue`、标签、`with`、`debugger`
+- **语句**：`switch`、`for...in`、`for...of`、`break`、`continue`、标签、`with`
 - **声明**：解构变量声明（`var/let/const {a}=...`）
-- **表达式**：模板字符串、展开 `...`、可选链 `?.`、空值合并 `??`、指数 `**`、位运算、`instanceof`、`in`、`delete`、逗号运算符、`new.target`、`super`、动态 `import()`、`yield`
+- **表达式**：模板字符串、展开 `...`、可选链 `?.`、空值合并 `??`、指数 `**`、`new.target`、`super`、动态 `import()`、`yield`
 - **类**：`static`、类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
 - **其它**：`eval` / `Function`、`arguments`、顶层 `await`、`BigInt`、正则字面量
 - **限制**：`try` 内（含 `catch` / `finally`）不允许 `return`
