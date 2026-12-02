@@ -136,8 +136,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 3: { var s3 = r.u32(); frame.stack.push(resolveCell(frame, 0, s3).value); break; }
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
         case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("非法的全局名索引"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push({ __byteveilVM: true, functionId: rt.nameToFunc[gname] }); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
-        case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(o6, k6)); break; }
-        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(o7, k7, v7); break; }
+        case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
+        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
         case 9: pop(frame.stack); break;
         case 10: { var r10 = pop(frame.stack); var l10 = pop(frame.stack); frame.stack.push(l10 + r10); break; }

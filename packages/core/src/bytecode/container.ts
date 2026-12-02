@@ -12,7 +12,7 @@ export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 export const FORMAT_VERSION = 2;
 
 /** 常量池可存储的值类型。 */
-export type Constant = undefined | null | boolean | number | string;
+export type Constant = undefined | null | boolean | number | string | RegExp;
 
 /** 函数表项：描述一个 VM 函数在代码段中的位置与栈帧需求。 */
 export interface FunctionEntry {

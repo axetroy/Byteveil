@@ -22,6 +22,7 @@ const TAG = {
   FALSE: 3,
   NUMBER: 4,
   STRING: 5,
+  REGEXP: 6,
 } as const;
 
 /** 简单的可增长字节写入器。 */
@@ -75,6 +76,10 @@ function writeConstant(writer: ByteWriter, value: Constant): void {
   } else if (typeof value === "number") {
     writer.u8(TAG.NUMBER);
     writer.f64(value);
+  } else if (value instanceof RegExp) {
+    writer.u8(TAG.REGEXP);
+    writer.string(value.source);
+    writer.string(value.flags);
   } else {
     writer.u8(TAG.STRING);
     writer.string(value);

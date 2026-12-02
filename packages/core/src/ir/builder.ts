@@ -726,9 +726,20 @@ export class IRBuilder {
     }
 
     switch (node.type) {
-      case "Literal":
-        this.emit({ op: "push-const", value: field(node, "value") as never });
+      case "Literal": {
+        const regex = field(node, "regex") as
+          { pattern: string; flags: string } | undefined;
+        if (regex) {
+          // 正则字面量：构造 RegExp 常量（保留 source 与 flags）。
+          this.emit({
+            op: "push-const",
+            value: new RegExp(regex.pattern, regex.flags),
+          });
+        } else {
+          this.emit({ op: "push-const", value: field(node, "value") as never });
+        }
         return;
+      }
 
       case "Identifier":
         this.compileIdentifier(node);

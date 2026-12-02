@@ -36,6 +36,11 @@ function readConstant(reader: BytecodeReader): Constant {
       return reader.readF64();
     case 5:
       return reader.readString();
+    case 6: {
+      const source = reader.readString();
+      const flags = reader.readString();
+      return new RegExp(source, flags);
+    }
     default:
       throw new BytecodeFormatError(`未知的常量标签: ${tag}`);
   }

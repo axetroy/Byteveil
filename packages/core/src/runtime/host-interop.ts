@@ -11,18 +11,24 @@ export function getGlobal(globalObject: object, name: string): unknown {
   return Reflect.get(globalObject, name);
 }
 
-/** 读取属性，保留宿主对象的 getter 语义。 */
+/** 读取属性，保留宿主对象的 getter 语义（对原始值自动装箱）。 */
 export function getProperty(object: unknown, key: unknown): unknown {
-  return Reflect.get(object as object, key as PropertyKey);
+  if (object === null || object === undefined) {
+    throw new TypeError(`Byteveil VM: 无法读取 ${String(object)} 的属性`);
+  }
+  return Reflect.get(Object(object), key as PropertyKey);
 }
 
-/** 设置属性，返回是否成功（与 Reflect.set 一致）。 */
+/** 设置属性，返回是否成功（与 Reflect.set 一致，对原始值自动装箱）。 */
 export function setProperty(
   object: unknown,
   key: unknown,
   value: unknown,
 ): boolean {
-  return Reflect.set(object as object, key as PropertyKey, value);
+  if (object === null || object === undefined) {
+    throw new TypeError(`Byteveil VM: 无法设置 ${String(object)} 的属性`);
+  }
+  return Reflect.set(Object(object), key as PropertyKey, value);
 }
 
 /** 以指定 thisArg 调用宿主函数。 */
