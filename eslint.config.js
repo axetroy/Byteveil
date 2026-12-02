@@ -43,5 +43,19 @@ export default tseslint.config(
       "no-console": ["warn", { allow: ["warn", "error"] }],
     },
   },
+  {
+    // Node.js 全局（CLI / 基准脚本 / 构建期代码）。
+    languageOptions: {
+      globals: {
+        console: "readonly",
+        process: "readonly",
+        performance: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        Buffer: "readonly",
+        globalThis: "readonly",
+      },
+    },
+  },
   prettier,
 );
