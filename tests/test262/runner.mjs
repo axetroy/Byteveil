@@ -53,7 +53,7 @@ function runInProcess(source) {
       atob,
       btoa,
     };
-    sharedSandbox.globalThis = sharedSandbox;
+    // 注意：不要显式设置 sandbox.globalThis —— 那会覆盖 context 的真实全局对象。
     vm.createContext(sharedSandbox);
   }
   const sandbox = sharedSandbox;
