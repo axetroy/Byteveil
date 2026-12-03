@@ -56,7 +56,7 @@ node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/ex
 ## 快速迭代（不必每次全量）
 
 默认 `--exec inprocess`（`node:vm` 同进程执行，约 6ms/文件，全量约 5–6 分钟；
-`--exec spawn` 可回退到逐文件子进程，慢约 60 倍）。配合过滤把内层循环降到秒级：
+`--exec process` 为独立进程池，崩溃隔离、吞吐略优，适合长跑全量）。配合过滤把内层循环降到秒级：
 
 ```bash
 # 只跑某个特性（按 frontmatter 的 features 标签）
@@ -88,7 +88,16 @@ node tests/test262/runner.mjs --root test262 --mode vm --resume test262-results.
 - `ignore.txt`：每行一个 glob（`*` 通配），`/` 开头按正则；匹配到的用例记为 `ignored`，**计入** `total`。
 - 覆盖率口径：`coverage = pass / total`，其中 `total = 收集数 - out`。
   忽略用例会拉低覆盖率，因此不能用忽略刷分。
-- 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL（中途中断也保留）；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单；`--concurrency N` 并发运行（默认 worker 数）；`--resume <jsonl>` 跳过已完成文件、追加续跑。
+- 常用参数：`--report <file>` 输出完整 JSON 报告；`--per-file <file>` 逐文件流式写 JSONL；`--summary-out <file>` 只写汇总；`--unsupported-out <file>` 导出未支持清单；`--concurrency N` 并发运行（默认 worker 数）；`--exec inprocess|process` 选择执行单元；`--chunk N` 调整动态派发的块粒度（默认 16，越小削尾越好、IPC 占比越高）；`--resume <jsonl>` 跳过已完成文件并追加续跑。
+
+## 并发架构（预取 + 工作窃取）
+
+`--concurrency > 1` 时由主线程统一调度（`runPool`），两种 `--exec` 模式共用：
+
+- **I/O 预取**：主线程按块并行 `readFile` 并随 chunk 下发，与执行单元的计算重叠，把读盘延迟藏到计算背后（不再由每个 worker 各自串行读盘）。
+- **工作窃取**：以 chunk 为粒度动态派发，执行单元空闲即领新活，超大用例不再让静态切片尾部空转。
+- **崩溃隔离**：执行单元 OOM/崩溃只重建自己，未完成文件按尝试次数重入队；连续失败才退回主线程串行，任何单元崩溃都不会把用例错记为 `error`，也不连坐其他单元。
+- 每个执行单元的堆上限按可用内存/并发数自适应（512–2048MB），避免多单元叠加 OOM。
 
 ## realm 隔离
 

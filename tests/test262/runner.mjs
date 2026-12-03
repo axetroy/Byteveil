@@ -22,7 +22,10 @@
  *                             每个用例独立 vm realm（propertyHelper 会删内置属性，realm 必须隔离）。
  *   --exec process：独立子进程池，各自独立堆 + OS 级崩溃隔离，吞吐略优，
  *                   适合长跑全量（单进程 OOM 不会连坐其他切片）。
- *   两种模式都在执行单元崩溃后「用已完成集合续跑剩余文件」，仍失败才回退主线程串行，
+ *   两种模式都由主线程统一「预取读盘 + 按 chunk 动态派发」（work-stealing）：
+ *     - 预取：主线程提前 readFile，与执行单元计算重叠，隐藏 I/O 延迟；
+ *     - 削尾：chunk 粒度动态分配，超大用例不再让静态切片尾部空转（--chunk 调粒度）。
+ *   执行单元崩溃后「用已完成集合续跑剩余文件」，连续失败才回退主线程串行，
  *   因此不会把用例错记为 error。worker 堆上限按可用内存/并发数自适应，避免多单元叠加 OOM。
  */
 
@@ -228,10 +231,13 @@ export async function runFile(file, root, options = {}) {
   // exec!==inprocess 时才需要落盘目录；同进程模式无需临时目录，省掉每文件的 mkdtemp/rm。
   const needDir = (options.exec ?? "inprocess") !== "inprocess";
   const dir = needDir ? (options.dir ?? (await mkdtemp(join(tmpdir(), "bv262-")))) : undefined;
-  const ownDir = needDir && !options.dir;
-  try {
-    const raw = await readFile(file, "utf8");
-    // 跳过超大用例（避免单个文件撑爆 worker 堆）。读后再判长度，省一次 stat 系统调用。
+    const ownDir = needDir && !options.dir;
+    try {
+      // options.raw 由主线程预取时传入（字符串）；为 undefined 时自行读盘
+      // （预取失败或单线程路径），保证错误行为与原来一致。
+      const raw =
+        options.raw !== undefined ? options.raw : await readFile(file, "utf8");
+      // 跳过超大用例（避免单个文件撑爆 worker 堆）。读后再判长度，省一次 stat 系统调用。
     if (raw.length > 1_000_000) {
       return { file, status: "skip", reason: "too-large" };
     }
@@ -354,6 +360,200 @@ async function collect(dir, filter) {
   return out;
 }
 
+/**
+ * 动态工作窃取执行池：主线程预取读盘 + 按 chunk 动态派发，执行单元空闲即领新活。
+ *
+ * - 预取（I/O 重叠）：主线程提前 readFile 并随 chunk 下发，与执行单元的计算重叠，
+ *   把原本串在 worker 内的读盘延迟藏到计算背后（libuv 线程池在 worker 计算时不再空转）。
+ * - 工作窃取（削尾）：chunk 粒度动态分配，超大用例不再让静态切片尾部空转。
+ * - 崩溃隔离：执行单元崩溃只重建自己；未完成文件按尝试次数重入队，连续失败退回主线程串行，
+ *   任何执行单元崩溃都不会把用例错记为 error，也不连坐其他单元。
+ *
+ * @param {string[]} tasks 待执行文件（绝对路径，已过滤 done/ignored）
+ * @param {object} cfg { root, plainOptions, concurrency, chunkSize, heapCapMb, useProcesses, track, fallback }
+ */
+function runPool(tasks, cfg) {
+  const {
+    root,
+    plainOptions,
+    concurrency,
+    chunkSize,
+    heapCapMb,
+    useProcesses,
+    track,
+    fallback,
+  } = cfg;
+  const workerUrl = new URL("./runner.worker.mjs", import.meta.url);
+  const childUrl = new URL("./runner.child.mjs", import.meta.url);
+
+  if (!tasks.length) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    const completed = new Set();
+    const attempts = new Map();
+    const queue = tasks.slice();
+    let qi = 0;
+    const ready = [];
+    const slots = [];
+    const inflight = new Map();
+    let producerBusy = false;
+    let settled = false;
+    let seq = 0;
+    // 预取深度：至少 2 块，保证主线程读盘能跑在计算前面。
+    const MAX_READY = Math.max(2, concurrency * 2);
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      for (const slot of slots) {
+        try {
+          slot.dispose();
+        } catch {
+          // 忽略回收异常
+        }
+      }
+      resolve();
+    };
+
+    // 全部文件已派发且执行完（无在途、无就绪、读盘空闲）才收尾。
+    const checkDone = () => {
+      if (settled || producerBusy) return;
+      if (qi >= queue.length && ready.length === 0 && inflight.size === 0) finish();
+    };
+
+    // 主线程预取：提前读盘并切成 chunk，与执行单元计算重叠。
+    // 注意：produce 只在「还有可读且 ready 未满」时才被调用，避免无 await 边界的同步递归。
+    const produce = async () => {
+      if (producerBusy || settled) return;
+      producerBusy = true;
+      try {
+        while (qi < queue.length && ready.length < MAX_READY) {
+          // 块内并行读盘：单线程主进程若逐文件 await 会退化为串行 I/O，
+          // 这里一次并发读完整块，让 libuv 线程池跑满并与执行单元计算重叠。
+          const files = queue.slice(qi, qi + chunkSize);
+          qi += files.length;
+          const raws = await Promise.all(
+            files.map((f) =>
+              readFile(f, "utf8").catch(() => undefined),
+            ),
+          );
+          const chunk = files.map((file, i) => ({ file, raw: raws[i] }));
+          ready.push(chunk);
+        }
+      } finally {
+        producerBusy = false;
+      }
+      pump();
+    };
+
+    // 单一驱动：先派发就绪 chunk，再在需要时触发预取；避免 produce/dispatch 互相同步递归。
+    const pump = () => {
+      if (settled) return;
+      dispatch();
+      if (qi < queue.length && ready.length < MAX_READY) produce();
+      else checkDone();
+    };
+
+    const dispatch = () => {
+      if (settled) return;
+      for (const slot of slots) {
+        if (slot.dead || inflight.has(slot.id)) continue;
+        if (ready.length === 0) break;
+        const chunk = ready.shift();
+        inflight.set(slot.id, chunk);
+        slot.send({ type: "run", root, options: plainOptions, chunk });
+      }
+    };
+
+    const onMessage = (slot, m) => {
+      if (!m || slot.dead || settled) return;
+      if (m.type === "result") {
+        completed.add(m.result.file);
+        track(m.result);
+        return;
+      }
+      if (m.type === "chunk-done" || m.type === "batch-done") {
+        inflight.delete(slot.id);
+        pump();
+      }
+    };
+
+    const onCrash = (slot) => {
+      if (slot.dead || settled) return;
+      slot.dead = true;
+      const chunk = inflight.get(slot.id);
+      inflight.delete(slot.id);
+      if (chunk) {
+        const stuck = [];
+        for (const { file } of chunk) {
+          if (completed.has(file)) continue;
+          attempts.set(file, (attempts.get(file) || 0) + 1);
+          if (attempts.get(file) >= 2) stuck.push(file);
+          else queue.push(file);
+        }
+        // 连续崩溃（多为堆上限不足）的文件退回主线程串行，宁可慢也不把用例错记为 error。
+        for (const file of stuck) {
+          void Promise.resolve(fallback(file)).then((r) => {
+            if (r && !settled) {
+              completed.add(r.file);
+              track(r);
+            }
+            pump();
+          });
+        }
+      }
+      const idx = slots.indexOf(slot);
+      if (idx >= 0) slots.splice(idx, 1);
+      // 崩溃不连坐：补一个新执行单元继续。
+      spawnSlot();
+      pump();
+    };
+
+    const spawnSlot = () => {
+      const id = seq++;
+      const slot = { id, dead: false, send: null, dispose: null };
+      slots.push(slot);
+      if (useProcesses) {
+        const child = fork(childUrl, [], {
+          stdio: ["ignore", "inherit", "inherit", "ipc"],
+        });
+        slot.send = (m) => child.send(m);
+        slot.dispose = () => {
+          try {
+            child.removeAllListeners();
+            child.disconnect();
+          } catch {
+            // 忽略
+          }
+          try {
+            child.kill();
+          } catch {
+            // 忽略
+          }
+        };
+        child.on("message", (m) => onMessage(slot, m));
+        child.on("exit", () => onCrash(slot));
+        child.on("error", () => onCrash(slot));
+      } else {
+        const w = new Worker(workerUrl, {
+          resourceLimits: { maxOldGenerationSizeMb: heapCapMb, stackSizeMb: 32 },
+        });
+        slot.send = (m) => w.postMessage(m);
+        slot.dispose = () => {
+          void w.terminate();
+        };
+        w.on("message", (m) => onMessage(slot, m));
+        w.on("error", () => onCrash(slot));
+        w.on("exit", () => onCrash(slot));
+      }
+    };
+
+    const n = Math.min(concurrency, Math.max(1, tasks.length));
+    for (let i = 0; i < n; i++) spawnSlot();
+    pump();
+  });
+}
+
 export async function runDir(root, filter, options = {}) {
   let files = await collect(root, filter);
   if (options.limit) files = files.slice(0, options.limit);
@@ -390,9 +590,6 @@ export async function runDir(root, filter, options = {}) {
   const useWorkers = concurrency > 1 && execMode === "inprocess";
   const useProcesses = concurrency > 1 && execMode === "process";
   if (useWorkers || useProcesses) {
-    // 多核并行：把文件切片分给多个执行单元（同进程执行，无 spawn 开销）。
-    const workerUrl = new URL("./runner.worker.mjs", import.meta.url);
-    const childUrl = new URL("./runner.child.mjs", import.meta.url);
     const plainOptions = {
       mode: options.mode,
       exec: "inprocess",
@@ -403,6 +600,7 @@ export async function runDir(root, filter, options = {}) {
       freshRealm: options.freshRealm,
       ignoreReasons: ignore.reasons,
     };
+    // 先过滤已完成/忽略：忽略项直接产出结果，不进入执行池。
     const tasks = [];
     for (const file of files) {
       const rel = relative(root, file).split("\\").join("/");
@@ -415,9 +613,6 @@ export async function runDir(root, filter, options = {}) {
       }
       tasks.push(file);
     }
-    // 分批处理：每批重建执行单元，内存有界，避免长跑 OOM。
-    // 进程方案 spawn 更贵，批更大以摊薄启动成本。
-    const BATCH = useProcesses ? 2000 : 1000;
     // 每个执行单元的堆上限按「可用内存 / 并发数」自适应，避免多单元叠加把机器打爆
     // （固定 2GB × 16 worker 在 16 核机器上必然 OOM）。
     const heapCapMb = Math.max(
@@ -428,101 +623,18 @@ export async function runDir(root, filter, options = {}) {
       results.push(m);
       if (options.onResult) options.onResult(m);
     };
-    // 单个 worker 崩溃（OOM）不应终止整轮：用新 worker 续跑该切片剩余文件。
-    const runSliceWorker = (slice) =>
-      new Promise((resolve, reject) => {
-        let lastProgress = "";
-        const completed = new Set();
-        const w = new Worker(workerUrl, {
-          workerData: { root, options: plainOptions, files: slice },
-          resourceLimits: { maxOldGenerationSizeMb: heapCapMb, stackSizeMb: 32 },
-        });
-        w.on("message", (m) => {
-          if (m && m.progress) return void (lastProgress = m.progress);
-          if (m && m.done) return resolve(completed);
-          completed.add(m.file);
-          track(m);
-        });
-        w.on("error", (e) => {
-          console.error(`worker error at: ${lastProgress}`);
-          reject(Object.assign(e, { completed }));
-        });
-      });
-    // 进程方案：子进程崩溃/退出时，用「已完成集合」算出剩余文件，交给上层续跑。
-    const runSliceProcess = (slice) =>
-      new Promise((resolve) => {
-        const child = fork(childUrl, [], {
-          stdio: ["ignore", "inherit", "inherit", "ipc"],
-        });
-        const completed = new Set();
-        let lastProgress = "";
-        let settled = false;
-        // 子进程跑完即回收，否则 IPC 通道会把主进程的事件循环撑住不退出。
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          resolve(completed);
-          child.removeAllListeners();
-          child.disconnect();
-          child.kill();
-        };
-        child.on("message", (m) => {
-          if (!m || settled) return;
-          if (m.type === "progress") return void (lastProgress = m.file);
-          if (m.type === "result") {
-            completed.add(m.result.file);
-            track(m.result);
-            return;
-          }
-          if (m.type === "batch-done") finish();
-        });
-        child.on("exit", (code, signal) => {
-          if (settled) return;
-          if (completed.size < slice.length) {
-            console.error(
-              `child exited early (code=${code} signal=${signal}) at: ${lastProgress}`,
-            );
-          }
-          finish();
-        });
-        child.on("error", (e) => {
-          if (settled) return;
-          console.error(`child spawn error: ${e.message}`);
-          finish();
-        });
-        child.send({ type: "run", root, options: plainOptions, files: slice });
-      });
-    const runSlice = useProcesses ? runSliceProcess : runSliceWorker;
-    const runSliceResilient = async (slice) => {
-      let rest = slice;
-      for (let attempt = 0; attempt < 2 && rest.length; attempt++) {
-        let completed;
-        try {
-          completed = await runSlice(rest);
-        } catch (err) {
-          // worker 崩溃：按已完成集合续跑，不把崩溃当作用例结果。
-          completed = err.completed ?? new Set();
-        }
-        rest = rest.filter((f) => !completed.has(f));
-        if (!rest.length) return;
-        if (attempt === 1) {
-          // 重试仍失败（多为堆上限不足）：退回主线程串行执行剩余文件，
-          // 宁可慢也不把用例错记为 error，保证结果可信。
-          for (const file of rest) {
-            const r = await handle(file);
-            if (r) results.push(r);
-          }
-          return;
-        }
-      }
-    };
-    for (let start = 0; start < tasks.length; start += BATCH) {
-      const batch = tasks.slice(start, start + BATCH);
-      const n = Math.min(concurrency, batch.length);
-      const slices = Array.from({ length: n }, () => []);
-      batch.forEach((f, i) => slices[i % n].push(f));
-      await Promise.all(slices.map(runSliceResilient));
-    }
+    // chunk 粒度：太小则 IPC 占比高，太大则削尾效果差；默认 16，可用 --chunk 调。
+    const chunkSize = Math.max(1, options.chunkSize ?? 16);
+    await runPool(tasks, {
+      root,
+      plainOptions,
+      concurrency,
+      chunkSize,
+      heapCapMb,
+      useProcesses,
+      track,
+      fallback: handle,
+    });
     return results;
   }
 
@@ -618,6 +730,8 @@ const freshRealm = args.includes("--fresh-realm")
     ? false
     : undefined;
 const limit = Number(argValue(args, "--limit") ?? "0");
+// 动态派发的 chunk 粒度（文件数）：越小削尾越好但 IPC 占比越高。
+const chunkSize = Number(argValue(args, "--chunk") ?? "16");
 
 const ignore = await loadIgnore(ignoreFile);
 
@@ -681,6 +795,7 @@ const results = await runDir(root, filter, {
   version,
   freshRealm,
   limit,
+  chunkSize,
 });
 
 // 刷新剩余缓冲区
