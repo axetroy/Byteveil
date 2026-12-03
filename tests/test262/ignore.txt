@@ -20,9 +20,11 @@
 # 注意：此前因「污染共享 realm 内置原型」而忽略的 built-ins 目录已撤销——
 # vm 模式现在每个用例独立 realm，破坏性断言不再互相污染。
 
-@reason M4 不支持的语句类型: WithStatement
-@reason M4 仅支持方法定义
-@reason M4 暂不支持 yield* 委托
+@reason M4: unsupported statement type: WithStatement
+@reason M4: only method definitions are supported
+@reason M4: computed class field names are not supported
+@reason M4: computed method names are not supported
+@reason M4: yield* delegation is not supported
 
 # eval：不实现（需运行时动态编译 + 作用域注入）
 test/language/eval-code/*
