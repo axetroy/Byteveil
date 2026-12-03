@@ -146,7 +146,7 @@ ES5 整体 pass 8006 → **16011**。
 
 ### M11：工程化与生态
 
-- **CI 门禁**：Test262 `--es5` 全量对比基线，覆盖率下降即失败（当前 workflow 仅非阻塞差分）。
+- **CI 门禁**：Test262 因套件过重已移出常规 CI，改为手动 / 按需运行的基线对比（`gate.mjs`），覆盖率下降即失败。
 - 报告可视化：每版本 summary + 趋势
 - 性能：VM 执行开销基准与优化（解释器热路径、常量池布局）
 - 生态：Vite/Rollup/Webpack 插件完善、sourcemap 支持、CLI 增量构建
@@ -178,14 +178,14 @@ node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
 
 ## 5. 度量与报告
 
-| 文件                                         | 内容                     |
-| -------------------------------------------- | ------------------------ |
-| `tests/test262/baseline/summary-es5.json`    | ES5 汇总（含 coverage）  |
-| `tests/test262/baseline/unsupported-es5.txt` | 编译期缺口清单           |
-| `tests/test262/baseline/feature-backlog.md`  | 按错误/目录分组的待办    |
-| `tests/test262/baseline/version-groups.json` | 按 ES 版本分组的用例规模 |
-| `tests/test262/ignore.txt`                   | 忽略清单（必须带注释）   |
-| `tests/test262/gate.mjs`                     | 覆盖率门禁（CI 使用）    |
+| 文件                                         | 内容                      |
+| -------------------------------------------- | ------------------------- |
+| `tests/test262/baseline/summary-es5.json`    | ES5 汇总（含 coverage）   |
+| `tests/test262/baseline/unsupported-es5.txt` | 编译期缺口清单            |
+| `tests/test262/baseline/feature-backlog.md`  | 按错误/目录分组的待办     |
+| `tests/test262/baseline/version-groups.json` | 按 ES 版本分组的用例规模  |
+| `tests/test262/ignore.txt`                   | 忽略清单（必须带注释）    |
+| `tests/test262/gate.mjs`                     | 覆盖率门禁（手动 / 按需） |
 
 报告时必须同时给出 `pass / mismatch / unsupported / ignored / out`，单看百分比不算数。
 
@@ -225,4 +225,4 @@ node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
 2. **迭代 2**：M7 的求值顺序、getter/setter（复用 host-callable 能力）。
 3. **迭代 3**：ES2015 首次全量测量，产出 P2 缺口清单；补齐 CI 矩阵与报告可视化。
 
-> CI 门禁（ES5 基线对比）已在 `.github/workflows/ci.yml` 的 `test262` job 落地。
+> Test262 已移出常规 CI（套件过重）；门禁改为手动 / 按需运行 `gate.mjs`（ES5 基线对比，见 `tests/test262/README.md`）。

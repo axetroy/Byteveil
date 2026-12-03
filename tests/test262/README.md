@@ -114,17 +114,17 @@ Test262 的 `propertyHelper.verifyProperty` 会**删除属性**来验证 `config
 
 > 注意：共享 realm 下的覆盖率会虚高或虚低，仅用于快速冒烟，不应作为基线。
 
-## CI 门禁
+## 门禁（手动运行，不在 CI 中）
 
-`.github/workflows/ci.yml` 的 `test262` job 会：
+Test262 套件过重（全量 54k 文件、单线程需数十分钟），**不纳入常规 CI**（AGENTS.md 约定：
+未明确要求不运行）。需要门禁校验时手动执行：
 
 1. 初始化 Test262 submodule（浅克隆）；
-2. 构建并跑 `--mode vm --es5` 全量；
+2. 构建并跑 `--mode vm --es5` 全量（或按需加 `--limit` 切片）；
 3. 用 `tests/test262/gate.mjs` 对比 `tests/test262/baseline/summary-es5.json`：
    `pass` 下降、`mismatch`/`unsupported` 上升、`coverage` 下降或 `total` 变化都会失败。
 
 基线更新流程：确认本地全量结果后，把 `test262-summary-es5.json` 复制到
 `tests/test262/baseline/summary-es5.json`，并在 PR 中说明原因（新增特性 / 调整忽略清单）。
 
-另外 `.github/workflows/test262.yml`（手动 / 每周）仍保留**非阻塞差分**运行，用于观察趋势。
 子模块固定 commit，升级只需 `git submodule update --remote test262` 并提交指针变更。

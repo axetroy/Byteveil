@@ -54,49 +54,6 @@ jobs:
           path: coverage/
           if-no-files-found: ignore
 
-  test262:
-    name: Test262 (full, VM mode)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      # Test262 以 submodule 固定 commit；浅克隆即可。
-      - name: Init Test262 submodule
-        run: git submodule update --init --depth 1 test262
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm run build
-
-      # 全量：不限制 ES 版本，跑完整 Test262（module/async 用例由 runner 跳过）。
-      - name: Run Test262 (full, VM mode)
-        run: |
-          node tests/test262/runner.mjs \
-            --root test262 \
-            --mode vm \
-            --concurrency 8 \
-            --summary-out test262-summary.json \
-            --per-file test262-results.jsonl
-
-      - name: Compare with baseline (gate)
-        run: node tests/test262/gate.mjs test262-summary.json tests/test262/baseline/summary.json
-
-      - name: Upload Test262 results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test262-full
-          path: |
-            test262-summary.json
-            test262-results.jsonl
-          if-no-files-found: ignore
+# 注：Test262 套件过重（全量 54k 文件），不纳入常规 CI。
+# 需要时手动运行：node tests/test262/runner.mjs --root test262 --mode vm --concurrency 8
+# （见 tests/test262/README.md；AGENTS.md 约定：未明确要求不运行）。

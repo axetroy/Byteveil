@@ -30,4 +30,4 @@ node tests/test262/runner.mjs --root test262 --mode vm --es5 \
 node tests/test262/gate.mjs test262-summary-es5.json   # 与基线比对
 ```
 
-CI 中由 `.github/workflows/ci.yml` 的 `test262` job 执行，低于基线即失败。
+Test262 已从 CI 移除（套件过重）；以上为手动门禁流程，低于基线即失败。
