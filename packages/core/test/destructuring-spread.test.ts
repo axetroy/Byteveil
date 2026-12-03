@@ -93,4 +93,44 @@ describe("A 类：解构声明 / spread", () => {
     const src = `function f(xs) { var s = 0; for (const [a = 1] of xs) { s += a; } return s; }`;
     expect(runVM(src, "f", [[[], [5]]])).toBe(native(src, "f")([[], [5]]));
   });
+
+  it("数组展开字符串（走迭代协议）", () => {
+    const src = `function f(s) { return [...s].join("|"); }`;
+    expect(runVM(src, "f", ["abc"])).toBe(native(src, "f")("abc"));
+  });
+
+  it("数组展开 Set 等可迭代对象", () => {
+    const src = `function f(s) { return [...s].join(","); }`;
+    expect(runVM(src, "f", [new Set([1, 2, 3])])).toBe(
+      native(src, "f")(new Set([1, 2, 3])),
+    );
+  });
+
+  it("数组展开把空洞转为 undefined", () => {
+    const src = `function f(a) { var r = [...a]; return [r.length, r[1] === undefined]; }`;
+    // 用构造出的稀疏数组（避免源码字面量触发 no-sparse-arrays）。
+    const arr = new Array(3);
+    arr[0] = 1;
+    arr[2] = 3;
+    expect(runVM(src, "f", [arr])).toEqual(native(src, "f")(arr));
+  });
+
+  it("对象展开忽略 null / undefined", () => {
+    const src = `function f(a) { var o = { x: 1, ...a, y: 2 }; return [o.x, o.y]; }`;
+    expect(runVM(src, "f", [null])).toEqual(native(src, "f")(null));
+    expect(runVM(src, "f", [undefined])).toEqual(native(src, "f")(undefined));
+  });
+
+  it("对象展开复制自有可枚举属性", () => {
+    const src = `function f(a) { var o = { ...a }; return Object.keys(o).join(","); }`;
+    const proto = { inherited: 1 };
+    const obj = Object.create(proto);
+    obj.own = 2;
+    expect(runVM(src, "f", [obj])).toBe(native(src, "f")(obj));
+  });
+
+  it("混合展开与普通元素", () => {
+    const src = `function f(a, b) { return [0, ...a, 5, ...b, 9].join(","); }`;
+    expect(runVM(src, "f", [[1, 2], [3]])).toBe(native(src, "f")([1, 2], [3]));
+  });
 });

@@ -1518,12 +1518,18 @@ export class IRBuilder {
     for (const arg of args) {
       const node = asNode(arg);
       if (node?.type === "SpreadElement") {
-        // 用 concat 展开类数组/数组。
+        // arr.concat(Array.from(x))：走迭代协议，正确处理字符串、Set 等可迭代对象，
+        // 并把数组空洞转为 undefined（concat 会保留空洞，不符合展开语义）。
         this.emit({ op: "load-local", binding: arr });
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: "concat" });
         this.emit({ op: "get-property" });
+        this.emit({ op: "load-global", name: "Array" });
+        this.emit({ op: "dup" });
+        this.emit({ op: "push-const", value: "from" });
+        this.emit({ op: "get-property" });
         this.compileExpression(asNode(field(node, "argument"))!);
+        this.emit({ op: "call", argc: 1 });
         this.emit({ op: "call", argc: 1 });
         this.emit({ op: "store-local", binding: arr });
       } else {
