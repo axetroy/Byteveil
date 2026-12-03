@@ -23,6 +23,8 @@ export interface VMFrame {
   environment: EnvironmentRecord;
   stack: unknown[];
   thisValue: unknown;
+  /** 方法定义处的 home 对象（父原型 / 父构造），供 `super` 解析。 */
+  homeObject?: object;
   /** 本次调用的完整实参数组（供 rest 参数收集）。 */
   args: unknown[];
   /** 若本帧由 `new` 构造调用建立，则记录待返回的实例。 */

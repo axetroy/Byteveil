@@ -35,6 +35,8 @@ export interface ClassInfo {
   readonly staticMethods: { readonly name: string; readonly id: number }[];
   /** 静态字段（在类定义时求值并挂到类对象上）。 */
   readonly staticFields: { readonly name: string; readonly value: Node }[];
+  /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
+  superClass?: Node;
 }
 
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
@@ -395,6 +397,12 @@ export class ScopeAnalyzer {
       staticMethods: [],
       staticFields: [],
     };
+    // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
+    const superClass = asNode(field(node, "superClass"));
+    if (superClass) {
+      this.visitExpression(superClass, ctx);
+      info.superClass = superClass;
+    }
     const bodyNode = asNode(field(node, "body"));
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];
     if (!Array.isArray(methodNodes)) return info;
@@ -776,6 +784,10 @@ export class ScopeAnalyzer {
         return;
 
       case "ThisExpression":
+        return;
+
+      case "Super":
+        // `super` 本身无绑定，由 IR 构建期基于帧的 home 对象解析。
         return;
 
       case "ArrayExpression": {

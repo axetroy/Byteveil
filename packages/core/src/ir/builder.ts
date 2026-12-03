@@ -981,6 +981,12 @@ export class IRBuilder {
         this.emit({ op: "load-this" });
         return;
 
+      case "Super":
+        // `super` 只能作为成员访问 / 调用的目标，单独出现非法。
+        throw new Error(
+          "IR build error: super is only valid as a member or call target",
+        );
+
       case "ArrayExpression":
         this.compileArray(node);
         return;
@@ -1491,7 +1497,15 @@ export class IRBuilder {
   }
 
   private compileMember(node: Node): void {
-    this.compileExpression(asNode(field(node, "object"))!);
+    const objectNode = asNode(field(node, "object"))!;
+    // super.x：home 对象即 super 的目标（父原型 / 父构造）。
+    if (objectNode.type === "Super") {
+      this.emit({ op: "load-home" });
+      this.compileComputedKey(node);
+      this.emit({ op: "get-property" });
+      return;
+    }
+    this.compileExpression(objectNode);
     this.compileComputedKey(node);
     this.emit({ op: "get-property" });
   }
@@ -1517,6 +1531,39 @@ export class IRBuilder {
     const callee = IRBuilder.unwrapChain(calleeNode);
     const args = field(node, "arguments");
     const list = Array.isArray(args) ? args : [];
+
+    // super(...args)：以当前 this 为接收者调用父构造（home.constructor）。
+    if (callee.type === "Super") {
+      this.emit({ op: "load-this" });
+      this.emit({ op: "load-home" });
+      this.emit({ op: "push-const", value: "constructor" });
+      this.emit({ op: "get-property" });
+      if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+        this.emitSuperSpreadCall(list);
+        return;
+      }
+      for (const arg of list) this.compileExpression(asNode(arg)!);
+      this.emit({ op: "call", argc: list.length });
+      return;
+    }
+
+    // super.x(...args)：this 为接收者，函数在 home 上查找。
+    if (
+      callee.type === "MemberExpression" &&
+      asNode(field(callee, "object"))?.type === "Super"
+    ) {
+      this.emit({ op: "load-this" });
+      this.emit({ op: "load-home" });
+      this.compileComputedKey(callee);
+      this.emit({ op: "get-property" });
+      if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+        this.emitSuperSpreadCall(list);
+        return;
+      }
+      for (const arg of list) this.compileExpression(asNode(arg)!);
+      this.emit({ op: "call", argc: list.length });
+      return;
+    }
 
     if (
       calleeNode.type === "ChainExpression" &&
@@ -1595,6 +1642,22 @@ export class IRBuilder {
     this.emit({ op: "call", argc: list.length });
   }
 
+  /** super 调用含展开参数：[thisArg, fn] → Reflect.apply(fn, thisArg, argsArray)。 */
+  private emitSuperSpreadCall(args: unknown[]): void {
+    const thisArg = this.newTemp();
+    const fn = this.newTemp();
+    this.emit({ op: "store-local", binding: fn });
+    this.emit({ op: "store-local", binding: thisArg });
+    this.emit({ op: "load-global", name: "Reflect" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "apply" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: fn });
+    this.emit({ op: "load-local", binding: thisArg });
+    this.compileArgumentArray(args);
+    this.emit({ op: "call", argc: 3 });
+  }
+
   /** 把参数列表编译为一个数组（栈顶），支持其中含 SpreadElement。 */
   private compileArgumentArray(args: unknown[]): void {
     const arr = this.newTemp();
@@ -1633,35 +1696,91 @@ export class IRBuilder {
   private compileClass(node: Node, binding?: BindingId, depth = 0): void {
     const info = this.analyzed.classByNode.get(node);
     if (!info) throw new Error("IR build error: missing class info");
-    // 构建原型对象并挂载方法（方法值为 VM 闭包句柄）。
-    this.emit({ op: "new-object" });
-    for (const method of info.methods) {
+    const superNode = info.superClass;
+    const hasSuper = superNode !== undefined;
+
+    // 1. 先求值父构造（若有），存入临时槽，供创建原型与静态继承复用。
+    let superTemp: BindingId | undefined;
+    if (hasSuper) {
+      this.compileExpression(superNode!);
+      superTemp = this.newTemp();
+      this.emit({ op: "store-local", binding: superTemp });
+    }
+
+    // 2. 创建原型对象：派生类用 Object.create(父.prototype)，基类用字面量对象。
+    if (hasSuper) {
+      this.emit({ op: "load-global", name: "Object" });
       this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: "create" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "load-local", binding: superTemp! });
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: "prototype" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "call", argc: 1 });
+    } else {
+      this.emit({ op: "new-object" });
+    }
+    const protoTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: protoTemp });
+
+    // 3. superProto = 原型的上级（实例方法的 super 目标）。
+    this.emit({ op: "load-local", binding: protoTemp });
+    this.emit({ op: "get-proto" });
+    const superProtoTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: superProtoTemp });
+
+    // 4. 实例方法：home = superProto，挂到原型上。
+    for (const method of info.methods) {
+      this.emit({ op: "load-local", binding: protoTemp });
       this.emit({ op: "push-const", value: method.name });
-      this.emit({ op: "make-closure", function: method.id });
+      this.emit({ op: "load-local", binding: superProtoTemp });
+      this.emit({ op: "make-method", function: method.id });
       this.emit({ op: "set-property" });
     }
-    // 原型留在栈顶，生成类句柄（含构造函数编号）。
-    this.emit({ op: "make-class", ctor: info.ctor ?? NO_NAME });
-    // 类声明：先把类句柄写入绑定，供静态字段初始化器引用类名。
+
+    // 5. 生成类句柄（派生类额外传入父构造以建立静态继承）。
+    this.emit({ op: "load-local", binding: protoTemp });
+    if (hasSuper) {
+      this.emit({ op: "load-local", binding: superTemp! });
+      this.emit({ op: "make-derived-class", ctor: info.ctor ?? NO_NAME });
+    } else {
+      this.emit({ op: "make-class", ctor: info.ctor ?? NO_NAME });
+    }
+    const classTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: classTemp });
+
+    // 类声明：把类句柄写入绑定，供静态字段初始化器引用类名。
     if (binding !== undefined) {
-      this.emit({ op: "dup" });
+      this.emit({ op: "load-local", binding: classTemp });
       this.storeBinding(binding, depth);
     }
-    // 静态方法挂在类句柄上（C.staticM 读取到 VM 闭包）。
+
+    // 6. 静态方法：home = 类句柄的上级（静态 super 目标）。
+    this.emit({ op: "load-local", binding: classTemp });
+    this.emit({ op: "get-proto" });
+    const staticHomeTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: staticHomeTemp });
     for (const method of info.staticMethods) {
-      this.emit({ op: "dup" });
+      this.emit({ op: "load-local", binding: classTemp });
       this.emit({ op: "push-const", value: method.name });
-      this.emit({ op: "make-closure", function: method.id });
+      this.emit({ op: "load-local", binding: staticHomeTemp });
+      this.emit({ op: "make-method", function: method.id });
       this.emit({ op: "set-property" });
     }
-    // 静态字段：在类定义时求值并挂到类句柄上。
+
+    // 7. 静态字段：在类定义时求值并挂到类句柄上。
     for (const fieldInfo of info.staticFields) {
+      this.emit({ op: "load-local", binding: classTemp });
       this.emit({ op: "dup" });
       this.emit({ op: "push-const", value: fieldInfo.name });
       this.compileExpression(fieldInfo.value);
       this.emit({ op: "set-property" });
+      this.emit({ op: "pop" });
     }
+
+    // 类句柄作为表达式结果留在栈顶。
+    this.emit({ op: "load-local", binding: classTemp });
   }
 
   private compileNew(node: Node): void {

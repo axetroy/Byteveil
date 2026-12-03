@@ -119,6 +119,18 @@ function emitInstruction(
     case "make-class":
       builder.makeClass(instruction.ctor);
       return;
+    case "make-derived-class":
+      builder.makeDerivedClass(instruction.ctor);
+      return;
+    case "make-method":
+      builder.makeMethod(instruction.function);
+      return;
+    case "load-home":
+      builder.loadHome();
+      return;
+    case "get-proto":
+      builder.getProto();
+      return;
     case "construct":
       builder.construct(instruction.argc);
       return;

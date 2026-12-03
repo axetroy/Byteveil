@@ -23,13 +23,26 @@ export interface VMFunctionHandle {
   readonly __byteveilVM: true;
   readonly functionId: number;
   readonly environment?: EnvironmentRecord;
+  /** 方法定义处的 home 对象（父原型 / 父构造），供 `super` 解析。 */
+  readonly home?: object;
+}
+
+/** 判断是否为内部 VM 方法句柄（`make-method` 生成，非宿主可调用包装）。 */
+function isVMMethodHandle(value: unknown): value is VMFunctionHandle {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { __byteveilVM?: unknown }).__byteveilVM === true &&
+    (value as { __byteveilMethod?: unknown }).__byteveilMethod === true
+  );
 }
 
 export function makeVMFunction(
   functionId: number,
   environment?: EnvironmentRecord,
+  home?: object,
 ): VMFunctionHandle {
-  return { __byteveilVM: true, functionId, environment };
+  return { __byteveilVM: true, functionId, environment, home };
 }
 
 export function isVMFunctionHandle(value: unknown): value is VMFunctionHandle {
@@ -45,6 +58,8 @@ export interface VMClassHandle {
   readonly __byteveilClass: true;
   readonly prototype: object;
   readonly ctor: number;
+  /** 父类构造（`extends` 时存在），用于静态继承与默认派生构造。 */
+  readonly superCtor?: unknown;
 }
 
 /** 运行时构造类的可构造函数（typeof 为 "function"，可 new，原型 constructor 自指）。 */
@@ -55,15 +70,28 @@ export function buildClassFunction(
       env: undefined,
       thisArg: unknown,
       args: unknown[],
+      home?: object,
     ): unknown;
   },
   proto: object,
   ctor: number,
+  superCtor?: unknown,
 ): unknown {
   const C = function (this: unknown, ...args: unknown[]) {
     // 宿主侧 new C()：创建实例并执行构造函数。
     const instance = this instanceof C ? this : Object.create(proto);
-    if (ctor !== NO_NAME) rt.callSync(ctor, undefined, instance, args);
+    if (ctor !== NO_NAME) {
+      rt.callSync(
+        ctor,
+        undefined,
+        instance,
+        args,
+        Object.getPrototypeOf(proto),
+      );
+    } else if (superCtor !== undefined) {
+      // 派生类无显式构造函数：默认执行父构造。
+      Reflect.apply(superCtor as (...a: unknown[]) => unknown, instance, args);
+    }
     return instance;
   };
   Object.defineProperty(C, "prototype", { value: proto, writable: false });
@@ -76,6 +104,12 @@ export function buildClassFunction(
   // __byteveilClass / ctor 以不可枚举属性挂载（prototype 已单独定义）。
   Object.defineProperty(C, "__byteveilClass", { value: true });
   Object.defineProperty(C, "ctor", { value: ctor });
+  if (superCtor !== undefined) {
+    // 静态继承：C.__proto__ = 父构造，使静态方法 / 字段可经原型链查找。
+    Object.setPrototypeOf(C, superCtor as object);
+  }
+  // 将 superCtor 挂到类句柄上，供 CONSTRUCT 默认派生构造读取。
+  Object.defineProperty(C, "superCtor", { value: superCtor });
   return C;
 }
 
@@ -107,6 +141,7 @@ function pushFrame(
   thisValue: unknown,
   args: unknown[],
   captured?: EnvironmentRecord,
+  home?: object,
 ): void {
   const fn = module.functions[functionId];
   if (!fn) {
@@ -135,6 +170,7 @@ function pushFrame(
     environment: { parent: captured, cells },
     stack: [],
     thisValue,
+    homeObject: home,
     args,
   });
 }
@@ -250,10 +286,11 @@ function* runGenerator(
   args: unknown[],
   thisValue: unknown,
   captured?: EnvironmentRecord,
+  home?: object,
 ): Generator<unknown, unknown, unknown> {
   const module = rt.module;
   const frames: VMFrame[] = [];
-  pushFrame(frames, module, functionId, thisValue, args, captured);
+  pushFrame(frames, module, functionId, thisValue, args, captured, home);
 
   while (frames.length > 0) {
     const frame = frames[frames.length - 1]!;
@@ -344,21 +381,69 @@ function* runGenerator(
           frame.stack.push(buildClassFunction(rt, proto as object, ctor));
           break;
         }
+        case OP.MAKE_DERIVED_CLASS: {
+          const ctor = reader.readU32();
+          const superCtor = popStack(frame);
+          const proto = popStack(frame);
+          frame.stack.push(
+            buildClassFunction(rt, proto as object, ctor, superCtor),
+          );
+          break;
+        }
+        case OP.MAKE_METHOD: {
+          const fid = reader.readU32();
+          const home = popStack(frame);
+          frame.stack.push(
+            rt.makeHandle(fid, frame.environment, home as object),
+          );
+          break;
+        }
+        case OP.LOAD_HOME:
+          frame.stack.push(frame.homeObject);
+          break;
+        case OP.GET_PROTO: {
+          const object = popStack(frame);
+          frame.stack.push(Object.getPrototypeOf(Object(object)));
+          break;
+        }
         case OP.CONSTRUCT: {
           const argc = reader.readU32();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
           const callee = popStack(frame);
           if (isVMClassHandle(callee)) {
             const instance = Object.create(callee.prototype as object);
+            const home = Object.getPrototypeOf(callee.prototype as object);
             if (callee.ctor !== NO_NAME) {
               if (isAsyncFunction(module, callee.ctor)) {
                 // 异步构造函数（罕见）：返回 Promise<实例>。
-                const p = rt.spawn(callee.ctor, argv, instance, undefined);
+                const p = rt.spawn(
+                  callee.ctor,
+                  argv,
+                  instance,
+                  undefined,
+                  home,
+                );
                 frame.stack.push(p);
               } else {
-                pushFrame(frames, module, callee.ctor, instance, argv);
+                pushFrame(
+                  frames,
+                  module,
+                  callee.ctor,
+                  instance,
+                  argv,
+                  undefined,
+                  home,
+                );
                 frames[frames.length - 1]!.constructResult = instance;
               }
+            } else if (callee.superCtor !== undefined) {
+              // 派生类无显式构造函数：默认执行父构造。
+              Reflect.apply(
+                callee.superCtor as (...a: unknown[]) => unknown,
+                instance,
+                argv,
+              );
+              frame.stack.push(instance);
             } else {
               frame.stack.push(instance);
             }
@@ -530,7 +615,7 @@ function* runGenerator(
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
           const callee = popStack(frame);
           const thisArg = popStack(frame);
-          if (isVMFunctionHandle(callee)) {
+          if (isVMMethodHandle(callee)) {
             if (isGeneratorFunction(module, callee.functionId)) {
               // 生成器 VM 函数：返回惰性迭代器对象。
               frame.stack.push(
@@ -545,7 +630,13 @@ function* runGenerator(
             } else if (isAsyncFunction(module, callee.functionId)) {
               // 异步 VM 函数：立即返回 Promise，由调度器驱动。
               frame.stack.push(
-                rt.spawn(callee.functionId, argv, thisArg, callee.environment),
+                rt.spawn(
+                  callee.functionId,
+                  argv,
+                  thisArg,
+                  callee.environment,
+                  callee.home,
+                ),
               );
             } else {
               pushFrame(
@@ -555,8 +646,20 @@ function* runGenerator(
                 thisArg,
                 argv,
                 callee.environment,
+                callee.home,
               );
             }
+          } else if (isVMFunctionHandle(callee)) {
+            // 宿主侧取得的 VM 函数句柄（如 arguments.callee）：走 callSync 包装。
+            frame.stack.push(
+              rt.callSync(
+                callee.functionId,
+                callee.environment,
+                thisArg,
+                argv,
+                callee.home,
+              ),
+            );
           } else {
             frame.stack.push(callHost(callee, thisArg, argv));
           }
@@ -747,17 +850,29 @@ class Runtime {
     }
   }
 
+  /** 创建内部 VM 方法句柄（非宿主可调用），CALL 时直接压帧并携带 home。 */
+  makeHandle(
+    functionId: number,
+    environment?: EnvironmentRecord,
+    home?: object,
+  ): VMFunctionHandle {
+    const handle = makeVMFunction(functionId, environment, home);
+    // 标记为内部方法句柄：CALL 时直接压帧，避免宿主包装丢失 this / home。
+    return Object.assign(handle, { __byteveilMethod: true });
+  }
+
   /** 创建宿主可调用的 VM 函数（带句柄元数据，内部调用仍走帧）。 */
   makeFunction(
     functionId: number,
     environment?: EnvironmentRecord,
+    home?: object,
   ): VMFunctionHandle {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const rt = this;
     const meta = this.module.functions[functionId];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     const fn = function (this: unknown, ...args: unknown[]) {
-      return rt.callSync(functionId, environment, this, args);
+      return rt.callSync(functionId, environment, this, args, home);
     };
     const name =
       meta && meta.nameIndex !== NO_NAME
@@ -783,6 +898,7 @@ class Runtime {
       __byteveilVM: true,
       functionId,
       environment,
+      home,
       __functionId: functionId,
       __environment: environment,
     }) as unknown as VMFunctionHandle;
@@ -794,6 +910,7 @@ class Runtime {
     environment: EnvironmentRecord | undefined,
     thisArg: unknown,
     args: unknown[],
+    home?: object,
   ): unknown {
     const meta = this.module.functions[functionId];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
@@ -805,9 +922,16 @@ class Runtime {
       return makeGeneratorObject(this, functionId, environment, thisArg, args);
     }
     if (isAsyncFunction(this.module, functionId)) {
-      return this.spawn(functionId, args, thisArg, environment);
+      return this.spawn(functionId, args, thisArg, environment, home);
     }
-    const gen = runGenerator(this, functionId, args, thisArg, environment);
+    const gen = runGenerator(
+      this,
+      functionId,
+      args,
+      thisArg,
+      environment,
+      home,
+    );
     let step = gen.next();
     while (!step.done) step = gen.next();
     return step.value;
@@ -818,6 +942,7 @@ class Runtime {
     args: unknown[],
     thisArg: unknown,
     captured?: EnvironmentRecord,
+    home?: object,
   ): Promise<unknown> {
     let resolve!: (value: unknown) => void;
     let reject!: (reason: unknown) => void;
@@ -825,7 +950,7 @@ class Runtime {
       resolve = res;
       reject = rej;
     });
-    const gen = runGenerator(this, functionId, args, thisArg, captured);
+    const gen = runGenerator(this, functionId, args, thisArg, captured, home);
     this.tasks.push({
       gen,
       done: false,

@@ -2,10 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import { compile, executeFunction } from "@byteveil/core";
 
-function native(source: string, name: string): (...args: unknown[]) => unknown {
-  return new Function(`${source}\nreturn ${name};`)() as (
-    ...args: unknown[]
+function native(
+  source: string,
+  name: string,
+  args: unknown[] = [],
+  thisValue?: unknown,
+  _globalObject?: object,
+): unknown {
+  const fn = new Function(`${source}\nreturn ${name};`)() as (
+    this: unknown,
+    ...a: unknown[]
   ) => unknown;
+  return fn.apply(thisValue, args);
 }
 
 function runVM(source: string, name: string, args: unknown[] = []): unknown {
@@ -24,7 +32,7 @@ describe("M4：类与构造调用", () => {
         var c = new C(5);
         return c.get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("多个方法 + this 调用", () => {
@@ -39,7 +47,7 @@ describe("M4：类与构造调用", () => {
         c.inc();
         return c.add(10);
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("类表达式", () => {
@@ -51,7 +59,7 @@ describe("M4：类与构造调用", () => {
         var c = new C(3);
         return c.x;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("无构造函数", () => {
@@ -72,7 +80,7 @@ describe("M4：类与构造调用", () => {
         }
         return new C(1, 2, 3, 4).sum;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("方法捕获外部变量（闭包）", () => {
@@ -85,12 +93,95 @@ describe("M4：类与构造调用", () => {
         }
         return new C(5).get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("支持静态方法", () => {
     expect(() =>
       compile(`function f(){ class C { static m() {} } }`),
     ).not.toThrow();
+  });
+});
+
+describe("M4：继承 extends / super", () => {
+  it("派生类调用父构造并继承方法", () => {
+    const src = `
+      function f() {
+        class A {
+          constructor(x) { this.x = x; }
+          get() { return this.x; }
+        }
+        class B extends A {
+          constructor(x) { super(x + 1); this.y = 2; }
+          sum() { return this.get() + this.y; }
+        }
+        return new B(5).sum();
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("super 方法调用", () => {
+    const src = `
+      function f() {
+        class A {
+          m() { return 1; }
+        }
+        class B extends A {
+          m() { return super.m() + 1; }
+        }
+        return new B().m();
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("派生类无显式构造时默认转发参数", () => {
+    const src = `
+      function f() {
+        class A {
+          constructor(x) { this.x = x; }
+        }
+        class B extends A {}
+        return new B(7).x;
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("静态继承", () => {
+    const src = `
+      function f() {
+        class A {
+          static s() { return 10; }
+        }
+        class B extends A {
+          static s() { return super.s() + 5; }
+        }
+        return B.s();
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("继承链 instanceof", () => {
+    const src = `
+      function f() {
+        class A {}
+        class B extends A {}
+        var b = new B();
+        return (b instanceof A) && (b instanceof B);
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("super 属性读取", () => {
+    const src = `
+      function f() {
+        class A {
+          constructor() { this.v = 3; }
+        }
+        class B extends A {
+          constructor() { super(); this.w = super.v; }
+        }
+        return new B().w;
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 });

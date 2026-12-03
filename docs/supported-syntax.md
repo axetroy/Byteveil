@@ -30,8 +30,8 @@
 
 - 生成器：`async` 生成器、`for await`
 - 语句：`with`
-- 表达式：`new.target`、`super`、动态 `import()`
-- 类：类字段、私有字段、`extends` / `super`、getter/setter、计算方法名
+- 表达式：`new.target`、动态 `import()`
+- 类：类字段、私有字段、getter/setter、计算方法名
 - 其它：`eval` 直接调用、顶层 `await`、`BigInt`
 
 ---
@@ -74,29 +74,29 @@
 
 ## 2. ES2015（ES6）
 
-| 语法                                      | 状态 | 备注                                    |
-| ----------------------------------------- | ---- | --------------------------------------- |
-| `let` / `const`                           | ✅   | 块级作用域；TDZ 暂不强制                |
-| 默认参数 `function f(a = 1)`              | ✅   |                                         |
-| rest 参数 `function f(...xs)`             | ✅   |                                         |
-| 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                    |
-| 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest           |
-| 箭头函数 `() => {}`                       | ✅   | 块体与表达式体；词法 this 近似          |
-| 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                     |
-| 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018           |
-| `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法                |
-| `new` 构造 VM 类                          | ✅   | 类为可构造函数                          |
-| 计算属性名 `{ [k]: v }` / `obj[k]`        | ✅   |                                         |
-| 对象方法简写 `{ m() {} }`                 | ✅   |                                         |
-| getter / setter                           | ❌   | VM 句柄无法作为宿主访问器回调           |
-| `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）       |
-| `extends` / `super`                       | ❌   | 缺 home-object 与父构造调用             |
-| 生成器 `function*` / `yield`              | ✅   | 基础 yield/next/for...of；yield* 不支持 |
-| `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                  |
-| ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留        |
-| 动态 `import()`                           | ❌   |                                         |
-| `new.target`                              | ❌   |                                         |
-| `Symbol`                                  | ✅   | 作为宿主值                              |
+| 语法                                      | 状态 | 备注                                                       |
+| ----------------------------------------- | ---- | ---------------------------------------------------------- |
+| `let` / `const`                           | ✅   | 块级作用域；TDZ 暂不强制                                   |
+| 默认参数 `function f(a = 1)`              | ✅   |                                                            |
+| rest 参数 `function f(...xs)`             | ✅   |                                                            |
+| 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                                       |
+| 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest                              |
+| 箭头函数 `() => {}`                       | ✅   | 块体与表达式体；词法 this 近似                             |
+| 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                                        |
+| 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018                              |
+| `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法                                   |
+| `new` 构造 VM 类                          | ✅   | 类为可构造函数                                             |
+| 计算属性名 `{ [k]: v }` / `obj[k]`        | ✅   |                                                            |
+| 对象方法简写 `{ m() {} }`                 | ✅   |                                                            |
+| getter / setter                           | ❌   | VM 句柄无法作为宿主访问器回调                              |
+| `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）                          |
+| `extends` / `super`                       | ✅   | 父构造调用 + 方法 / 静态 `super` + 默认派生构造 + 静态继承 |
+| 生成器 `function*` / `yield`              | ✅   | 基础 yield/next/for...of；yield* 不支持                    |
+| `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                                     |
+| ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留                           |
+| 动态 `import()`                           | ❌   |                                                            |
+| `new.target`                              | ❌   |                                                            |
+| `Symbol`                                  | ✅   | 作为宿主值                                                 |
 
 ## 3. ES2016
 
@@ -169,11 +169,11 @@
 
 - **函数**：生成器、`async` 生成器
 - **语句**：`with`
-- **表达式**：`new.target`、`super`、动态 `import()`、`yield*`
-- **类**：实例类字段、私有字段、`extends` / `super`、getter/setter、计算方法名（静态方法 / 静态字段已支持）
+- **表达式**：`new.target`、动态 `import()`、`yield*`
+- **类**：实例类字段、私有字段、getter/setter、计算方法名（`extends` / `super`、静态方法 / 静态字段已支持）
 - **其它**：`eval` / `Function`、顶层 `await`、`BigInt`
 - **限制**：`finally` 内不允许 `return`（`try`/`catch` 内的 `return` 会先执行 `finally` 再返回）
-- **说明**：getter/setter、`super`、`with`、类字段已在 Test262 忽略清单中（见 `tests/test262/ignore.txt`），不纳入覆盖率。
+- **说明**：getter/setter、`with`、类字段已在 Test262 忽略清单中（见 `tests/test262/ignore.txt`），不纳入覆盖率。
 
 ## 12. 备注
 

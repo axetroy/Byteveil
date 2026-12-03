@@ -270,6 +270,24 @@ export class BytecodeBuilder {
     this.emitU32(ctor);
     return this;
   }
+  makeDerivedClass(ctor: number): this {
+    this.emit(OP.MAKE_DERIVED_CLASS);
+    this.emitU32(ctor);
+    return this;
+  }
+  makeMethod(functionId: number): this {
+    this.emit(OP.MAKE_METHOD);
+    this.emitU32(functionId);
+    return this;
+  }
+  loadHome(): this {
+    this.emit(OP.LOAD_HOME);
+    return this;
+  }
+  getProto(): this {
+    this.emit(OP.GET_PROTO);
+    return this;
+  }
   construct(argc: number): this {
     this.emit(OP.CONSTRUCT);
     this.emitU32(argc);

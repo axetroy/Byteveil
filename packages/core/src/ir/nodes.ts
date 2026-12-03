@@ -53,8 +53,12 @@ export type IRInstruction =
       readonly binding: BindingId;
     }
   | { readonly op: "make-closure"; readonly function: number }
+  | { readonly op: "make-method"; readonly function: number }
   | { readonly op: "make-class"; readonly ctor: number }
+  | { readonly op: "make-derived-class"; readonly ctor: number }
   | { readonly op: "construct"; readonly argc: number }
+  | { readonly op: "load-home" }
+  | { readonly op: "get-proto" }
   | { readonly op: "await" }
   | { readonly op: "yield" }
   | { readonly op: "delete" }

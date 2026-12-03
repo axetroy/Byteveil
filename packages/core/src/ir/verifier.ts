@@ -23,8 +23,15 @@ function stackEffect(instruction: IRInstruction): number {
     case "make-closure":
     case "rest":
     case "dup":
+    case "load-home":
       return 1;
     case "make-class":
+      return 0;
+    case "make-method":
+      return 0;
+    case "make-derived-class":
+      return -1;
+    case "get-proto":
       return 0;
     case "construct":
       return -instruction.argc;

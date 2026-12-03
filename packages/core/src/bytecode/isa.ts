@@ -71,6 +71,10 @@ export const OP = {
   EXP: 59,
   TO_NUMBER: 60,
   YIELD: 61,
+  LOAD_HOME: 62,
+  MAKE_METHOD: 63,
+  GET_PROTO: 64,
+  MAKE_DERIVED_CLASS: 65,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -154,6 +158,10 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.EXP]: { name: "EXP", operand: "none" },
   [OP.TO_NUMBER]: { name: "TO_NUMBER", operand: "none" },
   [OP.YIELD]: { name: "YIELD", operand: "none" },
+  [OP.LOAD_HOME]: { name: "LOAD_HOME", operand: "none" },
+  [OP.MAKE_METHOD]: { name: "MAKE_METHOD", operand: "argc" },
+  [OP.GET_PROTO]: { name: "GET_PROTO", operand: "none" },
+  [OP.MAKE_DERIVED_CLASS]: { name: "MAKE_DERIVED_CLASS", operand: "argc" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */
