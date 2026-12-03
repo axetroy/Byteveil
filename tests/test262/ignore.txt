@@ -21,7 +21,7 @@
 @reason M4 不支持的语句类型: WithStatement
 @reason M4 暂不支持 getter / setter
 @reason M4 不支持的表达式类型: Super
-@reason M4 仅支持方法定义（不支持类字段）
+@reason M4 仅支持方法定义
 @reason M4 不支持的表达式类型: YieldExpression
 
 # eval：不实现（需运行时动态编译 + 作用域注入）

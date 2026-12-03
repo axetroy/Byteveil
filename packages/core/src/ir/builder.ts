@@ -323,10 +323,11 @@ export class IRBuilder {
       }
 
       case "ClassDeclaration": {
-        this.compileClass(node);
         const idNode = asNode(field(node, "id"));
         const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
         if (!ref) throw new Error("IR 构建错误：类声明缺少绑定");
+        // 先写入类绑定，使静态字段初始化器能引用类名。
+        this.compileClass(node, ref.binding, ref.depth);
         this.storeBinding(ref.binding, ref.depth);
         return;
       }
@@ -1545,7 +1546,7 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: arr });
   }
 
-  private compileClass(node: Node): void {
+  private compileClass(node: Node, binding?: BindingId, depth = 0): void {
     const info = this.analyzed.classByNode.get(node);
     if (!info) throw new Error("IR 构建错误：缺少类信息");
     // 构建原型对象并挂载方法（方法值为 VM 闭包句柄）。
@@ -1558,11 +1559,23 @@ export class IRBuilder {
     }
     // 原型留在栈顶，生成类句柄（含构造函数编号）。
     this.emit({ op: "make-class", ctor: info.ctor ?? NO_NAME });
+    // 类声明：先把类句柄写入绑定，供静态字段初始化器引用类名。
+    if (binding !== undefined) {
+      this.emit({ op: "dup" });
+      this.storeBinding(binding, depth);
+    }
     // 静态方法挂在类句柄上（C.staticM 读取到 VM 闭包）。
     for (const method of info.staticMethods) {
       this.emit({ op: "dup" });
       this.emit({ op: "push-const", value: method.name });
       this.emit({ op: "make-closure", function: method.id });
+      this.emit({ op: "set-property" });
+    }
+    // 静态字段：在类定义时求值并挂到类句柄上。
+    for (const fieldInfo of info.staticFields) {
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: fieldInfo.name });
+      this.compileExpression(fieldInfo.value);
       this.emit({ op: "set-property" });
     }
   }

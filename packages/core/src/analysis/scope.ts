@@ -33,6 +33,8 @@ export interface ClassInfo {
   ctor?: number;
   readonly methods: { readonly name: string; readonly id: number }[];
   readonly staticMethods: { readonly name: string; readonly id: number }[];
+  /** 静态字段（在类定义时求值并挂到类对象上）。 */
+  readonly staticFields: { readonly name: string; readonly value: Node }[];
 }
 
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
@@ -381,16 +383,38 @@ export class ScopeAnalyzer {
     }
   }
 
-  /** 分析类体：构造函数与方法（拒绝字段 / 静态 / 计算名）。 */
+  /** 分析类体：构造函数、方法、静态字段（拒绝实例字段 / 计算名）。 */
   private analyzeClass(node: Node, ctx: FuncContext): ClassInfo {
-    const info: ClassInfo = { methods: [], staticMethods: [] };
+    const info: ClassInfo = {
+      methods: [],
+      staticMethods: [],
+      staticFields: [],
+    };
     const bodyNode = asNode(field(node, "body"));
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];
     if (!Array.isArray(methodNodes)) return info;
 
     for (const m of methodNodes) {
       const method = asNode(m);
-      if (!method || method.type !== "MethodDefinition") {
+      if (!method) continue;
+      if (method.type === "PropertyDefinition") {
+        if (field(method, "computed") === true) {
+          throw new Error("M4 暂不支持计算类字段名");
+        }
+        if (field(method, "static") !== true) {
+          throw new Error("M4 仅支持方法定义（不支持实例类字段）");
+        }
+        const key = asNode(field(method, "key"))!;
+        const name =
+          key.type === "Identifier"
+            ? String(field(key, "name"))
+            : String(field(key, "value"));
+        const value = asNode(field(method, "value"))!;
+        this.visitExpression(value, ctx);
+        info.staticFields.push({ name, value });
+        continue;
+      }
+      if (method.type !== "MethodDefinition") {
         throw new Error("M4 仅支持方法定义（不支持类字段）");
       }
       if (field(method, "computed") === true) {
