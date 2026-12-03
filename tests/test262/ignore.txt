@@ -9,17 +9,18 @@
 #
 # 已忽略（不实现）：
 #   - with 语句
-#   - getter / setter（VM 闭包无法作为宿主访问器回调）
-#   - super / 类继承（缺 home-object 与父构造调用）
 #   - 类字段（ES2022，非 ES5 目标）
 #   - yield / 生成器（ES2015，待 M8）
 #   - eval（需运行时动态编译 + 作用域注入）
+#
+# 已支持（不再忽略）：
+#   - getter / setter（对象字面量与 class 访问器，经 defineProperty 安装）
+#   - super / 类继承（home-object + 父构造调用）
 #
 # 注意：此前因「污染共享 realm 内置原型」而忽略的 built-ins 目录已撤销——
 # vm 模式现在每个用例独立 realm，破坏性断言不再互相污染。
 
 @reason M4 不支持的语句类型: WithStatement
-@reason M4 不支持的表达式类型: Super
 @reason M4 仅支持方法定义
 @reason M4 暂不支持 yield* 委托
 

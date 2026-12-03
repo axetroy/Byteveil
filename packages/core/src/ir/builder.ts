@@ -1739,6 +1739,13 @@ export class IRBuilder {
       this.emit({ op: "set-property" });
     }
 
+    // 4b. 实例访问器（get/set）：经 Object.defineProperty 安装到原型，
+    // 值为宿主可调用闭包（MAKE_CLOSURE），宿主原生属性访问即可触发。
+    for (const accessor of info.accessors) {
+      if (accessor.static) continue;
+      this.emitAccessor(protoTemp, accessor.name, accessor.kind, accessor.id);
+    }
+
     // 5. 生成类句柄（派生类额外传入父构造以建立静态继承）。
     this.emit({ op: "load-local", binding: protoTemp });
     if (hasSuper) {
@@ -1769,6 +1776,12 @@ export class IRBuilder {
       this.emit({ op: "set-property" });
     }
 
+    // 6b. 静态访问器：经 defineProperty 安装到类句柄（home = 类句柄的上级）。
+    for (const accessor of info.accessors) {
+      if (!accessor.static) continue;
+      this.emitAccessor(classTemp, accessor.name, accessor.kind, accessor.id);
+    }
+
     // 7. 静态字段：在类定义时求值并挂到类句柄上。
     for (const fieldInfo of info.staticFields) {
       this.emit({ op: "load-local", binding: classTemp });
@@ -1781,6 +1794,48 @@ export class IRBuilder {
 
     // 类句柄作为表达式结果留在栈顶。
     this.emit({ op: "load-local", binding: classTemp });
+  }
+
+  /**
+   * 在目标对象上安装访问器（get/set）。
+   *
+   * 访问器函数经 MAKE_CLOSURE 生成宿主可调用闭包，宿主原生属性访问
+   * （obj.x / obj.x = v）即可触发；this 绑定到接收者。栈约定：不残留。
+   */
+  private emitAccessor(
+    target: BindingId,
+    name: string,
+    kind: "get" | "set",
+    fnId: number,
+  ): void {
+    const desc = this.newTemp();
+    // 构造描述符 { kind: closure, enumerable: false, configurable: true }。
+    // 与原生 class 一致：原型上的访问器不可枚举（对象字面量访问器才可枚举，
+    // 由 compileObject 单独处理）。
+    this.emit({ op: "new-object" });
+    this.emit({ op: "store-local", binding: desc });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "push-const", value: kind });
+    this.emit({ op: "make-closure", function: fnId });
+    this.emit({ op: "set-property" });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "push-const", value: "enumerable" });
+    this.emit({ op: "push-const", value: false });
+    this.emit({ op: "set-property" });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "push-const", value: "configurable" });
+    this.emit({ op: "push-const", value: true });
+    this.emit({ op: "set-property" });
+    // Object.defineProperty(target, name, desc)
+    this.emit({ op: "load-global", name: "Object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "defineProperty" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: target });
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "call", argc: 3 });
+    this.emit({ op: "pop" });
   }
 
   private compileNew(node: Node): void {

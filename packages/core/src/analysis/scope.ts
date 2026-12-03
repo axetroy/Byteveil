@@ -33,6 +33,13 @@ export interface ClassInfo {
   ctor?: number;
   readonly methods: { readonly name: string; readonly id: number }[];
   readonly staticMethods: { readonly name: string; readonly id: number }[];
+  /** 访问器（class 的 get/set）：经 Object.defineProperty 安装，值须宿主可调用。 */
+  readonly accessors: {
+    readonly name: string;
+    readonly kind: "get" | "set";
+    readonly static: boolean;
+    readonly id: number;
+  }[];
   /** 静态字段（在类定义时求值并挂到类对象上）。 */
   readonly staticFields: { readonly name: string; readonly value: Node }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
@@ -395,6 +402,7 @@ export class ScopeAnalyzer {
     const info: ClassInfo = {
       methods: [],
       staticMethods: [],
+      accessors: [],
       staticFields: [],
     };
     // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
@@ -448,7 +456,16 @@ export class ScopeAnalyzer {
         ctx,
         ctx.currentScope,
       );
-      if (String(field(method, "kind")) === "constructor") {
+      const kind = String(field(method, "kind"));
+      if (kind === "get" || kind === "set") {
+        // 访问器：经 defineProperty 安装，函数体在自身作用域分析（可闭包外部绑定）。
+        info.accessors.push({
+          name,
+          kind,
+          static: field(method, "static") === true,
+          id: child.id,
+        });
+      } else if (kind === "constructor") {
         info.ctor = child.id;
       } else if (field(method, "static") === true) {
         info.staticMethods.push({ name, id: child.id });
