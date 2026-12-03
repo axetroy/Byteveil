@@ -21,6 +21,7 @@ function formatConstant(value: Constant | undefined): string {
   if (value === undefined) return "undefined";
   if (value === null) return "null";
   if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "bigint") return `${value}n`;
   return String(value);
 }
 

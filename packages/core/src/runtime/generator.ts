@@ -48,6 +48,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (t === 4) return r.f64();
     if (t === 5) return r.str();
     if (t === 6) { var reSrc = r.str(); var reFlags = r.str(); return new RegExp(reSrc, reFlags); }
+    if (t === 7) { return BigInt(r.str()); }
     throw new Error("unknown constant tag: " + t);
   }
 

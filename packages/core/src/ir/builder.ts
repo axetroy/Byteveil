@@ -929,10 +929,6 @@ export class IRBuilder {
 
     switch (node.type) {
       case "Literal": {
-        // BigInt 常量暂不支持（常量池无对应类型，避免静默损坏）。
-        if (field(node, "bigint") !== undefined) {
-          throw new Error("M4: BigInt literals are not supported");
-        }
         const regex = field(node, "regex") as
           { pattern: string; flags: string } | undefined;
         if (regex) {
@@ -941,9 +937,14 @@ export class IRBuilder {
             op: "push-const",
             value: new RegExp(regex.pattern, regex.flags),
           });
-        } else {
-          this.emit({ op: "push-const", value: field(node, "value") as never });
+          return;
         }
+        // 普通字面量：acorn 的 node.value 即真值——数字/字符串/布尔，BigInt 字面量
+        // （10n）的 value 是 BigInt 本身（node.bigint 仅为 "10n" 标记字符串，勿用）。
+        this.emit({
+          op: "push-const",
+          value: field(node, "value") as never,
+        });
         return;
       }
 

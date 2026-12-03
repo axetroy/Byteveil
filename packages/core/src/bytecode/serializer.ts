@@ -23,6 +23,7 @@ const TAG = {
   NUMBER: 4,
   STRING: 5,
   REGEXP: 6,
+  BIGINT: 7,
 } as const;
 
 /** 简单的可增长字节写入器。 */
@@ -88,6 +89,10 @@ function writeConstant(writer: ByteWriter, value: Constant): void {
     writer.u8(TAG.REGEXP);
     writer.string(value.source);
     writer.string(value.flags);
+  } else if (typeof value === "bigint") {
+    // BigInt 无固定位宽：以十进制字符串往返（UTF-16 长度前缀），支持任意大小。
+    writer.u8(TAG.BIGINT);
+    writer.string(value.toString(10));
   } else {
     writer.u8(TAG.STRING);
     writer.string(value);

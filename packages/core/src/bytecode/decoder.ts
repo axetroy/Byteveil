@@ -41,6 +41,9 @@ function readConstant(reader: BytecodeReader): Constant {
       const flags = reader.readString();
       return new RegExp(source, flags);
     }
+    case 7:
+      // BigInt 常量：十进制字符串还原（与序列化器对称）。
+      return BigInt(reader.readString());
     default:
       throw new BytecodeFormatError(`unknown constant tag: ${tag}`);
   }
