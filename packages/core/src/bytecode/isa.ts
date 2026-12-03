@@ -70,6 +70,7 @@ export const OP = {
   LOAD_ARGUMENTS: 58,
   EXP: 59,
   TO_NUMBER: 60,
+  YIELD: 61,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -152,6 +153,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.LOAD_ARGUMENTS]: { name: "LOAD_ARGUMENTS", operand: "none" },
   [OP.EXP]: { name: "EXP", operand: "none" },
   [OP.TO_NUMBER]: { name: "TO_NUMBER", operand: "none" },
+  [OP.YIELD]: { name: "YIELD", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

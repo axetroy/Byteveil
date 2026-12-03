@@ -75,6 +75,7 @@ export class IRBuilder {
       sourceRange: { start: this.fn.start, end: this.fn.end },
       async: this.analyzed.async,
       strict: this.analyzed.strict,
+      generator: this.analyzed.generator,
     };
   }
 
@@ -1010,6 +1011,10 @@ export class IRBuilder {
         this.compileTemplateLiteral(node);
         return;
 
+      case "YieldExpression":
+        this.compileYield(node);
+        return;
+
       case "AwaitExpression":
         this.compileExpression(asNode(field(node, "argument"))!);
         this.emit({ op: "await" });
@@ -1866,6 +1871,16 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: fn });
     for (const arg of list) this.compileExpression(asNode(arg)!);
     this.emit({ op: "call", argc: list.length });
+  }
+
+  private compileYield(node: Node): void {
+    if (field(node, "delegate") === true) {
+      throw new Error("M4 暂不支持 yield* 委托");
+    }
+    const argument = asNode(field(node, "argument"));
+    if (argument) this.compileExpression(argument);
+    else this.emit({ op: "push-undefined" });
+    this.emit({ op: "yield" });
   }
 
   private compileConditional(node: Node): void {

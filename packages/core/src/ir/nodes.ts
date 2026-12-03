@@ -56,6 +56,7 @@ export type IRInstruction =
   | { readonly op: "make-class"; readonly ctor: number }
   | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "await" }
+  | { readonly op: "yield" }
   | { readonly op: "delete" }
   | { readonly op: "load-arguments" }
   | { readonly op: "rest"; readonly start: number }
@@ -103,4 +104,6 @@ export interface FunctionIR {
   readonly async: boolean;
   /** 是否为严格模式函数。 */
   readonly strict: boolean;
+  /** 是否为生成器函数（function*）。 */
+  readonly generator: boolean;
 }

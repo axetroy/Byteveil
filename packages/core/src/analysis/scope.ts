@@ -84,6 +84,8 @@ export interface AnalyzedFunction {
   readonly async: boolean;
   /** 是否为严格模式函数（自身含 "use strict" 指令）。 */
   strict: boolean;
+  /** 是否为生成器函数（function*）。 */
+  readonly generator: boolean;
 }
 
 interface FuncContext {
@@ -228,6 +230,7 @@ export class ScopeAnalyzer {
       classByNode: new Map(),
       async: fn.async,
       strict: false,
+      generator: (fn as { generator?: boolean }).generator === true,
     };
     this.functions.push(analyzed);
 
@@ -808,6 +811,10 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "quasi")), ctx);
         return;
       }
+
+      case "YieldExpression":
+        this.visitExpression(asNode(field(node, "argument")), ctx);
+        return;
 
       case "AwaitExpression":
         this.visitExpression(asNode(field(node, "argument")), ctx);

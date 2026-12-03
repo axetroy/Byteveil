@@ -126,6 +126,35 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return !!fn && (fn.flags & 1) !== 0;
   }
 
+  function isGenerator(module, fid) {
+    var fn = module.functions[fid];
+    return !!fn && (fn.flags & 4) !== 0;
+  }
+
+  function makeGeneratorObject(rt, fid, env, thisArg, args) {
+    var gen = run(rt, fid, args, thisArg, env);
+    var done = false;
+    function step(type, value) {
+      if (done) { return { value: undefined, done: true }; }
+      var res;
+      if (type === "throw") { res = gen.throw(value); }
+      else if (type === "return") { res = gen.return(value); }
+      else { res = gen.next(value); }
+      if (res.done) { done = true; return { value: res.value, done: true }; }
+      if (res.value && res.value.type === "yield") {
+        return { value: res.value.value, done: false };
+      }
+      return { value: res.value, done: false };
+    }
+    var it = {
+      next: function (v) { return step("next", v); },
+      "return": function (v) { return step("return", v); },
+      "throw": function (v) { return step("throw", v); },
+    };
+    it[Symbol.iterator] = function () { return it; };
+    return it;
+  }
+
   function pushFrame(frames, module, fid, thisArg, argv, captured) {
     var fn = module.functions[fid];
     if (!fn) { throw new Error("Byteveil VM: 无效的函数索引 " + fid); }
@@ -172,7 +201,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 17: frame.stack.push(-pop(frame.stack)); break;
         case 18: { var t18 = r.u32(); r.pos = t18; break; }
         case 19: { var t19 = r.u32(); if (!pop(frame.stack)) { r.pos = t19; } break; }
-        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment)); } else { pushFrame(frames, module, callee.functionId, thisArg, argv, callee.environment); } } else { frame.stack.push(callHost(callee, thisArg, argv)); } break; }
+        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment)); } else { pushFrame(frames, module, callee.functionId, thisArg, argv, callee.environment); } } else { frame.stack.push(callHost(callee, thisArg, argv)); } break; }
         case 21: { var rv = frame.constructResult !== undefined ? frame.constructResult : frame.stack.pop(); frames.pop(); if (frames.length > 0) { frames[frames.length - 1].stack.push(rv); } else { return rv; } break; }
         case 22: throw pop(frame.stack);
         case 23: return undefined;
@@ -196,6 +225,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc)); break; }
         case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: 构造目标不可构造"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
+        case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
         case 44: { var i44 = r.u32(); var l44 = pop(frame.stack); frame.stack.push(l44 - module.constants[i44]); break; }
         case 45: { var i45 = r.u32(); var l45 = pop(frame.stack); frame.stack.push(l45 * module.constants[i45]); break; }
@@ -313,6 +343,9 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       return {
         call: function (fid, argv, thisArg) {
           var args = argv || [];
+          if (isGenerator(m, fid)) {
+            return makeGeneratorObject(rt, fid, undefined, thisArg, args);
+          }
           if (isAsync(m, fid)) {
             var p = rt.spawn(fid, args, thisArg);
             rt.drive();

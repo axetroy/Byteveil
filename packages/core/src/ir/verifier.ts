@@ -45,6 +45,7 @@ function stackEffect(instruction: IRInstruction): number {
     case "unary":
       return 0;
     case "await":
+    case "yield":
       return 0;
     case "call":
       return -instruction.argc - 1;

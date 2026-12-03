@@ -178,6 +178,55 @@ function isAsyncFunction(module: BytecodeModule, functionId: number): boolean {
   return !!fn && (fn.flags & 1) !== 0;
 }
 
+function isGeneratorFunction(
+  module: BytecodeModule,
+  functionId: number,
+): boolean {
+  const fn = module.functions[functionId];
+  return !!fn && (fn.flags & 4) !== 0;
+}
+
+/** 生成器对象：按需驱动 VM 生成器，实现 next / return / throw 与自迭代。 */
+function makeGeneratorObject(
+  rt: Runtime,
+  functionId: number,
+  environment: EnvironmentRecord | undefined,
+  thisArg: unknown,
+  args: unknown[],
+): Generator<unknown, unknown, unknown> {
+  const gen = runGenerator(rt, functionId, args, thisArg, environment);
+  let done = false;
+  const step = (
+    type: "next" | "return" | "throw",
+    value: unknown,
+  ): IteratorResult<unknown> => {
+    if (done) return { value: undefined, done: true };
+    let res: IteratorResult<unknown>;
+    if (type === "throw") res = gen.throw(value);
+    else if (type === "return") res = gen.return(value);
+    else res = gen.next(value);
+    if (res.done) {
+      done = true;
+      return { value: res.value, done: true };
+    }
+    const marker = res.value as { type?: string; value?: unknown } | undefined;
+    if (marker && marker.type === "yield") {
+      return { value: marker.value, done: false };
+    }
+    // 生成器内部出现 await（不支持）：直接返回该值。
+    return { value: res.value, done: false };
+  };
+  const iterator: Generator<unknown, unknown, unknown> = {
+    next: (value?: unknown) => step("next", value),
+    return: (value?: unknown) => step("return", value),
+    throw: (value?: unknown) => step("throw", value),
+    [Symbol.iterator]() {
+      return iterator;
+    },
+  } as Generator<unknown, unknown, unknown>;
+  return iterator;
+}
+
 interface Task {
   readonly gen: Generator<unknown, unknown, unknown>;
   done: boolean;
@@ -460,7 +509,18 @@ function* runGenerator(
           const callee = popStack(frame);
           const thisArg = popStack(frame);
           if (isVMFunctionHandle(callee)) {
-            if (isAsyncFunction(module, callee.functionId)) {
+            if (isGeneratorFunction(module, callee.functionId)) {
+              // 生成器 VM 函数：返回惰性迭代器对象。
+              frame.stack.push(
+                makeGeneratorObject(
+                  rt,
+                  callee.functionId,
+                  callee.environment,
+                  thisArg,
+                  argv,
+                ),
+              );
+            } else if (isAsyncFunction(module, callee.functionId)) {
               // 异步 VM 函数：立即返回 Promise，由调度器驱动。
               frame.stack.push(
                 rt.spawn(callee.functionId, argv, thisArg, callee.environment),
@@ -489,6 +549,13 @@ function* runGenerator(
           const awaited = popStack(frame);
           const resolved = yield awaited;
           frame.stack.push(resolved);
+          break;
+        }
+        case OP.YIELD: {
+          // 生成器产出：挂起并把值交给迭代器调用方；next(v) 的 v 作为 yield 结果。
+          const produced = popStack(frame);
+          const sent = yield { type: "yield", value: produced };
+          frame.stack.push(sent);
           break;
         }
         case OP.ADD_CONST: {
@@ -712,6 +779,9 @@ class Runtime {
     if (strict && (thisArg === globalThis || thisArg === this.globals)) {
       thisArg = undefined;
     }
+    if (isGeneratorFunction(this.module, functionId)) {
+      return makeGeneratorObject(this, functionId, environment, thisArg, args);
+    }
     if (isAsyncFunction(this.module, functionId)) {
       return this.spawn(functionId, args, thisArg, environment);
     }
@@ -807,6 +877,16 @@ export function executeFunction(
 
   const rt = new Runtime(module, options.globalObject ?? globalThis);
   const args = options.args ?? [];
+
+  if (isGeneratorFunction(module, functionId)) {
+    return makeGeneratorObject(
+      rt,
+      functionId,
+      undefined,
+      options.thisValue,
+      args,
+    );
+  }
 
   if (isAsyncFunction(module, functionId)) {
     const promise = rt.spawn(functionId, args, options.thisValue);

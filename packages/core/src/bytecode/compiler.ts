@@ -45,7 +45,7 @@ export function compileFunctionIRs(
       name: ir.name,
       paramCount: ir.params.length,
       localCount: ir.params.length + ir.locals.length,
-      flags: (ir.async ? 1 : 0) | (ir.strict ? 2 : 0),
+      flags: (ir.async ? 1 : 0) | (ir.strict ? 2 : 0) | (ir.generator ? 4 : 0),
     });
 
     const offsets = new Map<BlockId, { start: number; end: number }>();
@@ -124,6 +124,9 @@ function emitInstruction(
       return;
     case "await":
       builder.await_();
+      return;
+    case "yield":
+      builder.yield_();
       return;
     case "delete":
       builder.delete_();

@@ -21,7 +21,7 @@
 @reason M4 不支持的语句类型: WithStatement
 @reason M4 不支持的表达式类型: Super
 @reason M4 仅支持方法定义
-@reason M4 不支持的表达式类型: YieldExpression
+@reason M4 暂不支持 yield* 委托
 
 # eval：不实现（需运行时动态编译 + 作用域注入）
 test/language/eval-code/*

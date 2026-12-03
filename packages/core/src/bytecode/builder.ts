@@ -279,6 +279,10 @@ export class BytecodeBuilder {
     this.emit(OP.AWAIT);
     return this;
   }
+  yield_(): this {
+    this.emit(OP.YIELD);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);
