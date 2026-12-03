@@ -1,25 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
-
-function native(
-  source: string,
-  name: string,
-  args: unknown[] = [],
-  thisValue?: unknown,
-  _globalObject?: object,
-): unknown {
-  const fn = new Function(`${source}\nreturn ${name};`)() as (
-    this: unknown,
-    ...a: unknown[]
-  ) => unknown;
-  return fn.apply(thisValue, args);
-}
-
-function runVM(source: string, name: string, args: unknown[] = []): unknown {
-  const { module } = compile(source, { functionName: name });
-  return executeFunction(module, 0, { args });
-}
+import { native, runVM } from "./helpers.js";
+import { compile } from "@byteveil/core";
 
 describe("M4：类与构造调用", () => {
   it("构造函数与方法", () => {

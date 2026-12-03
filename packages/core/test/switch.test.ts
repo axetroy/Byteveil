@@ -1,17 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
-
-function native(source: string, name: string): (...args: unknown[]) => unknown {
-  return new Function(`${source}\nreturn ${name};`)() as (
-    ...args: unknown[]
-  ) => unknown;
-}
-
-function runVM(source: string, name: string, args: unknown[] = []): unknown {
-  const { module } = compile(source, { functionName: name });
-  return executeFunction(module, 0, { args });
-}
+import { native, runVM } from "./helpers.js";
 
 describe("M4：switch / break / continue", () => {
   it("switch 基本匹配", () => {
@@ -24,7 +13,7 @@ describe("M4：switch / break / continue", () => {
         }
       }`;
     for (const n of [1, 2, 3]) {
-      expect(runVM(src, "f", [n])).toBe(native(src, "f")(n));
+      expect(runVM(src, "f", [n])).toBe(native(src, "f", [n]));
     }
   });
 
@@ -40,7 +29,7 @@ describe("M4：switch / break / continue", () => {
         return s;
       }`;
     for (const n of [1, 2, 3]) {
-      expect(runVM(src, "f", [n])).toBe(native(src, "f")(n));
+      expect(runVM(src, "f", [n])).toBe(native(src, "f", [n]));
     }
   });
 
@@ -55,7 +44,7 @@ describe("M4：switch / break / continue", () => {
         return s;
       }`;
     for (const n of [0, 3, 10]) {
-      expect(runVM(src, "f", [n])).toBe(native(src, "f")(n));
+      expect(runVM(src, "f", [n])).toBe(native(src, "f", [n]));
     }
   });
 
@@ -70,7 +59,7 @@ describe("M4：switch / break / continue", () => {
         return s;
       }`;
     for (const n of [0, 5, 10]) {
-      expect(runVM(src, "f", [n])).toBe(native(src, "f")(n));
+      expect(runVM(src, "f", [n])).toBe(native(src, "f", [n]));
     }
   });
 
@@ -86,7 +75,7 @@ describe("M4：switch / break / continue", () => {
         }
         return s;
       }`;
-    expect(runVM(src, "f", [10])).toBe(native(src, "f")(10));
+    expect(runVM(src, "f", [10])).toBe(native(src, "f", [10]));
   });
 
   it("switch 中的 break 只退出 switch", () => {
@@ -101,6 +90,6 @@ describe("M4：switch / break / continue", () => {
         }
         return s;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 });

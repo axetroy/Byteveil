@@ -1,17 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
-
-function native(source: string, name: string): (...args: unknown[]) => unknown {
-  return new Function(`${source}\nreturn ${name};`)() as (
-    ...args: unknown[]
-  ) => unknown;
-}
-
-function runVM(source: string, name: string, args: unknown[] = []): unknown {
-  const { module } = compile(source, { functionName: name });
-  return executeFunction(module, 0, { args });
-}
+import { native, runVM } from "./helpers.js";
 
 describe("M4 闭包：共享可变状态", () => {
   it("计数器闭包连续调用", () => {
@@ -21,7 +10,7 @@ describe("M4 闭包：共享可变状态", () => {
         function inc() { n += 1; return n; }
         return [inc(), inc(), inc()];
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f")());
+    expect(runVM(src, "f")).toEqual(native(src, "f"));
   });
 
   it("多个闭包共享同一变量", () => {
@@ -33,7 +22,7 @@ describe("M4 闭包：共享可变状态", () => {
         inc(); inc();
         return get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("捕获参数", () => {
@@ -42,7 +31,7 @@ describe("M4 闭包：共享可变状态", () => {
         function g() { return x; }
         return g();
       }`;
-    expect(runVM(src, "f", [5])).toBe(native(src, "f")(5));
+    expect(runVM(src, "f", [5])).toBe(native(src, "f", [5]));
   });
 
   it("多层嵌套闭包", () => {
@@ -56,7 +45,7 @@ describe("M4 闭包：共享可变状态", () => {
         }
         return g();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("函数表达式闭包", () => {
@@ -66,7 +55,7 @@ describe("M4 闭包：共享可变状态", () => {
         var inc = function () { n += 1; return n; };
         return inc();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f")());
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
   it("闭包作为返回值被再次调用", () => {
@@ -77,6 +66,6 @@ describe("M4 闭包：共享可变状态", () => {
         var g = make();
         return [g(), g()];
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f")());
+    expect(runVM(src, "f")).toEqual(native(src, "f"));
   });
 });

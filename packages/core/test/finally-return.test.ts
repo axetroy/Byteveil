@@ -1,17 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
-
-function native(source: string, name: string): (...args: unknown[]) => unknown {
-  return new Function(`${source}\nreturn ${name};`)() as (
-    ...args: unknown[]
-  ) => unknown;
-}
-
-function runVM(source: string, name: string, args: unknown[] = []): unknown {
-  const { module } = compile(source, { functionName: name });
-  return executeFunction(module, 0, { args });
-}
+import { native, runVM } from "./helpers.js";
+import { compile } from "@byteveil/core";
 
 afterEach(() => {
   delete (globalThis as { __a?: unknown }).__a;
@@ -24,7 +14,7 @@ describe("M4：try/catch 内 return（含 finally）", () => {
       function f() {
         try { return "t"; } finally { globalThis.__a = (globalThis.__a || 0) + 1; }
       }`;
-    const expected = native(src, "f")();
+    const expected = native(src, "f");
     delete (globalThis as { __a?: unknown }).__a; // 重置原生执行的副作用
     expect(runVM(src, "f")).toBe(expected);
     expect((globalThis as { __a?: number }).__a).toBe(1);

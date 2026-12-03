@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
-
-async function runVM(
-  source: string,
-  name: string,
-  args: unknown[] = [],
-  globalObject?: object,
-): Promise<unknown> {
-  const { module } = compile(source, { functionName: name });
-  return (await executeFunction(module, 0, { args, globalObject })) as unknown;
-}
+import { runVMAsync as runVM } from "./helpers.js";
 
 describe("M4：async / await", () => {
   it("async 函数返回 Promise", async () => {

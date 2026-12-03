@@ -1,20 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
-
-function native(source: string, name: string): (...args: unknown[]) => unknown {
-  return new Function(`${source}\nreturn ${name};`)() as (
-    ...args: unknown[]
-  ) => unknown;
-}
-
-function runVM(source: string, name: string, args: unknown[] = []): unknown {
-  const { module } = compile(source, { functionName: name });
-  return executeFunction(module, 0, { args });
-}
+import { native, runVM } from "./helpers.js";
 
 function compare(src: string, name = "f", args: unknown[] = []): void {
-  expect(runVM(src, name, args)).toEqual(native(src, name)(...args));
+  expect(runVM(src, name, args)).toEqual(native(src, name, args));
 }
 
 describe("生成器 function* / yield", () => {
