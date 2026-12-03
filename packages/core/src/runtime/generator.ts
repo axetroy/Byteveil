@@ -160,8 +160,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (!fn) { throw new Error("Byteveil VM: invalid function index " + fid); }
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
-    var n = Math.min(argv.length, fn.paramCount);
-    for (var j = 0; j < n; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
+    for (var j = 0; j < fn.paramCount; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
     frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid });
   }
 
@@ -184,7 +183,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 0: break;
         case 1: { var idx = r.u32(); if (idx >= module.constants.length) { throw new Error("constant index out of range"); } frame.stack.push(module.constants[idx]); break; }
         case 2: frame.stack.push(undefined); break;
-        case 3: { var s3 = r.u32(); frame.stack.push(resolveCell(frame, 0, s3).value); break; }
+        case 3: { var s3 = r.u32(); var c3 = resolveCell(frame, 0, s3); if (!c3.initialized) { throw new ReferenceError("Byteveil VM: cannot access binding before initialization"); } frame.stack.push(c3.value); break; }
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
         case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
@@ -218,7 +217,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 33: { var alen = r.u32(); frame.stack.push(new Array(alen)); break; }
         case 34: frame.stack.push(typeof pop(frame.stack)); break;
         case 35: pop(frame.stack); frame.stack.push(undefined); break;
-        case 36: { var d36 = r.u32(); var s36 = r.u32(); frame.stack.push(resolveCell(frame, d36, s36).value); break; }
+        case 36: { var d36 = r.u32(); var s36 = r.u32(); var c36 = resolveCell(frame, d36, s36); if (!c36.initialized) { throw new ReferenceError("Byteveil VM: cannot access binding before initialization"); } frame.stack.push(c36.value); break; }
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
         case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }

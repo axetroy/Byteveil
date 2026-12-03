@@ -118,8 +118,8 @@ function pushFrame(
   for (let i = 0; i < fn.localCount; i++) {
     cells[i] = { value: undefined, initialized: false };
   }
-  const count = Math.min(args.length, fn.paramCount);
-  for (let i = 0; i < count; i++) {
+  // 形参槽位全部初始化为已初始化（缺失实参为 undefined），避免误判 TDZ。
+  for (let i = 0; i < fn.paramCount; i++) {
     cells[i]!.value = args[i];
     cells[i]!.initialized = true;
   }
@@ -292,7 +292,13 @@ function* runGenerator(
           break;
         case OP.LOAD_LOCAL: {
           const slot = reader.readU32();
-          frame.stack.push(resolveCell(frame, 0, slot).value);
+          const cell = resolveCell(frame, 0, slot);
+          if (!cell.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          frame.stack.push(cell.value);
           break;
         }
         case OP.STORE_LOCAL: {
@@ -305,7 +311,13 @@ function* runGenerator(
         case OP.LOAD_UP: {
           const depth = reader.readU32();
           const slot = reader.readU32();
-          frame.stack.push(resolveCell(frame, depth, slot).value);
+          const cell = resolveCell(frame, depth, slot);
+          if (!cell.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          frame.stack.push(cell.value);
           break;
         }
         case OP.STORE_UP: {

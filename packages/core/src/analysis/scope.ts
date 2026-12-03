@@ -115,6 +115,8 @@ export class ScopeAnalyzer {
   private readonly scopes: Scope[] = [];
   private readonly bindings = new Map<BindingId, Binding>();
   private readonly functions: AnalyzedFunction[] = [];
+  /** 已在块入口预声明的 let/const 绑定节点。 */
+  private readonly predeclared = new Set<Node>();
 
   private nextBindingId = 0;
   private nextScopeId = 0;
@@ -456,9 +458,40 @@ export class ScopeAnalyzer {
     isFunctionBody: boolean,
   ): void {
     if (!Array.isArray(statements)) return;
+    // 块入口预声明 let/const，使提前引用解析到绑定（TDZ 由运行期 initialized 标志保证）。
+    this.hoistLexical(statements, ctx);
     for (const statement of statements) {
       const node = asNode(statement);
       if (node) this.visitStatement(node, ctx, isFunctionBody);
+    }
+  }
+
+  /** 预声明块内 let/const 绑定（不初始化，运行期保持 TDZ）。 */
+  private hoistLexical(statements: unknown[], ctx: FuncContext): void {
+    for (const statement of statements) {
+      const node = asNode(statement);
+      if (!node || node.type !== "VariableDeclaration") continue;
+      const kind = String(field(node, "kind"));
+      if (kind !== "let" && kind !== "const") continue;
+      const declarations = field(node, "declarations");
+      for (const declaration of Array.isArray(declarations)
+        ? declarations
+        : []) {
+        const declarator = asNode(declaration);
+        if (!declarator) continue;
+        const idNode = asNode(field(declarator, "id"));
+        if (!idNode || this.predeclared.has(idNode)) continue;
+        this.predeclared.add(idNode);
+        const pattern = this.declarePattern(
+          idNode,
+          ctx,
+          ctx.currentScope,
+          kind as BindingKind,
+        );
+        if (idNode.type !== "Identifier") {
+          ctx.analyzed.declarationPatterns.set(idNode, pattern);
+        }
+      }
     }
   }
 
@@ -489,6 +522,11 @@ export class ScopeAnalyzer {
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"));
           if (!idNode) continue;
+          // 已在块入口预声明：跳过重复声明，仅访问初始化表达式。
+          if (this.predeclared.has(idNode)) {
+            this.visitExpression(asNode(field(declarator, "init")), ctx);
+            continue;
+          }
           if (idNode.type !== "Identifier") {
             const pattern = this.declarePattern(
               idNode,
