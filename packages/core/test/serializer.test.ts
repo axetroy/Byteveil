@@ -39,7 +39,7 @@ describe("序列化 / 反序列化", () => {
   it("拒绝不支持的版本", () => {
     const bytes = serialize(sample());
     bytes[4] = 99; // 版本字段紧跟 4 字节魔数
-    expect(() => decode(bytes)).toThrow(/版本/);
+    expect(() => decode(bytes)).toThrow(/version/);
   });
 
   it("拒绝截断的代码段（结构可解码但校验失败）", () => {
@@ -53,6 +53,6 @@ describe("序列化 / 反序列化", () => {
     const code = Uint8Array.from(mod.code);
     code[0] = 200; // 未定义的操作码
     const bad = { ...mod, code };
-    expect(() => validateModule(bad)).toThrow(/Opcode/);
+    expect(() => validateModule(bad)).toThrow(/opcode/);
   });
 });

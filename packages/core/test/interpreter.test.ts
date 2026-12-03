@@ -168,7 +168,7 @@ describe("解释器：异常与结束", () => {
         b.return_();
         b.endFunction();
       }),
-    ).toThrow(/下溢/);
+    ).toThrow(/underflow/);
   });
 });
 

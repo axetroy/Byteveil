@@ -288,7 +288,7 @@ export class ScopeAnalyzer {
     ).length;
 
     const body = asNode(field(fn, "body"));
-    if (!body) throw new Error("M4 缺少函数体");
+    if (!body) throw new Error("M4: missing function body");
     if (body.type === "BlockStatement") {
       // 检测函数体首条指令是否为 "use strict"。
       const stmts = field(body, "body");
@@ -353,7 +353,7 @@ export class ScopeAnalyzer {
           for (const prop of props) {
             const p = asNode(prop);
             if (!p || p.type !== "Property") {
-              throw new Error("M4 不支持的对象参数属性类型");
+              throw new Error("M4: unsupported object parameter property type");
             }
             const computed = field(p, "computed") === true;
             if (computed) {
@@ -382,7 +382,7 @@ export class ScopeAnalyzer {
         return { kind: "array", elements };
       }
       default:
-        throw new Error(`M4 不支持的参数模式: ${node.type}`);
+        throw new Error(`M4: unsupported parameter pattern: ${node.type}`);
     }
   }
 
@@ -402,10 +402,12 @@ export class ScopeAnalyzer {
       if (!method) continue;
       if (method.type === "PropertyDefinition") {
         if (field(method, "computed") === true) {
-          throw new Error("M4 暂不支持计算类字段名");
+          throw new Error("M4: computed class field names are not supported");
         }
         if (field(method, "static") !== true) {
-          throw new Error("M4 仅支持方法定义（不支持实例类字段）");
+          throw new Error(
+            "M4: only method definitions are supported (instance class fields are not)",
+          );
         }
         const key = asNode(field(method, "key"))!;
         const name =
@@ -418,10 +420,12 @@ export class ScopeAnalyzer {
         continue;
       }
       if (method.type !== "MethodDefinition") {
-        throw new Error("M4 仅支持方法定义（不支持类字段）");
+        throw new Error(
+          "M4: only method definitions are supported (class fields are not)",
+        );
       }
       if (field(method, "computed") === true) {
-        throw new Error("M4 暂不支持计算方法名");
+        throw new Error("M4: computed method names are not supported");
       }
       const key = asNode(field(method, "key"))!;
       const name =
@@ -673,7 +677,7 @@ export class ScopeAnalyzer {
         return;
 
       default:
-        throw new Error(`M4 不支持的语句类型: ${node.type}`);
+        throw new Error(`M4: unsupported statement type: ${node.type}`);
     }
   }
 
@@ -685,7 +689,9 @@ export class ScopeAnalyzer {
       case "Identifier": {
         const name = String(field(node, "name"));
         if (name === "arguments" && ctx.isArrow) {
-          throw new Error("M4 暂不支持箭头函数中的 arguments");
+          throw new Error(
+            "M4: 'arguments' inside arrow functions is not supported",
+          );
         }
         ctx.analyzed.references.set(node, this.resolve(ctx, name));
         return;
@@ -755,7 +761,7 @@ export class ScopeAnalyzer {
               continue;
             }
             if (prop.type !== "Property") {
-              throw new Error("M4 暂不支持的对象属性类型");
+              throw new Error("M4: unsupported object property type");
             }
             if (field(prop, "computed") === true) {
               this.visitExpression(asNode(field(prop, "key")), ctx);
@@ -830,7 +836,7 @@ export class ScopeAnalyzer {
         return;
 
       default:
-        throw new Error(`M4 不支持的表达式类型: ${node.type}`);
+        throw new Error(`M4: unsupported expression type: ${node.type}`);
     }
   }
 
@@ -848,7 +854,7 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "property")), ctx);
       }
     } else {
-      throw new Error("M4 不支持的赋值目标");
+      throw new Error("M4: unsupported assignment target");
     }
   }
 
@@ -862,7 +868,7 @@ export class ScopeAnalyzer {
         this.visitExpression(asNode(field(node, "property")), ctx);
       }
     } else {
-      throw new Error("M4 的 ++/-- 目标不支持");
+      throw new Error("M4: ++/-- target is not supported");
     }
   }
 

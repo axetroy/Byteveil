@@ -54,7 +54,7 @@ describe("M4：try/catch 内 return（含 finally）", () => {
   it("finally 内 return 暂不支持", () => {
     expect(() =>
       compile(`function f(){ try {} finally { return 1; } }`),
-    ).toThrow(/finally 内暂不支持 return/);
+    ).toThrow(/return inside finally is not supported/);
   });
 
   it("finally 内 throw 允许", () => {

@@ -95,7 +95,7 @@ export interface ExecuteOptions {
 
 function popStack(frame: VMFrame): unknown {
   if (frame.stack.length === 0) {
-    throw new ByteveilError("Byteveil VM: 操作数栈下溢");
+    throw new ByteveilError("Byteveil VM: operand stack underflow");
   }
   return frame.stack.pop();
 }
@@ -110,7 +110,9 @@ function pushFrame(
 ): void {
   const fn = module.functions[functionId];
   if (!fn) {
-    throw new ByteveilError(`Byteveil VM: 无效的函数索引 ${functionId}`);
+    throw new ByteveilError(
+      `Byteveil VM: invalid function index ${functionId}`,
+    );
   }
   const cells = new Array(fn.localCount);
   for (let i = 0; i < fn.localCount; i++) {
@@ -146,12 +148,14 @@ function resolveCell(
   for (let i = 0; i < depth; i++) {
     env = env?.parent;
     if (!env) {
-      throw new ByteveilError(`Byteveil VM: 环境深度越界 ${depth}`);
+      throw new ByteveilError(
+        `Byteveil VM: environment depth out of range: ${depth}`,
+      );
     }
   }
   const cell = env!.cells[index];
   if (!cell) {
-    throw new ByteveilError(`Byteveil VM: 单元索引越界 ${index}`);
+    throw new ByteveilError(`Byteveil VM: cell index out of range: ${index}`);
   }
   return cell;
 }
@@ -266,7 +270,7 @@ function* runGenerator(
 
     const op = reader.readU8();
     if (!isOpcode(op)) {
-      throw new BytecodeFormatError(`非法 Opcode ${op} @ ${reader.pos - 1}`);
+      throw new BytecodeFormatError(`invalid opcode ${op} @ ${reader.pos - 1}`);
     }
 
     try {
@@ -276,7 +280,9 @@ function* runGenerator(
         case OP.PUSH_CONST: {
           const index = reader.readU32();
           if (index >= module.constants.length) {
-            throw new BytecodeFormatError(`常量索引越界: ${index}`);
+            throw new BytecodeFormatError(
+              `constant index out of range: ${index}`,
+            );
           }
           frame.stack.push(module.constants[index]);
           break;
@@ -347,7 +353,9 @@ function* runGenerator(
           } else if (typeof callee === "function") {
             frame.stack.push(Reflect.construct(callee, argv));
           } else {
-            throw new TypeError("Byteveil VM: 构造目标不可构造");
+            throw new TypeError(
+              "Byteveil VM: construct target is not constructible",
+            );
           }
           break;
         }
@@ -358,7 +366,9 @@ function* runGenerator(
             nameIndex >= module.constants.length ||
             typeof name !== "string"
           ) {
-            throw new BytecodeFormatError(`非法的全局名索引: ${nameIndex}`);
+            throw new BytecodeFormatError(
+              `invalid global name index: ${nameIndex}`,
+            );
           }
           frame.stack.push(getGlobal(rt.globals, name));
           break;
@@ -749,7 +759,7 @@ class Runtime {
     if (strict) {
       // 严格模式函数禁止访问 arguments / caller。
       const poison = function () {
-        throw new TypeError("'arguments' / 'caller' 不可访问");
+        throw new TypeError("'arguments' / 'caller' are not accessible");
       };
       Object.defineProperty(fn, "arguments", {
         get: poison,
@@ -872,7 +882,7 @@ export function executeFunction(
   options: ExecuteOptions = {},
 ): unknown {
   if (module.functions.length === 0) {
-    throw new ByteveilError("Byteveil VM: 模块中没有可执行函数");
+    throw new ByteveilError("Byteveil VM: module has no executable function");
   }
 
   const rt = new Runtime(module, options.globalObject ?? globalThis);
@@ -899,7 +909,9 @@ export function executeFunction(
   const gen = runGenerator(rt, functionId, args, options.thisValue);
   const step = gen.next();
   while (!step.done) {
-    throw new ByteveilError("Byteveil VM: 同步函数意外挂起");
+    throw new ByteveilError(
+      "Byteveil VM: synchronous function suspended unexpectedly",
+    );
   }
   return step.value;
 }

@@ -51,6 +51,6 @@ describe("M4：arguments 对象", () => {
       compile(
         `function f() { var g = () => { return arguments; }; return g; }`,
       ),
-    ).toThrow(/箭头函数中的 arguments/);
+    ).toThrow(/arrow functions/);
   });
 });

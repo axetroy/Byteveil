@@ -54,7 +54,7 @@ describe("IR 构建与验证", () => {
       strict: false,
       generator: false,
     };
-    expect(() => verifyFunctionIR(ir)).toThrow(/下溢/);
+    expect(() => verifyFunctionIR(ir)).toThrow(/underflow/);
   });
 
   it("拒绝未知绑定", () => {
@@ -75,7 +75,7 @@ describe("IR 构建与验证", () => {
       strict: false,
       generator: false,
     };
-    expect(() => verifyFunctionIR(ir)).toThrow(/未知绑定/);
+    expect(() => verifyFunctionIR(ir)).toThrow(/unknown binding/);
   });
 
   it("拒绝不存在的跳转目标", () => {
@@ -92,6 +92,6 @@ describe("IR 构建与验证", () => {
       strict: false,
       generator: false,
     };
-    expect(() => verifyFunctionIR(ir)).toThrow(/目标块 5 不存在/);
+    expect(() => verifyFunctionIR(ir)).toThrow(/target block 5 does not exist/);
   });
 });

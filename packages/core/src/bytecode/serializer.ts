@@ -102,7 +102,7 @@ function encodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
   while (pos < code.length) {
     const op = code[pos]!;
     const size = instructionSize(op);
-    if (size < 0) throw new Error(`序列化错误：非法 Opcode ${op}`);
+    if (size < 0) throw new Error(`serialization error: invalid opcode ${op}`);
     out.push(map.logicalToPhysical[op]!);
     for (let i = 1; i < size; i++) out.push(code[pos + i]!);
     pos += size;

@@ -108,7 +108,7 @@ export class IRBuilder {
       } else {
         const temp = temps[i];
         if (temp === undefined) {
-          throw new Error("IR 构建错误：固定参数缺少临时槽");
+          throw new Error("IR build error: fixed parameter missing temp slot");
         }
         this.emit({ op: "load-local", binding: temp });
         this.initPattern(pattern);
@@ -227,14 +227,16 @@ export class IRBuilder {
 
   private emit(instruction: IRInstruction): void {
     if (this.closed.has(this.current.id)) {
-      throw new Error("IR 构建错误：向已终结的基本块追加指令");
+      throw new Error(
+        "IR build error: appending instruction to a terminated block",
+      );
     }
     this.current.instructions.push(instruction);
   }
 
   private terminate(terminator: Terminator): void {
     if (this.closed.has(this.current.id)) {
-      throw new Error("IR 构建错误：重复终结基本块");
+      throw new Error("IR build error: block terminated twice");
     }
     this.current.terminator = terminator;
     this.closed.add(this.current.id);
@@ -306,7 +308,8 @@ export class IRBuilder {
           }
 
           const ref = this.analyzed.references.get(idNode);
-          if (!ref) throw new Error("IR 构建错误：声明缺少绑定");
+          if (!ref)
+            throw new Error("IR build error: declaration missing binding");
           this.storeBinding(ref.binding, 0);
         }
         return;
@@ -314,11 +317,15 @@ export class IRBuilder {
 
       case "FunctionDeclaration": {
         const child = this.analyzed.childByNode.get(node);
-        if (!child) throw new Error("IR 构建错误：缺少嵌套函数分析");
+        if (!child)
+          throw new Error("IR build error: missing nested function analysis");
         this.emit({ op: "make-closure", function: child.id });
         const idNode = asNode(field(node, "id"));
         const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
-        if (!ref) throw new Error("IR 构建错误：函数声明缺少绑定");
+        if (!ref)
+          throw new Error(
+            "IR build error: function declaration missing binding",
+          );
         this.storeBinding(ref.binding, 0);
         return;
       }
@@ -326,7 +333,8 @@ export class IRBuilder {
       case "ClassDeclaration": {
         const idNode = asNode(field(node, "id"));
         const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
-        if (!ref) throw new Error("IR 构建错误：类声明缺少绑定");
+        if (!ref)
+          throw new Error("IR build error: class declaration missing binding");
         // 先写入类绑定，使静态字段初始化器能引用类名。
         this.compileClass(node, ref.binding, ref.depth);
         this.storeBinding(ref.binding, ref.depth);
@@ -335,7 +343,9 @@ export class IRBuilder {
 
       case "ReturnStatement": {
         if (this.inFinally > 0) {
-          throw new Error("IR 构建错误：finally 内暂不支持 return");
+          throw new Error(
+            "IR build error: return inside finally is not supported",
+          );
         }
         const argument = asNode(field(node, "argument"));
         if (argument) this.compileExpression(argument);
@@ -401,12 +411,13 @@ export class IRBuilder {
         if (labelNode) {
           const name = String(field(labelNode, "name"));
           const entry = this.findLabel(name);
-          if (!entry) throw new Error(`IR 构建错误：未定义的标签 ${name}`);
+          if (!entry)
+            throw new Error(`IR build error: undefined label ${name}`);
           this.terminate({ op: "jump", target: entry.break });
           return;
         }
         if (this.breakStack.length === 0) {
-          throw new Error("IR 构建错误：break 不在循环或 switch 内");
+          throw new Error("IR build error: break outside loop or switch");
         }
         this.terminate({
           op: "jump",
@@ -421,13 +432,15 @@ export class IRBuilder {
           const name = String(field(labelNode, "name"));
           const entry = this.findLabel(name);
           if (!entry || entry.continue === undefined) {
-            throw new Error(`IR 构建错误：标签 ${name} 不是可 continue 的循环`);
+            throw new Error(
+              `IR build error: label ${name} is not a continueable loop`,
+            );
           }
           this.terminate({ op: "jump", target: entry.continue });
           return;
         }
         if (this.continueStack.length === 0) {
-          throw new Error("IR 构建错误：continue 不在循环内");
+          throw new Error("IR build error: continue outside loop");
         }
         this.terminate({
           op: "jump",
@@ -459,7 +472,7 @@ export class IRBuilder {
         return;
 
       default:
-        throw new Error(`IR 构建错误：不支持的语句 ${node.type}`);
+        throw new Error(`IR build error: unsupported statement ${node.type}`);
     }
   }
 
@@ -666,7 +679,7 @@ export class IRBuilder {
         this.emit({ op: "pop" });
         return;
       }
-      throw new Error("IR 构建错误：循环变量缺少绑定");
+      throw new Error("IR build error: loop variable missing binding");
     }
     this.emit({ op: "store-local", binding: ref.binding });
   }
@@ -912,7 +925,7 @@ export class IRBuilder {
       case "Literal": {
         // BigInt 常量暂不支持（常量池无对应类型，避免静默损坏）。
         if (field(node, "bigint") !== undefined) {
-          throw new Error("M4 暂不支持 BigInt 字面量");
+          throw new Error("M4: BigInt literals are not supported");
         }
         const regex = field(node, "regex") as
           { pattern: string; flags: string } | undefined;
@@ -979,7 +992,8 @@ export class IRBuilder {
       case "FunctionExpression":
       case "ArrowFunctionExpression": {
         const child = this.analyzed.childByNode.get(node);
-        if (!child) throw new Error("IR 构建错误：缺少嵌套函数分析");
+        if (!child)
+          throw new Error("IR build error: missing nested function analysis");
         this.emit({ op: "make-closure", function: child.id });
         return;
       }
@@ -1025,7 +1039,7 @@ export class IRBuilder {
         return;
 
       default:
-        throw new Error(`IR 构建错误：不支持的表达式 ${node.type}`);
+        throw new Error(`IR build error: unsupported expression ${node.type}`);
     }
   }
 
@@ -1123,7 +1137,7 @@ export class IRBuilder {
     } else if (operator === "void") {
       this.emit({ op: "unary", operator: "void" });
     } else {
-      throw new Error(`IR 构建错误：不支持的一元运算符 ${operator}`);
+      throw new Error(`IR build error: unsupported unary operator ${operator}`);
     }
   }
 
@@ -1270,7 +1284,9 @@ export class IRBuilder {
       return;
     }
 
-    throw new Error("IR 构建错误：M4 不支持的赋值目标或复合赋值");
+    throw new Error(
+      "IR build error: unsupported assignment target or compound assignment",
+    );
   }
 
   /** 逻辑赋值（&&= / ||= / ??=）：短路时不写回。 */
@@ -1286,7 +1302,8 @@ export class IRBuilder {
 
     if (left.type === "Identifier") {
       const ref = this.analyzed.references.get(left);
-      if (!ref) throw new Error("IR 构建错误：赋值目标缺少绑定");
+      if (!ref)
+        throw new Error("IR build error: assignment target missing binding");
       this.loadBinding(ref.binding, ref.depth);
     } else if (left.type === "MemberExpression") {
       this.compileExpression(asNode(field(left, "object"))!);
@@ -1297,7 +1314,9 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: key });
       this.emit({ op: "get-property" });
     } else {
-      throw new Error("IR 构建错误：M4 不支持的赋值目标或复合赋值");
+      throw new Error(
+        "IR build error: unsupported assignment target or compound assignment",
+      );
     }
 
     this.emit({ op: "store-local", binding: current });
@@ -1394,7 +1413,7 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: prefix ? next : old });
       return;
     }
-    if (!ref) throw new Error("IR 构建错误：++/-- 目标缺少绑定");
+    if (!ref) throw new Error("IR build error: ++/-- target missing binding");
 
     if (prefix) {
       this.loadBinding(ref.binding, ref.depth);
@@ -1553,7 +1572,7 @@ export class IRBuilder {
 
   private compileClass(node: Node, binding?: BindingId, depth = 0): void {
     const info = this.analyzed.classByNode.get(node);
-    if (!info) throw new Error("IR 构建错误：缺少类信息");
+    if (!info) throw new Error("IR build error: missing class info");
     // 构建原型对象并挂载方法（方法值为 VM 闭包句柄）。
     this.emit({ op: "new-object" });
     for (const method of info.methods) {
@@ -1636,7 +1655,7 @@ export class IRBuilder {
           continue;
         }
         if (prop.type !== "Property") {
-          throw new Error("IR 构建错误：不支持的对象属性类型");
+          throw new Error("IR build error: unsupported object property type");
         }
         const kind = String(field(prop, "kind"));
         // 键只求值一次，存入临时槽。
@@ -1875,7 +1894,7 @@ export class IRBuilder {
 
   private compileYield(node: Node): void {
     if (field(node, "delegate") === true) {
-      throw new Error("M4 暂不支持 yield* 委托");
+      throw new Error("M4: yield* delegation is not supported");
     }
     const argument = asNode(field(node, "argument"));
     if (argument) this.compileExpression(argument);
@@ -1933,6 +1952,8 @@ function compoundToBinary(operator: string): BinaryOperator {
     case ">>>=":
       return ">>>";
     default:
-      throw new Error(`IR 构建错误：不支持的复合赋值 ${operator}`);
+      throw new Error(
+        `IR build error: unsupported compound assignment ${operator}`,
+      );
   }
 }

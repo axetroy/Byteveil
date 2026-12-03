@@ -14,7 +14,9 @@ export function getGlobal(globalObject: object, name: string): unknown {
 /** 读取属性，保留宿主对象的 getter 语义（对原始值自动装箱）。 */
 export function getProperty(object: unknown, key: unknown): unknown {
   if (object === null || object === undefined) {
-    throw new TypeError(`Byteveil VM: 无法读取 ${String(object)} 的属性`);
+    throw new TypeError(
+      `Byteveil VM: cannot read property of ${String(object)}`,
+    );
   }
   return Reflect.get(Object(object), key as PropertyKey);
 }
@@ -26,7 +28,9 @@ export function setProperty(
   value: unknown,
 ): boolean {
   if (object === null || object === undefined) {
-    throw new TypeError(`Byteveil VM: 无法设置 ${String(object)} 的属性`);
+    throw new TypeError(
+      `Byteveil VM: cannot set property of ${String(object)}`,
+    );
   }
   return Reflect.set(Object(object), key as PropertyKey, value);
 }
@@ -38,7 +42,7 @@ export function callHost(
   args: unknown[],
 ): unknown {
   if (typeof fn !== "function") {
-    throw new TypeError("Byteveil VM: 尝试调用非函数值");
+    throw new TypeError("Byteveil VM: attempt to call a non-function value");
   }
   return Reflect.apply(fn, thisArg, args);
 }

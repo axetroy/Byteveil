@@ -28,7 +28,7 @@ describe("applyEdits", () => {
         { start: 0, end: 3, replacement: "a" },
         { start: 2, end: 5, replacement: "b" },
       ]),
-    ).toThrow(/重叠/);
+    ).toThrow(/overlap/);
   });
 
   it("拒绝非法范围", () => {

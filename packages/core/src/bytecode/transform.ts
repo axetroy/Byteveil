@@ -78,7 +78,9 @@ export function permuteConstantPool(
       const oldIndex = readU32(code, pos + 1);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {
-        throw new Error(`常量池扰动错误：索引越界 ${oldIndex}`);
+        throw new Error(
+          `constant pool shuffle error: index out of range: ${oldIndex}`,
+        );
       }
       writeU32(code, pos + 1, newIndex);
     }
@@ -90,7 +92,9 @@ export function permuteConstantPool(
     if (fn.nameIndex === NO_NAME) return fn;
     const newIndex = oldToNew[fn.nameIndex];
     if (newIndex === undefined) {
-      throw new Error(`常量池扰动错误：函数名索引越界 ${fn.nameIndex}`);
+      throw new Error(
+        `constant pool shuffle error: function name index out of range: ${fn.nameIndex}`,
+      );
     }
     return { ...fn, nameIndex: newIndex };
   });

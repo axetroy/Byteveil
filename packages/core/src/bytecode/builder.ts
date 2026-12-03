@@ -85,14 +85,14 @@ export class BytecodeBuilder {
   }
 
   endFunction(): this {
-    if (!this.current) throw new Error("没有正在构建的函数");
+    if (!this.current) throw new Error("no function is being built");
     this.functions.push(this.current);
     this.current = null;
     return this;
   }
 
   private fn(): FunctionState {
-    if (!this.current) throw new Error("请先调用 beginFunction()");
+    if (!this.current) throw new Error("call beginFunction() first");
     return this.current;
   }
 
@@ -389,14 +389,17 @@ export class BytecodeBuilder {
   /** 在当前位置打标签（标签位置为函数内字节偏移）。 */
   label(name: string): this {
     const fn = this.fn();
-    if (fn.labels.has(name)) throw new Error(`重复标签: ${name}`);
+    if (fn.labels.has(name)) throw new Error(`duplicate label: ${name}`);
     fn.labels.set(name, fn.code.length);
     return this;
   }
 
   /** 生成最终模块；会解析所有跳转标签为绝对代码偏移。 */
   build(): BytecodeModule {
-    if (this.current) throw new Error("存在未结束的函数（缺少 endFunction()）");
+    if (this.current)
+      throw new Error(
+        "there is an unfinished function (missing endFunction())",
+      );
 
     const functions: FunctionEntry[] = [];
     const exceptions: {
@@ -411,7 +414,8 @@ export class BytecodeBuilder {
     this.functions.forEach((fn, functionId) => {
       for (const fix of fn.fixups) {
         const labelPos = fn.labels.get(fix.label);
-        if (labelPos === undefined) throw new Error(`未定义标签: ${fix.label}`);
+        if (labelPos === undefined)
+          throw new Error(`undefined label: ${fix.label}`);
         const absolute = (base + labelPos) >>> 0;
         fn.code[fix.pos] = absolute & 0xff;
         fn.code[fix.pos + 1] = (absolute >>> 8) & 0xff;

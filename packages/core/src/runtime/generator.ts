@@ -22,7 +22,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   }
   Reader.prototype.remaining = function () { return this.end - this.pos; };
   Reader.prototype.ensure = function (n) {
-    if (n < 0 || this.pos + n > this.end) { throw new Error("字节码截断"); }
+    if (n < 0 || this.pos + n > this.end) { throw new Error("bytecode truncated"); }
   };
   Reader.prototype.u8 = function () { this.ensure(1); return this.view.getUint8(this.pos++); };
   Reader.prototype.u32 = function () { this.ensure(4); var v = this.view.getUint32(this.pos, true); this.pos += 4; return v; };
@@ -48,15 +48,15 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (t === 4) return r.f64();
     if (t === 5) return r.str();
     if (t === 6) { var reSrc = r.str(); var reFlags = r.str(); return new RegExp(reSrc, reFlags); }
-    throw new Error("未知常量标签: " + t);
+    throw new Error("unknown constant tag: " + t);
   }
 
   function decode(bytes) {
     var r = new Reader(bytes, 0, bytes.length);
     var magic = r.raw(4);
-    for (var i = 0; i < 4; i++) { if (magic[i] !== MAGIC[i]) { throw new Error("魔数不匹配"); } }
+    for (var i = 0; i < 4; i++) { if (magic[i] !== MAGIC[i]) { throw new Error("magic mismatch"); } }
     var version = r.u32();
-    if (version !== FORMAT_VERSION) { throw new Error("不支持的字节码版本: " + version); }
+    if (version !== FORMAT_VERSION) { throw new Error("unsupported bytecode version: " + version); }
     var featureFlags = r.u32();
     var cc = r.u32();
     var constants = [];
@@ -85,7 +85,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return decode(bytes);
   }
 
-  function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: 操作数栈下溢"); } return stack.pop(); }
+  function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: operand stack underflow"); } return stack.pop(); }
   function isHandle(v) { return v != null && (typeof v === "function" || typeof v === "object") && v.__byteveilVM === true; }
   function isClassHandle(v) { return (typeof v === "function" || typeof v === "object") && v !== null && v.__byteveilClass === true; }
   function buildClass(rt, proto, ctor) {
@@ -101,17 +101,17 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return C;
   }
   function callHost(fn, thisArg, args) {
-    if (typeof fn !== "function") { throw new TypeError("Byteveil VM: 尝试调用非函数值"); }
+    if (typeof fn !== "function") { throw new TypeError("Byteveil VM: attempt to call a non-function value"); }
     return Reflect.apply(fn, thisArg, args);
   }
   function resolveCell(frame, depth, index) {
     var env = frame.environment;
     for (var d = 0; d < depth; d++) {
       env = env ? env.parent : undefined;
-      if (!env) { throw new Error("Byteveil VM: 环境深度越界 " + depth); }
+      if (!env) { throw new Error("Byteveil VM: environment depth out of range: " + depth); }
     }
     var cell = env.cells[index];
-    if (!cell) { throw new Error("Byteveil VM: 单元索引越界 " + index); }
+    if (!cell) { throw new Error("Byteveil VM: cell index out of range: " + index); }
     return cell;
   }
   function findHandler(module, functionId, ip) {
@@ -157,7 +157,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
 
   function pushFrame(frames, module, fid, thisArg, argv, captured) {
     var fn = module.functions[fid];
-    if (!fn) { throw new Error("Byteveil VM: 无效的函数索引 " + fid); }
+    if (!fn) { throw new Error("Byteveil VM: invalid function index " + fid); }
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
     var n = Math.min(argv.length, fn.paramCount);
@@ -182,11 +182,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       try {
       switch (op) {
         case 0: break;
-        case 1: { var idx = r.u32(); if (idx >= module.constants.length) { throw new Error("常量索引越界"); } frame.stack.push(module.constants[idx]); break; }
+        case 1: { var idx = r.u32(); if (idx >= module.constants.length) { throw new Error("constant index out of range"); } frame.stack.push(module.constants[idx]); break; }
         case 2: frame.stack.push(undefined); break;
         case 3: { var s3 = r.u32(); frame.stack.push(resolveCell(frame, 0, s3).value); break; }
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
-        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("非法的全局名索引"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
+        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
         case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
@@ -223,7 +223,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
         case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc)); break; }
-        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: 构造目标不可构造"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
@@ -242,7 +242,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 56: { var r56 = pop(frame.stack); var l56 = pop(frame.stack); frame.stack.push(l56 in r56); break; }
         case 57: { var k57 = pop(frame.stack); var o57 = pop(frame.stack); frame.stack.push(Reflect.deleteProperty(o57, k57)); break; }
         case 58: if (!frame.argumentsObject) frame.argumentsObject = Array.from(frame.args); frame.stack.push(frame.argumentsObject); break;
-        default: throw new Error("非法 Opcode: " + op);
+        default: throw new Error("invalid opcode: " + op);
       }
       } catch (err) {
         var handled = false;
@@ -289,7 +289,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
     if (strict) {
-      var poison = function () { throw new TypeError("'arguments' / 'caller' 不可访问"); };
+      var poison = function () { throw new TypeError("'arguments' / 'caller' are not accessible"); };
       Object.defineProperty(fn, "arguments", { get: poison, configurable: true });
       Object.defineProperty(fn, "caller", { get: poison, configurable: true });
     }
@@ -353,7 +353,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
           }
           var gen = run(rt, fid, args, thisArg);
           var step = gen.next();
-          while (!step.done) { throw new Error("Byteveil VM: 同步函数意外挂起"); }
+          while (!step.done) { throw new Error("Byteveil VM: synchronous function suspended unexpectedly"); }
           return step.value;
         }
       };

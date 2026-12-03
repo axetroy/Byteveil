@@ -42,7 +42,7 @@ function readConstant(reader: BytecodeReader): Constant {
       return new RegExp(source, flags);
     }
     default:
-      throw new BytecodeFormatError(`未知的常量标签: ${tag}`);
+      throw new BytecodeFormatError(`unknown constant tag: ${tag}`);
   }
 }
 
@@ -55,7 +55,9 @@ function decodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
     const physical = code[pos]!;
     const logical = map.physicalToLogical[physical]!;
     if (logical === undefined || logical < 0) {
-      throw new BytecodeFormatError(`非法物理 Opcode ${physical} @ ${pos}`);
+      throw new BytecodeFormatError(
+        `invalid physical opcode ${physical} @ ${pos}`,
+      );
     }
     const size = instructionSize(logical);
     out.push(logical);
@@ -72,14 +74,14 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
   const magic = reader.readBytes(MAGIC.length);
   for (let i = 0; i < MAGIC.length; i++) {
     if (magic[i] !== MAGIC[i]) {
-      throw new BytecodeFormatError("魔数不匹配，可能不是 Byteveil 字节码");
+      throw new BytecodeFormatError("magic mismatch: not a Byteveil bytecode");
     }
   }
 
   const version = reader.readU32();
   if (version !== FORMAT_VERSION) {
     throw new BytecodeFormatError(
-      `不支持的字节码版本: ${version}（当前 ${FORMAT_VERSION}）`,
+      `unsupported bytecode version: ${version} (current ${FORMAT_VERSION})`,
     );
   }
 
@@ -87,14 +89,14 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
 
   const constantCount = reader.readU32();
   if (constantCount > MAX_ENTRIES) {
-    throw new BytecodeFormatError(`常量池过大: ${constantCount}`);
+    throw new BytecodeFormatError(`constant pool too large: ${constantCount}`);
   }
   const constants: Constant[] = [];
   for (let i = 0; i < constantCount; i++) constants.push(readConstant(reader));
 
   const functionCount = reader.readU32();
   if (functionCount > MAX_ENTRIES) {
-    throw new BytecodeFormatError(`函数表过大: ${functionCount}`);
+    throw new BytecodeFormatError(`function table too large: ${functionCount}`);
   }
   const functions: FunctionEntry[] = [];
   for (let i = 0; i < functionCount; i++) {
@@ -116,7 +118,9 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
 
   const exceptionCount = reader.readU32();
   if (exceptionCount > MAX_ENTRIES) {
-    throw new BytecodeFormatError(`异常表过大: ${exceptionCount}`);
+    throw new BytecodeFormatError(
+      `exception table too large: ${exceptionCount}`,
+    );
   }
   const exceptions: ExceptionEntry[] = [];
   for (let e = 0; e < exceptionCount; e++) {
@@ -159,11 +163,11 @@ export function validateModule(module: BytecodeModule): void {
     while (pos < end) {
       const op = code[pos]!;
       if (!isOpcode(op)) {
-        throw new BytecodeFormatError(`非法 Opcode ${op} @ ${pos}`);
+        throw new BytecodeFormatError(`invalid opcode ${op} @ ${pos}`);
       }
       const size = instructionSize(op);
       if (size < 0 || pos + size > end) {
-        throw new BytecodeFormatError(`指令被截断 @ ${pos}`);
+        throw new BytecodeFormatError(`instruction truncated @ ${pos}`);
       }
       const operand = OPCODE_INFO[op].operand;
       if (operand !== "none") {

@@ -33,7 +33,7 @@ export function applyEdits(source: string, edits: SourceEdit[]): string {
     // 降序遍历时，当前编辑的 end 必须不超过上一个编辑的 start，否则重叠。
     if (edit.end > boundary) {
       throw new Error(
-        `编辑范围重叠: [${edit.start}, ${edit.end}) 与后续编辑冲突`,
+        `overlapping edit ranges: [${edit.start}, ${edit.end}) 与后续编辑冲突`,
       );
     }
     output =

@@ -45,7 +45,7 @@ export class BytecodeReader {
   private ensure(n: number): void {
     if (n < 0 || this.pos + n > this.end) {
       throw new BytecodeFormatError(
-        `字节码截断: 需要 ${n} 字节, 位置 ${this.pos}, 区间 [${this.start}, ${this.end})`,
+        `bytecode truncated: 需要 ${n} 字节, 位置 ${this.pos}, 区间 [${this.start}, ${this.end})`,
       );
     }
   }

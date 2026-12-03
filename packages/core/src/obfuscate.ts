@@ -80,7 +80,7 @@ function makeWrapper(
   if (fn.type === "FunctionExpression") {
     return `(function${name ? ` ${name}` : ""}(${params}) { return ${call}; })`;
   }
-  throw new Error("M3 暂不支持箭头函数虚拟化");
+  throw new Error("M3: arrow function virtualization is not supported");
 }
 
 /** 收集 import 本地绑定名。 */

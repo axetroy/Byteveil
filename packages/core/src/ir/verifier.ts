@@ -54,7 +54,7 @@ function stackEffect(instruction: IRInstruction): number {
 
 export function verifyFunctionIR(ir: FunctionIR): void {
   if (ir.blocks.length === 0) {
-    throw new Error("IR 验证失败：函数没有基本块");
+    throw new Error("IR verification failed: function has no basic blocks");
   }
 
   const validBindings = new Set<BindingId>([...ir.params, ...ir.locals]);
@@ -69,12 +69,16 @@ export function verifyFunctionIR(ir: FunctionIR): void {
 
   const assertBinding = (binding: BindingId, where: string): void => {
     if (!validBindings.has(binding)) {
-      throw new Error(`IR 验证失败：${where} 引用了未知绑定 ${binding}`);
+      throw new Error(
+        `IR verification failed: ${where} references unknown binding ${binding}`,
+      );
     }
   };
   const requireBlock = (target: number, where: string): void => {
     if (!blockIds.has(target)) {
-      throw new Error(`IR 验证失败：${where} 的目标块 ${target} 不存在`);
+      throw new Error(
+        `IR verification failed: ${where} target block ${target} does not exist`,
+      );
     }
   };
 
@@ -127,7 +131,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     for (const instruction of block.instructions) {
       depth += stackEffect(instruction);
       if (depth < 0) {
-        throw new Error(`IR 验证失败：块 ${id} 操作数栈下溢`);
+        throw new Error(
+          `IR verification failed: block ${id} operand stack underflow`,
+        );
       }
     }
 
@@ -138,7 +144,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         break;
       case "branch":
         if (depth < 1) {
-          throw new Error(`IR 验证失败：块 ${id} 的 branch 缺少条件值`);
+          throw new Error(
+            `IR verification failed: block ${id} branch missing condition value`,
+          );
         }
         propagate(term.then, depth - 1);
         propagate(term.else, depth - 1);
@@ -148,7 +156,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         break;
       case "throw":
         if (depth < 1) {
-          throw new Error(`IR 验证失败：块 ${id} 的 throw 缺少栈顶值`);
+          throw new Error(
+            `IR verification failed: block ${id} throw missing stack value`,
+          );
         }
         break;
       case "unreachable":

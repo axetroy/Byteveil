@@ -289,7 +289,9 @@ function emitBinaryConst(
       builder.modConst(index);
       return;
     default:
-      throw new Error(`指令融合错误：不支持的运算符 ${operator}`);
+      throw new Error(
+        `instruction fusion error: unsupported operator ${operator}`,
+      );
   }
 }
 
@@ -323,7 +325,9 @@ function requireSlot(
 ): number {
   const slot = slotOf.get(binding);
   if (slot === undefined) {
-    throw new Error(`字节码编译错误：绑定 ${binding} 没有对应槽位`);
+    throw new Error(
+      `bytecode compile error: binding ${binding} has no corresponding slot`,
+    );
   }
   return slot;
 }
