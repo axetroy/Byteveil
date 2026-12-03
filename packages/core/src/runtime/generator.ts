@@ -239,6 +239,10 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
+        case 66: { var p66 = r.u32(); var rec66 = pop(frame.stack); var sl66 = rt.privMap(p66).get(rec66); if (sl66 === undefined) { throw new TypeError("Byteveil VM: cannot read private field without an instance from the declaring class"); } frame.stack.push(sl66[p66]); break; }
+        case 67: { var p67 = r.u32(); var v67 = pop(frame.stack); var rec67 = pop(frame.stack); var m67 = rt.privMap(p67); var sl67 = m67.get(rec67); if (sl67 === undefined) { sl67 = {}; m67.set(rec67, sl67); } sl67[p67] = v67; break; }
+        case 68: { var p68 = r.u32(); frame.stack.push(rt.privStatic[p68]); break; }
+        case 69: { var p69 = r.u32(); rt.privStatic[p69] = pop(frame.stack); break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
         case 44: { var i44 = r.u32(); var l44 = pop(frame.stack); frame.stack.push(l44 - module.constants[i44]); break; }
         case 45: { var i45 = r.u32(); var l45 = pop(frame.stack); frame.stack.push(l45 * module.constants[i45]); break; }
@@ -277,6 +281,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     this.globals = globals || (typeof globalThis !== "undefined" ? globalThis : {});
     this.tasks = [];
     this.nameToFunc = {};
+    this.privMaps = [];
+    this.privStatic = [];
     for (var i = 0; i < module.functions.length; i++) {
       var fn = module.functions[i];
       if (fn.nameIndex !== NO_NAME) {
@@ -285,6 +291,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       }
     }
   }
+  Runtime.prototype.privMap = function (pid) {
+    var m = this.privMaps[pid];
+    if (!m) { m = new WeakMap(); this.privMaps[pid] = m; }
+    return m;
+  };
   Runtime.prototype.spawn = function (fid, argv, thisArg, captured) {
     var self = this;
     var resolve, reject;

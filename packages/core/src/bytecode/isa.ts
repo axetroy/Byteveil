@@ -75,6 +75,10 @@ export const OP = {
   MAKE_METHOD: 63,
   GET_PROTO: 64,
   MAKE_DERIVED_CLASS: 65,
+  GET_PRIV: 66,
+  SET_PRIV: 67,
+  GET_PRIV_STATIC: 68,
+  SET_PRIV_STATIC: 69,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -162,6 +166,10 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MAKE_METHOD]: { name: "MAKE_METHOD", operand: "argc" },
   [OP.GET_PROTO]: { name: "GET_PROTO", operand: "none" },
   [OP.MAKE_DERIVED_CLASS]: { name: "MAKE_DERIVED_CLASS", operand: "argc" },
+  [OP.GET_PRIV]: { name: "GET_PRIV", operand: "slot" },
+  [OP.SET_PRIV]: { name: "SET_PRIV", operand: "slot" },
+  [OP.GET_PRIV_STATIC]: { name: "GET_PRIV_STATIC", operand: "slot" },
+  [OP.SET_PRIV_STATIC]: { name: "SET_PRIV_STATIC", operand: "slot" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

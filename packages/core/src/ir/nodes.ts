@@ -59,6 +59,10 @@ export type IRInstruction =
   | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "load-home" }
   | { readonly op: "get-proto" }
+  | { readonly op: "get-priv"; readonly priv: number }
+  | { readonly op: "set-priv"; readonly priv: number }
+  | { readonly op: "get-priv-static"; readonly priv: number }
+  | { readonly op: "set-priv-static"; readonly priv: number }
   | { readonly op: "await" }
   | { readonly op: "yield" }
   | { readonly op: "delete" }

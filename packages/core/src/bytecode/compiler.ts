@@ -131,6 +131,18 @@ function emitInstruction(
     case "get-proto":
       builder.getProto();
       return;
+    case "get-priv":
+      builder.getPriv(instruction.priv);
+      return;
+    case "set-priv":
+      builder.setPriv(instruction.priv);
+      return;
+    case "get-priv-static":
+      builder.getPrivStatic(instruction.priv);
+      return;
+    case "set-priv-static":
+      builder.setPrivStatic(instruction.priv);
+      return;
     case "construct":
       builder.construct(instruction.argc);
       return;

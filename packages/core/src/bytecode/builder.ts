@@ -288,6 +288,26 @@ export class BytecodeBuilder {
     this.emit(OP.GET_PROTO);
     return this;
   }
+  getPriv(priv: number): this {
+    this.emit(OP.GET_PRIV);
+    this.emitU32(priv);
+    return this;
+  }
+  setPriv(priv: number): this {
+    this.emit(OP.SET_PRIV);
+    this.emitU32(priv);
+    return this;
+  }
+  getPrivStatic(priv: number): this {
+    this.emit(OP.GET_PRIV_STATIC);
+    this.emitU32(priv);
+    return this;
+  }
+  setPrivStatic(priv: number): this {
+    this.emit(OP.SET_PRIV_STATIC);
+    this.emitU32(priv);
+    return this;
+  }
   construct(argc: number): this {
     this.emit(OP.CONSTRUCT);
     this.emitU32(argc);

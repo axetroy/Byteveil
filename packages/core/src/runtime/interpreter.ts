@@ -435,6 +435,43 @@ function* runGenerator(
           frame.stack.push(Object.getPrototypeOf(Object(object)));
           break;
         }
+        case OP.GET_PRIV: {
+          const privId = reader.readU32();
+          const receiver = popStack(frame);
+          const slot = rt.privMap(privId).get(receiver as object);
+          if (slot === undefined) {
+            // 与原生一致：非类实例访问私有字段抛 TypeError（品牌检查）。
+            throw new TypeError(
+              `Byteveil VM: cannot read private field without an instance from the declaring class`,
+            );
+          }
+          frame.stack.push(slot[privId]);
+          break;
+        }
+        case OP.SET_PRIV: {
+          const privId = reader.readU32();
+          const value = popStack(frame);
+          const receiver = popStack(frame);
+          const map = rt.privMap(privId);
+          let slot = map.get(receiver as object);
+          if (slot === undefined) {
+            slot = {};
+            map.set(receiver as object, slot);
+          }
+          slot[privId] = value;
+          break;
+        }
+        case OP.GET_PRIV_STATIC: {
+          const privId = reader.readU32();
+          frame.stack.push(rt.privStatic[privId]);
+          break;
+        }
+        case OP.SET_PRIV_STATIC: {
+          const privId = reader.readU32();
+          const value = popStack(frame);
+          rt.privStatic[privId] = value;
+          break;
+        }
         case OP.CONSTRUCT: {
           const argc = reader.readU32();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
@@ -863,6 +900,19 @@ function* runGenerator(
 class Runtime {
   readonly tasks: Task[] = [];
   readonly nameToFunc: Record<string, number>;
+  /** 私有实例字段存储：privId → WeakMap(实例 → {privId: 值})，惰性创建。 */
+  readonly privMaps: WeakMap<object, Record<number, unknown>>[] = [];
+  /** 私有静态字段存储：privId → 值（每类一份，模块级共享槽）。 */
+  readonly privStatic: (unknown | undefined)[] = [];
+
+  privMap(privId: number): WeakMap<object, Record<number, unknown>> {
+    let m = this.privMaps[privId];
+    if (!m) {
+      m = new WeakMap();
+      this.privMaps[privId] = m;
+    }
+    return m;
+  }
 
   constructor(
     readonly module: BytecodeModule,

@@ -5,7 +5,11 @@
  * 环境（共享 Cell）。嵌套函数通过 MAKE_CLOSURE 捕获当前环境生成闭包值。
  */
 
-import type { AnalyzedFunction, ParamPattern } from "../analysis/scope.js";
+import type {
+  AnalyzedFunction,
+  ClassInfo,
+  ParamPattern,
+} from "../analysis/scope.js";
 import type { Binding, BindingId } from "../analysis/binding.js";
 import { NO_NAME } from "../bytecode/container.js";
 import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
@@ -1328,6 +1332,45 @@ export class IRBuilder {
     }
 
     if (left.type === "MemberExpression") {
+      // 私有字段赋值 this.#x = v / this.#s = v（含复合）：经 set-priv / set-priv-static。
+      const leftProp = asNode(field(left, "property"));
+      if (leftProp?.type === "PrivateIdentifier") {
+        const p = this.resolvePriv(String(field(leftProp, "name")));
+        if (p.kind === "method") {
+          throw new Error("IR build error: cannot assign to a private method");
+        }
+        // 赋值表达式结果为新值，须留在栈顶（外层表达式语句会 pop 丢弃）。
+        const result = this.newTemp();
+        if (p.kind === "static") {
+          if (operator === "=") {
+            this.compileExpression(right);
+          } else {
+            this.emit({ op: "get-priv-static", priv: p.privId });
+            this.compileExpression(right);
+            this.emit({ op: "binary", operator: compoundToBinary(operator) });
+          }
+          this.emit({ op: "store-local", binding: result });
+          this.emit({ op: "load-local", binding: result });
+          this.emit({ op: "set-priv-static", priv: p.privId });
+          this.emit({ op: "load-local", binding: result });
+          return;
+        }
+        // 实例私有字段：recv.#x op= v 即 计算 (recv.#x op v) 写回 recv。
+        this.compileExpression(asNode(field(left, "object"))!);
+        if (operator === "=") {
+          this.compileExpression(right);
+        } else {
+          this.emit({ op: "dup" });
+          this.emit({ op: "get-priv", priv: p.privId });
+          this.compileExpression(right);
+          this.emit({ op: "binary", operator: compoundToBinary(operator) });
+        }
+        this.emit({ op: "store-local", binding: result });
+        this.emit({ op: "load-local", binding: result });
+        this.emit({ op: "set-priv", priv: p.privId });
+        this.emit({ op: "load-local", binding: result });
+        return;
+      }
       const obj = this.newTemp();
       const key = this.newTemp();
       // 目标对象与键只求值一次，存入临时槽。
@@ -1503,6 +1546,22 @@ export class IRBuilder {
     }
   }
 
+  /** 解析 #name 到本类私有成员（字段 / 静态字段 / 方法）。仅同类内可解析。 */
+  private resolvePriv(name: string): ClassInfo["privates"][number] {
+    const info = this.analyzed.classInfo;
+    if (!info) {
+      throw new Error("IR build error: private access outside of a class");
+    }
+    const p = info.privates.find((pp) => pp.name === name);
+    if (!p) throw new Error(`IR build error: unknown private #${name}`);
+    return p;
+  }
+
+  /** 私有方法在原型 / 类句柄上的 mangled 键（编译器层隐私，非运行时强制）。 */
+  private privMethodKey(privId: number): string {
+    return `__bvP${privId}`;
+  }
+
   private compileMember(node: Node): void {
     const objectNode = asNode(field(node, "object"))!;
     // super.x：home 对象即 super 的目标（父原型 / 父构造）。
@@ -1510,6 +1569,25 @@ export class IRBuilder {
       this.emit({ op: "load-home" });
       this.compileComputedKey(node);
       this.emit({ op: "get-property" });
+      return;
+    }
+    // 私有成员：#x（字段经 get-priv 品牌检查）、#s（静态槽）、#m（mangled 键）。
+    const propertyNode = asNode(field(node, "property"));
+    if (propertyNode?.type === "PrivateIdentifier") {
+      const p = this.resolvePriv(String(field(propertyNode, "name")));
+      if (p.kind === "method") {
+        this.compileExpression(objectNode);
+        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        this.emit({ op: "get-property" });
+        return;
+      }
+      if (p.kind === "static") {
+        // 静态私有字段为每类一份的模块槽，接收者无关。
+        this.emit({ op: "get-priv-static", priv: p.privId });
+        return;
+      }
+      this.compileExpression(objectNode);
+      this.emit({ op: "get-priv", priv: p.privId });
       return;
     }
     this.compileExpression(objectNode);
@@ -1562,6 +1640,30 @@ export class IRBuilder {
       this.emit({ op: "load-this" });
       this.emit({ op: "load-home" });
       this.compileComputedKey(callee);
+      this.emit({ op: "get-property" });
+      if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+        this.emitSuperSpreadCall(list);
+        return;
+      }
+      for (const arg of list) this.compileExpression(asNode(arg)!);
+      this.emit({ op: "call", argc: list.length });
+      return;
+    }
+
+    // 私有方法调用 this.#m(...args)：thisArg = 接收者，fn = 接收者[mangledKey]。
+    if (
+      callee.type === "MemberExpression" &&
+      asNode(field(callee, "property"))?.type === "PrivateIdentifier"
+    ) {
+      const p = this.resolvePriv(
+        String(field(asNode(field(callee, "property"))!, "name")),
+      );
+      if (p.kind !== "method") {
+        throw new Error("IR build error: private field is not callable");
+      }
+      this.compileExpression(asNode(field(callee, "object"))!);
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
       this.emit({ op: "get-property" });
       if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
         this.emitSuperSpreadCall(list);
@@ -1753,6 +1855,19 @@ export class IRBuilder {
       this.emitAccessor(protoTemp, accessor.name, accessor.kind, accessor.id);
     }
 
+    // 4c. 实例私有方法：以 mangled 键挂到原型（this.#m() 经原型链查找）。
+    for (const priv of info.privates) {
+      if (priv.kind !== "method" || priv.isStatic) continue;
+      this.emit({ op: "load-local", binding: protoTemp });
+      this.emit({
+        op: "push-const",
+        value: this.privMethodKey(priv.privId),
+      });
+      this.emit({ op: "load-local", binding: superProtoTemp });
+      this.emit({ op: "make-method", function: priv.fnId! });
+      this.emit({ op: "set-property" });
+    }
+
     // 5. 生成类句柄（派生类额外传入父构造以建立静态继承）。
     this.emit({ op: "load-local", binding: protoTemp });
     if (hasSuper) {
@@ -1797,6 +1912,27 @@ export class IRBuilder {
       this.compileExpression(fieldInfo.value);
       this.emit({ op: "set-property" });
       this.emit({ op: "pop" });
+    }
+
+    // 7b. 静态私有方法：以 mangled 键挂到类句柄（C.#m() 经类句柄查找）。
+    for (const priv of info.privates) {
+      if (priv.kind !== "method" || !priv.isStatic) continue;
+      this.emit({ op: "load-local", binding: classTemp });
+      this.emit({
+        op: "push-const",
+        value: this.privMethodKey(priv.privId),
+      });
+      this.emit({ op: "load-local", binding: staticHomeTemp });
+      this.emit({ op: "make-method", function: priv.fnId! });
+      this.emit({ op: "set-property" });
+    }
+
+    // 7c. 静态私有字段：类定义时求值，写入模块级私有槽（每类一份）。
+    for (const priv of info.privates) {
+      if (priv.kind !== "static") continue;
+      if (priv.value) this.compileExpression(priv.value);
+      else this.emit({ op: "push-undefined" });
+      this.emit({ op: "set-priv-static", priv: priv.privId });
     }
 
     // 类句柄作为表达式结果留在栈顶。

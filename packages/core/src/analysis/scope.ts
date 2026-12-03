@@ -42,6 +42,18 @@ export interface ClassInfo {
   }[];
   /** 静态字段（在类定义时求值并挂到类对象上）。 */
   readonly staticFields: { readonly name: string; readonly value: Node }[];
+  /** 私有成员（#x）：字段 / 静态字段 / 方法，privId 为模块级唯一索引。 */
+  readonly privates: {
+    readonly name: string;
+    readonly privId: number;
+    readonly kind: "instance" | "static" | "method";
+    /** 字段初始值。 */
+    readonly value?: Node;
+    /** 方法体函数 id。 */
+    readonly fnId?: number;
+    /** 方法是否为 static。 */
+    readonly isStatic?: boolean;
+  }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
   superClass?: Node;
 }
@@ -89,6 +101,8 @@ export interface AnalyzedFunction {
   fixedParamCount: number;
   /** 类节点 → 类信息（构造函数 / 方法）。 */
   readonly classByNode: Map<Node, ClassInfo>;
+  /** 若本函数是某个类的方法 / 构造器，则为其所属类的信息（用于解析 #私有成员）。 */
+  classInfo?: ClassInfo;
   /** 是否为 async 函数。 */
   readonly async: boolean;
   /** 是否为严格模式函数（自身含 "use strict" 指令）。 */
@@ -138,6 +152,8 @@ export class ScopeAnalyzer {
 
   private nextBindingId = 0;
   private nextScopeId = 0;
+  /** 私有成员（#x）的模块级唯一索引。 */
+  private nextPrivId = 0;
 
   /** 分析入口函数，返回根分析结果；全部函数可通过 .functions 获取。 */
   analyze(fn: FunctionLikeNode): AnalyzedFunction {
@@ -413,6 +429,7 @@ export class ScopeAnalyzer {
       staticMethods: [],
       accessors: [],
       staticFields: [],
+      privates: [],
     };
     // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
     const superClass = asNode(field(node, "superClass"));
@@ -426,23 +443,51 @@ export class ScopeAnalyzer {
     if (!Array.isArray(methodNodes)) return info;
 
     // 第一遍：分类。构造器与实例字段延后处理（字段初始化需注入构造器 AST），
-    // 其余方法 / 访问器 / 静态字段就地分析。
+    // 其余方法 / 访问器 / 静态字段 / 私有成员就地分析。
     let ctorDef: Node | undefined;
     const instanceFields: {
       keyNode: Node;
       name: string;
       value: Node | undefined;
+      privId?: number;
+      isPrivate?: boolean;
     }[] = [];
 
     for (const m of methodNodes) {
       const method = asNode(m);
       if (!method) continue;
       if (method.type === "PropertyDefinition") {
+        const keyNode = asNode(field(method, "key"))!;
+        const value = asNode(field(method, "value"));
+        if (keyNode.type === "PrivateIdentifier") {
+          // 私有字段（#x）
+          const pName = String(field(keyNode, "name"));
+          const privId = this.nextPrivId++;
+          if (field(method, "static") === true) {
+            // 静态私有字段：类定义时求值。
+            if (value) this.visitExpression(value, ctx);
+            info.privates.push({ name: pName, privId, kind: "static", value });
+          } else {
+            // 实例私有字段：初始值注入构造器（同实例字段）。
+            info.privates.push({
+              name: pName,
+              privId,
+              kind: "instance",
+              value,
+            });
+            instanceFields.push({
+              keyNode,
+              name: pName,
+              value,
+              privId,
+              isPrivate: true,
+            });
+          }
+          continue;
+        }
         if (field(method, "computed") === true) {
           throw new Error("M4: computed class field names are not supported");
         }
-        const keyNode = asNode(field(method, "key"))!;
-        const value = asNode(field(method, "value"));
         const name =
           keyNode.type === "Identifier"
             ? String(field(keyNode, "name"))
@@ -462,10 +507,31 @@ export class ScopeAnalyzer {
           "M4: only method definitions are supported (class fields are not)",
         );
       }
+      const key = asNode(field(method, "key"))!;
+      if (key.type === "PrivateIdentifier") {
+        // 私有方法（#m）
+        const pName = String(field(key, "name"));
+        const privId = this.nextPrivId++;
+        const isStatic = field(method, "static") === true;
+        const value = asNode(field(method, "value"))!;
+        const child = this.analyzeFunction(
+          value as FunctionLikeNode,
+          ctx,
+          ctx.currentScope,
+        );
+        child.classInfo = info;
+        info.privates.push({
+          name: pName,
+          privId,
+          kind: "method",
+          fnId: child.id,
+          isStatic,
+        });
+        continue;
+      }
       if (field(method, "computed") === true) {
         throw new Error("M4: computed method names are not supported");
       }
-      const key = asNode(field(method, "key"))!;
       const name =
         key.type === "Identifier"
           ? String(field(key, "name"))
@@ -480,6 +546,7 @@ export class ScopeAnalyzer {
         ctx,
         ctx.currentScope,
       );
+      child.classInfo = info;
       const kind = String(field(method, "kind"));
       if (kind === "get" || kind === "set") {
         // 访问器：经 defineProperty 安装，函数体在自身作用域分析（可闭包外部绑定）。
@@ -496,11 +563,12 @@ export class ScopeAnalyzer {
       }
     }
 
-    // 第二遍：确定构造器。有实例字段时把 `this.name = <init>` 注入构造器体
-    // （基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
+    // 第二遍：确定构造器。有实例字段（含私有）时把 `this.name = <init>` / `this.#p = <init>`
+    // 注入构造器体（基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
     const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
     if (ctorNode !== undefined) {
       const child = this.analyzeFunction(ctorNode, ctx, ctx.currentScope);
+      child.classInfo = info;
       info.ctor = child.id;
     }
     return info;
@@ -509,7 +577,13 @@ export class ScopeAnalyzer {
   /** 依据实例字段与是否继承，构造「注入字段初始化后的」构造器节点（或 undefined）。 */
   private resolveCtor(
     ctorDef: Node | undefined,
-    instanceFields: { keyNode: Node; name: string; value: Node | undefined }[],
+    instanceFields: {
+      keyNode: Node;
+      name: string;
+      value: Node | undefined;
+      privId?: number;
+      isPrivate?: boolean;
+    }[],
     isDerived: boolean,
   ): FunctionLikeNode | undefined {
     if (instanceFields.length === 0) {
@@ -593,15 +667,21 @@ export class ScopeAnalyzer {
     return 0;
   }
 
-  /** 生成实例字段初始化语句 `this.name = <init>`。 */
+  /** 生成实例字段初始化语句 `this.name = <init>` 或 `this.#p = <init>`。 */
   private makeFieldInitStmt(f: {
     keyNode: Node;
     name: string;
     value: Node | undefined;
+    privId?: number;
+    isPrivate?: boolean;
   }): Node {
+    // 私有字段的 property 用原始 PrivateIdentifier 节点；普通字段用合成 Identifier。
+    const property = f.isPrivate
+      ? f.keyNode
+      : synNode("Identifier", { name: f.name });
     const member = synNode("MemberExpression", {
       object: synNode("ThisExpression", {}),
-      property: synNode("Identifier", { name: f.name }),
+      property,
       computed: false,
       optional: false,
     });

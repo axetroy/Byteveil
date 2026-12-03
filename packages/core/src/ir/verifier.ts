@@ -33,6 +33,14 @@ function stackEffect(instruction: IRInstruction): number {
       return -1;
     case "get-proto":
       return 0;
+    case "get-priv":
+      return 0;
+    case "set-priv":
+      return -2;
+    case "get-priv-static":
+      return 1;
+    case "set-priv-static":
+      return -1;
     case "construct":
       return -instruction.argc;
     case "store-local":
