@@ -11,13 +11,20 @@
  * 用法：
  *   node tests/test262/runner.mjs --root test262 --mode vm --es5 \
  *     --concurrency 8 --summary-out test262-summary-es5.json
- *   node tests/test262/gate.mjs
+ *   node tests/test262/gate.mjs test262-summary-es5.json
+ *
+ *   全量（不限 ES 版本）对比 summary.json：
+ *   node tests/test262/runner.mjs --root test262 --mode vm \
+ *     --concurrency 8 --summary-out test262-summary.json
+ *   node tests/test262/gate.mjs test262-summary.json tests/test262/baseline/summary.json
  */
 
 import { existsSync, readFileSync } from "node:fs";
 
-const BASELINE = "tests/test262/baseline/summary-es5.json";
+const DEFAULT_BASELINE = "tests/test262/baseline/summary-es5.json";
 const CURRENT = process.argv[2] ?? "test262-summary-es5.json";
+// 第二个参数可指定基线文件（如全量用 summary.json）；缺省沿用 ES5 基线。
+const BASELINE = process.argv[3] ?? DEFAULT_BASELINE;
 
 if (!existsSync(CURRENT)) {
   console.error(`找不到运行结果 ${CURRENT}，请先运行 Test262。`);
