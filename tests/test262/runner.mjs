@@ -19,10 +19,10 @@
  */
 
 import { readFile, readdir, writeFile, mkdtemp, rm } from "node:fs/promises";
-import { existsSync, appendFileSync, statSync } from "node:fs";
+import { existsSync, appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
-import { tmpdir, cpus } from "node:os";
+import { tmpdir, cpus, freemem } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -62,6 +62,28 @@ function createSandbox() {
 /** 已注入过 prelude 的共享 sandbox（避免重复执行 harness）。 */
 const injectedPreludes = new Set();
 
+/**
+ * harness 预编译缓存：同一份 prelude 只编译一次，之后可在任意新 realm 中直接执行。
+ * 编译（parse + codegen）比执行更贵，而 test262 的 harness 组合高度重复，
+ * 因此这里按 prelude 文本缓存 vm.Script，既省编译又保留「每用例独立 realm」的隔离性。
+ */
+const preludeScriptCache = new Map();
+
+function getPreludeScript(prelude) {
+  let script = preludeScriptCache.get(prelude);
+  if (!script) {
+    script = new vm.Script(prelude, { filename: "harness.js" });
+    preludeScriptCache.set(prelude, script);
+  }
+  return script;
+}
+
+/**
+ * 同进程执行源码（node:vm）。
+ * @param {string} source - 测试源码
+ * @param {boolean} fresh - 是否新建 context（false 时用共享 context）
+ * @param {string} prelude - harness 代码（字符串形式）
+ */
 function runInProcess(source, fresh = false, prelude = "") {
   if (!fresh && !sharedSandbox) {
     sharedSandbox = createSandbox();
@@ -70,7 +92,8 @@ function runInProcess(source, fresh = false, prelude = "") {
   const sandbox = fresh ? createSandbox() : sharedSandbox;
   try {
     if (prelude && (fresh || !injectedPreludes.has(prelude))) {
-      vm.runInContext(prelude, sandbox, {
+      // 预编译脚本可在不同 context 中重复执行，语义与 vm.runInContext 一致。
+      getPreludeScript(prelude).runInContext(sandbox, {
         timeout: 5000,
         filename: "harness.js",
       });
@@ -194,14 +217,16 @@ function isIgnored(relPath, patterns) {
 
 export async function runFile(file, root, options = {}) {
   const mode = options.mode ?? "differential";
-  const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "bv262-")));
-  const ownDir = !options.dir;
+  // exec!==inprocess 时才需要落盘目录；同进程模式无需临时目录，省掉每文件的 mkdtemp/rm。
+  const needDir = (options.exec ?? "inprocess") !== "inprocess";
+  const dir = needDir ? (options.dir ?? (await mkdtemp(join(tmpdir(), "bv262-")))) : undefined;
+  const ownDir = needDir && !options.dir;
   try {
-    // 跳过超大用例（避免单个文件撑爆 worker 堆）。
-    if (statSync(file).size > 1_000_000) {
+    const raw = await readFile(file, "utf8");
+    // 跳过超大用例（避免单个文件撑爆 worker 堆）。读后再判长度，省一次 stat 系统调用。
+    if (raw.length > 1_000_000) {
       return { file, status: "skip", reason: "too-large" };
     }
-    const raw = await readFile(file, "utf8");
     const { flags, features, includes, body } = parseFrontmatter(raw);
     const harness = root ? await loadHarness(root, includes) : "";
 
@@ -381,33 +406,59 @@ export async function runDir(root, filter, options = {}) {
     }
     // 分批处理：每批重建 worker，内存有界，避免长跑 OOM。
     const BATCH = 1000;
+    // 每个 worker 的堆上限按「可用内存 / 并发数」自适应，避免多 worker 叠加把机器打爆
+    // （固定 2GB × 16 worker 在 16 核机器上必然 OOM）。
+    const heapCapMb = Math.max(
+      512,
+      Math.min(2048, Math.floor((freemem() * 0.6) / concurrency / 1024 / 1024)),
+    );
+    // 单个 worker 崩溃（OOM）不应终止整轮：用新 worker 续跑该切片剩余文件。
+    const runSlice = (slice) =>
+      new Promise((resolve, reject) => {
+        let lastProgress = "";
+        let settled = 0;
+        const w = new Worker(workerUrl, {
+          workerData: { root, options: plainOptions, files: slice },
+          resourceLimits: { maxOldGenerationSizeMb: heapCapMb, stackSizeMb: 32 },
+        });
+        w.on("message", (m) => {
+          if (m && m.progress) return void (lastProgress = m.progress);
+          if (m && m.done) return resolve(settled);
+          settled++;
+          results.push(m);
+          if (options.onResult) options.onResult(m);
+        });
+        w.on("error", (e) => {
+          console.error(`worker error at: ${lastProgress}`);
+          reject(Object.assign(e, { settled }));
+        });
+      });
+    const runSliceResilient = async (slice) => {
+      let rest = slice;
+      for (let attempt = 0; attempt < 2 && rest.length; attempt++) {
+        try {
+          await runSlice(rest);
+          return;
+        } catch (err) {
+          rest = rest.slice(err.settled ?? 0);
+          if (attempt === 1 && rest.length) {
+            // 重试仍失败（多为堆上限不足）：退回主线程串行执行剩余文件，
+            // 宁可慢也不把用例错记为 error，保证结果可信。
+            for (const file of rest) {
+              const r = await handle(file);
+              if (r) results.push(r);
+            }
+            return;
+          }
+        }
+      }
+    };
     for (let start = 0; start < tasks.length; start += BATCH) {
       const batch = tasks.slice(start, start + BATCH);
       const n = Math.min(concurrency, batch.length);
       const slices = Array.from({ length: n }, () => []);
       batch.forEach((f, i) => slices[i % n].push(f));
-      await Promise.all(
-        slices.map(
-          (slice) =>
-            new Promise((resolve, reject) => {
-            let lastProgress = "";
-            const w = new Worker(workerUrl, {
-              workerData: { root, options: plainOptions, files: slice },
-              resourceLimits: { maxOldGenerationSizeMb: 2048, stackSizeMb: 32 },
-            });
-            w.on("message", (m) => {
-              if (m && m.progress) return void (lastProgress = m.progress);
-              if (m && m.done) return resolve();
-              results.push(m);
-              if (options.onResult) options.onResult(m);
-            });
-            w.on("error", (e) => {
-              console.error(`worker error at: ${lastProgress}`);
-              reject(e);
-            });
-          }),
-        ),
-      );
+      await Promise.all(slices.map(runSliceResilient));
     }
     return results;
   }
@@ -520,11 +571,21 @@ if (resumeFile) {
   }
 }
 
-// 逐文件流式写入（JSONL），中途中断也能保留已完成结果。
+// 批量写入优化：减少 I/O 系统调用次数
+const WRITE_BATCH = 50; // 每 50 条结果批量写入一次
+let writeBuffer = [];
+
+const flushBuffer = () => {
+  if (writeBuffer.length > 0 && perFile) {
+    appendFileSync(perFile, writeBuffer.join("\n") + "\n");
+    writeBuffer = [];
+  }
+};
+
+// 逐文件流式写入（JSONL），批量优化，中途中断也能保留已完成结果。
 const onResult = perFile
-  ? (r) =>
-      appendFileSync(
-        perFile,
+  ? (r) => {
+      writeBuffer.push(
         JSON.stringify({
           file: relative(root, r.file).split("\\").join("/"),
           status: r.status,
@@ -532,8 +593,10 @@ const onResult = perFile
           compile: r.compileError ? r.compileError.split("\n")[0] : undefined,
           native: r.native && !r.native.ok ? r.native.error.split("\n")[0] : undefined,
           vm: r.vm && !r.vm.ok ? r.vm.error.split("\n")[0] : undefined,
-        }) + "\n",
-      )
+        })
+      );
+      if (writeBuffer.length >= WRITE_BATCH) flushBuffer();
+    }
   : undefined;
 
 if (perFile && !resumeFile) await writeFile(perFile, "");
@@ -550,6 +613,10 @@ const results = await runDir(root, filter, {
   freshRealm,
   limit,
 });
+
+// 刷新剩余缓冲区
+flushBuffer();
+
 const summary = summarize(results);
 
 console.log(JSON.stringify(summary, null, 2));
