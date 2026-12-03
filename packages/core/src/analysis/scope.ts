@@ -120,6 +120,15 @@ function asNode(value: unknown): Node | undefined {
   return undefined;
 }
 
+/**
+ * 构造合成 AST 节点（无源码偏移，start/end 置 0）。
+ * 用于把实例字段初始化注入构造器 / 合成构造器；编译器只读 type 与具名字段，
+ * 偏移仅用于诊断与源码映射，故 0 值可安全占位。
+ */
+function synNode(type: string, extra: Record<string, unknown>): Node {
+  return { type, start: 0, end: 0, ...extra } as unknown as Node;
+}
+
 export class ScopeAnalyzer {
   private readonly scopes: Scope[] = [];
   private readonly bindings = new Map<BindingId, Binding>();
@@ -397,7 +406,7 @@ export class ScopeAnalyzer {
     }
   }
 
-  /** 分析类体：构造函数、方法、静态字段（拒绝实例字段 / 计算名）。 */
+  /** 分析类体：构造 / 方法 / 访问器 / 静态字段，并把实例字段初始化注入构造器。 */
   private analyzeClass(node: Node, ctx: FuncContext): ClassInfo {
     const info: ClassInfo = {
       methods: [],
@@ -407,6 +416,7 @@ export class ScopeAnalyzer {
     };
     // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
     const superClass = asNode(field(node, "superClass"));
+    const isDerived = superClass !== undefined;
     if (superClass) {
       this.visitExpression(superClass, ctx);
       info.superClass = superClass;
@@ -415,6 +425,15 @@ export class ScopeAnalyzer {
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];
     if (!Array.isArray(methodNodes)) return info;
 
+    // 第一遍：分类。构造器与实例字段延后处理（字段初始化需注入构造器 AST），
+    // 其余方法 / 访问器 / 静态字段就地分析。
+    let ctorDef: Node | undefined;
+    const instanceFields: {
+      keyNode: Node;
+      name: string;
+      value: Node | undefined;
+    }[] = [];
+
     for (const m of methodNodes) {
       const method = asNode(m);
       if (!method) continue;
@@ -422,19 +441,20 @@ export class ScopeAnalyzer {
         if (field(method, "computed") === true) {
           throw new Error("M4: computed class field names are not supported");
         }
-        if (field(method, "static") !== true) {
-          throw new Error(
-            "M4: only method definitions are supported (instance class fields are not)",
-          );
-        }
-        const key = asNode(field(method, "key"))!;
+        const keyNode = asNode(field(method, "key"))!;
+        const value = asNode(field(method, "value"));
         const name =
-          key.type === "Identifier"
-            ? String(field(key, "name"))
-            : String(field(key, "value"));
-        const value = asNode(field(method, "value"))!;
-        this.visitExpression(value, ctx);
-        info.staticFields.push({ name, value });
+          keyNode.type === "Identifier"
+            ? String(field(keyNode, "name"))
+            : String(field(keyNode, "value"));
+        if (field(method, "static") === true) {
+          // 静态字段：类定义时求值，挂到类句柄。
+          if (value) this.visitExpression(value, ctx);
+          info.staticFields.push({ name, value: value! });
+          continue;
+        }
+        // 实例字段：值在构造器作用域分析（可捕获形参与 this），此处仅记录。
+        instanceFields.push({ keyNode, name, value });
         continue;
       }
       if (method.type !== "MethodDefinition") {
@@ -450,6 +470,10 @@ export class ScopeAnalyzer {
         key.type === "Identifier"
           ? String(field(key, "name"))
           : String(field(key, "value"));
+      if (String(field(method, "kind")) === "constructor") {
+        ctorDef = method;
+        continue;
+      }
       const value = asNode(field(method, "value"))!;
       const child = this.analyzeFunction(
         value as FunctionLikeNode,
@@ -465,15 +489,131 @@ export class ScopeAnalyzer {
           static: field(method, "static") === true,
           id: child.id,
         });
-      } else if (kind === "constructor") {
-        info.ctor = child.id;
       } else if (field(method, "static") === true) {
         info.staticMethods.push({ name, id: child.id });
       } else {
         info.methods.push({ name, id: child.id });
       }
     }
+
+    // 第二遍：确定构造器。有实例字段时把 `this.name = <init>` 注入构造器体
+    // （基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
+    const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
+    if (ctorNode !== undefined) {
+      const child = this.analyzeFunction(ctorNode, ctx, ctx.currentScope);
+      info.ctor = child.id;
+    }
     return info;
+  }
+
+  /** 依据实例字段与是否继承，构造「注入字段初始化后的」构造器节点（或 undefined）。 */
+  private resolveCtor(
+    ctorDef: Node | undefined,
+    instanceFields: { keyNode: Node; name: string; value: Node | undefined }[],
+    isDerived: boolean,
+  ): FunctionLikeNode | undefined {
+    if (instanceFields.length === 0) {
+      // 无实例字段：原样使用显式构造器（可能没有）。
+      if (!ctorDef) return undefined;
+      return asNode(field(ctorDef, "value")) as unknown as FunctionLikeNode;
+    }
+
+    const fieldStmts = instanceFields.map((f) => this.makeFieldInitStmt(f));
+    const restParam = synNode("RestElement", {
+      argument: synNode("Identifier", { name: "bvRestArgs" }),
+    });
+
+    if (ctorDef) {
+      const value = asNode(field(ctorDef, "value"))!;
+      const body = asNode(field(value, "body"));
+      let original: Node[] = [];
+      if (
+        body &&
+        body.type === "BlockStatement" &&
+        Array.isArray(field(body, "body"))
+      ) {
+        original = (field(body, "body") as unknown[])
+          .map(asNode)
+          .filter((x): x is Node => !!x);
+      }
+      // 派生类字段初始化须在 super() 之后；找首个顶层 super() 调用，否则退化为体首。
+      const insertAt = isDerived ? this.findFirstSuperCallIndex(original) : 0;
+      const newBody = synNode("BlockStatement", {
+        body: [
+          ...original.slice(0, insertAt),
+          ...fieldStmts,
+          ...original.slice(insertAt),
+        ],
+      });
+      return {
+        ...(value as unknown as Record<string, unknown>),
+        body: newBody,
+      } as unknown as FunctionLikeNode;
+    }
+
+    // 合成构造器：派生类转发 super(...args)，随后初始化字段。
+    const stmts: Node[] = [];
+    if (isDerived) {
+      stmts.push(
+        synNode("ExpressionStatement", {
+          expression: synNode("CallExpression", {
+            callee: synNode("Super", {}),
+            arguments: [
+              synNode("SpreadElement", {
+                argument: synNode("Identifier", { name: "bvRestArgs" }),
+              }),
+            ],
+          }),
+        }),
+      );
+    }
+    stmts.push(...fieldStmts);
+    return synNode("FunctionExpression", {
+      id: null,
+      params: [restParam],
+      body: synNode("BlockStatement", { body: stmts }),
+      async: false,
+      generator: false,
+    }) as unknown as FunctionLikeNode;
+  }
+
+  /** 构造器体首个顶层 super(...) 调用语句下标；找不到返回 0（退化为体首插入）。 */
+  private findFirstSuperCallIndex(statements: Node[]): number {
+    for (let i = 0; i < statements.length; i++) {
+      const stmt = statements[i]!;
+      if (stmt.type !== "ExpressionStatement") continue;
+      const expr = asNode(field(stmt, "expression"));
+      if (
+        expr?.type === "CallExpression" &&
+        asNode(field(expr, "callee"))?.type === "Super"
+      ) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  /** 生成实例字段初始化语句 `this.name = <init>`。 */
+  private makeFieldInitStmt(f: {
+    keyNode: Node;
+    name: string;
+    value: Node | undefined;
+  }): Node {
+    const member = synNode("MemberExpression", {
+      object: synNode("ThisExpression", {}),
+      property: synNode("Identifier", { name: f.name }),
+      computed: false,
+      optional: false,
+    });
+    // 无初始化器的字段（`x;`）等价于 `x = undefined`。
+    const right = f.value ?? synNode("Identifier", { name: "undefined" });
+    return synNode("ExpressionStatement", {
+      expression: synNode("AssignmentExpression", {
+        left: member,
+        operator: "=",
+        right,
+      }),
+    });
   }
 
   // —— 语句遍历 ——

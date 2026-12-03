@@ -60,6 +60,8 @@ export interface VMClassHandle {
   readonly ctor: number;
   /** 父类构造（`extends` 时存在），用于静态继承与默认派生构造。 */
   readonly superCtor?: unknown;
+  /** 类定义处的环境记录（构造器闭包环境），供 CONSTRUCT / 宿主 new 传入构造器。 */
+  readonly ctorEnv?: EnvironmentRecord;
 }
 
 /** 运行时构造类的可构造函数（typeof 为 "function"，可 new，原型 constructor 自指）。 */
@@ -67,7 +69,7 @@ export function buildClassFunction(
   rt: {
     callSync(
       functionId: number,
-      env: undefined,
+      env: EnvironmentRecord | undefined,
       thisArg: unknown,
       args: unknown[],
       home?: object,
@@ -76,18 +78,13 @@ export function buildClassFunction(
   proto: object,
   ctor: number,
   superCtor?: unknown,
+  ctorEnv?: EnvironmentRecord,
 ): unknown {
   const C = function (this: unknown, ...args: unknown[]) {
-    // 宿主侧 new C()：创建实例并执行构造函数。
+    // 宿主侧 new C()：创建实例并执行构造函数（构造器闭包环境为类定义处环境）。
     const instance = this instanceof C ? this : Object.create(proto);
     if (ctor !== NO_NAME) {
-      rt.callSync(
-        ctor,
-        undefined,
-        instance,
-        args,
-        Object.getPrototypeOf(proto),
-      );
+      rt.callSync(ctor, ctorEnv, instance, args, Object.getPrototypeOf(proto));
     } else if (superCtor !== undefined) {
       // 派生类无显式构造函数：默认执行父构造。
       Reflect.apply(superCtor as (...a: unknown[]) => unknown, instance, args);
@@ -108,8 +105,9 @@ export function buildClassFunction(
     // 静态继承：C.__proto__ = 父构造，使静态方法 / 字段可经原型链查找。
     Object.setPrototypeOf(C, superCtor as object);
   }
-  // 将 superCtor 挂到类句柄上，供 CONSTRUCT 默认派生构造读取。
+  // 将 superCtor 与构造器闭包环境挂到类句柄上，供 CONSTRUCT 默认派生构造 / 构造器读取。
   Object.defineProperty(C, "superCtor", { value: superCtor });
+  Object.defineProperty(C, "ctorEnv", { value: ctorEnv });
   return C;
 }
 
@@ -395,7 +393,15 @@ function* runGenerator(
         case OP.MAKE_CLASS: {
           const ctor = reader.readU32();
           const proto = popStack(frame);
-          frame.stack.push(buildClassFunction(rt, proto as object, ctor));
+          frame.stack.push(
+            buildClassFunction(
+              rt,
+              proto as object,
+              ctor,
+              undefined,
+              frame.environment,
+            ),
+          );
           break;
         }
         case OP.MAKE_DERIVED_CLASS: {
@@ -403,7 +409,13 @@ function* runGenerator(
           const superCtor = popStack(frame);
           const proto = popStack(frame);
           frame.stack.push(
-            buildClassFunction(rt, proto as object, ctor, superCtor),
+            buildClassFunction(
+              rt,
+              proto as object,
+              ctor,
+              superCtor,
+              frame.environment,
+            ),
           );
           break;
         }
@@ -437,18 +449,19 @@ function* runGenerator(
                   callee.ctor,
                   argv,
                   instance,
-                  undefined,
+                  callee.ctorEnv,
                   home,
                 );
                 frame.stack.push(p);
               } else {
+                // 构造器闭包环境 = 类定义处环境，使实例字段初始化可捕获外层变量。
                 pushFrame(
                   frames,
                   module,
                   callee.ctor,
                   instance,
                   argv,
-                  undefined,
+                  callee.ctorEnv,
                   home,
                 );
                 frames[frames.length - 1]!.constructResult = instance;

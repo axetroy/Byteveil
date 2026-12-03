@@ -89,16 +89,17 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: operand stack underflow"); } return stack.pop(); }
   function isHandle(v) { return v != null && (typeof v === "function" || typeof v === "object") && v.__byteveilVM === true; }
   function isClassHandle(v) { return (typeof v === "function" || typeof v === "object") && v !== null && v.__byteveilClass === true; }
-  function buildClass(rt, proto, ctor) {
+  function buildClass(rt, proto, ctor, ctorEnv) {
     var C = function () {
       var instance = this instanceof C ? this : Object.create(proto);
-      if (ctor !== NO_NAME) { rt.callSync(ctor, undefined, instance, Array.from(arguments)); }
+      if (ctor !== NO_NAME) { rt.callSync(ctor, ctorEnv, instance, Array.from(arguments)); }
       return instance;
     };
     Object.defineProperty(C, "prototype", { value: proto, writable: false });
     Object.defineProperty(proto, "constructor", { value: C, writable: true, configurable: true, enumerable: false });
     Object.defineProperty(C, "__byteveilClass", { value: true });
     Object.defineProperty(C, "ctor", { value: ctor });
+    Object.defineProperty(C, "ctorEnv", { value: ctorEnv });
     return C;
   }
   function callHost(fn, thisArg, args) {
@@ -234,8 +235,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
         case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
-        case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc)); break; }
-        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc, frame.environment)); break; }
+        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
