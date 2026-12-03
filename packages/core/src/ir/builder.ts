@@ -1633,20 +1633,57 @@ export class IRBuilder {
         if (prop.type !== "Property") {
           throw new Error("IR 构建错误：不支持的对象属性类型");
         }
-        this.emit({ op: "load-local", binding: obj });
+        const kind = String(field(prop, "kind"));
+        // 键只求值一次，存入临时槽。
+        const key = this.newTemp();
         if (field(prop, "computed") === true) {
           this.compileExpression(asNode(field(prop, "key"))!);
         } else {
-          const key = asNode(field(prop, "key"))!;
-          if (key.type === "Identifier") {
-            this.emit({ op: "push-const", value: String(field(key, "name")) });
+          const keyNode = asNode(field(prop, "key"))!;
+          if (keyNode.type === "Identifier") {
+            this.emit({
+              op: "push-const",
+              value: String(field(keyNode, "name")),
+            });
           } else {
             this.emit({
               op: "push-const",
-              value: field(key, "value") as never,
+              value: field(keyNode, "value") as never,
             });
           }
         }
+        this.emit({ op: "store-local", binding: key });
+
+        if (kind !== "init") {
+          // getter / setter：构造访问器描述符后交给 Object.defineProperty。
+          this.emit({ op: "new-object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: kind });
+          this.compileExpression(asNode(field(prop, "value"))!);
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "enumerable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "configurable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          const desc = this.newTemp();
+          this.emit({ op: "store-local", binding: desc });
+          this.emit({ op: "load-global", name: "Object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "defineProperty" });
+          this.emit({ op: "get-property" });
+          this.emit({ op: "load-local", binding: obj });
+          this.emit({ op: "load-local", binding: key });
+          this.emit({ op: "load-local", binding: desc });
+          this.emit({ op: "call", argc: 3 });
+          this.emit({ op: "pop" });
+          continue;
+        }
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
         this.compileExpression(asNode(field(prop, "value"))!);
         this.emit({ op: "set-property" });
       }

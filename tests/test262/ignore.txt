@@ -19,7 +19,6 @@
 # vm 模式现在每个用例独立 realm，破坏性断言不再互相污染。
 
 @reason M4 不支持的语句类型: WithStatement
-@reason M4 暂不支持 getter / setter
 @reason M4 不支持的表达式类型: Super
 @reason M4 仅支持方法定义
 @reason M4 不支持的表达式类型: YieldExpression

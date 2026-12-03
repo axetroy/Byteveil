@@ -754,9 +754,6 @@ export class ScopeAnalyzer {
             if (prop.type !== "Property") {
               throw new Error("M4 暂不支持的对象属性类型");
             }
-            if (String(field(prop, "kind")) !== "init") {
-              throw new Error("M4 暂不支持 getter / setter");
-            }
             if (field(prop, "computed") === true) {
               this.visitExpression(asNode(field(prop, "key")), ctx);
             }
