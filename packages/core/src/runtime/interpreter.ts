@@ -256,6 +256,23 @@ function makeGeneratorObject(
     // 生成器内部出现 await（不支持）：直接返回该值。
     return { value: res.value, done: false };
   };
+  // 异步生成器（async function*）：返回 async 迭代器，next/return/throw 返回
+  // Promise，且自身为 Symbol.asyncIterator。仅支持「仅 yield、无内层 await」的
+  // 异步生成器（同步驱动即可），内层 await 属 M8 生成器增强，仍不支持。
+  if (isAsyncFunction(rt.module, functionId)) {
+    const asyncIterator = {
+      next: (value?: unknown) => Promise.resolve(step("next", value)),
+      return: (value?: unknown) => Promise.resolve(step("return", value)),
+      throw: (value?: unknown) => Promise.resolve(step("throw", value)),
+      [Symbol.asyncIterator]() {
+        return asyncIterator;
+      },
+      [Symbol.iterator]() {
+        return asyncIterator;
+      },
+    };
+    return asyncIterator as unknown as Generator<unknown, unknown, unknown>;
+  }
   const iterator: Generator<unknown, unknown, unknown> = {
     next: (value?: unknown) => step("next", value),
     return: (value?: unknown) => step("return", value),

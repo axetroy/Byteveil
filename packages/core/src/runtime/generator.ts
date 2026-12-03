@@ -146,6 +146,18 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       }
       return { value: res.value, done: false };
     }
+    // 异步生成器：返回 async 迭代器（next/return/throw 返回 Promise，自身为
+    // Symbol.asyncIterator）。仅支持「仅 yield、无内层 await」的异步生成器。
+    if (isAsync(rt.module, fid)) {
+      var ait = {
+        next: function (v) { return Promise.resolve(step("next", v)); },
+        "return": function (v) { return Promise.resolve(step("return", v)); },
+        "throw": function (v) { return Promise.resolve(step("throw", v)); },
+      };
+      ait[Symbol.asyncIterator] = function () { return ait; };
+      ait[Symbol.iterator] = function () { return ait; };
+      return ait;
+    }
     var it = {
       next: function (v) { return step("next", v); },
       "return": function (v) { return step("return", v); },

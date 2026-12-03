@@ -746,17 +746,22 @@ export class IRBuilder {
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
     const body = asNode(field(node, "body"))!;
+    // `for await...of`：同一循环体，仅迭代协议与 await 点不同。
+    const isAwait = field(node, "await") === true;
     const iterTemp = this.newTemp();
     const itTemp = this.newTemp();
     const resultTemp = this.newTemp();
 
-    // iterator = right[Symbol.iterator]()
+    // iterator = right[Symbol.asyncIterator|iterator]()
     this.compileExpression(right);
     this.emit({ op: "store-local", binding: iterTemp });
     this.emit({ op: "load-local", binding: iterTemp });
     this.emit({ op: "dup" });
     this.emit({ op: "load-global", name: "Symbol" });
-    this.emit({ op: "push-const", value: "iterator" });
+    this.emit({
+      op: "push-const",
+      value: isAwait ? "asyncIterator" : "iterator",
+    });
     this.emit({ op: "get-property" });
     this.emit({ op: "get-property" });
     this.emit({ op: "call", argc: 0 });
@@ -768,12 +773,13 @@ export class IRBuilder {
     this.terminate({ op: "jump", target: loopBlock.id });
 
     this.start(loopBlock.id);
-    // result = it.next()
+    // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
     this.emit({ op: "load-local", binding: itTemp });
     this.emit({ op: "dup" });
     this.emit({ op: "push-const", value: "next" });
     this.emit({ op: "get-property" });
     this.emit({ op: "call", argc: 0 });
+    if (isAwait) this.emit({ op: "await" });
     this.emit({ op: "store-local", binding: resultTemp });
     // if (result.done) exit
     this.emit({ op: "load-local", binding: resultTemp });
