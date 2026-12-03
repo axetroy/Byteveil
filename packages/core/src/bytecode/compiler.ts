@@ -210,6 +210,9 @@ function emitBinary(builder: BytecodeBuilder, operator: BinaryOperator): void {
     case "%":
       builder.mod();
       return;
+    case "**":
+      builder.exp();
+      return;
     case "===":
       builder.strictEq();
       return;
@@ -296,6 +299,8 @@ function emitUnary(builder: BytecodeBuilder, operator: UnaryOperator): void {
       builder.not();
       return;
     case "+":
+      // 一元加号执行 ToNumber（会触发 valueOf / 对 Symbol、BigInt 抛错）。
+      builder.toNumber();
       return;
     case "typeof":
       builder.typeof_();

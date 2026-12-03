@@ -174,6 +174,14 @@ export class BytecodeBuilder {
     this.emit(OP.MUL);
     return this;
   }
+  exp(): this {
+    this.emit(OP.EXP);
+    return this;
+  }
+  toNumber(): this {
+    this.emit(OP.TO_NUMBER);
+    return this;
+  }
   div(): this {
     this.emit(OP.DIV);
     return this;

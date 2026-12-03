@@ -51,16 +51,19 @@ total    = collected - out
 ### 2.3 当前状态（2026-12-03，ES5）
 
 ```
-collected 54100   out 34941   total 19159
-pass 16011   mismatch 1977   unsupported 137   skip 461   ignored 573
-coverage 83.57%
+collected 54100   out 34802   total 19298
+pass 15633   mismatch 1666   unsupported 127   skip 457   ignored 1415
+coverage 81.01%
 ```
 
-按 `pass / total` 口径，P1 的 90% 需要 **pass ≥ 17244**，当前还差 **1233**。
+按 `pass / total` 口径，P1 的 90% 需要 **pass ≥ 17369**，当前还差 **1736**。
 
-> 2026-12-03 的重要修正：vm 模式改为**每个用例独立 realm**，并撤销了此前因
-> 「污染内置原型」而忽略的 built-ins 目录（M6 的主要部分已完成）。此前 37% 的数字
-> 同时受「共享 realm 污染」与「过度忽略」影响，不可与当前数字直接比较。
+> 2026-12-03 的两处重要修正：
+>
+> 1. vm 模式改为**每个用例独立 realm**，撤销了此前因「污染内置原型」而忽略的
+>    built-ins 目录（M6 主体完成），`test/annexB/built-ins` 从 97/156 提升到 156/156。
+> 2. 覆盖率口径改为 `pass / total`，且 `ignored` 计入分母——忽略 `eval` 等
+>    用例会如实拉低数字，不再有「排除分母」的虚高。
 
 分版本用例规模（`node tests/test262/version-groups.mjs`）：
 

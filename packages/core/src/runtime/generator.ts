@@ -177,6 +177,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 22: throw pop(frame.stack);
         case 23: return undefined;
         case 24: { var r24 = pop(frame.stack); var l24 = pop(frame.stack); frame.stack.push(l24 % r24); break; }
+        case 59: { var r59 = pop(frame.stack); var l59 = pop(frame.stack); frame.stack.push(l59 ** r59); break; }
         case 25: { var r25 = pop(frame.stack); var l25 = pop(frame.stack); frame.stack.push(l25 !== r25); break; }
         case 26: { var r26 = pop(frame.stack); var l26 = pop(frame.stack); frame.stack.push(l26 == r26); break; }
         case 27: { var r27 = pop(frame.stack); var l27 = pop(frame.stack); frame.stack.push(l27 != r27); break; }
@@ -194,6 +195,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
         case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc)); break; }
         case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs); frames[frames.length - 1].constructResult = inst; } } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: 构造目标不可构造"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
         case 44: { var i44 = r.u32(); var l44 = pop(frame.stack); frame.stack.push(l44 - module.constants[i44]); break; }
         case 45: { var i45 = r.u32(); var l45 = pop(frame.stack); frame.stack.push(l45 * module.constants[i45]); break; }

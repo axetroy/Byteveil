@@ -1,13 +1,13 @@
 {
   "collected": 54100,
-  "total": 19159,
-  "pass": 16011,
-  "mismatch": 1977,
-  "unsupported": 137,
+  "total": 19298,
+  "pass": 15633,
+  "mismatch": 1666,
+  "unsupported": 127,
   "native-fail": 0,
-  "skip": 461,
-  "ignored": 573,
+  "skip": 457,
+  "ignored": 1415,
   "error": 0,
-  "out": 34941,
-  "coverage": 0.8356907980583538
+  "out": 34802,
+  "coverage": 0.8100839465229558
 }

@@ -32,7 +32,8 @@ export type BinaryOperator =
   | ">>"
   | ">>>"
   | "instanceof"
-  | "in";
+  | "in"
+  | "**";
 
 export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void" | "~";
 

@@ -24,5 +24,10 @@
 @reason M4 仅支持方法定义（不支持类字段）
 @reason M4 不支持的表达式类型: YieldExpression
 
+# eval：不实现（需运行时动态编译 + 作用域注入）
+test/language/eval-code/*
+test/annexB/language/eval-code/*
+test/staging/sm/eval/*
+
 # 故意分配超大内存、会撑爆同进程执行的用例
 test/built-ins/ArrayBuffer/*allocation*

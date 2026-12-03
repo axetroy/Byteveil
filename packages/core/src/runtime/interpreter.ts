@@ -363,6 +363,13 @@ function* runGenerator(
           frame.stack.push((left as number) % (right as number));
           break;
         }
+        case OP.EXP: {
+          const right = popStack(frame);
+          const left = popStack(frame);
+          // ** 与原生一致：使用 ToNumeric 语义（BigInt 也可）。
+          frame.stack.push((left as number) ** (right as number));
+          break;
+        }
         case OP.STRICT_EQ: {
           const right = popStack(frame);
           const left = popStack(frame);
@@ -473,6 +480,10 @@ function* runGenerator(
           }
           break;
         }
+        case OP.TO_NUMBER:
+          // 一元加号语义：ToNumber（对象走 valueOf/toString；BigInt/Symbol 抛错）。
+          frame.stack.push(+(popStack(frame) as number));
+          break;
         case OP.AWAIT: {
           // 挂起当前任务，等待被 await 的 Promise settle。
           const awaited = popStack(frame);

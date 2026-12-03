@@ -769,6 +769,10 @@ export class ScopeAnalyzer {
         return;
       }
 
+      case "ChainExpression":
+        this.visitExpression(asNode(field(node, "expression")), ctx);
+        return;
+
       case "TemplateLiteral": {
         const expressions = field(node, "expressions");
         if (Array.isArray(expressions)) {

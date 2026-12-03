@@ -908,6 +908,10 @@ export class IRBuilder {
 
     switch (node.type) {
       case "Literal": {
+        // BigInt 常量暂不支持（常量池无对应类型，避免静默损坏）。
+        if (field(node, "bigint") !== undefined) {
+          throw new Error("M4 暂不支持 BigInt 字面量");
+        }
         const regex = field(node, "regex") as
           { pattern: string; flags: string } | undefined;
         if (regex) {
@@ -993,6 +997,10 @@ export class IRBuilder {
         return;
       }
 
+      case "ChainExpression":
+        this.compileChain(node);
+        return;
+
       case "TaggedTemplateExpression":
         this.compileTaggedTemplate(node);
         return;
@@ -1050,11 +1058,23 @@ export class IRBuilder {
 
     const rightBlock = this.newBlock();
     const endBlock = this.newBlock();
-    this.terminate(
-      operator === "&&"
-        ? { op: "branch", then: rightBlock.id, else: endBlock.id }
-        : { op: "branch", then: endBlock.id, else: rightBlock.id },
-    );
+    if (operator === "??") {
+      // 空值合并：左值为 null/undefined 时才求右值。
+      this.emit({ op: "load-local", binding: tmp });
+      this.emit({ op: "push-const", value: null });
+      this.emit({ op: "binary", operator: "==" });
+      this.terminate({
+        op: "branch",
+        then: rightBlock.id,
+        else: endBlock.id,
+      });
+    } else {
+      this.terminate(
+        operator === "&&"
+          ? { op: "branch", then: rightBlock.id, else: endBlock.id }
+          : { op: "branch", then: endBlock.id, else: rightBlock.id },
+      );
+    }
 
     this.start(rightBlock.id);
     this.compileExpression(asNode(field(node, "right"))!);
@@ -1090,7 +1110,8 @@ export class IRBuilder {
     else if (operator === "!") this.emit({ op: "unary", operator: "!" });
     else if (operator === "~") this.emit({ op: "unary", operator: "~" });
     else if (operator === "+") {
-      // 一元加：恒等，无需指令。
+      // 一元加：执行 ToNumber（会触发 valueOf，BigInt/Symbol 抛 TypeError）。
+      this.emit({ op: "unary", operator: "+" });
     } else if (operator === "typeof") {
       this.emit({ op: "unary", operator: "typeof" });
     } else if (operator === "void") {
@@ -1399,10 +1420,60 @@ export class IRBuilder {
     }
   }
 
+  /** 去掉 ChainExpression 外壳，返回内部表达式（括号不破坏引用语义）。 */
+  private static unwrapChain(node: Node): Node {
+    return node.type === "ChainExpression"
+      ? (field(node, "expression") as Node)
+      : node;
+  }
+
   private compileCall(node: Node): void {
-    const callee = asNode(field(node, "callee"))!;
+    const calleeNode = asNode(field(node, "callee"))!;
+    const callee = IRBuilder.unwrapChain(calleeNode);
     const args = field(node, "arguments");
     const list = Array.isArray(args) ? args : [];
+
+    if (
+      calleeNode.type === "ChainExpression" &&
+      callee.type === "MemberExpression"
+    ) {
+      // 可选链结果作为调用目标：保留接收者（`(a?.b)()` 的 this 为 a），
+      // 若链被短路则调用 undefined 并抛 TypeError。
+      const exit = this.newBlock();
+      const recv = this.newTemp();
+      const fn = this.newTemp();
+
+      this.compileChainNode(asNode(field(callee, "object"))!, exit.id);
+      this.emit({ op: "store-local", binding: recv });
+      if (field(callee, "optional") === true) {
+        this.emitChainGuard(recv, exit.id);
+      }
+      this.emit({ op: "load-local", binding: recv });
+      this.emit({ op: "dup" });
+      this.compileComputedKey(callee);
+      this.emit({ op: "get-property" });
+      // 栈上为 [recv, fn]，先取出再按调用约定重新压入。
+      this.emit({ op: "store-local", binding: fn });
+      this.emit({ op: "store-local", binding: recv });
+
+      // 主路径结束后再创建 end 块（保证代码布局顺序正确）。
+      const end = this.newBlock();
+      this.terminate({ op: "jump", target: end.id });
+
+      this.start(exit.id);
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "store-local", binding: recv });
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "store-local", binding: fn });
+      this.terminate({ op: "jump", target: end.id });
+
+      this.start(end.id);
+      this.emit({ op: "load-local", binding: recv });
+      this.emit({ op: "load-local", binding: fn });
+      for (const arg of list) this.compileExpression(asNode(arg)!);
+      this.emit({ op: "call", argc: list.length });
+      return;
+    }
 
     if (callee.type === "MemberExpression") {
       this.compileExpression(asNode(field(callee, "object"))!);
@@ -1639,6 +1710,108 @@ export class IRBuilder {
     this.emit({ op: "call", argc: ex.length + 1 });
   }
 
+  /** 可选链：任一可选环节为 null/undefined 时整条链求值为 undefined。 */
+  private compileChain(node: Node): void {
+    const expr = asNode(field(node, "expression"))!;
+    // 先编译主路径，再创建 end 块，保证主路径在代码布局中位于 exit 之前。
+    const exit = this.newBlock();
+    this.compileChainNode(expr, exit.id);
+    const result = this.newTemp();
+    this.emit({ op: "store-local", binding: result });
+
+    const end = this.newBlock();
+    this.terminate({ op: "jump", target: end.id });
+
+    this.start(exit.id);
+    this.emit({ op: "push-undefined" });
+    this.emit({ op: "store-local", binding: result });
+    this.terminate({ op: "jump", target: end.id });
+
+    this.start(end.id);
+    this.emit({ op: "load-local", binding: result });
+  }
+
+  /** 值为 null/undefined 时跳到 exit（短路）。 */
+  private emitChainGuard(binding: BindingId, exit: BlockId): void {
+    const cont = this.newBlock();
+    this.emit({ op: "load-local", binding });
+    this.emit({ op: "push-const", value: null });
+    this.emit({ op: "binary", operator: "==" });
+    this.terminate({ op: "branch", then: exit, else: cont.id });
+    this.start(cont.id);
+  }
+
+  /** 编译可选链中的一环（成员访问 / 调用），短路时跳到 exit。 */
+  private compileChainNode(node: Node, exit: BlockId): void {
+    if (node.type === "MemberExpression") {
+      this.compileChainNode(asNode(field(node, "object"))!, exit);
+      if (field(node, "optional") === true) {
+        const base = this.newTemp();
+        this.emit({ op: "store-local", binding: base });
+        this.emitChainGuard(base, exit);
+        this.emit({ op: "load-local", binding: base });
+      }
+      this.compileComputedKey(node);
+      this.emit({ op: "get-property" });
+      return;
+    }
+    if (node.type === "CallExpression") {
+      this.compileChainCall(node, exit);
+      return;
+    }
+    this.compileExpression(node);
+  }
+
+  private compileChainCall(node: Node, exit: BlockId): void {
+    const callee = IRBuilder.unwrapChain(asNode(field(node, "callee"))!);
+    const args = field(node, "arguments");
+    const list = Array.isArray(args) ? args : [];
+    const optional = field(node, "optional") === true;
+    const spread = list.some((arg) => asNode(arg)?.type === "SpreadElement");
+    const thisArg = this.newTemp();
+    const fn = this.newTemp();
+
+    if (callee.type === "MemberExpression") {
+      // 方法调用：先求接收者，再取方法；`a?.b()` 的短路检查在取属性之前。
+      this.compileChainNode(asNode(field(callee, "object"))!, exit);
+      this.emit({ op: "store-local", binding: thisArg });
+      if (field(callee, "optional") === true) {
+        this.emitChainGuard(thisArg, exit);
+      }
+      this.emit({ op: "load-local", binding: thisArg });
+      this.emit({ op: "dup" });
+      this.compileComputedKey(callee);
+      this.emit({ op: "get-property" });
+      // 栈上为 [recv, fn]，先取出再按调用约定重新压入。
+      this.emit({ op: "store-local", binding: fn });
+      this.emit({ op: "store-local", binding: thisArg });
+    } else {
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "store-local", binding: thisArg });
+      this.compileChainNode(callee, exit);
+      this.emit({ op: "store-local", binding: fn });
+    }
+
+    if (optional) this.emitChainGuard(fn, exit);
+
+    if (spread) {
+      this.emit({ op: "load-global", name: "Reflect" });
+      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: "apply" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "load-local", binding: fn });
+      this.emit({ op: "load-local", binding: thisArg });
+      this.compileArgumentArray(list);
+      this.emit({ op: "call", argc: 3 });
+      return;
+    }
+
+    this.emit({ op: "load-local", binding: thisArg });
+    this.emit({ op: "load-local", binding: fn });
+    for (const arg of list) this.compileExpression(asNode(arg)!);
+    this.emit({ op: "call", argc: list.length });
+  }
+
   private compileConditional(node: Node): void {
     this.compileExpression(asNode(field(node, "test"))!);
     const thenBlock = this.newBlock();
@@ -1674,6 +1847,8 @@ function compoundToBinary(operator: string): BinaryOperator {
       return "/";
     case "%=":
       return "%";
+    case "**=":
+      return "**";
     case "&=":
       return "&";
     case "|=":
