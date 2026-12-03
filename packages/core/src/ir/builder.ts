@@ -1167,6 +1167,10 @@ export class IRBuilder {
     operator: string,
     right: Node,
   ): void {
+    if (this.analyzed.strict) {
+      this.compileStrictGlobalAssignment(name, operator, right);
+      return;
+    }
     if (operator === "&&=" || operator === "||=" || operator === "??=") {
       const current = this.newTemp();
       const result = this.newTemp();
@@ -1213,6 +1217,62 @@ export class IRBuilder {
       this.compileExpression(right);
     }
     this.emitWriteGlobal(name);
+  }
+
+  /** 严格模式下未解析标识符的赋值：不存在则抛 ReferenceError。 */
+  private compileStrictGlobalAssignment(
+    name: string,
+    operator: string,
+    right: Node,
+  ): void {
+    const current = this.newTemp();
+    const result = this.newTemp();
+    const has = this.newTemp();
+
+    // 复合/逻辑赋值先读取（可能触发 getter 删除属性）。
+    if (operator !== "=") {
+      this.emitReadGlobal(name);
+      this.emit({ op: "store-local", binding: current });
+    }
+
+    // has = name in globalThis
+    this.emit({ op: "load-global", name: "globalThis" });
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "binary", operator: "in" });
+    this.emit({ op: "store-local", binding: has });
+
+    const throwBlock = this.newBlock();
+    const assignBlock = this.newBlock();
+    const endBlock = this.newBlock();
+
+    this.emit({ op: "load-local", binding: has });
+    this.terminate({ op: "branch", then: assignBlock.id, else: throwBlock.id });
+
+    this.start(throwBlock.id);
+    this.emit({ op: "load-global", name: "ReferenceError" });
+    this.emit({
+      op: "push-const",
+      value: `cannot assign to unresolvable reference '${name}'`,
+    });
+    this.emit({ op: "construct", argc: 1 });
+    this.terminate({ op: "throw" });
+
+    this.start(assignBlock.id);
+    if (operator === "=") {
+      this.compileExpression(right);
+    } else {
+      this.emit({ op: "load-local", binding: current });
+      this.compileExpression(right);
+      this.emit({ op: "binary", operator: compoundToBinary(operator) });
+    }
+    this.emit({ op: "store-local", binding: result });
+    this.emit({ op: "load-local", binding: result });
+    this.emitWriteGlobal(name);
+    this.emit({ op: "pop" });
+    this.terminate({ op: "jump", target: endBlock.id });
+
+    this.start(endBlock.id);
+    this.emit({ op: "load-local", binding: result });
   }
 
   private compileAssignment(node: Node): void {
