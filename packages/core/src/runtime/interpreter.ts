@@ -123,6 +123,8 @@ export interface ExecuteOptions {
   args?: unknown[];
   thisValue?: unknown;
   globalObject?: object;
+  /** 宿主提供的 import.meta 对象（缺省空对象）。 */
+  importMeta?: object;
 }
 
 function popStack(frame: VMFrame): unknown {
@@ -1011,6 +1013,9 @@ function* runGenerator(
         case OP.LOAD_NEW_TARGET:
           frame.stack.push(frame.newTarget);
           break;
+        case OP.LOAD_IMPORT_META:
+          frame.stack.push(rt.importMeta);
+          break;
         case OP.SUPER_CALL: {
           // 调用父构造并传播当前 new.target（thisArg 为已存在的实例）。
           const argc = reader.readU32();
@@ -1101,6 +1106,8 @@ class Runtime {
   constructor(
     readonly module: BytecodeModule,
     readonly globals: object,
+    /** 宿主提供的 import.meta 对象（每模块一份）。 */
+    readonly importMeta: object = {},
   ) {
     this.nameToFunc = {};
     for (let i = 0; i < module.functions.length; i++) {
@@ -1305,7 +1312,11 @@ export function executeFunction(
     throw new ByteveilError("Byteveil VM: module has no executable function");
   }
 
-  const rt = new Runtime(module, options.globalObject ?? globalThis);
+  const rt = new Runtime(
+    module,
+    options.globalObject ?? globalThis,
+    options.importMeta ?? {},
+  );
   const args = options.args ?? [];
 
   if (isGeneratorFunction(module, functionId)) {

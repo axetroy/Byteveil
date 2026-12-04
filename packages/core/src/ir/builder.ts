@@ -1112,16 +1112,18 @@ export class IRBuilder {
         return;
 
       case "MetaProperty": {
-        // new.target：压入当前调用的 new.target（构造器为类句柄，普通调用为 undefined）。
         const meta = asNode(field(node, "meta"));
         const property = asNode(field(node, "property"));
-        if (
-          meta &&
-          property &&
-          String(field(meta, "name")) === "new" &&
-          String(field(property, "name")) === "target"
-        ) {
+        const metaName = meta ? String(field(meta, "name")) : "";
+        const propName = property ? String(field(property, "name")) : "";
+        // new.target：压入当前调用的 new.target（构造器为类句柄，普通调用为 undefined）。
+        if (metaName === "new" && propName === "target") {
           this.emit({ op: "load-new-target" });
+          return;
+        }
+        // import.meta：压入宿主提供的模块元对象（每模块一份）。
+        if (metaName === "import" && propName === "meta") {
+          this.emit({ op: "load-import-meta" });
           return;
         }
         throw new Error("IR build error: unsupported meta property");

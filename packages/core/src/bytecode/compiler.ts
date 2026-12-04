@@ -170,6 +170,9 @@ function emitInstruction(
     case "yield-delegate":
       builder.yieldDelegate();
       return;
+    case "load-import-meta":
+      builder.loadImportMeta();
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

@@ -74,6 +74,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 1; // 压入当前 new.target
     case "yield-delegate":
       return 0; // 弹出可迭代对象，压入委托结束时的返回值
+    case "load-import-meta":
+      return 1; // 压入宿主提供的 import.meta 对象
   }
 }
 

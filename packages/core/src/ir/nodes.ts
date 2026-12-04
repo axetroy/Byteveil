@@ -87,6 +87,7 @@ export type IRInstruction =
   | { readonly op: "super-call"; readonly argc: number }
   | { readonly op: "load-new-target" }
   | { readonly op: "yield-delegate" }
+  | { readonly op: "load-import-meta" }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };
 

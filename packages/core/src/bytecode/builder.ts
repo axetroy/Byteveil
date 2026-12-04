@@ -344,6 +344,10 @@ export class BytecodeBuilder {
     this.emit(OP.YIELD_DELEGATE);
     return this;
   }
+  loadImportMeta(): this {
+    this.emit(OP.LOAD_IMPORT_META);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);
