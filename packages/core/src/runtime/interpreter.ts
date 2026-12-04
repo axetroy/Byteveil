@@ -625,7 +625,18 @@ function* runGenerator(
               `invalid global name index: ${nameIndex}`,
             );
           }
+          // 读取未声明的全局标识符抛 ReferenceError（与 ECMAScript 一致）。
+          if (!(name in (rt.globals as object))) {
+            throw new ReferenceError(`${name} is not defined`);
+          }
           frame.stack.push(getGlobal(rt.globals, name));
+          break;
+        }
+        case OP.TYPEOF_GLOBAL: {
+          // typeof 未声明标识符：返回 "undefined" 而不抛错。
+          const name = popStack(frame) as string;
+          const g = rt.globals as object;
+          frame.stack.push(name in g ? typeof getGlobal(g, name) : "undefined");
           break;
         }
         case OP.GET_PROP: {

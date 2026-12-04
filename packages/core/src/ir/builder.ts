@@ -1292,15 +1292,30 @@ export class IRBuilder {
       this.emit({ op: "push-const", value: true });
       return;
     }
-    this.compileExpression(asNode(field(node, "argument"))!);
+    const argument = asNode(field(node, "argument"))!;
+    if (operator === "typeof") {
+      // typeof 未声明标识符：不抛 ReferenceError，返回 "undefined"。
+      // （`arguments` 是特殊的隐式绑定，需走正常路径。）
+      if (
+        argument.type === "Identifier" &&
+        String(field(argument, "name")) !== "arguments" &&
+        !this.analyzed.references.get(argument)
+      ) {
+        this.emit({ op: "push-const", value: String(field(argument, "name")) });
+        this.emit({ op: "typeof-global" });
+        return;
+      }
+      this.compileExpression(argument);
+      this.emit({ op: "unary", operator: "typeof" });
+      return;
+    }
+    this.compileExpression(argument);
     if (operator === "-") this.emit({ op: "unary", operator: "-" });
     else if (operator === "!") this.emit({ op: "unary", operator: "!" });
     else if (operator === "~") this.emit({ op: "unary", operator: "~" });
     else if (operator === "+") {
       // 一元加：执行 ToNumber（会触发 valueOf，BigInt/Symbol 抛 TypeError）。
       this.emit({ op: "unary", operator: "+" });
-    } else if (operator === "typeof") {
-      this.emit({ op: "unary", operator: "typeof" });
     } else if (operator === "void") {
       this.emit({ op: "unary", operator: "void" });
     } else {

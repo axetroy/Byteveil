@@ -353,6 +353,10 @@ export class BytecodeBuilder {
     this.emitU32(argc);
     return this;
   }
+  typeofGlobal(): this {
+    this.emit(OP.TYPEOF_GLOBAL);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

@@ -176,6 +176,9 @@ function emitInstruction(
     case "dynamic-import":
       builder.dynamicImport(instruction.argc);
       return;
+    case "typeof-global":
+      builder.typeofGlobal();
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

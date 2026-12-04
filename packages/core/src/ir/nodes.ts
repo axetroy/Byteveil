@@ -89,6 +89,7 @@ export type IRInstruction =
   | { readonly op: "yield-delegate" }
   | { readonly op: "load-import-meta" }
   | { readonly op: "dynamic-import"; readonly argc: number }
+  | { readonly op: "typeof-global" }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };
 

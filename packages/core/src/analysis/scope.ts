@@ -361,7 +361,8 @@ export class ScopeAnalyzer {
         analyzed.strict =
           expr?.type === "Literal" && directive === "use strict";
       }
-      this.visitStatements(field(body, "body"), ctx, true);
+      // 函数体块已由 analyzeFunction 解包，内部语句按普通语句遍历（嵌套块各自建作用域）。
+      this.visitStatements(field(body, "body"), ctx, false);
     } else {
       // 简洁体箭头函数：函数体是一个表达式，按返回值遍历。
       this.visitExpression(body, ctx);
@@ -554,7 +555,8 @@ export class ScopeAnalyzer {
         // （可引用类名 / 外层变量；this 取外层词法 this）。
         const blockStmts = field(method, "body");
         if (Array.isArray(blockStmts)) {
-          this.visitStatements(blockStmts, ctx, true);
+          // 静态块内部嵌套块各自建作用域（静态块本身在外层作用域求值）。
+          this.visitStatements(blockStmts, ctx, false);
         }
         info.staticInits.push({
           type: "block",

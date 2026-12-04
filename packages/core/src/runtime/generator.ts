@@ -215,7 +215,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 2: frame.stack.push(undefined); break;
         case 3: { var s3 = r.u32(); var c3 = resolveCell(frame, 0, s3); if (!c3.initialized) { throw new ReferenceError("Byteveil VM: cannot access binding before initialization"); } frame.stack.push(c3.value); break; }
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
-        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
+        case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { if (!(gname in rt.globals)) { throw new ReferenceError(gname + " is not defined"); } frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
+        case 77: { var tn = pop(frame.stack); if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, tn)) { frame.stack.push("function"); } else { frame.stack.push((tn in rt.globals) ? typeof Reflect.get(rt.globals, tn) : "undefined"); } break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
         case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;

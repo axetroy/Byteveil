@@ -86,6 +86,7 @@ export const OP = {
   YIELD_DELEGATE: 74,
   LOAD_IMPORT_META: 75,
   DYNAMIC_IMPORT: 76,
+  TYPEOF_GLOBAL: 77,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -184,6 +185,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.YIELD_DELEGATE]: { name: "YIELD_DELEGATE", operand: "none" },
   [OP.LOAD_IMPORT_META]: { name: "LOAD_IMPORT_META", operand: "none" },
   [OP.DYNAMIC_IMPORT]: { name: "DYNAMIC_IMPORT", operand: "slot" }, // slot 存储 argc
+  [OP.TYPEOF_GLOBAL]: { name: "TYPEOF_GLOBAL", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

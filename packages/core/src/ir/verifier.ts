@@ -78,6 +78,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 1; // 压入宿主提供的 import.meta 对象
     case "dynamic-import":
       return 1 - instruction.argc; // 弹出 argc 个参数，压入 Promise
+    case "typeof-global":
+      return 0; // 弹出名字字符串，压入 "undefined" 或类型字符串
   }
 }
 
