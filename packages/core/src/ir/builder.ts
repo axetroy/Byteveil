@@ -129,11 +129,16 @@ export class IRBuilder {
       }
     }
 
-    // 词法 this：非箭头函数把帧的 this 存入隐藏绑定，供本函数及嵌套箭头函数经 up-scope 读取。
-    // （arguments 走运行期 LOAD_ARGUMENTS，箭头函数向上取外层帧。）
+    // 词法 this / arguments：非箭头函数把帧的 this 与 arguments 存入隐藏绑定，
+    // 供本函数及嵌套箭头函数经 up-scope 读取（跨 callSync 边界也正确）。
     if (this.analyzed.thisBinding !== undefined) {
       this.emit({ op: "load-this" });
       this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+      this.emit({ op: "load-arguments" });
+      this.emit({
+        op: "store-local",
+        binding: this.analyzed.argumentsBinding!,
+      });
     }
   }
 

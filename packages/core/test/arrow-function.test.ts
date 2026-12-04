@@ -31,6 +31,11 @@ describe("箭头函数词法 this / arguments", () => {
     expect(runVM(src, "f", [42])).toBe(native(src, "f", [42]));
   });
 
+  it("arguments 经 call 间接调用仍为词法", () => {
+    const src = `function f() { var g = () => { return arguments[0]; }; return g.call({ tag: 9 }, 42); }`;
+    expect(runVM(src, "f", [7])).toBe(native(src, "f", [7]));
+  });
+
   it("typeof arguments 为 object", () => {
     const src = `function f() { return (() => typeof arguments)(); }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));

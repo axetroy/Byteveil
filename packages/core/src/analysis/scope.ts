@@ -139,6 +139,8 @@ export interface AnalyzedFunction {
   readonly arrow: boolean;
   /** 隐藏 @this 绑定（非箭头函数，词法 this 捕获）。 */
   thisBinding?: BindingId;
+  /** 隐藏 @arguments 绑定（非箭头函数，词法 arguments 捕获）。 */
+  argumentsBinding?: BindingId;
 }
 
 interface FuncContext {
@@ -358,10 +360,16 @@ export class ScopeAnalyzer {
       (pattern) => pattern.kind !== "rest",
     ).length;
 
-    // 非箭头函数：在形参槽之后声明隐藏 @this 绑定（词法 this 捕获）。
+    // 非箭头函数：在形参槽之后声明隐藏 @this / @arguments 绑定（词法捕获）。
     // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
     if (!ctx.isArrow) {
       analyzed.thisBinding = this.declare(ctx, functionScope, "@this", "let");
+      analyzed.argumentsBinding = this.declare(
+        ctx,
+        functionScope,
+        "@arguments",
+        "let",
+      );
     }
 
     const body = asNode(field(fn, "body"));
@@ -1112,6 +1120,11 @@ export class ScopeAnalyzer {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
+        // arguments：优先本地绑定，否则词法 @arguments（箭头函数经 up-scope 捕获）。
+        if (name === "arguments" && !this.resolve(ctx, "arguments")) {
+          ctx.analyzed.references.set(node, this.resolve(ctx, "@arguments"));
+          return;
+        }
         ctx.analyzed.references.set(node, this.resolve(ctx, name));
         return;
       }
