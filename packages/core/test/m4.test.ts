@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM, runVMOptions as runVM } from "./helpers.js";
+import { native, runVMOptions as runVM } from "./helpers.js";
 
 describe("M4：对象与数组字面量", () => {
   it("对象字面量", () => {
