@@ -257,13 +257,37 @@ function makeGeneratorObject(
     return { value: res.value, done: false };
   };
   // 异步生成器（async function*）：返回 async 迭代器，next/return/throw 返回
-  // Promise，且自身为 Symbol.asyncIterator。仅支持「仅 yield、无内层 await」的
-  // 异步生成器（同步驱动即可），内层 await 属 M8 生成器增强，仍不支持。
+  // Promise。支持内层 await：驱动生成器时遇到 await 标记则等待其 Promise settle，
+  // 再以其结果恢复；遇到 yield 标记则产出给调用方。
   if (isAsyncFunction(rt.module, functionId)) {
+    const asyncStep = async (
+      type: "next" | "return" | "throw",
+      value: unknown,
+    ): Promise<IteratorResult<unknown>> => {
+      if (done) return { value: undefined, done: true };
+      let res: IteratorResult<unknown>;
+      if (type === "throw") res = gen.throw(value);
+      else if (type === "return") res = gen.return(value);
+      else res = gen.next(value);
+      // 内层 await：OP.AWAIT 直接产出被 await 的原始值；非 yield 标记即视为 await，
+      // 等待 settle 后以其结果恢复生成器（循环处理连续 await）。
+      while (!res.done) {
+        const marker = res.value as
+          { type?: string; value?: unknown } | undefined;
+        if (marker && marker.type === "yield") break;
+        const resolved = await res.value;
+        res = gen.next(resolved);
+      }
+      if (res.done) {
+        done = true;
+        return { value: res.value, done: true };
+      }
+      return { value: (res.value as { value?: unknown }).value, done: false };
+    };
     const asyncIterator = {
-      next: (value?: unknown) => Promise.resolve(step("next", value)),
-      return: (value?: unknown) => Promise.resolve(step("return", value)),
-      throw: (value?: unknown) => Promise.resolve(step("throw", value)),
+      next: (value?: unknown) => asyncStep("next", value),
+      return: (value?: unknown) => asyncStep("return", value),
+      throw: (value?: unknown) => asyncStep("throw", value),
       [Symbol.asyncIterator]() {
         return asyncIterator;
       },
