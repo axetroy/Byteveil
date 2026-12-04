@@ -445,7 +445,18 @@ function* runGenerator(
               `Byteveil VM: cannot read private field without an instance from the declaring class`,
             );
           }
-          frame.stack.push(slot[privId]);
+          const value = slot[privId];
+          // 如果是访问器，value 是 { get, set } 对象，调用 getter
+          if (
+            value &&
+            typeof value === "object" &&
+            "get" in value &&
+            typeof value.get === "function"
+          ) {
+            frame.stack.push(value.get.call(receiver));
+          } else {
+            frame.stack.push(value);
+          }
           break;
         }
         case OP.SET_PRIV: {
@@ -458,7 +469,18 @@ function* runGenerator(
             slot = {};
             map.set(receiver as object, slot);
           }
-          slot[privId] = value;
+          const current = slot[privId];
+          // 如果是访问器，调用 setter
+          if (
+            current &&
+            typeof current === "object" &&
+            "set" in current &&
+            typeof current.set === "function"
+          ) {
+            current.set.call(receiver, value);
+          } else {
+            slot[privId] = value;
+          }
           break;
         }
         case OP.GET_PRIV_STATIC: {

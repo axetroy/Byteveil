@@ -246,8 +246,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 63: { var f63 = r.u32(); var home63 = pop(frame.stack); frame.stack.push(rt.makeMethod(f63, frame.environment, home63)); break; }
         case 64: { var o64 = pop(frame.stack); frame.stack.push(Object.getPrototypeOf(Object(o64))); break; }
         case 65: { var c65 = r.u32(); var sc65 = pop(frame.stack); var pr65 = pop(frame.stack); frame.stack.push(buildClass(rt, pr65, c65, sc65, frame.environment)); break; }
-        case 66: { var p66 = r.u32(); var rec66 = pop(frame.stack); var sl66 = rt.privMap(p66).get(rec66); if (sl66 === undefined) { throw new TypeError("Byteveil VM: cannot read private field without an instance from the declaring class"); } frame.stack.push(sl66[p66]); break; }
-        case 67: { var p67 = r.u32(); var v67 = pop(frame.stack); var rec67 = pop(frame.stack); var m67 = rt.privMap(p67); var sl67 = m67.get(rec67); if (sl67 === undefined) { sl67 = {}; m67.set(rec67, sl67); } sl67[p67] = v67; break; }
+        case 66: { var p66 = r.u32(); var rec66 = pop(frame.stack); var sl66 = rt.privMap(p66).get(rec66); if (sl66 === undefined) { throw new TypeError("Byteveil VM: cannot read private field without an instance from the declaring class"); } var val66 = sl66[p66]; if (val66 && typeof val66 === "object" && "get" in val66 && typeof val66.get === "function") { frame.stack.push(val66.get.call(rec66)); } else { frame.stack.push(val66); } break; }
+        case 67: { var p67 = r.u32(); var v67 = pop(frame.stack); var rec67 = pop(frame.stack); var m67 = rt.privMap(p67); var sl67 = m67.get(rec67); if (sl67 === undefined) { sl67 = {}; m67.set(rec67, sl67); } var cur67 = sl67[p67]; if (cur67 && typeof cur67 === "object" && "set" in cur67 && typeof cur67.set === "function") { cur67.set.call(rec67, v67); } else { sl67[p67] = v67; } break; }
         case 68: { var p68 = r.u32(); frame.stack.push(rt.privStatic[p68]); break; }
         case 69: { var p69 = r.u32(); rt.privStatic[p69] = pop(frame.stack); break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }

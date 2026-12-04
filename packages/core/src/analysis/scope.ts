@@ -45,16 +45,16 @@ export interface ClassInfo {
     | { readonly type: "field"; readonly name: string; readonly value: Node }
     | { readonly type: "block"; readonly statements: unknown[] }
   )[];
-  /** 私有成员（#x）：字段 / 静态字段 / 方法，privId 为模块级唯一索引。 */
+  /** 私有成员（#x）：字段 / 静态字段 / 方法 / 访问器，privId 为模块级唯一索引。 */
   readonly privates: {
     readonly name: string;
     readonly privId: number;
-    readonly kind: "instance" | "static" | "method";
+    readonly kind: "instance" | "static" | "method" | "accessor";
     /** 字段初始值。 */
     readonly value?: Node;
-    /** 方法体函数 id。 */
+    /** 方法体函数 id（对于方法、访问器）。 */
     readonly fnId?: number;
-    /** 方法是否为 static。 */
+    /** 方法/访问器是否为 static。 */
     readonly isStatic?: boolean;
   }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */

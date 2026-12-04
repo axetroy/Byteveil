@@ -1571,11 +1571,18 @@ export class IRBuilder {
       this.emit({ op: "get-property" });
       return;
     }
-    // 私有成员：#x（字段经 get-priv 品牌检查）、#s（静态槽）、#m（mangled 键）。
+    // 私有成员：#x（字段经 get-priv 品牌检查）、#s（静态槽）、#m（mangled 键）、#x 访问器（mangled 键）。
     const propertyNode = asNode(field(node, "property"));
     if (propertyNode?.type === "PrivateIdentifier") {
       const p = this.resolvePriv(String(field(propertyNode, "name")));
       if (p.kind === "method") {
+        this.compileExpression(objectNode);
+        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        this.emit({ op: "get-property" });
+        return;
+      }
+      if (p.kind === "accessor") {
+        // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter/setter
         this.compileExpression(objectNode);
         this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
         this.emit({ op: "get-property" });
@@ -1658,20 +1665,37 @@ export class IRBuilder {
       const p = this.resolvePriv(
         String(field(asNode(field(callee, "property"))!, "name")),
       );
-      if (p.kind !== "method") {
-        throw new Error("IR build error: private field is not callable");
-      }
-      this.compileExpression(asNode(field(callee, "object"))!);
-      this.emit({ op: "dup" });
-      this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
-      this.emit({ op: "get-property" });
-      if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
-        this.emitSuperSpreadCall(list);
+      if (p.kind === "method") {
+        this.compileExpression(asNode(field(callee, "object"))!);
+        this.emit({ op: "dup" });
+        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        this.emit({ op: "get-property" });
+        if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+          this.emitSuperSpreadCall(list);
+          return;
+        }
+        for (const arg of list) this.compileExpression(asNode(arg)!);
+        this.emit({ op: "call", argc: list.length });
         return;
       }
-      for (const arg of list) this.compileExpression(asNode(arg)!);
-      this.emit({ op: "call", argc: list.length });
-      return;
+      if (p.kind === "accessor") {
+        // 私有访问器调用 this.#x(...args)：fn 为 mangled key 的访问器函数，绑定 this。
+        this.compileExpression(asNode(field(callee, "object"))!);
+        this.emit({ op: "dup" });
+        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        this.emit({ op: "get-property" });
+        if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+          this.emitSuperSpreadCall(list);
+          return;
+        }
+        for (const arg of list) this.compileExpression(asNode(arg)!);
+        this.emit({ op: "call", argc: list.length });
+        return;
+      }
+      if (p.kind === "static") {
+        throw new Error("IR build error: static private field is not callable");
+      }
+      throw new Error("IR build error: private field is not callable");
     }
 
     if (
@@ -1868,6 +1892,24 @@ export class IRBuilder {
       this.emit({ op: "set-property" });
     }
 
+    // 4d. 实例私有访问器（get/set #x）：经 Object.defineProperty 安装到原型，
+    // 值为宿主可调用闭包，宿主原生属性访问即可触发。
+    for (const priv of info.privates) {
+      if (priv.kind !== "accessor" || priv.isStatic) continue;
+      this.emitAccessor(
+        protoTemp,
+        this.privMethodKey(priv.privId),
+        "get",
+        priv.fnId!,
+      );
+      this.emitAccessor(
+        protoTemp,
+        this.privMethodKey(priv.privId),
+        "set",
+        priv.fnId!,
+      );
+    }
+
     // 5. 生成类句柄（派生类额外传入父构造以建立静态继承）。
     this.emit({ op: "load-local", binding: protoTemp });
     if (hasSuper) {
@@ -1933,6 +1975,23 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: staticHomeTemp });
       this.emit({ op: "make-method", function: priv.fnId! });
       this.emit({ op: "set-property" });
+    }
+
+    // 7d. 静态私有访问器：经 Object.defineProperty 安装到类句柄。
+    for (const priv of info.privates) {
+      if (priv.kind !== "accessor" || !priv.isStatic) continue;
+      this.emitAccessor(
+        classTemp,
+        this.privMethodKey(priv.privId),
+        "get",
+        priv.fnId!,
+      );
+      this.emitAccessor(
+        classTemp,
+        this.privMethodKey(priv.privId),
+        "set",
+        priv.fnId!,
+      );
     }
 
     // 7c. 静态私有字段：类定义时求值，写入模块级私有槽（每类一份）。
