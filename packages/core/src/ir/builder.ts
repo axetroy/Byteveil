@@ -1981,6 +1981,13 @@ export class IRBuilder {
       this.emit({ op: "store-local", binding: superTemp });
     }
 
+    // 1b. 计算成员名（`[k]`）按声明序求值，存入类定义作用域的临时绑定
+    // （实例字段初始化在构造器中经 up-scope 读取这些绑定）。
+    for (const computed of info.computedKeys) {
+      this.compileExpression(computed.key);
+      this.storeBinding(computed.binding, 0);
+    }
+
     // 2. 创建原型对象：派生类用 Object.create(父.prototype)，基类用字面量对象。
     if (hasSuper) {
       this.emit({ op: "load-global", name: "Object" });
@@ -2007,7 +2014,7 @@ export class IRBuilder {
     // 4. 实例方法：home = superProto，挂到原型上。
     for (const method of info.methods) {
       this.emit({ op: "load-local", binding: protoTemp });
-      this.emit({ op: "push-const", value: method.name });
+      this.emitKeyName(info, method.name, method.computedIndex);
       this.emit({ op: "load-local", binding: superProtoTemp });
       this.emit({ op: "make-method", function: method.id });
       this.emit({ op: "set-property" });
@@ -2017,7 +2024,15 @@ export class IRBuilder {
     // 值为宿主可调用闭包（MAKE_CLOSURE），宿主原生属性访问即可触发。
     for (const accessor of info.accessors) {
       if (accessor.static) continue;
-      this.emitAccessor(protoTemp, accessor.name, accessor.kind, accessor.id);
+      this.emitAccessor(
+        protoTemp,
+        accessor.name,
+        accessor.kind,
+        accessor.id,
+        accessor.computedIndex !== undefined
+          ? info.computedKeys[accessor.computedIndex]!.binding
+          : undefined,
+      );
     }
 
     // 4c. 实例私有方法：以 mangled 键挂到原型（this.#m() 经原型链查找）。
@@ -2068,7 +2083,7 @@ export class IRBuilder {
     this.emit({ op: "store-local", binding: staticHomeTemp });
     for (const method of info.staticMethods) {
       this.emit({ op: "load-local", binding: classTemp });
-      this.emit({ op: "push-const", value: method.name });
+      this.emitKeyName(info, method.name, method.computedIndex);
       this.emit({ op: "load-local", binding: staticHomeTemp });
       this.emit({ op: "make-method", function: method.id });
       this.emit({ op: "set-property" });
@@ -2077,7 +2092,15 @@ export class IRBuilder {
     // 6b. 静态访问器：经 defineProperty 安装到类句柄（home = 类句柄的上级）。
     for (const accessor of info.accessors) {
       if (!accessor.static) continue;
-      this.emitAccessor(classTemp, accessor.name, accessor.kind, accessor.id);
+      this.emitAccessor(
+        classTemp,
+        accessor.name,
+        accessor.kind,
+        accessor.id,
+        accessor.computedIndex !== undefined
+          ? info.computedKeys[accessor.computedIndex]!.binding
+          : undefined,
+      );
     }
 
     // 7. 静态初始化（类定义时按声明序执行）：静态字段求值挂到类句柄；
@@ -2086,7 +2109,7 @@ export class IRBuilder {
       if (init.type === "field") {
         this.emit({ op: "load-local", binding: classTemp });
         this.emit({ op: "dup" });
-        this.emit({ op: "push-const", value: init.name });
+        this.emitKeyName(info, init.name, init.computedIndex);
         this.compileExpression(init.value);
         this.emit({ op: "set-property" });
         this.emit({ op: "pop" });
@@ -2144,6 +2167,7 @@ export class IRBuilder {
     name: string,
     kind: "get" | "set",
     fnId: number,
+    keyBinding?: BindingId,
   ): void {
     const desc = this.newTemp();
     // 构造描述符 { kind: closure, enumerable: false, configurable: true }。
@@ -2169,10 +2193,24 @@ export class IRBuilder {
     this.emit({ op: "push-const", value: "defineProperty" });
     this.emit({ op: "get-property" });
     this.emit({ op: "load-local", binding: target });
-    this.emit({ op: "push-const", value: name });
+    if (keyBinding !== undefined) this.loadBinding(keyBinding, 0);
+    else this.emit({ op: "push-const", value: name });
     this.emit({ op: "load-local", binding: desc });
     this.emit({ op: "call", argc: 3 });
     this.emit({ op: "pop" });
+  }
+
+  /** 压入成员名：计算名从类定义作用域的临时绑定加载，否则压入字符串常量。 */
+  private emitKeyName(
+    info: ClassInfo,
+    name: string,
+    computedIndex: number | undefined,
+  ): void {
+    if (computedIndex !== undefined) {
+      this.loadBinding(info.computedKeys[computedIndex]!.binding, 0);
+    } else {
+      this.emit({ op: "push-const", value: name });
+    }
   }
 
   private compileNew(node: Node): void {

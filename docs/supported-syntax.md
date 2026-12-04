@@ -22,7 +22,7 @@
 - 运算符：算术 `+ - * / % **`、比较 `=== !== == != < > <= >=`、逻辑与/或/空值合并 `&& || ??`、位运算 `& | ^ << >> >>> ~`、一元 `- + ! typeof void delete`、`instanceof`、`in`、赋值 `= += -= *= /= %= **= &= |= ^= <<= >>= >>>= &&= ||= ??=`、`++ --`、逗号、可选链 `?.`
 - 控制流：`if/else`、`while`、`do...while`、`for(;;)`、`for...in`、`for...of`（含解构 / `for await`）、`switch`、`break`/`continue`（含 label）、`return`、`throw`、`try/catch/finally`、`using` / `await using`（显式资源管理）、三元
 - 函数：普通函数声明/表达式、箭头函数、默认参数、rest 参数、解构参数、`arguments`、`async/await`、基础生成器 `function*` / `yield`
-- 对象/类：对象/数组字面量（含展开）、成员读写、方法调用、`this`、`class`（`constructor` + 实例/静态方法、实例类字段、静态字段、`extends`/`super`、getter/setter、**私有字段 / 私有方法 / 私有访问器**、`static {}` 静态块）、`new`
+- 对象/类：对象/数组字面量（含展开）、成员读写、方法调用、`this`、`class`（`constructor` + 实例/静态方法、实例类字段、静态字段、`extends`/`super`、getter/setter、**私有字段 / 私有方法 / 私有访问器**、**计算成员名 `[k]`**、`static {}` 静态块）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）
 - 其它：可选 catch 绑定、`debugger`（空操作）、模板字符串 / 标签模板、`#!` hashbang（解析层面）、ES2023–2025 宿主方法（`at`、`Object.hasOwn`、`Array.fromAsync`、`Promise.withResolvers`、`Float16Array` 等按宿主 API 调用）
 - 宿主调用：`eval` / `Function` 作为宿主函数可调用（其动态生成的代码本身无法被虚拟化）
@@ -32,7 +32,6 @@
 - 生成器：`yield*` 委托、`async` 生成器（含内层 `await`）
 - 语句：`with`
 - 表达式：`new.target`、`import.meta`、动态 `import()`
-- 类：计算属性方法名 / 字段名
 - 其它：顶层 `await`（脚本 / 模块解析层面拒绝）、装饰器（解析器层面拒绝）
 
 ---
@@ -154,7 +153,7 @@
 | 私有字段 / 方法 `#x` / `#m()` | ✅   | 实例 + 静态私有字段（品牌检查：未实例化访问抛 `TypeError`）、私有方法 |
 | 私有访问器 `get/set #x`       | ✅   | 实例 + 静态私有访问器，经 mangled 键安装到原型 / 类句柄               |
 | 静态块 `static { ... }`       | ✅   | 类定义时按声明序执行，可引用类名 / 外层变量 / 静态字段                |
-| 计算类字段名 / 方法名 `[k]`   | ❌   |                                                                       |
+| 计算类字段名 / 方法名 `[k]`   | ✅   | key 在类定义作用域按声明序求值，实例字段名经构造器捕获                |
 | 顶层 `await`                  | ❌   | 脚本 / 模块解析层面拒绝（仅函数内部 `await` 支持）                    |
 | `at()` / `Object.hasOwn`      | ✅   | 宿主方法                                                              |
 
@@ -192,11 +191,9 @@
 - **函数**：`yield*` 委托、`async` 生成器（含内层 `await`）
 - **语句**：`with`
 - **表达式**：`new.target`、`import.meta`、动态 `import()`
-- **类**：计算属性方法名 / 字段名
-  （`extends` / `super`、静态方法 / 静态字段、实例类字段、实例 / 静态私有字段、私有方法、getter / setter、`static {}` 静态块已支持）
 - **其它**：顶层 `await`、装饰器
 - **限制**：`finally` 内不允许 `return`（`try`/`catch` 内的 `return` 会先执行 `finally` 再返回）
-- **说明**：`with`、计算类成员名已在 Test262 忽略清单中（见 `tests/test262/ignore.txt`），不纳入覆盖率。
+- **说明**：`with` 已在 Test262 忽略清单中（见 `tests/test262/ignore.txt`），不纳入覆盖率。
 
 ## 14. 备注
 

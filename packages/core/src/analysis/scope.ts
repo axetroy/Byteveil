@@ -31,20 +31,39 @@ export interface ResolvedRef {
 /** 类信息：构造函数编号与方法表。 */
 export interface ClassInfo {
   ctor?: number;
-  readonly methods: { readonly name: string; readonly id: number }[];
-  readonly staticMethods: { readonly name: string; readonly id: number }[];
+  readonly methods: {
+    readonly name: string;
+    readonly id: number;
+    readonly computedIndex?: number;
+  }[];
+  readonly staticMethods: {
+    readonly name: string;
+    readonly id: number;
+    readonly computedIndex?: number;
+  }[];
   /** 访问器（class 的 get/set）：经 Object.defineProperty 安装，值须宿主可调用。 */
   readonly accessors: {
     readonly name: string;
     readonly kind: "get" | "set";
     readonly static: boolean;
     readonly id: number;
+    readonly computedIndex?: number;
   }[];
   /** 静态初始化（类定义时按声明序执行）：静态字段求值 或 静态块语句。 */
   readonly staticInits: (
-    | { readonly type: "field"; readonly name: string; readonly value: Node }
+    | {
+        readonly type: "field";
+        readonly name: string;
+        readonly value: Node;
+        readonly computedIndex?: number;
+      }
     | { readonly type: "block"; readonly statements: unknown[] }
   )[];
+  /**
+   * 计算成员名（`[k]`）按声明序求值：key 为表达式，binding 为类定义作用域内的
+   * 临时绑定（构造器可经 up-scope 捕获，用于实例字段初始化）。
+   */
+  readonly computedKeys: { readonly key: Node; readonly binding: BindingId }[];
   /** 私有成员（#x）：字段 / 静态字段 / 方法 / 访问器，privId 为模块级唯一索引。 */
   readonly privates: {
     readonly name: string;
@@ -437,6 +456,7 @@ export class ScopeAnalyzer {
       accessors: [],
       staticInits: [],
       privates: [],
+      computedKeys: [],
     };
     // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
     const superClass = asNode(field(node, "superClass"));
@@ -458,6 +478,7 @@ export class ScopeAnalyzer {
       value: Node | undefined;
       privId?: number;
       isPrivate?: boolean;
+      computed?: boolean;
     }[] = [];
 
     for (const m of methodNodes) {
@@ -493,7 +514,26 @@ export class ScopeAnalyzer {
           continue;
         }
         if (field(method, "computed") === true) {
-          throw new Error("M4: computed class field names are not supported");
+          // 计算字段名 `[k]`：key 在类定义作用域求值，结果存入临时绑定。
+          const computedIndex = this.declareComputedKey(info, keyNode, ctx);
+          const keyName = `__bvKey${computedIndex}`;
+          if (field(method, "static") === true) {
+            if (value) this.visitExpression(value, ctx);
+            info.staticInits.push({
+              type: "field",
+              name: keyName,
+              value: value!,
+              computedIndex,
+            });
+            continue;
+          }
+          instanceFields.push({
+            keyNode,
+            name: keyName,
+            value,
+            computed: true,
+          });
+          continue;
         }
         const name =
           keyNode.type === "Identifier"
@@ -569,13 +609,18 @@ export class ScopeAnalyzer {
         }
         continue;
       }
+      let computedIndex: number | undefined;
+      let name: string;
       if (field(method, "computed") === true) {
-        throw new Error("M4: computed method names are not supported");
+        // 计算方法 / 访问器名 `[k]`：key 在类定义作用域求值，结果存入临时绑定。
+        computedIndex = this.declareComputedKey(info, key, ctx);
+        name = `__bvKey${computedIndex}`;
+      } else {
+        name =
+          key.type === "Identifier"
+            ? String(field(key, "name"))
+            : String(field(key, "value"));
       }
-      const name =
-        key.type === "Identifier"
-          ? String(field(key, "name"))
-          : String(field(key, "value"));
       if (String(field(method, "kind")) === "constructor") {
         ctorDef = method;
         continue;
@@ -595,11 +640,12 @@ export class ScopeAnalyzer {
           kind,
           static: field(method, "static") === true,
           id: child.id,
+          computedIndex,
         });
       } else if (field(method, "static") === true) {
-        info.staticMethods.push({ name, id: child.id });
+        info.staticMethods.push({ name, id: child.id, computedIndex });
       } else {
-        info.methods.push({ name, id: child.id });
+        info.methods.push({ name, id: child.id, computedIndex });
       }
     }
 
@@ -623,6 +669,7 @@ export class ScopeAnalyzer {
       value: Node | undefined;
       privId?: number;
       isPrivate?: boolean;
+      computed?: boolean;
     }[],
     isDerived: boolean,
   ): FunctionLikeNode | undefined {
@@ -707,22 +754,24 @@ export class ScopeAnalyzer {
     return 0;
   }
 
-  /** 生成实例字段初始化语句 `this.name = <init>` 或 `this.#p = <init>`。 */
+  /** 生成实例字段初始化语句 `this.name = <init>` / `this[k] = <init>` / `this.#p = <init>`。 */
   private makeFieldInitStmt(f: {
     keyNode: Node;
     name: string;
     value: Node | undefined;
     privId?: number;
     isPrivate?: boolean;
+    computed?: boolean;
   }): Node {
-    // 私有字段的 property 用原始 PrivateIdentifier 节点；普通字段用合成 Identifier。
+    // 私有字段的 property 用原始 PrivateIdentifier 节点；普通字段用合成 Identifier；
+    // 计算字段名用合成 Identifier（指向类定义作用域的临时绑定），computed 置 true。
     const property = f.isPrivate
       ? f.keyNode
       : synNode("Identifier", { name: f.name });
     const member = synNode("MemberExpression", {
       object: synNode("ThisExpression", {}),
       property,
-      computed: false,
+      computed: f.computed === true,
       optional: false,
     });
     // 无初始化器的字段（`x;`）等价于 `x = undefined`。
@@ -737,6 +786,22 @@ export class ScopeAnalyzer {
   }
 
   // —— 语句遍历 ——
+  /**
+   * 为计算成员名（`[k]`）求值表达式，并在类定义作用域内建立临时绑定，
+   * 返回其声明序索引（供编译器按序求值并供构造器经 up-scope 捕获）。
+   */
+  private declareComputedKey(
+    info: ClassInfo,
+    keyNode: Node,
+    ctx: FuncContext,
+  ): number {
+    this.visitExpression(keyNode, ctx);
+    const name = `__bvKey${info.computedKeys.length}`;
+    const binding = this.declare(ctx, ctx.currentScope, name, "let");
+    info.computedKeys.push({ key: keyNode, binding });
+    return info.computedKeys.length - 1;
+  }
+
   private visitStatements(
     statements: unknown,
     ctx: FuncContext,
