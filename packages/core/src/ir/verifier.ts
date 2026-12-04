@@ -72,6 +72,8 @@ function stackEffect(instruction: IRInstruction): number {
       return -instruction.argc - 1;
     case "load-new-target":
       return 1; // 压入当前 new.target
+    case "yield-delegate":
+      return 0; // 弹出可迭代对象，压入委托结束时的返回值
   }
 }
 

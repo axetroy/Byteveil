@@ -2520,7 +2520,10 @@ export class IRBuilder {
 
   private compileYield(node: Node): void {
     if (field(node, "delegate") === true) {
-      throw new Error("M4: yield* delegation is not supported");
+      // yield* iterable：委托给可迭代对象，逐个产出，表达式值为迭代器返回值。
+      this.compileExpression(asNode(field(node, "argument"))!);
+      this.emit({ op: "yield-delegate" });
+      return;
     }
     const argument = asNode(field(node, "argument"));
     if (argument) this.compileExpression(argument);

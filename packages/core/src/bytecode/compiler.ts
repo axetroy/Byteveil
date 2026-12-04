@@ -167,6 +167,9 @@ function emitInstruction(
     case "super-call":
       builder.superCall(instruction.argc);
       return;
+    case "yield-delegate":
+      builder.yieldDelegate();
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

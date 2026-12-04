@@ -21,7 +21,7 @@
 - 字面量：数字（含分隔符 `1_000`）、字符串、布尔、`null`、`undefined`、`BigInt`、对象、数组、正则
 - 运算符：算术 `+ - * / % **`、比较 `=== !== == != < > <= >=`、逻辑与/或/空值合并 `&& || ??`、位运算 `& | ^ << >> >>> ~`、一元 `- + ! typeof void delete`、`instanceof`、`in`、赋值 `= += -= *= /= %= **= &= |= ^= <<= >>= >>>= &&= ||= ??=`、`++ --`、逗号、可选链 `?.`
 - 控制流：`if/else`、`while`、`do...while`、`for(;;)`、`for...in`、`for...of`（含解构 / `for await`）、`switch`、`break`/`continue`（含 label）、`return`、`throw`、`try/catch/finally`、`using` / `await using`（显式资源管理）、三元
-- 函数：普通函数声明/表达式、箭头函数、默认参数、rest 参数、解构参数、`arguments`、`async/await`、基础生成器 `function*` / `yield`
+- 函数：普通函数声明/表达式、箭头函数、默认参数、rest 参数、解构参数、`arguments`、`async/await`、生成器 `function*` / `yield` / `yield*`
 - 对象/类：对象/数组字面量（含展开）、成员读写、方法调用、`this`、`class`（`constructor` + 实例/静态方法、实例类字段、静态字段、`extends`/`super`、getter/setter、**私有字段 / 私有方法 / 私有访问器**、**计算成员名 `[k]`**、`static {}` 静态块）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）
 - 其它：可选 catch 绑定、`new.target`、`debugger`（空操作）、模板字符串 / 标签模板、`#!` hashbang（解析层面）、ES2023–2025 宿主方法（`at`、`Object.hasOwn`、`Array.fromAsync`、`Promise.withResolvers`、`Float16Array` 等按宿主 API 调用）
@@ -29,7 +29,7 @@
 
 **❌ 不支持（会回退/报错）**
 
-- 生成器：`yield*` 委托、`async` 生成器（含内层 `await`）
+- 生成器：`async` 生成器（含内层 `await`）
 - 语句：`with`
 - 表达式：`import.meta`、动态 `import()`
 - 其它：顶层 `await`（脚本 / 模块解析层面拒绝）、装饰器（解析器层面拒绝）
@@ -91,7 +91,7 @@
 | getter / setter                           | ✅   | 对象字面量与 class 访问器（经 `defineProperty` 安装，宿主可调用） |
 | `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）                                 |
 | `extends` / `super`                       | ✅   | 父构造调用 + 方法 / 静态 `super` + 默认派生构造 + 静态继承        |
-| 生成器 `function*` / `yield`              | ✅   | 基础 yield/next/for...of；yield* 不支持                           |
+| 生成器 `function*` / `yield`              | ✅   | yield / next / for...of / `yield*` 委托（含返回值 / 发送值）      |
 | `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                                            |
 | ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留                                  |
 | 动态 `import()`                           | ❌   |                                                                   |
@@ -188,7 +188,7 @@
 
 以下语法**一律拒绝虚拟化**（保留原生或报错）：
 
-- **函数**：`yield*` 委托、`async` 生成器（含内层 `await`）
+- **函数**：`async` 生成器（含内层 `await`）
 - **语句**：`with`
 - **表达式**：`import.meta`、动态 `import()`
 - **其它**：顶层 `await`、装饰器

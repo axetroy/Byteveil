@@ -83,6 +83,7 @@ export const OP = {
   DISPOSE: 71,
   LOAD_NEW_TARGET: 72,
   SUPER_CALL: 73,
+  YIELD_DELEGATE: 74,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -178,6 +179,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.DISPOSE]: { name: "DISPOSE", operand: "slot" }, // slot 存储 async 标志
   [OP.LOAD_NEW_TARGET]: { name: "LOAD_NEW_TARGET", operand: "none" },
   [OP.SUPER_CALL]: { name: "SUPER_CALL", operand: "slot" }, // slot 存储 argc
+  [OP.YIELD_DELEGATE]: { name: "YIELD_DELEGATE", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

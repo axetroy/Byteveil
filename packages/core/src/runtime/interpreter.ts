@@ -796,10 +796,42 @@ function* runGenerator(
           break;
         }
         case OP.YIELD: {
-          // 生成器产出：挂起并把值交给迭代器调用方；next(v) 的 v 作为 yield 结果。
+          // 生成器产出：挂起当前任务，next(v) 的 v 作为 yield 结果。
           const produced = popStack(frame);
           const sent = yield { type: "yield", value: produced };
           frame.stack.push(sent);
+          break;
+        }
+        case OP.YIELD_DELEGATE: {
+          // yield*：取得迭代器，逐个 next(sent) 并产出；done 时压入迭代器返回值。
+          const iterable = popStack(frame);
+          const iteratorMethod = getProperty(iterable, Symbol.iterator);
+          if (typeof iteratorMethod !== "function") {
+            throw new TypeError("Byteveil VM: value is not iterable");
+          }
+          const iterator = callHost(iteratorMethod, iterable, []);
+          if (
+            iterator === null ||
+            (typeof iterator !== "object" && typeof iterator !== "function")
+          ) {
+            throw new TypeError("Byteveil VM: iterator is not an object");
+          }
+          const nextMethod = getProperty(iterator, "next");
+          if (typeof nextMethod !== "function") {
+            throw new TypeError("Byteveil VM: iterator has no next method");
+          }
+          let sent: unknown = undefined;
+          for (;;) {
+            const result = callHost(nextMethod, iterator, [sent]) as {
+              value: unknown;
+              done: boolean;
+            };
+            if (result.done) {
+              frame.stack.push(result.value);
+              break;
+            }
+            sent = yield { type: "yield", value: result.value };
+          }
           break;
         }
         case OP.ADD_CONST: {
