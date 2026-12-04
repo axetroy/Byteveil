@@ -52,8 +52,12 @@ export interface ClassInfo {
     readonly kind: "instance" | "static" | "method" | "accessor";
     /** 字段初始值。 */
     readonly value?: Node;
-    /** 方法体函数 id（对于方法、访问器）。 */
+    /** 方法体函数 id（对于方法）。 */
     readonly fnId?: number;
+    /** 访问器 getter 函数 id（kind 为 accessor）。 */
+    getFnId?: number;
+    /** 访问器 setter 函数 id（kind 为 accessor）。 */
+    setFnId?: number;
     /** 方法/访问器是否为 static。 */
     readonly isStatic?: boolean;
   }[];
@@ -523,10 +527,10 @@ export class ScopeAnalyzer {
       }
       const key = asNode(field(method, "key"))!;
       if (key.type === "PrivateIdentifier") {
-        // 私有方法（#m）
+        // 私有方法（#m）或私有访问器（get/set #x）。
         const pName = String(field(key, "name"));
-        const privId = this.nextPrivId++;
         const isStatic = field(method, "static") === true;
+        const mKind = String(field(method, "kind"));
         const value = asNode(field(method, "value"))!;
         const child = this.analyzeFunction(
           value as FunctionLikeNode,
@@ -534,13 +538,35 @@ export class ScopeAnalyzer {
           ctx.currentScope,
         );
         child.classInfo = info;
-        info.privates.push({
-          name: pName,
-          privId,
-          kind: "method",
-          fnId: child.id,
-          isStatic,
-        });
+        if (mKind === "get" || mKind === "set") {
+          // 私有访问器：get 与 set 共享同一 privId（mangled 键），分别记录函数 id。
+          let entry = info.privates.find(
+            (p) =>
+              p.kind === "accessor" &&
+              p.name === pName &&
+              p.isStatic === isStatic,
+          );
+          if (!entry) {
+            entry = {
+              name: pName,
+              privId: this.nextPrivId++,
+              kind: "accessor",
+              isStatic,
+            };
+            info.privates.push(entry);
+          }
+          if (mKind === "get") entry.getFnId = child.id;
+          else entry.setFnId = child.id;
+        } else {
+          const privId = this.nextPrivId++;
+          info.privates.push({
+            name: pName,
+            privId,
+            kind: "method",
+            fnId: child.id,
+            isStatic,
+          });
+        }
         continue;
       }
       if (field(method, "computed") === true) {

@@ -1456,6 +1456,30 @@ export class IRBuilder {
         if (p.kind === "method") {
           throw new Error("IR build error: cannot assign to a private method");
         }
+        if (p.kind === "accessor") {
+          // 私有访问器赋值 obj.#x = v / obj.#x op= v：经 mangled 键触发 setter。
+          const key = this.privMethodKey(p.privId);
+          const objTemp = this.newTemp();
+          const valueTemp = this.newTemp();
+          this.compileExpression(asNode(field(left, "object"))!);
+          this.emit({ op: "store-local", binding: objTemp });
+          if (operator === "=") {
+            this.compileExpression(right);
+          } else {
+            this.emit({ op: "load-local", binding: objTemp });
+            this.emit({ op: "push-const", value: key });
+            this.emit({ op: "get-property" });
+            this.compileExpression(right);
+            this.emit({ op: "binary", operator: compoundToBinary(operator) });
+          }
+          this.emit({ op: "store-local", binding: valueTemp });
+          this.emit({ op: "load-local", binding: objTemp });
+          this.emit({ op: "push-const", value: key });
+          this.emit({ op: "load-local", binding: valueTemp });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "load-local", binding: valueTemp });
+          return;
+        }
         // 赋值表达式结果为新值，须留在栈顶（外层表达式语句会 pop 丢弃）。
         const result = this.newTemp();
         if (p.kind === "static") {
@@ -1699,10 +1723,10 @@ export class IRBuilder {
         return;
       }
       if (p.kind === "accessor") {
-        // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter/setter
+        // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter。
         this.compileExpression(objectNode);
         this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
-        this.emit({ op: "get-priv", priv: p.privId });
+        this.emit({ op: "get-property" });
         return;
       }
       if (p.kind === "static") {
@@ -1796,11 +1820,11 @@ export class IRBuilder {
         return;
       }
       if (p.kind === "accessor") {
-        // 私有访问器调用 this.#x(...args)：fn 为 mangled key 的访问器函数，绑定 this。
+        // 私有访问器调用 this.#x(...args)：先取 getter 结果，再以 this 为接收者调用。
         this.compileExpression(asNode(field(callee, "object"))!);
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
-        this.emit({ op: "get-priv", priv: p.privId });
+        this.emit({ op: "get-property" });
         if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
           this.emitSuperSpreadCall(list);
           return;
@@ -2013,18 +2037,11 @@ export class IRBuilder {
     // 值为宿主可调用闭包，宿主原生属性访问即可触发。
     for (const priv of info.privates) {
       if (priv.kind !== "accessor" || priv.isStatic) continue;
-      this.emitAccessor(
-        protoTemp,
-        this.privMethodKey(priv.privId),
-        "get",
-        priv.fnId!,
-      );
-      this.emitAccessor(
-        protoTemp,
-        this.privMethodKey(priv.privId),
-        "set",
-        priv.fnId!,
-      );
+      const key = this.privMethodKey(priv.privId);
+      if (priv.getFnId !== undefined)
+        this.emitAccessor(protoTemp, key, "get", priv.getFnId);
+      if (priv.setFnId !== undefined)
+        this.emitAccessor(protoTemp, key, "set", priv.setFnId);
     }
 
     // 5. 生成类句柄（派生类额外传入父构造以建立静态继承）。
@@ -2097,18 +2114,11 @@ export class IRBuilder {
     // 7d. 静态私有访问器：经 Object.defineProperty 安装到类句柄。
     for (const priv of info.privates) {
       if (priv.kind !== "accessor" || !priv.isStatic) continue;
-      this.emitAccessor(
-        classTemp,
-        this.privMethodKey(priv.privId),
-        "get",
-        priv.fnId!,
-      );
-      this.emitAccessor(
-        classTemp,
-        this.privMethodKey(priv.privId),
-        "set",
-        priv.fnId!,
-      );
+      const key = this.privMethodKey(priv.privId);
+      if (priv.getFnId !== undefined)
+        this.emitAccessor(classTemp, key, "get", priv.getFnId);
+      if (priv.setFnId !== undefined)
+        this.emitAccessor(classTemp, key, "set", priv.setFnId);
     }
 
     // 7c. 静态私有字段：类定义时求值，写入模块级私有槽（每类一份）。
