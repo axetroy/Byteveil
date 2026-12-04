@@ -887,21 +887,62 @@ export class IRBuilder {
     const iterTemp = this.newTemp();
     const itTemp = this.newTemp();
     const resultTemp = this.newTemp();
-
     // iterator = right[Symbol.asyncIterator|iterator]()
     this.compileExpression(right);
     this.emit({ op: "store-local", binding: iterTemp });
-    this.emit({ op: "load-local", binding: iterTemp });
-    this.emit({ op: "dup" });
-    this.emit({ op: "load-global", name: "Symbol" });
-    this.emit({
-      op: "push-const",
-      value: isAwait ? "asyncIterator" : "iterator",
-    });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "call", argc: 0 });
-    this.emit({ op: "store-local", binding: itTemp });
+
+    if (isAwait) {
+      // for await：优先 Symbol.asyncIterator，缺失时回退 Symbol.iterator（同步可迭代对象）。
+      const asyncMethod = this.newTemp();
+      this.emit({ op: "load-local", binding: iterTemp });
+      this.emit({ op: "load-global", name: "Symbol" });
+      this.emit({ op: "push-const", value: "asyncIterator" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "store-local", binding: asyncMethod });
+
+      const callBlock = this.newBlock();
+      const fallbackBlock = this.newBlock();
+      const endBlock = this.newBlock();
+      this.emit({ op: "load-local", binding: asyncMethod });
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "binary", operator: "===" });
+      this.terminate({
+        op: "branch",
+        then: fallbackBlock.id,
+        else: callBlock.id,
+      });
+
+      // 有 asyncIterator：it = asyncMethod.call(iter)
+      this.start(callBlock.id);
+      this.emit({ op: "load-local", binding: iterTemp });
+      this.emit({ op: "load-local", binding: asyncMethod });
+      this.emit({ op: "call", argc: 0 });
+      this.terminate({ op: "jump", target: endBlock.id });
+
+      // 回退：it = iter[Symbol.iterator]()
+      this.start(fallbackBlock.id);
+      this.emit({ op: "load-local", binding: iterTemp });
+      this.emit({ op: "dup" });
+      this.emit({ op: "load-global", name: "Symbol" });
+      this.emit({ op: "push-const", value: "iterator" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "call", argc: 0 });
+      this.terminate({ op: "jump", target: endBlock.id });
+
+      this.start(endBlock.id);
+      this.emit({ op: "store-local", binding: itTemp });
+    } else {
+      this.emit({ op: "load-local", binding: iterTemp });
+      this.emit({ op: "dup" });
+      this.emit({ op: "load-global", name: "Symbol" });
+      this.emit({ op: "push-const", value: "iterator" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "call", argc: 0 });
+      this.emit({ op: "store-local", binding: itTemp });
+    }
 
     const loopBlock = this.newBlock();
     const bodyBlock = this.newBlock();
@@ -927,6 +968,8 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: resultTemp });
     this.emit({ op: "push-const", value: "value" });
     this.emit({ op: "get-property" });
+    // for await：await 产出值（同步回退时为 AsyncFromSyncIterator 语义；异步迭代器值非 Promise 时为无操作）。
+    if (isAwait) this.emit({ op: "await" });
     this.assignLoopTarget(left);
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(loopBlock.id);

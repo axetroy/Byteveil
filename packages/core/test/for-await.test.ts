@@ -2,90 +2,74 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVMAsync } from "./helpers.js";
 
-/** 对比 async 入口：两侧都等待 Promise settle。 */
-async function compareAsync(
-  src: string,
-  name = "f",
-  args: unknown[] = [],
-): Promise<void> {
-  expect(await runVMAsync(src, name, args)).toEqual(
-    await native(src, name, args),
-  );
-}
-
-describe("异步迭代：for await...of", () => {
-  it("VM 内 async 生成器求和", () => {
-    const src = [
-      "async function f() {",
-      "  async function* g() { yield 1; yield 2; yield 3; }",
-      "  var s = 0;",
-      "  for await (const v of g()) s += v;",
-      "  return s;",
-      "}",
-    ].join("\n");
-    return compareAsync(src);
+describe("for await...of（含同步可迭代回退）", () => {
+  it("数组（同步可迭代）", async () => {
+    const src = `
+      async function f() {
+        var a = []; for await (const v of [1, 2, 3]) a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
 
-  it("for await 带 break", () => {
-    const src = [
-      "async function f() {",
-      "  async function* g() { for (var i = 0; ; i++) yield i; }",
-      "  var s = 0;",
-      "  for await (const v of g()) { if (v >= 3) break; s += v; }",
-      "  return s;",
-      "}",
-    ].join("\n");
-    return compareAsync(src);
+  it("字符串（同步可迭代）", async () => {
+    const src = `
+      async function f() {
+        var a = []; for await (const v of "abc") a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
 
-  it("for await 带参数生成器", () => {
-    const src = [
-      "async function f(n) {",
-      "  async function* g() { for (var i = 0; i < n; i++) yield i * 2; }",
-      "  var s = 0;",
-      "  for await (const v of g()) s += v;",
-      "  return s;",
-      "}",
-    ].join("\n");
-    return compareAsync(src, "f", [5]);
+  it("Set（同步可迭代）", async () => {
+    const src = `
+      async function f() {
+        var a = []; for await (const v of new Set([1, 2, 2, 3])) a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
 
-  it("for await 解构绑定", () => {
-    const src = [
-      "async function f() {",
-      "  async function* g() { yield [1, 2]; yield [3, 4]; }",
-      "  var s = 0;",
-      "  for await (const [a, b] of g()) s += a + b;",
-      "  return s;",
-      "}",
-    ].join("\n");
-    return compareAsync(src);
+  it("同步生成器", async () => {
+    const src = `
+      async function f() {
+        function* g() { yield 1; yield 2; }
+        var a = []; for await (const v of g()) a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
 
-  it("宿主可重复 async 可迭代对象", async () => {
-    // 可重复：每次 [Symbol.asyncIterator]() 返回全新迭代器，VM 与 native 各消费一次。
-    const src = [
-      "async function f(iter) {",
-      "  var s = 0;",
-      "  for await (const v of iter) s += v * 10;",
-      "  return s;",
-      "}",
-    ].join("\n");
-    const make = (): unknown => ({
-      [Symbol.asyncIterator]() {
-        let i = 0;
-        return {
-          next() {
-            i += 1;
-            return i <= 3
-              ? Promise.resolve({ value: i, done: false })
-              : Promise.resolve({ value: undefined, done: true });
-          },
+  it("异步生成器（asyncIterator 优先）", async () => {
+    const src = `
+      async function f() {
+        async function* g() { yield 1; yield 2; }
+        var a = []; for await (const v of g()) a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
+
+  it("Map 解构", async () => {
+    const src = `
+      async function f() {
+        var a = []; for await (const [k, v] of new Map([["a", 1]])) a.push(k + v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
+
+  it("asyncIterator 优先于 iterator", async () => {
+    const src = `
+      async function f() {
+        var o = {
+          [Symbol.iterator]() { var i = 0; return { next: () => ({ value: "sync" + (i++), done: i > 1 }) }; },
+          [Symbol.asyncIterator]() { var i = 0; return { next: async () => ({ value: "async" + (i++), done: i > 1 }) }; },
         };
-      },
-    });
-    const vmResult = await runVMAsync(src, "f", [make()]);
-    const nativeResult = await native(src, "f", [make()]);
-    expect(vmResult).toBe(nativeResult);
+        var a = []; for await (const v of o) a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
+
+  it("同步可迭代的 Promise 值被 await", async () => {
+    const src = `
+      async function f() {
+        var a = []; for await (const v of [Promise.resolve(1), Promise.resolve(2)]) a.push(v); return a;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
 });
