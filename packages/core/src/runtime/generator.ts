@@ -191,7 +191,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
     for (var j = 0; j < fn.paramCount; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: home, newTarget: newTarget });
+    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: home, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
   }
 
   function* run(rt, functionId, args, thisValue, captured, home, newTarget) {
@@ -286,7 +286,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 57: { var k57 = pop(frame.stack); var o57 = pop(frame.stack); frame.stack.push(Reflect.deleteProperty(o57, k57)); break; }
         case 70: { var isAsync70 = r.u32() === 1; var res70 = pop(frame.stack); if (res70 === null || res70 === undefined) { frame.stack.push(null); break; } var dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose; var disp70 = res70[dispKey70]; if (!isHandle(disp70) && typeof disp70 !== "function") { throw new TypeError("Byteveil VM: resource has no " + (isAsync70 ? "Symbol.asyncDispose" : "Symbol.dispose") + " method"); } frame.stack.push(disp70); break; }
         case 71: { var isAsync71 = r.u32() === 1; var disp71 = pop(frame.stack); var rec71 = pop(frame.stack); var dres71; if (isHandle(disp71)) { dres71 = rt.callSync(disp71.functionId, disp71.environment, rec71, []); } else if (typeof disp71 === "function") { dres71 = disp71.call(rec71); } else { break; } if (isAsync71) { yield dres71; } break; }
-        case 58: if (!frame.argumentsObject) frame.argumentsObject = Array.from(frame.args); frame.stack.push(frame.argumentsObject); break;
+        case 58: { var ai = frames.length - 1; while (ai > 0 && frames[ai].isArrow) { ai--; } var af = frames[ai]; if (!af.argumentsObject) af.argumentsObject = Array.from(af.args); frame.stack.push(af.argumentsObject); break; }
         default: throw new Error("invalid opcode: " + op);
       }
       } catch (err) {

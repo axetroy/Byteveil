@@ -122,4 +122,6 @@ export interface FunctionIR {
   readonly strict: boolean;
   /** 是否为生成器函数（function*）。 */
   readonly generator: boolean;
+  /** 是否为箭头函数（词法 this / arguments）。 */
+  readonly arrow?: boolean;
 }

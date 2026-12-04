@@ -187,6 +187,7 @@ function pushFrame(
     homeObject: home,
     args,
     newTarget,
+    isArrow: (fn.flags & 8) !== 0,
   });
 }
 
@@ -818,17 +819,39 @@ function* runGenerator(
                 callee.home,
               );
             }
-          } else if (isVMFunctionHandle(callee)) {
-            // 宿主侧取得的 VM 函数句柄（如 arguments.callee）：走 callSync 包装。
-            frame.stack.push(
-              rt.callSync(
-                callee.functionId,
-                callee.environment,
+          } else if (
+            callee !== null &&
+            (typeof callee === "object" || typeof callee === "function") &&
+            (callee as { __byteveilVM?: boolean }).__byteveilVM === true
+          ) {
+            // VM 函数句柄（对象句柄或 makeFunction 真实函数）。
+            // 同步函数压入同一帧栈（与生成式 Runtime 一致），
+            // 使箭头函数的词法 this / arguments 可跨帧向上解析。
+            const handle = callee as VMFunctionHandle;
+            if (
+              isAsyncFunction(module, handle.functionId) ||
+              isGeneratorFunction(module, handle.functionId)
+            ) {
+              frame.stack.push(
+                rt.callSync(
+                  handle.functionId,
+                  handle.environment,
+                  thisArg,
+                  argv,
+                  handle.home,
+                ),
+              );
+            } else {
+              pushFrame(
+                frames,
+                module,
+                handle.functionId,
                 thisArg,
                 argv,
-                callee.home,
-              ),
-            );
+                handle.environment,
+                handle.home,
+              );
+            }
           } else {
             frame.stack.push(callHost(callee, thisArg, argv));
           }
@@ -1071,9 +1094,14 @@ function* runGenerator(
           break;
         }
         case OP.LOAD_ARGUMENTS:
-          if (!frame.argumentsObject)
-            frame.argumentsObject = Array.from(frame.args);
-          frame.stack.push(frame.argumentsObject);
+          // 箭头函数词法 arguments：向上取最近非箭头帧的 arguments 对象。
+          {
+            let i = frames.length - 1;
+            while (i > 0 && frames[i]!.isArrow) i--;
+            const f = frames[i]!;
+            if (!f.argumentsObject) f.argumentsObject = Array.from(f.args);
+            frame.stack.push(f.argumentsObject);
+          }
           break;
         case OP.RETURN: {
           const value =

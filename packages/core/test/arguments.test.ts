@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
-import { compile } from "@byteveil/core";
 
 describe("M4：arguments 对象", () => {
   it("arguments.length", () => {
@@ -36,11 +35,8 @@ describe("M4：arguments 对象", () => {
     expect(runVM(src, "f")).toBe("object");
   });
 
-  it("拒绝箭头函数中的 arguments", () => {
-    expect(() =>
-      compile(
-        `function f() { var g = () => { return arguments; }; return g; }`,
-      ),
-    ).toThrow(/arrow functions/);
+  it("箭头函数中 arguments 为词法（取外层函数）", () => {
+    const src = `function f() { var g = () => { return arguments[0]; }; return g(); }`;
+    expect(runVM(src, "f", [42])).toBe(native(src, "f", [42]));
   });
 });

@@ -89,6 +89,7 @@ export class IRBuilder {
       async: this.analyzed.async,
       strict: this.analyzed.strict,
       generator: this.analyzed.generator,
+      arrow: this.analyzed.arrow,
     };
   }
 
@@ -126,6 +127,13 @@ export class IRBuilder {
         this.emit({ op: "load-local", binding: temp });
         this.initPattern(pattern);
       }
+    }
+
+    // 词法 this：非箭头函数把帧的 this 存入隐藏绑定，供本函数及嵌套箭头函数经 up-scope 读取。
+    // （arguments 走运行期 LOAD_ARGUMENTS，箭头函数向上取外层帧。）
+    if (this.analyzed.thisBinding !== undefined) {
+      this.emit({ op: "load-this" });
+      this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
     }
   }
 
@@ -1107,9 +1115,13 @@ export class IRBuilder {
         this.compileConditional(node);
         return;
 
-      case "ThisExpression":
-        this.emit({ op: "load-this" });
+      case "ThisExpression": {
+        // 词法 this：加载 @this 绑定（箭头函数经 up-scope 取外层）。
+        const ref = this.analyzed.references.get(node);
+        if (ref) this.loadBinding(ref.binding, ref.depth);
+        else this.emit({ op: "load-this" });
         return;
+      }
 
       case "ImportExpression": {
         // 动态 import(source[, options])：求值参数后调用宿主 importFn，压入其 Promise。

@@ -31,6 +31,8 @@ export interface VMFrame {
   constructResult?: unknown;
   /** 本帧的 new.target：构造调用为类 / 函数句柄，普通调用为 undefined。 */
   newTarget?: unknown;
+  /** 本帧是否为箭头函数（词法 this / arguments，向上取外层帧）。 */
+  isArrow?: boolean;
   /** 本帧的 arguments 对象（惰性创建并缓存，保证同一帧内引用稳定）。 */
   argumentsObject?: unknown[];
 }

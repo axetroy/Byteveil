@@ -135,6 +135,10 @@ export interface AnalyzedFunction {
   strict: boolean;
   /** 是否为生成器函数（function*）。 */
   readonly generator: boolean;
+  /** 是否为箭头函数（词法 this / arguments）。 */
+  readonly arrow: boolean;
+  /** 隐藏 @this 绑定（非箭头函数，词法 this 捕获）。 */
+  thisBinding?: BindingId;
 }
 
 interface FuncContext {
@@ -293,6 +297,7 @@ export class ScopeAnalyzer {
       async: fn.async,
       strict: false,
       generator: (fn as { generator?: boolean }).generator === true,
+      arrow: fn.type === "ArrowFunctionExpression",
     };
     this.functions.push(analyzed);
 
@@ -306,6 +311,10 @@ export class ScopeAnalyzer {
       analyzed,
       isArrow: fn.type === "ArrowFunctionExpression",
     };
+
+    // 非箭头函数：声明隐藏 @this 绑定，用于词法 this 捕获（箭头函数经 up-scope 引用）。
+    // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
+    // arguments 走运行期 LOAD_ARGUMENTS（箭头函数向上取外层帧）。
 
     const params = field(fn, "params");
     const paramNodes: Node[] = [];
@@ -348,6 +357,12 @@ export class ScopeAnalyzer {
     analyzed.fixedParamCount = analyzed.paramPatterns.filter(
       (pattern) => pattern.kind !== "rest",
     ).length;
+
+    // 非箭头函数：在形参槽之后声明隐藏 @this 绑定（词法 this 捕获）。
+    // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
+    if (!ctx.isArrow) {
+      analyzed.thisBinding = this.declare(ctx, functionScope, "@this", "let");
+    }
 
     const body = asNode(field(fn, "body"));
     if (!body) throw new Error("M4: missing function body");
@@ -1097,11 +1112,6 @@ export class ScopeAnalyzer {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
-        if (name === "arguments" && ctx.isArrow) {
-          throw new Error(
-            "M4: 'arguments' inside arrow functions is not supported",
-          );
-        }
         ctx.analyzed.references.set(node, this.resolve(ctx, name));
         return;
       }
@@ -1147,6 +1157,8 @@ export class ScopeAnalyzer {
         return;
 
       case "ThisExpression":
+        // 词法 this：非箭头函数 @this（depth 0），箭头函数经 up-scope 取外层 @this。
+        ctx.analyzed.references.set(node, this.resolve(ctx, "@this"));
         return;
 
       case "MetaProperty":

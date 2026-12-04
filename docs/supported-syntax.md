@@ -29,8 +29,7 @@
 
 **🟡 部分支持（有使用限制）**
 
-- 箭头函数：词法 `this` 为近似实现
-- `arguments`：无参数别名（`arguments[0]` 与形参不联动）
+- `arguments`：无参数别名（`arguments[i]` 与形参不联动）
 - `delete`：仅支持成员目标（`delete obj.x`），不支持标识符
 - `++` / `--`：仅支持标识符（不支持 `++obj.x`）
 - `try/catch/finally`：`try` 内 `break`/`continue` 不会触发 `finally`
@@ -91,7 +90,7 @@
 | rest 参数 `function f(...xs)`             | ✅   |                                                                            |
 | 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                                                       |
 | 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest                                              |
-| 箭头函数 `() => {}`                       | 🟡   | 块体与表达式体；词法 this 近似                                             |
+| 箭头函数 `() => {}`                       | ✅   | 块体与表达式体；词法 this / arguments 对齐 ECMAScript                      |
 | 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                                                        |
 | 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018                                              |
 | `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法；类声明有 TDZ（提前访问抛 `ReferenceError`）      |
@@ -216,8 +215,7 @@
 
 | 语法 / 特性         | 限制                                                                      |
 | ------------------- | ------------------------------------------------------------------------- |
-| 箭头函数            | 词法 `this` 为近似实现                                                    |
-| `arguments`         | 无参数别名（`arguments[0]` 与形参不联动）                                 |
+| `arguments`         | 无参数别名（`arguments[i]` 与形参不联动）                                 |
 | `delete`            | 仅成员目标（`delete obj.x`），不支持标识符                                |
 | `++` / `--`         | 仅标识符（不支持 `++obj.x`）                                              |
 | `try/catch/finally` | `try` 内 `break`/`continue` 不触发 `finally`                              |
