@@ -1582,6 +1582,7 @@ export class IRBuilder {
           }
           this.emit({ op: "store-local", binding: valueTemp });
           this.emit({ op: "load-local", binding: objTemp });
+          this.emitPrivateBrandCheck(key);
           this.emit({ op: "push-const", value: key });
           this.emit({ op: "load-local", binding: valueTemp });
           this.emit({ op: "set-property" });
@@ -1826,14 +1827,18 @@ export class IRBuilder {
       const p = this.resolvePriv(String(field(propertyNode, "name")));
       if (p.kind === "method") {
         this.compileExpression(objectNode);
-        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        const key = this.privMethodKey(p.privId);
+        this.emitPrivateBrandCheck(key);
+        this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         return;
       }
       if (p.kind === "accessor") {
         // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter。
         this.compileExpression(objectNode);
-        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        const key = this.privMethodKey(p.privId);
+        this.emitPrivateBrandCheck(key);
+        this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         return;
       }
@@ -1917,8 +1922,10 @@ export class IRBuilder {
       );
       if (p.kind === "method") {
         this.compileExpression(asNode(field(callee, "object"))!);
+        const key = this.privMethodKey(p.privId);
+        this.emitPrivateBrandCheck(key);
         this.emit({ op: "dup" });
-        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
           this.emitSuperSpreadCall(list);
@@ -1931,8 +1938,10 @@ export class IRBuilder {
       if (p.kind === "accessor") {
         // 私有访问器调用 this.#x(...args)：先取 getter 结果，再以 this 为接收者调用。
         this.compileExpression(asNode(field(callee, "object"))!);
+        const key = this.privMethodKey(p.privId);
+        this.emitPrivateBrandCheck(key);
         this.emit({ op: "dup" });
-        this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
+        this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
           this.emitSuperSpreadCall(list);
@@ -2263,6 +2272,34 @@ export class IRBuilder {
 
     // 类句柄作为表达式结果留在栈顶。
     this.emit({ op: "load-local", binding: classTemp });
+  }
+
+  /**
+   * 私有成员品牌检查：mangled 键必须存在于接收者的原型 / 类句柄链上
+   * （即接收者是声明该私有成员的类的实例 / 类本身），否则抛 TypeError。
+   * 栈约定：进入时栈顶为接收者，检查后接收者仍留在栈顶。
+   */
+  private emitPrivateBrandCheck(key: string): void {
+    const objTemp = this.newTemp();
+    const okBlock = this.newBlock();
+    const throwBlock = this.newBlock();
+    this.emit({ op: "store-local", binding: objTemp }); // 暂存接收者
+    this.emit({ op: "push-const", value: key });
+    this.emit({ op: "load-local", binding: objTemp });
+    this.emit({ op: "binary", operator: "in" }); // key in obj
+    this.terminate({ op: "branch", then: okBlock.id, else: throwBlock.id });
+
+    this.start(throwBlock.id);
+    this.emit({ op: "load-global", name: "TypeError" });
+    this.emit({
+      op: "push-const",
+      value: "Byteveil VM: cannot access private member on non-instance",
+    });
+    this.emit({ op: "construct", argc: 1 });
+    this.terminate({ op: "throw" });
+
+    this.start(okBlock.id);
+    this.emit({ op: "load-local", binding: objTemp }); // 恢复接收者
   }
 
   /**
