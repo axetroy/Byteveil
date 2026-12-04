@@ -173,6 +173,9 @@ function emitInstruction(
     case "load-import-meta":
       builder.loadImportMeta();
       return;
+    case "dynamic-import":
+      builder.dynamicImport(instruction.argc);
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

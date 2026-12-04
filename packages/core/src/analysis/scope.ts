@@ -1129,7 +1129,13 @@ export class ScopeAnalyzer {
         return;
 
       case "MetaProperty":
-        // new.target：无绑定，由 IR 构建期基于帧的 new.target 解析。
+        // new.target / import.meta：无绑定，由 IR 构建期解析。
+        return;
+
+      case "ImportExpression":
+        // 动态 import(source[, options])：遍历参数表达式。
+        this.visitExpression(asNode(field(node, "source")), ctx);
+        this.visitExpression(asNode(field(node, "options")), ctx);
         return;
 
       case "Super":

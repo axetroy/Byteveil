@@ -125,6 +125,19 @@ export interface ExecuteOptions {
   globalObject?: object;
   /** 宿主提供的 import.meta 对象（缺省空对象）。 */
   importMeta?: object;
+  /** 宿主提供的动态 import 实现（缺省抛「未配置」）。 */
+  importFn?: ImportFn;
+}
+
+/** 宿主动态 import 实现：返回模块命名空间的 Promise。 */
+export type ImportFn = (
+  specifier: unknown,
+  options?: unknown,
+) => Promise<unknown>;
+
+/** 缺省 importFn：未注入宿主实现时抛出明确错误。 */
+function defaultImportFn(): Promise<unknown> {
+  throw new Error("Byteveil VM: dynamic import is not configured");
 }
 
 function popStack(frame: VMFrame): unknown {
@@ -1016,6 +1029,13 @@ function* runGenerator(
         case OP.LOAD_IMPORT_META:
           frame.stack.push(rt.importMeta);
           break;
+        case OP.DYNAMIC_IMPORT: {
+          // 动态 import：调用宿主 importFn(source[, options])，压入其 Promise。
+          const argc = reader.readU32();
+          const argv = frame.stack.splice(frame.stack.length - argc, argc);
+          frame.stack.push(rt.importFn(argv[0], argv[1]));
+          break;
+        }
         case OP.SUPER_CALL: {
           // 调用父构造并传播当前 new.target（thisArg 为已存在的实例）。
           const argc = reader.readU32();
@@ -1108,6 +1128,8 @@ class Runtime {
     readonly globals: object,
     /** 宿主提供的 import.meta 对象（每模块一份）。 */
     readonly importMeta: object = {},
+    /** 宿主提供的动态 import 实现。 */
+    readonly importFn: ImportFn = defaultImportFn,
   ) {
     this.nameToFunc = {};
     for (let i = 0; i < module.functions.length; i++) {
@@ -1316,6 +1338,7 @@ export function executeFunction(
     module,
     options.globalObject ?? globalThis,
     options.importMeta ?? {},
+    options.importFn ?? defaultImportFn,
   );
   const args = options.args ?? [];
 

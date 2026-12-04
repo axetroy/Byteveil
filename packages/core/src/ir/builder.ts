@@ -1111,6 +1111,19 @@ export class IRBuilder {
         this.emit({ op: "load-this" });
         return;
 
+      case "ImportExpression": {
+        // 动态 import(source[, options])：求值参数后调用宿主 importFn，压入其 Promise。
+        this.compileExpression(asNode(field(node, "source"))!);
+        const options = asNode(field(node, "options"));
+        if (options) {
+          this.compileExpression(options);
+          this.emit({ op: "dynamic-import", argc: 2 });
+        } else {
+          this.emit({ op: "dynamic-import", argc: 1 });
+        }
+        return;
+      }
+
       case "MetaProperty": {
         const meta = asNode(field(node, "meta"));
         const property = asNode(field(node, "property"));

@@ -76,6 +76,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出可迭代对象，压入委托结束时的返回值
     case "load-import-meta":
       return 1; // 压入宿主提供的 import.meta 对象
+    case "dynamic-import":
+      return 1 - instruction.argc; // 弹出 argc 个参数，压入 Promise
   }
 }
 

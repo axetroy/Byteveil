@@ -255,6 +255,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); var home = Object.getPrototypeOf(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv, home, ccallee)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv, home, ccallee); frames[frames.length - 1].constructResult = inst; } } else if (ccallee.superCtor !== undefined) { var sp = ccallee.superCtor; if (isClassHandle(sp) && sp.ctor !== NO_NAME) { var sphome = Object.getPrototypeOf(sp.prototype); rt.callSync(sp.ctor, sp.ctorEnv, inst, cargs, sphome, ccallee); } else { Reflect.apply(sp, inst, cargs); } frame.stack.push(inst); } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 72: frame.stack.push(frame.newTarget); break;
         case 75: frame.stack.push(rt.importMeta); break;
+        case 76: { var a76 = r.u32(); var v76 = frame.stack.splice(frame.stack.length - a76, a76); frame.stack.push(rt.importFn(v76[0], v76[1])); break; }
         case 73: { var scargc = r.u32(); var scargv = frame.stack.splice(frame.stack.length - scargc, scargc); var sccallee = pop(frame.stack); var scthis = pop(frame.stack); if (isClassHandle(sccallee) && sccallee.ctor !== NO_NAME) { var schome = Object.getPrototypeOf(sccallee.prototype); frame.stack.push(rt.callSync(sccallee.ctor, sccallee.ctorEnv, scthis, scargv, schome, frame.newTarget)); } else { frame.stack.push(callHost(sccallee, scthis, scargv)); } break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
@@ -302,10 +303,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return undefined;
   }
 
-  function Runtime(module, globals, importMeta) {
+  function Runtime(module, globals, importMeta, importFn) {
     this.module = module;
     this.globals = globals || (typeof globalThis !== "undefined" ? globalThis : {});
     this.importMeta = importMeta || {};
+    this.importFn = importFn || function () { throw new Error("Byteveil VM: dynamic import is not configured"); };
     this.tasks = [];
     this.nameToFunc = {};
     this.privMaps = [];
@@ -392,9 +394,9 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   };
 
   return {
-    create: function (b64, globals, importMeta) {
+    create: function (b64, globals, importMeta, importFn) {
       var m = decodeBase64(b64);
-      var rt = new Runtime(m, globals, importMeta);
+      var rt = new Runtime(m, globals, importMeta, importFn);
       return {
         call: function (fid, argv, thisArg) {
           var args = argv || [];
@@ -477,5 +479,5 @@ export function generateRuntime(
   let source = RUNTIME_SOURCE;
   if (usedOpcodes) source = trimRuntimeCases(source, usedOpcodes);
   if (map) source = applyOpcodeMap(source, map);
-  return `${source}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined, typeof __bv_import_meta !== "undefined" ? __bv_import_meta : undefined);\n`;
+  return `${source}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined, typeof __bv_import_meta !== "undefined" ? __bv_import_meta : undefined, typeof __bv_import_fn !== "undefined" ? __bv_import_fn : undefined);\n`;
 }

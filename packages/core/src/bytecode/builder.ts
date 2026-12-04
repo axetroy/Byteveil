@@ -348,6 +348,11 @@ export class BytecodeBuilder {
     this.emit(OP.LOAD_IMPORT_META);
     return this;
   }
+  dynamicImport(argc: number): this {
+    this.emit(OP.DYNAMIC_IMPORT);
+    this.emitU32(argc);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

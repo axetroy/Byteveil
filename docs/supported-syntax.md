@@ -24,13 +24,12 @@
 - 函数：普通函数声明/表达式、箭头函数、默认参数、rest 参数、解构参数、`arguments`、`async/await`、生成器 `function*` / `yield` / `yield*`、异步生成器 `async function*`
 - 对象/类：对象/数组字面量（含展开）、成员读写、方法调用、`this`、`class`（`constructor` + 实例/静态方法、实例类字段、静态字段、`extends`/`super`、getter/setter、**私有字段 / 私有方法 / 私有访问器**、**计算成员名 `[k]`**、`static {}` 静态块）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）
-- 其它：可选 catch 绑定、`new.target`、`import.meta`、`debugger`（空操作）、模板字符串 / 标签模板、`#!` hashbang（解析层面）、ES2023–2025 宿主方法（`at`、`Object.hasOwn`、`Array.fromAsync`、`Promise.withResolvers`、`Float16Array` 等按宿主 API 调用）
+- 其它：可选 catch 绑定、`new.target`、`import.meta`、动态 `import()`、`debugger`（空操作）、模板字符串 / 标签模板、`#!` hashbang（解析层面）、ES2023–2025 宿主方法（`at`、`Object.hasOwn`、`Array.fromAsync`、`Promise.withResolvers`、`Float16Array` 等按宿主 API 调用）
 - 宿主调用：`eval` / `Function` 作为宿主函数原样调用（间接 eval，按宿主全局作用域求值，不访问 VM 局部；其动态生成的代码本身无法被虚拟化）
 
 **❌ 不支持（会回退/报错）**
 
 - 语句：`with`
-- 表达式：动态 `import()`
 - 其它：顶层 `await`（脚本 / 模块解析层面拒绝）、装饰器（解析器层面拒绝）
 
 ---
@@ -73,30 +72,30 @@
 
 ## 2. ES2015（ES6）
 
-| 语法                                      | 状态 | 备注                                                              |
-| ----------------------------------------- | ---- | ----------------------------------------------------------------- |
-| `let` / `const`                           | ✅   | 块级作用域；TDZ 暂不强制                                          |
-| 默认参数 `function f(a = 1)`              | ✅   |                                                                   |
-| rest 参数 `function f(...xs)`             | ✅   |                                                                   |
-| 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                                              |
-| 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest                                     |
-| 箭头函数 `() => {}`                       | ✅   | 块体与表达式体；词法 this 近似                                    |
-| 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                                               |
-| 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018                                     |
-| `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法                                          |
-| `new` 构造 VM 类                          | ✅   | 类为可构造函数                                                    |
-| 计算属性名 `{ [k]: v }` / `obj[k]`        | ✅   |                                                                   |
-| 对象方法简写 `{ m() {} }`                 | ✅   |                                                                   |
-| getter / setter                           | ✅   | 对象字面量与 class 访问器（经 `defineProperty` 安装，宿主可调用） |
-| `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）                                 |
-| `extends` / `super`                       | ✅   | 父构造调用 + 方法 / 静态 `super` + 默认派生构造 + 静态继承        |
-| 生成器 `function*` / `yield`              | ✅   | yield / next / for...of / `yield*` 委托（含返回值 / 发送值）      |
-| `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                                            |
-| ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留                                  |
-| 动态 `import()`                           | ❌   |                                                                   |
-| `new.target`                              | ✅   | 构造器 / super 链中为被 new 的类；普通调用为 `undefined`          |
-| `import.meta`                             | ✅   | 宿主提供的模块元对象（每模块一份，可含 `url` / `resolve` 等）     |
-| `Symbol`                                  | ✅   | 作为宿主值                                                        |
+| 语法                                      | 状态 | 备注                                                                       |
+| ----------------------------------------- | ---- | -------------------------------------------------------------------------- |
+| `let` / `const`                           | ✅   | 块级作用域；TDZ 暂不强制                                                   |
+| 默认参数 `function f(a = 1)`              | ✅   |                                                                            |
+| rest 参数 `function f(...xs)`             | ✅   |                                                                            |
+| 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                                                       |
+| 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest                                              |
+| 箭头函数 `() => {}`                       | ✅   | 块体与表达式体；词法 this 近似                                             |
+| 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                                                        |
+| 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018                                              |
+| `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法                                                   |
+| `new` 构造 VM 类                          | ✅   | 类为可构造函数                                                             |
+| 计算属性名 `{ [k]: v }` / `obj[k]`        | ✅   |                                                                            |
+| 对象方法简写 `{ m() {} }`                 | ✅   |                                                                            |
+| getter / setter                           | ✅   | 对象字面量与 class 访问器（经 `defineProperty` 安装，宿主可调用）          |
+| `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）                                          |
+| `extends` / `super`                       | ✅   | 父构造调用 + 方法 / 静态 `super` + 默认派生构造 + 静态继承                 |
+| 生成器 `function*` / `yield`              | ✅   | yield / next / for...of / `yield*` 委托（含返回值 / 发送值）               |
+| `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                                                     |
+| ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留                                           |
+| 动态 `import()`                           | ✅   | 宿主 importFn 加载，返回模块命名空间 Promise；支持动态 specifier / options |
+| `new.target`                              | ✅   | 构造器 / super 链中为被 new 的类；普通调用为 `undefined`                   |
+| `import.meta`                             | ✅   | 宿主提供的模块元对象（每模块一份，可含 `url` / `resolve` 等）              |
+| `Symbol`                                  | ✅   | 作为宿主值                                                                 |
 
 ## 3. ES2016
 
@@ -189,7 +188,6 @@
 以下语法**一律拒绝虚拟化**（保留原生或报错）：
 
 - **语句**：`with`
-- **表达式**：动态 `import()`
 - **其它**：顶层 `await`、装饰器
 - **说明**：`with` 已在 Test262 忽略清单中（见 `tests/test262/ignore.txt`），不纳入覆盖率。
 

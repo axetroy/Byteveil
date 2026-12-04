@@ -89,6 +89,7 @@ export {
 } from "./runtime/interpreter.js";
 export type {
   ExecuteOptions,
+  ImportFn,
   VMFunctionHandle,
 } from "./runtime/interpreter.js";
 export {
