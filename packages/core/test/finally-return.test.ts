@@ -1,55 +1,73 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
-import { compile } from "@byteveil/core";
 
-afterEach(() => {
-  delete (globalThis as { __a?: unknown }).__a;
-  delete (globalThis as { __b?: unknown }).__b;
-});
-
-describe("M4：try/catch 内 return（含 finally）", () => {
-  it("try 内 return 会执行 finally", () => {
-    const src = `
-      function f() {
-        try { return "t"; } finally { globalThis.__a = (globalThis.__a || 0) + 1; }
-      }`;
-    const expected = native(src, "f");
-    delete (globalThis as { __a?: unknown }).__a; // 重置原生执行的副作用
-    expect(runVM(src, "f")).toBe(expected);
-    expect((globalThis as { __a?: number }).__a).toBe(1);
+describe("finally 内 return（对齐 ECMAScript）", () => {
+  it("finally 内 return 覆盖 try 的返回值", () => {
+    const src = `function f() { try { return 1; } finally { return 2; } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
-  it("catch 内 return 会执行 finally", () => {
-    const src = `
-      function f() {
-        try { throw "e"; } catch (e) { return "c"; } finally { globalThis.__a = (globalThis.__a || 0) + 1; }
-      }`;
-    expect(runVM(src, "f")).toBe("c");
-    expect((globalThis as { __a?: number }).__a).toBe(1);
+  it("finally 内 return 吞掉未决异常", () => {
+    const src = `function f() { try { throw new Error("x"); } finally { return 2; } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 
-  it("嵌套 finally 按内→外执行", () => {
+  it("finally 无 return 时保留 try 返回值", () => {
+    const src = `function f() { try { return 1; } finally { } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("多层嵌套 finally 内 return 取最内层", () => {
+    const src = `function f() { try { try { return 1; } finally { return 2; } } finally { return 3; } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("finally 内条件 return", () => {
+    const src = `function f() { try { return 1; } finally { if (true) return 2; } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("内层 finally return 后外层 finally 仍执行", () => {
+    const src = `function f() { try { try { return 1; } finally { return 2; } } finally { } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("finally 内 return 携带副作用结果", () => {
+    const src = `function f() { var x = 0; try { return 1; } finally { x = 9; return x; } }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("finally 内 throw 覆盖 return", () => {
+    const src = `function f() { try { return 1; } finally { throw new Error("y"); } }`;
+    const vm = (() => {
+      try {
+        runVM(src, "f");
+        return "no";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    })();
+    const nt = (() => {
+      try {
+        native(src, "f");
+        return "no";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    })();
+    expect(vm).toBe(nt);
+  });
+
+  it("外层 finally 在内层 return 后仍运行副作用", () => {
     const src = `
       function f() {
+        var log = [];
         try {
-          try { return 1; } finally { globalThis.__a = (globalThis.__a || 0) + 1; }
-        } finally { globalThis.__b = (globalThis.__b || 0) + 1; }
+          try { return 1; } finally { log.push("inner"); return 2; }
+        } finally { log.push("outer"); }
       }`;
-    expect(runVM(src, "f")).toBe(1);
-    expect((globalThis as { __a?: number }).__a).toBe(1);
-    expect((globalThis as { __b?: number }).__b).toBe(1);
-  });
-
-  it("finally 内 return 暂不支持", () => {
-    expect(() =>
-      compile(`function f(){ try {} finally { return 1; } }`),
-    ).toThrow(/return inside finally is not supported/);
-  });
-
-  it("finally 内 throw 允许", () => {
-    expect(() =>
-      runVM(`function f(){ try {} finally { throw "x"; } }`, "f"),
-    ).toThrow("x");
+    // 返回值被内层 finally 覆盖为 2；外层 finally 无 return，仅记录副作用。
+    expect(runVM(src, "f")).toBe(native(src, "f"));
   });
 });

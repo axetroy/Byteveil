@@ -56,8 +56,8 @@ export class IRBuilder {
   private tempCount = 0;
   /** 从内到外的 finally 块（用于 return 时依次执行）。 */
   private readonly finallyStack: (() => void)[] = [];
-  /** >0 表示正在编译 finally 体（其中 return 不支持）。 */
-  private inFinally = 0;
+  /** 当前正在内联的 finally 体（其中 return 只执行外层 finally，避免无限递归）。 */
+  private currentFinally: (() => void) | undefined;
   /** 标签目标栈：标签名 → { break, continue? }。 */
   private readonly labelStack: {
     name: string;
@@ -458,11 +458,6 @@ export class IRBuilder {
       }
 
       case "ReturnStatement": {
-        if (this.inFinally > 0) {
-          throw new Error(
-            "IR build error: return inside finally is not supported",
-          );
-        }
         const argument = asNode(field(node, "argument"));
         if (argument) this.compileExpression(argument);
         else this.emit({ op: "push-undefined" });
@@ -675,19 +670,26 @@ export class IRBuilder {
     const tmp = this.newTemp();
     this.emit({ op: "store-local", binding: tmp });
     const stack = this.finallyStack;
-    for (let i = stack.length - 1; i >= 0; i--) {
+    // 从当前 finally 往外（下标更小）依次执行；当前 finally 不在栈上（正常完成路径）则全部执行。
+    const curIdx =
+      this.currentFinally !== undefined
+        ? stack.lastIndexOf(this.currentFinally)
+        : -1;
+    const start = curIdx >= 0 ? curIdx - 1 : stack.length - 1;
+    for (let i = start; i >= 0; i--) {
       this.inlineFinally(stack[i]!);
-      if (this.isClosed(this.current.id)) return; // finally 内 throw，return 被中止
+      if (this.isClosed(this.current.id)) return; // finally 内 throw/return，return 被中止
     }
     this.emit({ op: "load-local", binding: tmp });
     this.terminate({ op: "return" });
   }
 
-  /** 内联执行 finally 体（其中 return 不支持，throw 允许）。 */
+  /** 内联执行 finally 体（其中 return 覆盖未决完成，throw 允许）。 */
   private inlineFinally(thunk: () => void): void {
-    this.inFinally++;
+    const prev = this.currentFinally;
+    this.currentFinally = thunk;
     thunk();
-    this.inFinally--;
+    this.currentFinally = prev;
   }
 
   private compileIf(node: Node): void {
