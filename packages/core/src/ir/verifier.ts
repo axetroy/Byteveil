@@ -68,6 +68,10 @@ function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "call":
       return -instruction.argc - 1;
+    case "super-call":
+      return -instruction.argc - 1;
+    case "load-new-target":
+      return 1; // 压入当前 new.target
   }
 }
 

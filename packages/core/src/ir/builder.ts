@@ -1109,6 +1109,22 @@ export class IRBuilder {
         this.emit({ op: "load-this" });
         return;
 
+      case "MetaProperty": {
+        // new.target：压入当前调用的 new.target（构造器为类句柄，普通调用为 undefined）。
+        const meta = asNode(field(node, "meta"));
+        const property = asNode(field(node, "property"));
+        if (
+          meta &&
+          property &&
+          String(field(meta, "name")) === "new" &&
+          String(field(property, "name")) === "target"
+        ) {
+          this.emit({ op: "load-new-target" });
+          return;
+        }
+        throw new Error("IR build error: unsupported meta property");
+      }
+
       case "Super":
         // `super` 只能作为成员访问 / 调用的目标，单独出现非法。
         throw new Error(
@@ -1776,7 +1792,8 @@ export class IRBuilder {
         return;
       }
       for (const arg of list) this.compileExpression(asNode(arg)!);
-      this.emit({ op: "call", argc: list.length });
+      // super-call：调用父构造并传播当前 new.target。
+      this.emit({ op: "super-call", argc: list.length });
       return;
     }
 

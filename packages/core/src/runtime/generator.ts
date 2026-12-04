@@ -172,19 +172,19 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return it;
   }
 
-  function pushFrame(frames, module, fid, thisArg, argv, captured, home) {
+  function pushFrame(frames, module, fid, thisArg, argv, captured, home, newTarget) {
     var fn = module.functions[fid];
     if (!fn) { throw new Error("Byteveil VM: invalid function index " + fid); }
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
     for (var j = 0; j < fn.paramCount; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: home });
+    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: home, newTarget: newTarget });
   }
 
-  function* run(rt, functionId, args, thisValue, captured, home) {
+  function* run(rt, functionId, args, thisValue, captured, home, newTarget) {
     var module = rt.module;
     var frames = [];
-    pushFrame(frames, module, functionId, thisValue, args, captured, home);
+    pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget);
     while (frames.length > 0) {
       var frame = frames[frames.length - 1];
       var r = frame.reader;
@@ -239,7 +239,9 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
         case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc, undefined, frame.environment)); break; }
-        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); var home = Object.getPrototypeOf(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv, home)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv, home); frames[frames.length - 1].constructResult = inst; } } else if (ccallee.superCtor !== undefined) { Reflect.apply(ccallee.superCtor, inst, cargs); frame.stack.push(inst); } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); var home = Object.getPrototypeOf(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv, home, ccallee)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv, home, ccallee); frames[frames.length - 1].constructResult = inst; } } else if (ccallee.superCtor !== undefined) { var sp = ccallee.superCtor; if (isClassHandle(sp) && sp.ctor !== NO_NAME) { var sphome = Object.getPrototypeOf(sp.prototype); rt.callSync(sp.ctor, sp.ctorEnv, inst, cargs, sphome, ccallee); } else { Reflect.apply(sp, inst, cargs); } frame.stack.push(inst); } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 72: frame.stack.push(frame.newTarget); break;
+        case 73: { var scargc = r.u32(); var scargv = frame.stack.splice(frame.stack.length - scargc, scargc); var sccallee = pop(frame.stack); var scthis = pop(frame.stack); if (isClassHandle(sccallee) && sccallee.ctor !== NO_NAME) { var schome = Object.getPrototypeOf(sccallee.prototype); frame.stack.push(rt.callSync(sccallee.ctor, sccallee.ctorEnv, scthis, scargv, schome, frame.newTarget)); } else { frame.stack.push(callHost(sccallee, scthis, scargv)); } break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
         case 62: frame.stack.push(frame.homeObject); break;
@@ -305,11 +307,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (!m) { m = new WeakMap(); this.privMaps[pid] = m; }
     return m;
   };
-  Runtime.prototype.spawn = function (fid, argv, thisArg, captured, home) {
+  Runtime.prototype.spawn = function (fid, argv, thisArg, captured, home, newTarget) {
     var self = this;
     var resolve, reject;
     var promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
-    var gen = run(this, fid, argv, thisArg, captured, home);
+    var gen = run(this, fid, argv, thisArg, captured, home, newTarget);
     this.tasks.push({ gen: gen, done: false, waiting: false, hasResume: false, resumeIsError: false, resumeValue: undefined, resumeError: undefined, resolve: resolve, reject: reject });
     return promise;
   };
@@ -321,7 +323,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var rt = this;
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
-    var fn = function () { return rt.callSync(fid, env, this, arguments); };
+    var fn = function () { return rt.callSync(fid, env, this, arguments, undefined, new.target); };
     var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
     Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
@@ -334,12 +336,12 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     fn.__functionId = fid; fn.__environment = env;
     return fn;
   };
-  Runtime.prototype.callSync = function (fid, env, thisArg, args) {
+  Runtime.prototype.callSync = function (fid, env, thisArg, args, home, newTarget) {
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
     if (strict && (thisArg === globalThis || thisArg === this.globals)) { thisArg = undefined; }
-    if (isAsync(this.module, fid)) { return this.spawn(fid, Array.from(args), thisArg, env); }
-    var gen = run(this, fid, Array.from(args), thisArg, env);
+    if (isAsync(this.module, fid)) { return this.spawn(fid, Array.from(args), thisArg, env, home, newTarget); }
+    var gen = run(this, fid, Array.from(args), thisArg, env, home, newTarget);
     var step = gen.next();
     while (!step.done) { step = gen.next(); }
     return step.value;

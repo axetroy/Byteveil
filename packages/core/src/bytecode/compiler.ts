@@ -161,6 +161,12 @@ function emitInstruction(
     case "dispose":
       builder.dispose(instruction.isAsync);
       return;
+    case "load-new-target":
+      builder.loadNewTarget();
+      return;
+    case "super-call":
+      builder.superCall(instruction.argc);
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

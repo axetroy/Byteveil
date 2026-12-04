@@ -331,6 +331,15 @@ export class BytecodeBuilder {
     this.emitU32(isAsync ? 1 : 0);
     return this;
   }
+  loadNewTarget(): this {
+    this.emit(OP.LOAD_NEW_TARGET);
+    return this;
+  }
+  superCall(argc: number): this {
+    this.emit(OP.SUPER_CALL);
+    this.emitU32(argc);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

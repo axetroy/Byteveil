@@ -1128,6 +1128,10 @@ export class ScopeAnalyzer {
       case "ThisExpression":
         return;
 
+      case "MetaProperty":
+        // new.target：无绑定，由 IR 构建期基于帧的 new.target 解析。
+        return;
+
       case "Super":
         // `super` 本身无绑定，由 IR 构建期基于帧的 home 对象解析。
         return;

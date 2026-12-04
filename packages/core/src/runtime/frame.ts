@@ -29,6 +29,8 @@ export interface VMFrame {
   args: unknown[];
   /** 若本帧由 `new` 构造调用建立，则记录待返回的实例。 */
   constructResult?: unknown;
+  /** 本帧的 new.target：构造调用为类 / 函数句柄，普通调用为 undefined。 */
+  newTarget?: unknown;
   /** 本帧的 arguments 对象（惰性创建并缓存，保证同一帧内引用稳定）。 */
   argumentsObject?: unknown[];
 }

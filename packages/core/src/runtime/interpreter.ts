@@ -140,6 +140,7 @@ function pushFrame(
   args: unknown[],
   captured?: EnvironmentRecord,
   home?: object,
+  newTarget?: unknown,
 ): void {
   const fn = module.functions[functionId];
   if (!fn) {
@@ -170,6 +171,7 @@ function pushFrame(
     thisValue,
     homeObject: home,
     args,
+    newTarget,
   });
 }
 
@@ -302,10 +304,20 @@ function* runGenerator(
   thisValue: unknown,
   captured?: EnvironmentRecord,
   home?: object,
+  newTarget?: unknown,
 ): Generator<unknown, unknown, unknown> {
   const module = rt.module;
   const frames: VMFrame[] = [];
-  pushFrame(frames, module, functionId, thisValue, args, captured, home);
+  pushFrame(
+    frames,
+    module,
+    functionId,
+    thisValue,
+    args,
+    captured,
+    home,
+    newTarget,
+  );
 
   while (frames.length > 0) {
     const frame = frames[frames.length - 1]!;
@@ -510,10 +522,12 @@ function* runGenerator(
                   instance,
                   callee.ctorEnv,
                   home,
+                  callee,
                 );
                 frame.stack.push(p);
               } else {
                 // 构造器闭包环境 = 类定义处环境，使实例字段初始化可捕获外层变量。
+                // new.target = 被 new 的类句柄。
                 pushFrame(
                   frames,
                   module,
@@ -522,16 +536,32 @@ function* runGenerator(
                   argv,
                   callee.ctorEnv,
                   home,
+                  callee,
                 );
                 frames[frames.length - 1]!.constructResult = instance;
               }
             } else if (callee.superCtor !== undefined) {
-              // 派生类无显式构造函数：默认执行父构造。
-              Reflect.apply(
-                callee.superCtor as (...a: unknown[]) => unknown,
-                instance,
-                argv,
-              );
+              // 派生类无显式构造函数：默认执行父构造，并传播 new.target = 被 new 的类。
+              const parent = callee.superCtor;
+              if (isVMClassHandle(parent) && parent.ctor !== NO_NAME) {
+                const parentHome = Object.getPrototypeOf(
+                  parent.prototype as object,
+                );
+                rt.callSync(
+                  parent.ctor,
+                  parent.ctorEnv,
+                  instance,
+                  argv,
+                  parentHome,
+                  callee,
+                );
+              } else {
+                Reflect.apply(
+                  parent as (...a: unknown[]) => unknown,
+                  instance,
+                  argv,
+                );
+              }
               frame.stack.push(instance);
             } else {
               frame.stack.push(instance);
@@ -922,6 +952,32 @@ function* runGenerator(
           }
           break;
         }
+        case OP.LOAD_NEW_TARGET:
+          frame.stack.push(frame.newTarget);
+          break;
+        case OP.SUPER_CALL: {
+          // 调用父构造并传播当前 new.target（thisArg 为已存在的实例）。
+          const argc = reader.readU32();
+          const argv = frame.stack.splice(frame.stack.length - argc, argc);
+          const callee = popStack(frame);
+          const thisArg = popStack(frame);
+          if (isVMClassHandle(callee) && callee.ctor !== NO_NAME) {
+            const home = Object.getPrototypeOf(callee.prototype as object);
+            frame.stack.push(
+              rt.callSync(
+                callee.ctor,
+                callee.ctorEnv,
+                thisArg,
+                argv,
+                home,
+                frame.newTarget,
+              ),
+            );
+          } else {
+            frame.stack.push(callHost(callee, thisArg, argv));
+          }
+          break;
+        }
         case OP.LOAD_ARGUMENTS:
           if (!frame.argumentsObject)
             frame.argumentsObject = Array.from(frame.args);
@@ -1024,7 +1080,8 @@ class Runtime {
     const meta = this.module.functions[functionId];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     const fn = function (this: unknown, ...args: unknown[]) {
-      return rt.callSync(functionId, environment, this, args, home);
+      // new.target 由调用方式决定：Reflect.construct 时为构造函数本身，普通调用为 undefined。
+      return rt.callSync(functionId, environment, this, args, home, new.target);
     };
     const name =
       meta && meta.nameIndex !== NO_NAME
@@ -1063,6 +1120,7 @@ class Runtime {
     thisArg: unknown,
     args: unknown[],
     home?: object,
+    newTarget?: unknown,
   ): unknown {
     const meta = this.module.functions[functionId];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
@@ -1074,7 +1132,14 @@ class Runtime {
       return makeGeneratorObject(this, functionId, environment, thisArg, args);
     }
     if (isAsyncFunction(this.module, functionId)) {
-      return this.spawn(functionId, args, thisArg, environment, home);
+      return this.spawn(
+        functionId,
+        args,
+        thisArg,
+        environment,
+        home,
+        newTarget,
+      );
     }
     const gen = runGenerator(
       this,
@@ -1083,6 +1148,7 @@ class Runtime {
       thisArg,
       environment,
       home,
+      newTarget,
     );
     let step = gen.next();
     while (!step.done) step = gen.next();
@@ -1095,6 +1161,7 @@ class Runtime {
     thisArg: unknown,
     captured?: EnvironmentRecord,
     home?: object,
+    newTarget?: unknown,
   ): Promise<unknown> {
     let resolve!: (value: unknown) => void;
     let reject!: (reason: unknown) => void;
@@ -1102,7 +1169,15 @@ class Runtime {
       resolve = res;
       reject = rej;
     });
-    const gen = runGenerator(this, functionId, args, thisArg, captured, home);
+    const gen = runGenerator(
+      this,
+      functionId,
+      args,
+      thisArg,
+      captured,
+      home,
+      newTarget,
+    );
     this.tasks.push({
       gen,
       done: false,
