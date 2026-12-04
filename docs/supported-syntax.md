@@ -25,7 +25,7 @@
 - 对象/类：对象/数组字面量（含展开）、成员读写、方法调用、`this`、`class`（`constructor` + 实例/静态方法、实例类字段、静态字段、`extends`/`super`、getter/setter、**私有字段 / 私有方法 / 私有访问器**、**计算成员名 `[k]`**、`static {}` 静态块）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）
 - 其它：可选 catch 绑定、`new.target`、`debugger`（空操作）、模板字符串 / 标签模板、`#!` hashbang（解析层面）、ES2023–2025 宿主方法（`at`、`Object.hasOwn`、`Array.fromAsync`、`Promise.withResolvers`、`Float16Array` 等按宿主 API 调用）
-- 宿主调用：`eval` / `Function` 作为宿主函数可调用（其动态生成的代码本身无法被虚拟化）
+- 宿主调用：`eval` / `Function` 作为宿主函数原样调用（间接 eval，按宿主全局作用域求值，不访问 VM 局部；其动态生成的代码本身无法被虚拟化）
 
 **❌ 不支持（会回退/报错）**
 
@@ -69,7 +69,7 @@
 | `debugger`                                              | ✅   | 空操作                                                                     |
 | 函数声明 / 函数表达式                                   | ✅   | 简单标识符参数                                                             |
 | `new` 构造（宿主构造器）                                | ✅   |                                                                            |
-| `eval` / `Function`                                     | 🟡   | 作为宿主函数可调用；其动态生成的代码无法被虚拟化                           |
+| `eval` / `Function`                                     | 🟡   | 宿主原样调用（间接 eval，全局作用域）；动态生成的代码无法被虚拟化          |
 | `arguments`                                             | ✅   | 无参数别名语义                                                             |
 
 ## 2. ES2015（ES6）
