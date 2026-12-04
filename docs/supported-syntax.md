@@ -31,7 +31,6 @@
 
 - `arguments`：无参数别名（`arguments[i]` 与形参不联动）
 - `delete`：仅支持成员目标（`delete obj.x`），不支持标识符
-- `++` / `--`：仅支持标识符（不支持 `++obj.x`）
 - `try/catch/finally`：`try` 内 `break`/`continue` 不会触发 `finally`
 - `for await...of`：仅支持 async 可迭代对象，缺 `Symbol.iterator` 回退（同步可迭代对象会报错）
 - 私有方法 / 私有访问器：不做品牌检查（仅私有字段做）
