@@ -29,7 +29,7 @@
 
 **🟡 部分支持（有使用限制）**
 
-- `let` / `const`：暂不强制 TDZ（提前访问为 `undefined` 而非抛错）
+- `let` / `const`：TDZ 已强制，但块级作用域存在泄漏（块内 `let` 在块外仍可见）
 - 箭头函数：词法 `this` 为近似实现
 - `arguments`：无参数别名（`arguments[0]` 与形参不联动）
 - `delete`：仅支持成员目标（`delete obj.x`），不支持标识符
@@ -85,30 +85,30 @@
 
 ## 2. ES2015（ES6）
 
-| 语法                                      | 状态 | 备注                                                                       |
-| ----------------------------------------- | ---- | -------------------------------------------------------------------------- |
-| `let` / `const`                           | 🟡   | 块级作用域；TDZ 暂不强制                                                   |
-| 默认参数 `function f(a = 1)`              | ✅   |                                                                            |
-| rest 参数 `function f(...xs)`             | ✅   |                                                                            |
-| 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                                                       |
-| 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest                                              |
-| 箭头函数 `() => {}`                       | 🟡   | 块体与表达式体；词法 this 近似                                             |
-| 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                                                        |
-| 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018                                              |
-| `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法                                                   |
-| `new` 构造 VM 类                          | ✅   | 类为可构造函数                                                             |
-| 计算属性名 `{ [k]: v }` / `obj[k]`        | ✅   |                                                                            |
-| 对象方法简写 `{ m() {} }`                 | ✅   |                                                                            |
-| getter / setter                           | ✅   | 对象字面量与 class 访问器（经 `defineProperty` 安装，宿主可调用）          |
-| `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）                                          |
-| `extends` / `super`                       | ✅   | 父构造调用 + 方法 / 静态 `super` + 默认派生构造 + 静态继承                 |
-| 生成器 `function*` / `yield`              | ✅   | yield / next / for...of / `yield*` 委托（含返回值 / 发送值）               |
-| `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                                                     |
-| ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留                                           |
-| 动态 `import()`                           | ✅   | 宿主 importFn 加载，返回模块命名空间 Promise；支持动态 specifier / options |
-| `new.target`                              | ✅   | 构造器 / super 链中为被 new 的类；普通调用为 `undefined`                   |
-| `import.meta`                             | ✅   | 宿主提供的模块元对象（每模块一份，可含 `url` / `resolve` 等）              |
-| `Symbol`                                  | ✅   | 作为宿主值                                                                 |
+| 语法                                      | 状态 | 备注                                                                                       |
+| ----------------------------------------- | ---- | ------------------------------------------------------------------------------------------ |
+| `let` / `const`                           | 🟡   | TDZ 已强制（提前访问抛 `ReferenceError`）；但块级作用域存在泄漏（块内 `let` 在块外仍可见） |
+| 默认参数 `function f(a = 1)`              | ✅   |                                                                                            |
+| rest 参数 `function f(...xs)`             | ✅   |                                                                                            |
+| 解构参数 `function f({a}, [b])`           | ✅   | 含默认值、嵌套、rest                                                                       |
+| 解构变量声明 `const {a} = o`              | ✅   | 数组 / 对象、嵌套、默认、rest                                                              |
+| 箭头函数 `() => {}`                       | 🟡   | 块体与表达式体；词法 this 近似                                                             |
+| 模板字符串 `` `x${y}` ``                  | ✅   | 含标签模板（`raw`）                                                                        |
+| 展开 / 剩余 `...x`（数组 / 调用 / `new`） | ✅   | 走迭代协议；对象展开见 ES2018                                                              |
+| `class` 声明 / 表达式                     | ✅   | `constructor` + 实例方法；类声明有 TDZ（提前访问抛 `ReferenceError`）                      |
+| `new` 构造 VM 类                          | ✅   | 类为可构造函数                                                                             |
+| 计算属性名 `{ [k]: v }` / `obj[k]`        | ✅   |                                                                                            |
+| 对象方法简写 `{ m() {} }`                 | ✅   |                                                                                            |
+| getter / setter                           | ✅   | 对象字面量与 class 访问器（经 `defineProperty` 安装，宿主可调用）                          |
+| `static` 方法 / 字段                      | ✅   | 静态方法 + 静态字段（可引用类名）                                                          |
+| `extends` / `super`                       | ✅   | 父构造调用 + 方法 / 静态 `super` + 默认派生构造 + 静态继承                                 |
+| 生成器 `function*` / `yield`              | ✅   | yield / next / for...of / `yield*` 委托（含返回值 / 发送值）                               |
+| `for...in` / `for...of`                   | ✅   | 数组/字符串/可迭代对象                                                                     |
+| ESM `import` / `export`                   | ✅   | import 作为宿主全局；export 保留                                                           |
+| 动态 `import()`                           | ✅   | 宿主 importFn 加载，返回模块命名空间 Promise；支持动态 specifier / options                 |
+| `new.target`                              | ✅   | 构造器 / super 链中为被 new 的类；普通调用为 `undefined`                                   |
+| `import.meta`                             | ✅   | 宿主提供的模块元对象（每模块一份，可含 `url` / `resolve` 等）                              |
+| `Symbol`                                  | ✅   | 作为宿主值                                                                                 |
 
 ## 3. ES2016
 
@@ -215,17 +215,17 @@
 
 ## 14. 限制汇总（🟡 明细）
 
-| 语法 / 特性         | 限制                                                                      |
-| ------------------- | ------------------------------------------------------------------------- |
-| `let` / `const`     | 暂不强制 TDZ（提前访问为 `undefined` 而非抛 `ReferenceError`）            |
-| 箭头函数            | 词法 `this` 为近似实现                                                    |
-| `arguments`         | 无参数别名（`arguments[0]` 与形参不联动）                                 |
-| `delete`            | 仅成员目标（`delete obj.x`），不支持标识符                                |
-| `++` / `--`         | 仅标识符（不支持 `++obj.x`）                                              |
-| `try/catch/finally` | `try` 内 `break`/`continue` 不触发 `finally`                              |
-| `for await...of`    | 仅 async 可迭代对象；缺 `Symbol.iterator` 回退（同步可迭代对象会报错）    |
-| 私有方法 / 访问器   | 不做品牌检查（仅私有字段做）                                              |
-| `eval` / `Function` | 宿主原样调用（间接 eval，全局作用域，不访问 VM 局部；动态代码不可虚拟化） |
+| 语法 / 特性         | 限制                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `let` / `const`     | TDZ 已强制（提前访问抛 `ReferenceError`）；但块级作用域存在泄漏（块内 `let` 在块外仍可见） |
+| 箭头函数            | 词法 `this` 为近似实现                                                                     |
+| `arguments`         | 无参数别名（`arguments[0]` 与形参不联动）                                                  |
+| `delete`            | 仅成员目标（`delete obj.x`），不支持标识符                                                 |
+| `++` / `--`         | 仅标识符（不支持 `++obj.x`）                                                               |
+| `try/catch/finally` | `try` 内 `break`/`continue` 不触发 `finally`                                               |
+| `for await...of`    | 仅 async 可迭代对象；缺 `Symbol.iterator` 回退（同步可迭代对象会报错）                     |
+| 私有方法 / 访问器   | 不做品牌检查（仅私有字段做）                                                               |
+| `eval` / `Function` | 宿主原样调用（间接 eval，全局作用域，不访问 VM 局部；动态代码不可虚拟化）                  |
 
 ## 15. 备注
 

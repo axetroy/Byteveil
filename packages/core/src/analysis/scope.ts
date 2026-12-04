@@ -820,7 +820,22 @@ export class ScopeAnalyzer {
   private hoistLexical(statements: unknown[], ctx: FuncContext): void {
     for (const statement of statements) {
       const node = asNode(statement);
-      if (!node || node.type !== "VariableDeclaration") continue;
+      if (!node) continue;
+      // 类声明同样有 TDZ：块入口预声明类名（不初始化），提前访问抛 ReferenceError。
+      if (node.type === "ClassDeclaration") {
+        const idNode = asNode(field(node, "id"));
+        if (idNode && !this.predeclared.has(idNode)) {
+          this.predeclared.add(idNode);
+          this.declare(
+            ctx,
+            ctx.currentScope,
+            String(field(idNode, "name")),
+            "let",
+          );
+        }
+        continue;
+      }
+      if (node.type !== "VariableDeclaration") continue;
       const kind = String(field(node, "kind"));
       if (kind !== "let" && kind !== "const") continue;
       const declarations = field(node, "declarations");
@@ -915,7 +930,11 @@ export class ScopeAnalyzer {
       case "ClassDeclaration": {
         const idNode = asNode(field(node, "id"));
         const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
-        const bid = this.declare(ctx, ctx.currentScope, name, "let");
+        // 已在块入口预声明（TDZ）则复用现有绑定，否则就地声明。
+        const bid =
+          idNode && this.predeclared.has(idNode)
+            ? ctx.currentScope.bindings.get(name)!
+            : this.declare(ctx, ctx.currentScope, name, "let");
         if (idNode) {
           ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
         }
