@@ -63,7 +63,6 @@ pnpm run release        # 构建并通过 Changesets 发布
 - 差分测试需对比“原生 JS 执行”与“VM 执行”的返回值、异常与副作用，不能只比较 JSON。
 - 新增语法或 VM 能力前，先更新支持矩阵（Supported / Experimental / Unsupported），再实现并补差分测试。
 - 按 ECMAScript 版本的语法支持矩阵见 [docs/supported-syntax.md](docs/supported-syntax.md)。
-- **不要主动运行 Test262 测试**（`tests/test262/` 全量或切片）：套件过重（全量 54k 文件、耗时数十分钟），且已从 CI 移除。仅在用户明确要求时运行；验证改动优先跑 Vitest 单测 / 差分测试。
 
 ## 6. 里程碑与当前进度
 
