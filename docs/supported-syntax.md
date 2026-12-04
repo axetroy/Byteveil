@@ -30,7 +30,6 @@
 **🟡 部分支持（有使用限制）**
 
 - `arguments`：无参数别名（`arguments[i]` 与形参不联动）
-- `delete`：仅支持成员目标（`delete obj.x`），不支持标识符
 - `try/catch/finally`：`try` 内 `break`/`continue` 不会触发 `finally`
 - `for await...of`：仅支持 async 可迭代对象，缺 `Symbol.iterator` 回退（同步可迭代对象会报错）
 - 私有方法 / 私有访问器：不做品牌检查（仅私有字段做）
@@ -53,7 +52,7 @@
 | 正则字面量 `/re/`                                       | ✅   | 常量池支持 RegExp                                                                          |
 | 一元 `- + ! typeof void`                                | ✅   |                                                                                            |
 | 一元 `~`                                                | ✅   | 按位取反                                                                                   |
-| 一元 `delete`                                           | 🟡   | 仅成员目标（`delete obj.x`）                                                               |
+| 一元 `delete`                                           | ✅   | 成员目标（delete obj.x）；标识符 sloppy 返回 false，strict 为 SyntaxError                  |
 | 二元 `+ - * / %`                                        | ✅   | 复用宿主 JS 语义                                                                           |
 | 二元 `=== !== == != < > <= >=`                          | ✅   |                                                                                            |
 | 位运算 `& ^ << >> >>>`                                  | ✅   | 复用宿主 JS 语义                                                                           |
@@ -215,7 +214,6 @@
 | 语法 / 特性         | 限制                                                                      |
 | ------------------- | ------------------------------------------------------------------------- |
 | `arguments`         | 无参数别名（`arguments[i]` 与形参不联动）                                 |
-| `delete`            | 仅成员目标（`delete obj.x`），不支持标识符                                |
 | `try/catch/finally` | `try` 内 `break`/`continue` 不触发 `finally`                              |
 | `for await...of`    | 仅 async 可迭代对象；缺 `Symbol.iterator` 回退（同步可迭代对象会报错）    |
 | 私有方法 / 访问器   | 不做品牌检查（仅私有字段做）                                              |
