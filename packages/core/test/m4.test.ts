@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM, runVMOptions as runVM } from "./helpers.js";
+import { native, runVM, runVMOptions } from "./helpers.js";
 
 describe("M4：对象与数组字面量", () => {
   it("对象字面量", () => {
@@ -16,14 +16,16 @@ describe("M4：对象与数组字面量", () => {
   it("嵌套对象 / 数组 + 计算属性访问", () => {
     const src = `function f(o, k) { return o[k]; }`;
     const arg = { a: [10, 20] };
-    expect(runVM(src, "f", { args: [arg, "a"] })).toEqual(
+    expect(runVMOptions(src, "f", { args: [arg, "a"] })).toEqual(
       native(src, "f", [arg, "a"]),
     );
   });
 
   it("计算属性键的对象字面量", () => {
     const src = `function f(k) { return { [k]: 1 }; }`;
-    expect(runVM(src, "f", { args: ["x"] })).toEqual(native(src, "f", ["x"]));
+    expect(runVMOptions(src, "f", { args: ["x"] })).toEqual(
+      native(src, "f", ["x"]),
+    );
   });
 
   it("数组空位视为 undefined", () => {
@@ -36,7 +38,7 @@ describe("M4：this 绑定与方法调用", () => {
   it("读取 this 属性", () => {
     const src = `function f() { return this.x; }`;
     const thisArg = { x: 5 };
-    expect(runVM(src, "f", { thisValue: thisArg })).toBe(
+    expect(runVMOptions(src, "f", { thisValue: thisArg })).toBe(
       native(src, "f", [], thisArg),
     );
   });
@@ -51,7 +53,9 @@ describe("M4：this 绑定与方法调用", () => {
         return this.x;
       },
     };
-    expect(runVM(src, "f", { args: [obj] })).toBe(native(src, "f", [obj]));
+    expect(runVMOptions(src, "f", { args: [obj] })).toBe(
+      native(src, "f", [obj]),
+    );
     expect(o).toBeDefined();
   });
 });
@@ -69,8 +73,8 @@ describe("M4：typeof / void", () => {
   it("typeof 与原生一致", () => {
     const src = `function f(x) { return typeof x; }`;
     for (const [value, expected] of cases) {
-      expect(runVM(src, "f", { args: [value] })).toBe(expected);
-      expect(runVM(src, "f", { args: [value] })).toBe(
+      expect(runVMOptions(src, "f", { args: [value] })).toBe(expected);
+      expect(runVMOptions(src, "f", { args: [value] })).toBe(
         native(src, "f", [value]),
       );
     }
