@@ -155,6 +155,12 @@ function emitInstruction(
     case "delete":
       builder.delete_();
       return;
+    case "using":
+      builder.using(instruction.isAsync);
+      return;
+    case "dispose":
+      builder.dispose(instruction.isAsync);
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

@@ -321,6 +321,16 @@ export class BytecodeBuilder {
     this.emit(OP.YIELD);
     return this;
   }
+  using(isAsync: boolean): this {
+    this.emit(OP.USING);
+    this.emitU32(isAsync ? 1 : 0);
+    return this;
+  }
+  dispose(isAsync: boolean): this {
+    this.emit(OP.DISPOSE);
+    this.emitU32(isAsync ? 1 : 0);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

@@ -83,7 +83,9 @@ export type IRInstruction =
   | { readonly op: "unary"; readonly operator: UnaryOperator }
   | { readonly op: "dup" }
   | { readonly op: "pop" }
-  | { readonly op: "call"; readonly argc: number };
+  | { readonly op: "call"; readonly argc: number }
+  | { readonly op: "using"; readonly isAsync: boolean }
+  | { readonly op: "dispose"; readonly isAsync: boolean };
 
 export type Terminator =
   | { readonly op: "jump"; readonly target: BlockId }

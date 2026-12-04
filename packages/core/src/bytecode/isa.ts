@@ -79,6 +79,8 @@ export const OP = {
   SET_PRIV: 67,
   GET_PRIV_STATIC: 68,
   SET_PRIV_STATIC: 69,
+  USING: 70,
+  DISPOSE: 71,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -170,6 +172,8 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SET_PRIV]: { name: "SET_PRIV", operand: "slot" },
   [OP.GET_PRIV_STATIC]: { name: "GET_PRIV_STATIC", operand: "slot" },
   [OP.SET_PRIV_STATIC]: { name: "SET_PRIV_STATIC", operand: "slot" },
+  [OP.USING]: { name: "USING", operand: "slot" }, // slot 存储 async 标志
+  [OP.DISPOSE]: { name: "DISPOSE", operand: "slot" }, // slot 存储 async 标志
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

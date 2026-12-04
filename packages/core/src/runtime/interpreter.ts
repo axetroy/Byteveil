@@ -872,6 +872,56 @@ function* runGenerator(
           );
           break;
         }
+        case OP.USING: {
+          // 声明处：弹出资源，压入其释放方法（资源为 null/undefined 时压入 null）。
+          const isAsync = reader.readU32() === 1;
+          const resource = popStack(frame);
+          if (resource === null || resource === undefined) {
+            frame.stack.push(null);
+            break;
+          }
+          const disposeKey = isAsync ? Symbol.asyncDispose : Symbol.dispose;
+          const disposeMethod = (resource as Record<symbol, unknown>)[
+            disposeKey
+          ];
+          if (
+            !isVMFunctionHandle(disposeMethod) &&
+            typeof disposeMethod !== "function"
+          ) {
+            throw new TypeError(
+              `Byteveil VM: resource has no ${
+                isAsync ? "Symbol.asyncDispose" : "Symbol.dispose"
+              } method`,
+            );
+          }
+          frame.stack.push(disposeMethod);
+          break;
+        }
+        case OP.DISPOSE: {
+          // 作用域退出：弹出释放方法与资源并调用；async 释放需 await（挂起）。
+          const isAsync = reader.readU32() === 1;
+          const disposeMethod = popStack(frame);
+          const resource = popStack(frame);
+          let result: unknown;
+          if (isVMFunctionHandle(disposeMethod)) {
+            // VM 闭包：经 callSync 同步驱动（async 函数返回 Promise）。
+            result = rt.callSync(
+              disposeMethod.functionId,
+              disposeMethod.environment,
+              resource,
+              [],
+              disposeMethod.home,
+            );
+          } else if (typeof disposeMethod === "function") {
+            result = disposeMethod.call(resource);
+          } else {
+            break;
+          }
+          if (isAsync) {
+            yield result;
+          }
+          break;
+        }
         case OP.LOAD_ARGUMENTS:
           if (!frame.argumentsObject)
             frame.argumentsObject = Array.from(frame.args);

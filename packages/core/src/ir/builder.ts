@@ -35,6 +35,13 @@ function asNode(value: unknown): Node | undefined {
 
 const TEMP_BINDING_BASE = 0x40000000;
 
+/** 单个 using 资源：资源值槽、释放方法槽与是否异步释放。 */
+interface UsingResource {
+  readonly resource: BindingId;
+  readonly method: BindingId;
+  readonly isAsync: boolean;
+}
+
 export class IRBuilder {
   private readonly blocks: BasicBlock[] = [];
   private readonly closed = new Set<BlockId>();
@@ -42,11 +49,13 @@ export class IRBuilder {
   private readonly handlerStack: (BlockId | undefined)[] = [];
   private readonly breakStack: BlockId[] = [];
   private readonly continueStack: BlockId[] = [];
+  /** 从内到外的 using 作用域（各块直接 containing 的 using 资源）。 */
+  private readonly usingScopeStack: UsingResource[][] = [];
   private current: BasicBlock;
   private nextSlot: number;
   private tempCount = 0;
   /** 从内到外的 finally 块（用于 return 时依次执行）。 */
-  private readonly finallyStack: Node[] = [];
+  private readonly finallyStack: (() => void)[] = [];
   /** >0 表示正在编译 finally 体（其中 return 不支持）。 */
   private inFinally = 0;
   /** 标签目标栈：标签名 → { break, continue? }。 */
@@ -87,7 +96,7 @@ export class IRBuilder {
     this.compilePrologue();
     const body = asNode(field(this.fn, "body"));
     if (body?.type === "BlockStatement") {
-      this.compileStatements(field(body, "body"));
+      this.compileBlock(field(body, "body"));
     } else if (body) {
       // 简洁体箭头函数：表达式即返回值。
       this.compileExpression(body);
@@ -278,6 +287,78 @@ export class IRBuilder {
   }
 
   // —— 语句降级 ——
+  /** 判断节点是否为 using / await using 声明。 */
+  private isUsingDeclaration(node: Node): boolean {
+    if (node.type !== "VariableDeclaration") return false;
+    const kind = String(field(node, "kind"));
+    return kind === "using" || kind === "await using";
+  }
+
+  /**
+   * 编译一个块：若块内直接包含 using 声明，则建立隐式 try/finally 作用域，
+   * 在块正常结束 / 异常 / return 时逆序释放资源；否则按普通语句序列编译。
+   */
+  private compileBlock(statements: unknown): void {
+    if (!Array.isArray(statements)) return;
+    const hasUsing = statements.some((statement) => {
+      const node = asNode(statement);
+      return node !== undefined && this.isUsingDeclaration(node);
+    });
+    if (hasUsing) this.compileUsingScope(statements);
+    else this.compileStatements(statements);
+  }
+
+  /** 以隐式 try/finally 编译 using 作用域（释放逻辑放在 finally 路径）。 */
+  private compileUsingScope(statements: unknown[]): void {
+    const rethrowBlock = this.newBlock();
+    const endBlock = this.newBlock();
+    const resources: UsingResource[] = [];
+    this.usingScopeStack.push(resources);
+
+    const disposeThunk = () => this.compileDisposals(resources);
+    const bodyThunk = () => this.compileStatements(statements);
+
+    // try 体：异常处理器指向 rethrow 块（释放后重抛）。
+    this.current.handler = rethrowBlock.id;
+    this.handlerStack.push(rethrowBlock.id);
+    this.finallyStack.push(disposeThunk);
+    bodyThunk();
+    this.finallyStack.pop();
+    this.handlerStack.pop();
+    this.usingScopeStack.pop();
+
+    // 正常完成：逆序释放后跳到 end。
+    if (!this.isClosed(this.current.id)) {
+      this.inlineFinally(disposeThunk);
+      if (!this.isClosed(this.current.id))
+        this.terminate({ op: "jump", target: endBlock.id });
+    }
+
+    // 异常路径：暂存异常值，释放后重新抛出。
+    this.start(rethrowBlock.id);
+    if (!this.isClosed(this.current.id)) {
+      const tmp = this.newTemp();
+      this.emit({ op: "store-local", binding: tmp });
+      this.inlineFinally(disposeThunk);
+      if (!this.isClosed(this.current.id))
+        this.emit({ op: "load-local", binding: tmp });
+    }
+    if (!this.isClosed(this.current.id)) this.terminate({ op: "throw" });
+
+    this.start(endBlock.id);
+  }
+
+  /** 逆序释放当前 using 作用域内的资源。 */
+  private compileDisposals(resources: UsingResource[]): void {
+    for (let i = resources.length - 1; i >= 0; i--) {
+      const resource = resources[i]!;
+      // 栈序 [resource, method]：DISPOSE 先弹 method 再弹 resource。
+      this.emit({ op: "load-local", binding: resource.resource });
+      this.emit({ op: "load-local", binding: resource.method });
+      this.emit({ op: "dispose", isAsync: resource.isAsync });
+    }
+  }
+
   private compileStatements(statements: unknown): void {
     if (!Array.isArray(statements)) return;
     for (const statement of statements) {
@@ -291,17 +372,48 @@ export class IRBuilder {
   private compileStatement(node: Node): void {
     switch (node.type) {
       case "BlockStatement":
-        this.compileStatements(field(node, "body"));
+        this.compileBlock(field(node, "body"));
         return;
 
       case "VariableDeclaration": {
         const declarations = field(node, "declarations");
         if (!Array.isArray(declarations)) return;
+        const kind = String(field(node, "kind"));
+        const isAwaitUsing = kind === "await using";
+        const isUsing = kind === "using" || isAwaitUsing;
+
         for (const declaration of declarations) {
           const declarator = asNode(declaration);
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"))!;
           const init = asNode(field(declarator, "init"));
+
+          if (isUsing) {
+            // using / await using：求值资源 → 暂存 → 取释放方法 → 绑定变量，
+            // 并登记到当前 using 作用域，块结束时逆序释放。
+            if (init) this.compileExpression(init);
+            else this.emit({ op: "push-undefined" });
+            const resourceTemp = this.newTemp();
+            this.emit({ op: "store-local", binding: resourceTemp });
+            this.emit({ op: "load-local", binding: resourceTemp });
+            this.emit({ op: "using", isAsync: isAwaitUsing });
+            const methodTemp = this.newTemp();
+            this.emit({ op: "store-local", binding: methodTemp });
+            const ref = this.analyzed.references.get(idNode);
+            if (ref) {
+              this.emit({ op: "load-local", binding: resourceTemp });
+              this.storeBinding(ref.binding, ref.depth);
+            }
+            const scope = this.usingScopeStack[this.usingScopeStack.length - 1];
+            scope?.push({
+              resource: resourceTemp,
+              method: methodTemp,
+              isAsync: isAwaitUsing,
+            });
+            continue;
+          }
+
+          // 普通变量声明（var / let / const）。
           if (init) this.compileExpression(init);
           else this.emit({ op: "push-undefined" });
 
@@ -492,6 +604,11 @@ export class IRBuilder {
       return;
     }
 
+    // finally 体封装为 thunk，便于 finally 栈统一处理（含 using 作用域释放）。
+    const finallyThunk = hasFinally
+      ? () => this.compileStatement(finalizer!)
+      : undefined;
+
     // 先创建 catch / rethrow / end 块（此时 handler 栈仍为外层，正确继承外层处理器）。
     const catchBlock = hasCatch ? this.newBlock() : undefined;
     const rethrowBlock = this.newBlock();
@@ -501,14 +618,14 @@ export class IRBuilder {
     // try 体：起始块标记为 handler，并在编译期间压栈（嵌套块自动继承）。
     this.current.handler = handlerId;
     this.handlerStack.push(handlerId);
-    if (hasFinally) this.finallyStack.push(finalizer!);
+    if (finallyThunk) this.finallyStack.push(finallyThunk);
     this.compileStatement(blockNode);
-    if (hasFinally) this.finallyStack.pop();
+    if (finallyThunk) this.finallyStack.pop();
     this.handlerStack.pop();
 
     // 正常完成：运行 finally 后跳到 end。
     if (!this.isClosed(this.current.id)) {
-      if (hasFinally) this.inlineFinally(finalizer!);
+      if (finallyThunk) this.inlineFinally(finallyThunk);
       if (!this.isClosed(this.current.id))
         this.terminate({ op: "jump", target: endBlock.id });
     }
@@ -518,17 +635,17 @@ export class IRBuilder {
       this.start(catchBlock.id);
       catchBlock.handler = rethrowBlock.id;
       this.handlerStack.push(rethrowBlock.id);
-      if (hasFinally) this.finallyStack.push(finalizer!);
+      if (finallyThunk) this.finallyStack.push(finallyThunk);
       const param = asNode(field(handlerNode, "param"));
       const ref = param ? this.analyzed.references.get(param) : undefined;
       if (ref) this.storeBinding(ref.binding, ref.depth);
       else this.emit({ op: "pop" });
       const body = asNode(field(handlerNode, "body"));
       if (body) this.compileStatement(body);
-      if (hasFinally) this.finallyStack.pop();
+      if (finallyThunk) this.finallyStack.pop();
       this.handlerStack.pop();
       if (!this.isClosed(this.current.id)) {
-        if (hasFinally) this.inlineFinally(finalizer!);
+        if (finallyThunk) this.inlineFinally(finallyThunk);
         if (!this.isClosed(this.current.id))
           this.terminate({ op: "jump", target: endBlock.id });
       }
@@ -536,10 +653,10 @@ export class IRBuilder {
 
     // rethrow 块：入口栈顶为异常值；运行 finally 后重新抛出。
     this.start(rethrowBlock.id);
-    if (hasFinally) {
+    if (finallyThunk) {
       const tmp = this.newTemp();
       this.emit({ op: "store-local", binding: tmp });
-      this.inlineFinally(finalizer!);
+      this.inlineFinally(finallyThunk);
       if (!this.isClosed(this.current.id))
         this.emit({ op: "load-local", binding: tmp });
     }
@@ -567,9 +684,9 @@ export class IRBuilder {
   }
 
   /** 内联执行 finally 体（其中 return 不支持，throw 允许）。 */
-  private inlineFinally(finalizer: Node): void {
+  private inlineFinally(thunk: () => void): void {
     this.inFinally++;
-    this.compileStatement(finalizer);
+    thunk();
     this.inFinally--;
   }
 
@@ -1585,7 +1702,7 @@ export class IRBuilder {
         // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter/setter
         this.compileExpression(objectNode);
         this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
-        this.emit({ op: "get-property" });
+        this.emit({ op: "get-priv", priv: p.privId });
         return;
       }
       if (p.kind === "static") {
@@ -1683,7 +1800,7 @@ export class IRBuilder {
         this.compileExpression(asNode(field(callee, "object"))!);
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: this.privMethodKey(p.privId) });
-        this.emit({ op: "get-property" });
+        this.emit({ op: "get-priv", priv: p.privId });
         if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
           this.emitSuperSpreadCall(list);
           return;

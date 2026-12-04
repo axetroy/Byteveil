@@ -53,6 +53,10 @@ function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "delete":
       return -1;
+    case "using":
+      return 0; // 弹出资源，压入释放方法（资源为空时压入 null）
+    case "dispose":
+      return -2; // 弹出释放方法与资源
     case "load-arguments":
       return 1;
     case "set-property":
