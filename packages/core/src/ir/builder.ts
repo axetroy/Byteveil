@@ -1904,14 +1904,22 @@ export class IRBuilder {
       this.emitAccessor(classTemp, accessor.name, accessor.kind, accessor.id);
     }
 
-    // 7. 静态字段：在类定义时求值并挂到类句柄上。
-    for (const fieldInfo of info.staticFields) {
-      this.emit({ op: "load-local", binding: classTemp });
-      this.emit({ op: "dup" });
-      this.emit({ op: "push-const", value: fieldInfo.name });
-      this.compileExpression(fieldInfo.value);
-      this.emit({ op: "set-property" });
-      this.emit({ op: "pop" });
+    // 7. 静态初始化（类定义时按声明序执行）：静态字段求值挂到类句柄；
+    // 静态块在外层作用域内联执行（类名/外层变量/this 自然解析）。
+    for (const init of info.staticInits) {
+      if (init.type === "field") {
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "dup" });
+        this.emit({ op: "push-const", value: init.name });
+        this.compileExpression(init.value);
+        this.emit({ op: "set-property" });
+        this.emit({ op: "pop" });
+      } else {
+        for (const stmt of init.statements) {
+          const s = asNode(stmt);
+          if (s) this.compileStatement(s);
+        }
+      }
     }
 
     // 7b. 静态私有方法：以 mangled 键挂到类句柄（C.#m() 经类句柄查找）。

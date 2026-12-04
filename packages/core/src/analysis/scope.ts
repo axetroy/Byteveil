@@ -40,8 +40,11 @@ export interface ClassInfo {
     readonly static: boolean;
     readonly id: number;
   }[];
-  /** 静态字段（在类定义时求值并挂到类对象上）。 */
-  readonly staticFields: { readonly name: string; readonly value: Node }[];
+  /** 静态初始化（类定义时按声明序执行）：静态字段求值 或 静态块语句。 */
+  readonly staticInits: (
+    | { readonly type: "field"; readonly name: string; readonly value: Node }
+    | { readonly type: "block"; readonly statements: unknown[] }
+  )[];
   /** 私有成员（#x）：字段 / 静态字段 / 方法，privId 为模块级唯一索引。 */
   readonly privates: {
     readonly name: string;
@@ -428,7 +431,7 @@ export class ScopeAnalyzer {
       methods: [],
       staticMethods: [],
       accessors: [],
-      staticFields: [],
+      staticInits: [],
       privates: [],
     };
     // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
@@ -493,19 +496,30 @@ export class ScopeAnalyzer {
             ? String(field(keyNode, "name"))
             : String(field(keyNode, "value"));
         if (field(method, "static") === true) {
-          // 静态字段：类定义时求值，挂到类句柄。
+          // 静态字段：类定义时求值，挂到类句柄（与静态块按声明序执行）。
           if (value) this.visitExpression(value, ctx);
-          info.staticFields.push({ name, value: value! });
+          info.staticInits.push({ type: "field", name, value: value! });
           continue;
         }
         // 实例字段：值在构造器作用域分析（可捕获形参与 this），此处仅记录。
         instanceFields.push({ keyNode, name, value });
         continue;
       }
+      if (method.type === "StaticBlock") {
+        // 静态块：类定义时按声明序执行。语句在外层作用域分析
+        // （可引用类名 / 外层变量；this 取外层词法 this）。
+        const blockStmts = field(method, "body");
+        if (Array.isArray(blockStmts)) {
+          this.visitStatements(blockStmts, ctx, true);
+        }
+        info.staticInits.push({
+          type: "block",
+          statements: Array.isArray(blockStmts) ? blockStmts : [],
+        });
+        continue;
+      }
       if (method.type !== "MethodDefinition") {
-        throw new Error(
-          "M4: only method definitions are supported (class fields are not)",
-        );
+        throw new Error("M4: unsupported class body element: " + method.type);
       }
       const key = asNode(field(method, "key"))!;
       if (key.type === "PrivateIdentifier") {
