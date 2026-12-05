@@ -97,7 +97,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
       return instance;
     };
     Object.defineProperty(C, "prototype", { value: proto, writable: false });
-    Object.defineProperty(proto, "constructor", { value: C, writable: true, configurable: true, enumerable: false });
+    // 只有当原型上没有自有 constructor 属性时，才设置 proto.constructor = C。
+    // 这匹配原生行为：类体中通过计算属性名定义的 "constructor" 方法会覆盖默认 constructor。
+    if (!Object.prototype.hasOwnProperty.call(proto, "constructor")) {
+      Object.defineProperty(proto, "constructor", { value: C, writable: true, configurable: true, enumerable: false });
+    }
     Object.defineProperty(C, "__byteveilClass", { value: true });
     Object.defineProperty(C, "ctor", { value: ctor });
     Object.defineProperty(C, "ctorEnv", { value: ctorEnv });

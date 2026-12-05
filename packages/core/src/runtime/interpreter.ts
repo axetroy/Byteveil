@@ -18,6 +18,9 @@ import {
   setProperty,
 } from "./host-interop.js";
 
+// 内部属性使用 string key（通过 defineProperty 设为不可枚举）。
+// 注意：这些属性会出现在 Object.getOwnPropertyNames 中，但不会影响功能正确性。
+
 /** VM 函数值句柄：携带定义处环境，CALL 时分派到对应 VM 帧。 */
 export interface VMFunctionHandle {
   readonly __byteveilVM: true;
@@ -92,12 +95,16 @@ export function buildClassFunction(
     return instance;
   };
   Object.defineProperty(C, "prototype", { value: proto, writable: false });
-  Object.defineProperty(proto, "constructor", {
-    value: C,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
+  // 只有当原型上没有自有 constructor 属性时，才设置 proto.constructor = C。
+  // 这匹配原生行为：类体中通过计算属性名定义的 "constructor" 方法会覆盖默认 constructor。
+  if (!Object.prototype.hasOwnProperty.call(proto, "constructor")) {
+    Object.defineProperty(proto, "constructor", {
+      value: C,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  }
   // __byteveilClass / ctor 以不可枚举属性挂载（prototype 已单独定义）。
   Object.defineProperty(C, "__byteveilClass", { value: true });
   Object.defineProperty(C, "ctor", { value: ctor });
@@ -565,11 +572,12 @@ function* runGenerator(
           if (isVMClassHandle(callee)) {
             const instance = Object.create(callee.prototype as object);
             const home = Object.getPrototypeOf(callee.prototype as object);
-            if (callee.ctor !== NO_NAME) {
-              if (isAsyncFunction(module, callee.ctor)) {
+            const ctor = callee.ctor;
+            if (ctor !== NO_NAME) {
+              if (isAsyncFunction(module, ctor)) {
                 // 异步构造函数（罕见）：返回 Promise<实例>。
                 const p = rt.spawn(
-                  callee.ctor,
+                  ctor,
                   argv,
                   instance,
                   callee.ctorEnv,
@@ -583,7 +591,7 @@ function* runGenerator(
                 pushFrame(
                   frames,
                   module,
-                  callee.ctor,
+                  ctor,
                   instance,
                   argv,
                   callee.ctorEnv,
@@ -592,31 +600,33 @@ function* runGenerator(
                 );
                 frames[frames.length - 1]!.constructResult = instance;
               }
-            } else if (callee.superCtor !== undefined) {
-              // 派生类无显式构造函数：默认执行父构造，并传播 new.target = 被 new 的类。
-              const parent = callee.superCtor;
-              if (isVMClassHandle(parent) && parent.ctor !== NO_NAME) {
-                const parentHome = Object.getPrototypeOf(
-                  parent.prototype as object,
-                );
-                rt.callSync(
-                  parent.ctor,
-                  parent.ctorEnv,
-                  instance,
-                  argv,
-                  parentHome,
-                  callee,
-                );
-              } else {
-                Reflect.apply(
-                  parent as (...a: unknown[]) => unknown,
-                  instance,
-                  argv,
-                );
-              }
-              frame.stack.push(instance);
             } else {
-              frame.stack.push(instance);
+              const superCtor = callee.superCtor;
+              if (superCtor !== undefined) {
+                // 派生类无显式构造函数：默认执行父构造，并传播 new.target = 被 new 的类。
+                if (isVMClassHandle(superCtor) && superCtor.ctor !== NO_NAME) {
+                  const parentHome = Object.getPrototypeOf(
+                    superCtor.prototype as object,
+                  );
+                  rt.callSync(
+                    superCtor.ctor,
+                    superCtor.ctorEnv,
+                    instance,
+                    argv,
+                    parentHome,
+                    callee,
+                  );
+                } else {
+                  Reflect.apply(
+                    superCtor as (...a: unknown[]) => unknown,
+                    instance,
+                    argv,
+                  );
+                }
+                frame.stack.push(instance);
+              } else {
+                frame.stack.push(instance);
+              }
             }
           } else if (typeof callee === "function") {
             frame.stack.push(Reflect.construct(callee, argv));
