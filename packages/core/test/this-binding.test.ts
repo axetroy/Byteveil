@@ -18,4 +18,19 @@ describe("this 绑定与方法调用", () => {
     };
     expectVM(src, "f", 7, [obj]);
   });
+
+  it("sloppy 普通调用 this 为全局对象", () => {
+    const src = `function f() { return (function () { return this; })() === globalThis; }`;
+    expectVM(src, "f", true);
+  });
+
+  it("strict 普通调用 this 为 undefined", () => {
+    const src = `function f() { "use strict"; return this === undefined; }`;
+    expectVM(src, "f", true);
+  });
+
+  it("strict 内普通函数 this 为 undefined", () => {
+    const src = `function f() { "use strict"; return (function () { return this; })() === undefined; }`;
+    expectVM(src, "f", true);
+  });
 });
