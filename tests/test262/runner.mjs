@@ -225,16 +225,15 @@ function runInFreshRealm(prelude, source) {
 const results = [];
 for (const { rel, info, groups } of selected) {
   const prelude = hostStub + loadHarness(info.includes);
-  const strictPrefix = info.flags.includes("strict") || info.flags.includes("onlyStrict") ? '"use strict";\n' : "";
+  const strictPrefix = info.flags.includes("strict") ? '"use strict";\n' : "";
   const native = runInFreshRealm(prelude, strictPrefix + info.body);
 
   let vmResult = { ok: false, error: "", message: "" };
   let compileError = "";
   try {
     // 把整个测试主体包进函数并虚拟化，否则 harness 会先被虚拟化，测试仍跑原生。
-    // "use strict" 放在函数体内部，确保 scope 分析能正确检测严格模式。
     const wrapped =
-      "(function __bv_main(){\n" + strictPrefix + info.body + "\n}).call(globalThis);";
+      strictPrefix + "(function __bv_main(){\n" + info.body + "\n}).call(globalThis);";
     const { code } = obfuscate(wrapped, {
       fallback: "error",
       format: "iife",

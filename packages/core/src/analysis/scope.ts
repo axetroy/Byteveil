@@ -316,9 +316,7 @@ export class ScopeAnalyzer {
       classByNode: new Map(),
       async: fn.async,
       // 严格性沿作用域链继承（父严格则子严格），自身 "use strict" 指令再置真。
-      // 类方法始终严格模式（spec: ClassBody 隐式严格）。
-      strict:
-        classInfo !== undefined || (parent ? parent.analyzed.strict : false),
+      strict: parent ? parent.analyzed.strict : false,
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
       // 箭头函数不创建新的 this 上下文，继承父函数的 classInfo 以支持私有字段访问。
