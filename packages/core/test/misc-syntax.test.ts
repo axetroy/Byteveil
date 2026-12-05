@@ -36,6 +36,17 @@ describe("数组空位（elision）", () => {
   });
 });
 
+describe("生成器 return", () => {
+  it("return 结束生成器", () => {
+    const src = `
+      function f() {
+        function* g() { yield 1; yield 2; }
+        var it = g(); it.next(); return it.return(9).value;
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+});
+
 describe("this 绑定（sloppy / strict）", () => {
   it("sloppy 普通调用 this 为全局对象", () => {
     const src = `function f() { return (function () { return this; })() === globalThis; }`;
