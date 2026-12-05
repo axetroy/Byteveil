@@ -23,12 +23,6 @@ export function native(
   return fn.apply(thisValue, args);
 }
 
-export interface RunOptions {
-  args?: unknown[];
-  thisValue?: unknown;
-  globalObject?: object;
-}
-
 /** 编译并在 VM 中执行入口函数（同步入口返回值，async 入口返回 Promise）。 */
 export function runVM(
   source: string,
@@ -92,17 +86,4 @@ export async function expectVMAsync(
   const vm = await runVMAsync(source, name, args, thisValue, globalObject);
   expect(vm).toEqual(expected);
   expect(vm).toEqual(await native(source, name, args, thisValue, globalObject));
-}
-
-/** options 对象形态的 VM 执行入口（兼容旧 runVM(src,name,{args,...}) 调用）。 */
-export function runVMOptions(
-  source: string,
-  name: string,
-  options: RunOptions = {},
-): unknown {
-  const { module } = compile(source, {
-    functionName: name,
-    sourceType: "script",
-  });
-  return executeFunction(module, 0, options);
 }
