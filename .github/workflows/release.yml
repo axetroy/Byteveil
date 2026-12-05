@@ -19,13 +19,10 @@ jobs:
       - name: Detect pending changesets
         id: detect
         run: |
-          # .changeset/ 下的 .md 文件即为待发布的 changeset
+          # .changeset/ 下的 .md 文件（不含 README）即为待发布的 changeset
           COUNT=$(find .changeset -maxdepth 1 -name '*.md' ! -name 'README.md' 2>/dev/null | wc -l)
           echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
           echo "找到 ${COUNT} 个待发布 changeset"
-          if [ "$COUNT" -eq 0 ]; then
-            echo "no-changesets=true" >> "$GITHUB_OUTPUT"
-          fi
 
   release:
     name: Release
@@ -45,6 +42,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          # 可信发布（OIDC）：由 GitHub Actions 直接向 npm 请求 token，无需 NPM_TOKEN
           registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
@@ -56,11 +54,15 @@ jobs:
       - name: Create Release Pull Request or Publish
         uses: changesets/action@v1
         with:
+          # 可信发布：changesets 通过 GITHUB_TOKEN 的 OIDC 身份向 npm 申请
+          # short-lived publish token，无需在 secrets 中配置 NPM_TOKEN。
+          # 前提：npm 账号在 Account → Publishing Access → Trusted
+          # Publishers 中添加 "GitHub Actions (axetroy/Byteveil)"，
+          # 并为 @byteveil/* 与 byteveil 授予发布权限。
           publish: pnpm run release
           version: pnpm run version-packages
           commit: "chore(release): version packages"
           title: "chore(release): version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
