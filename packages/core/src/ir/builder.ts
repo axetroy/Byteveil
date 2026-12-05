@@ -243,6 +243,26 @@ export class IRBuilder {
       case "object": {
         const objTemp = this.newTemp();
         this.emit({ op: "store-local", binding: objTemp });
+        // RequireObjectCoercible：若值为 null 或 undefined 则抛 TypeError。
+        const throwBlock = this.newBlock();
+        const continueBlock = this.newBlock();
+        this.emit({ op: "load-local", binding: objTemp });
+        this.emit({ op: "push-const", value: null });
+        this.emit({ op: "binary", operator: "==" });
+        this.terminate({
+          op: "branch",
+          then: throwBlock.id,
+          else: continueBlock.id,
+        });
+        this.start(throwBlock.id);
+        this.emit({ op: "load-global", name: "TypeError" });
+        this.emit({
+          op: "push-const",
+          value: "Cannot destructure value as it is null or undefined",
+        });
+        this.emit({ op: "construct", argc: 1 });
+        this.terminate({ op: "throw" });
+        this.start(continueBlock.id);
         for (const prop of pattern.properties) {
           this.emit({ op: "load-local", binding: objTemp });
           if (prop.computed) {
