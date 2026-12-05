@@ -15,6 +15,8 @@ coverage/
 /test262-results-es5.jsonl
 /test262-summary-es5.json
 /test262-unsupported-es5.txt
+# Test262 分组诊断报告（可由 runner --report 重跑生成）
+/test262-report*.json
 
 # Logs
 *.log

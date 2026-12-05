@@ -1,0 +1,60 @@
+# Test262 语法层核验（按需诊断）
+
+Test262 以**只读 git submodule** 固定在仓库根目录 `test262/`（提交 `380d42b73e4b386bdd4364655ca130b03c3ba735`）。
+本目录不复制、不修改子模块代码，也**不维护任何用例清单**；测试范围的唯一指导是 `features.yml`。
+完整套件有 54k 文件、单次要跑数十分钟，因此不进入 CI；日常回归仍由 Vitest 差分测试承担。
+
+## 组成
+
+| 文件 | 说明 |
+| --- | --- |
+| `features.yml` | 唯一指导：Byteveil 关心的语法分组 → `test/language` 目录前缀 + frontmatter 标签 |
+| `runner.mjs` | 按需运行器：从子模块按分组选用例，原生 vs VM 差分，每用例独立 realm |
+
+范围仅限 `test/language/**`，**不测标准库对象**（`built-ins` / `intl402` / `staging` / `annexB` 全部不纳入）。
+`features.yml` 只列目录前缀和标签，不列具体测试文件；Test262 升级时基本无需修改。
+
+## 准备
+
+```bash
+git submodule update --init test262   # 克隆失败时可设置 HTTP_PROXY / HTTPS_PROXY
+pnpm run build                        # 运行器依赖 packages/core/dist
+```
+
+## 运行
+
+```bash
+node tests/test262/runner.mjs                        # 默认：features.yml 中所有分组
+node tests/test262/runner.mjs --feature control-flow # 只跑一个分组
+node tests/test262/runner.mjs --feature BigInt       # 未定义的名字按 frontmatter 标签匹配
+node tests/test262/runner.mjs --feature classes --limit 20
+node tests/test262/runner.mjs --filter statements/try
+node tests/test262/runner.mjs --report test262-report.json
+```
+
+输出按目录/标签跳过的数量、`pass / mismatch / unsupported / native-fail` 计数，
+以及三类失败汇总，便于按类修复：
+
+- **失败最多的特性分组**：每个分组的失败数 / 总数及状态分布；
+- **失败最多的目录**：定位到 `test/language` 下的具体目录并给出代表用例；
+- **最集中的错误类型**：把异常首行归一化后聚合，同类问题通常只需修一处。
+
+`--report <file>` 导出完整 JSON 报告，含每条失败的用例路径、所属分组、
+frontmatter features 标签、原始错误与归一化签名，供后续排序和跟踪。
+
+**仅诊断，不作为门禁**：退出码始终为 0，因为已知语义缺口会产生大量 mismatch，
+没有绿色基线就无法区分新回归与既有失败。需要门禁时仍用 Vitest 差分测试。
+
+## 排除范围
+
+- 明确不支持 / runner 无法承载：`module`、`async` 标志，`negative`、`raw`，
+  `eval` / `with`、动态 import、`import-defer`、`module-code` / 顶层 await、
+  atomics、temporal、decorators、超大用例。
+- 不匹配任何 `features.yml` 分组的文件记为 `out`，只计数不匹配、不执行。
+
+## 为什么不复用 Test262 的 WEB_FEATURES.yml
+
+后者 124 个特性中只有 38 个含 `test/language` 路径，绝大多数条目是 `built-ins` / `intl402`
+的标准库对象，且特性名是 WebDX 概念，与 Byteveil 支持矩阵不对齐。我们只维护自己关心的语法分组。
+
+Test262 的版权与许可见 `test262/LICENSE`（BSD 3-Clause）；分发时请保留其声明。

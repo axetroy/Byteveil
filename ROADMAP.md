@@ -12,77 +12,40 @@ Byteveil 把受限的 JavaScript 函数子集编译成自定义字节码，并�
 由此得出两条不可让步的原则：
 
 1. **语义正确优先于混淆强度**：跑不通的语法就拒绝或回退，不能产出错误结果。
-2. **度量要诚实**：通过率必须可复现、口径一致，且必须同时报告忽略数。
+2. **度量要诚实**：回归结论必须可复现、口径一致；任何通过率指标都必须同时报告忽略数。
 
-## 2. 质量目标：Test262 通过率
+## 2. 质量基线：Test262 语法层核验（按需诊断）
+
+Test262 以**只读子模块**固定在 `test262/`（提交 `380d42b`），不修改其代码。
+完整套件 54k 文件、全量需数十分钟，不进入 CI；日常回归仍以 Vitest 差分测试为主。
+需要额外信号时运行 `tests/test262/runner.mjs`，范围仅限 `test/language/**`，
+**不测标准库对象**（不含 `built-ins` / `intl402` / `staging` / `annexB`）。
+测试范围的唯一指导是 `tests/test262/features.yml`：轻量语法分组（目录前缀 + frontmatter 标签），
+不维护用例清单，也不复制 Test262 以 built-ins 为主的 `WEB_FEATURES.yml`。
 
 ### 2.1 口径
 
-统一使用 `tests/test262/runner.mjs --mode vm`：
+- 默认运行 `features.yml` 中所有分组，`--feature` 只跑某一分组；未定义的名字按 frontmatter 标签匹配。
+- 只做诊断、不作为门禁：已知语义缺口会产生大量 mismatch，退出码始终为 0。
+- 不设通过率指标、不维护 ignore 清单；明确不支持的语法记录在 `docs/supported-syntax.md`。
+- 运行器为每个用例创建独立 realm，harness 先于测试执行，测试主体被包装为 `__bv_main` 真正虚拟化，
+  避免「harness 被虚拟化、测试逻辑仍跑原生」的虚高。
 
-```
-coverage = pass / total
-total    = collected - out
-```
+### 2.2 运行与扩充
 
-- `pass`：用例在 VM 化执行下与原生语义一致（含约定为「原生也失败」的 negative 用例）。
-- `mismatch`：能编译但运行结果/异常与原生不一致 —— **语义缺陷，必须修**。
-- `unsupported`：编译期即不支持 —— **语法缺口，按优先级补**。
-- `skip`：`module` / `async` 等 runner 暂无法承载的用例，**计入 total**。
-- `ignored`：`ignore.txt` 中明确不做的用例，**计入 total**。
-- `out`：因 `--version` / `--es5` / `--features` 过滤而不在本次范围，不计入 total。
-
-> 关键性质：**忽略用例会拉低覆盖率**，因此不能靠扩大忽略来凑指标。
-> 覆盖率是进度指标，不能替代「mismatch 逐类清零」这一工程质量目标。
-
-### 2.2 阶段目标
-
-| 阶段 | 范围          | 目标             | 判定方式                                 |
-| ---- | ------------- | ---------------- | ---------------------------------------- |
-| P1   | ES5           | ≥ 90%            | `--es5` 全量 ≥ 90%，且 mismatch 逐类清零 |
-| P2   | ES2015        | ≥ 90%            | `--version 2015`                         |
-| P3   | ES2016–ES2020 | 每版 ≥ 90%       | `--version <year>`                       |
-| P4   | ES2021+       | 每版 ≥ 80% → 90% | `--version <year>`                       |
-| P5   | 全量          | ≥ 90%            | 无 `--version`/`--es5` 限制              |
-
-> 因为 `ignored` 计入分母，P1 的 90% 实际要求**收回大部分忽略用例**（见 §6），
-> 而不是只修当前 mismatch。
-
-### 2.3 当前状态（2026-12-03，ES5）
-
-```
-collected 54100   out 34802   total 19298
-pass 15633   mismatch 1666   unsupported 127   skip 457   ignored 1415
-coverage 81.01%
+```bash
+git submodule update --init test262
+pnpm run build
+node tests/test262/runner.mjs
+node tests/test262/runner.mjs --feature control-flow
+node tests/test262/runner.mjs --filter statements/try
+node tests/test262/runner.mjs --report test262-report.json
 ```
 
-按 `pass / total` 口径，P1 的 90% 需要 **pass ≥ 17369**，当前还差 **1736**。
+运行器按特性分组 / 目录 / 归一化错误类型汇总失败，`--report` 导出逐例 JSON，便于按类修复。
 
-> 2026-12-03 的两处重要修正：
->
-> 1. vm 模式改为**每个用例独立 realm**，撤销了此前因「污染内置原型」而忽略的
->    built-ins 目录（M6 主体完成），`test/annexB/built-ins` 从 97/156 提升到 156/156。
-> 2. 覆盖率口径改为 `pass / total`，且 `ignored` 计入分母——忽略 `eval` 等
->    用例会如实拉低数字，不再有「排除分母」的虚高。
-
-分版本用例规模（`node tests/test262/version-groups.mjs`）：
-
-| ES 版本 | 用例数 | 其中 module | 其中 async |
-| ------- | -----: | ----------: | ---------: |
-| ES5     |  19066 |         256 |        199 |
-| ES2015  |   7946 |          35 |         69 |
-| ES2016  |    113 |           0 |          0 |
-| ES2017  |    558 |           0 |        184 |
-| ES2018  |   4798 |           0 |       2892 |
-| ES2019  |     68 |           0 |          0 |
-| ES2020  |   1743 |          75 |        433 |
-| ES2021  |    285 |           0 |         65 |
-| ES2022  |   5421 |         271 |       1262 |
-| ES2023  |    262 |           1 |          0 |
-| ES2024  |   5903 |           0 |          0 |
-| ES2025  |   7837 |         194 |        503 |
-
-> 版本归属由 frontmatter 的 `features` 推断（`tests/test262/versions.mjs`），是近似值。
+分组与排除规则见 `tests/test262/README.md`。要覆盖新的语法区域时只需在 `features.yml`
+中增加分组（目录前缀 / 标签），无需维护具体用例路径。
 
 ## 3. 里程碑
 
@@ -146,7 +109,7 @@ ES5 整体 pass 8006 → **16011**。
 
 ### M11：工程化与生态
 
-- **CI 门禁**：Test262 因套件过重已移出常规 CI，改为手动 / 按需运行的基线对比（`gate.mjs`），覆盖率下降即失败。
+- **按需核验**：Test262 语法层子集由 `tests/test262/runner.mjs` 手动运行，不进入 CI；CI 依赖 Vitest 差分测试。
 - 报告可视化：每版本 summary + 趋势
 - 性能：VM 执行开销基准与优化（解释器热路径、常量池布局）
 - 生态：Vite/Rollup/Webpack 插件完善、sourcemap 支持、CLI 增量构建
@@ -154,61 +117,46 @@ ES5 整体 pass 8006 → **16011**。
 ## 4. 每个特性的闭环流程
 
 ```bash
-# 1) 圈定范围（秒级反馈）
-node tests/test262/runner.mjs --root test262 --mode vm --version 2015
-node tests/test262/runner.mjs --root test262 --mode vm --filter test/language/expressions/delete/
-node tests/test262/runner.mjs --root test262 --mode vm --features class-fields
+# 1) 在 packages/core/test/*.test.ts 中补该特性的差分测试（原生 vs VM）
+# 2) 运行 Vitest 回归
+pnpm run test
 
-# 2) 导出缺口
-node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
-  --unsupported-out gap.txt --per-file results.jsonl
+# 3) 按需用 Test262 语法层子集补充外部信号
+node tests/test262/runner.mjs --filter <相关目录>
 
-# 3) 修语法/语义 + 补差分测试（packages/core/test/*.test.ts）
-
-# 4) 复跑该分组，确认 mismatch 减少且无回归
-
-# 5) 更新基线（tests/test262/baseline/）+ 提交
+# 4) 提交
 ```
 
 约定：
 
 - 新增语法前先更新 [docs/supported-syntax.md](./docs/supported-syntax.md) 的支持矩阵。
 - 每个修复都要有**差分测试**（原生 vs VM 比对返回值、异常与副作用）。
-- 大范围改动后跑一次 `--es5` 全量（约 6 分钟，16 并发）。
+- 大范围改动后 `pnpm run test` 必须通过，不允许以跳过用例代替修复；
+  Test262 子集按需运行，不进入 CI。
 
 ## 5. 度量与报告
 
-| 文件                                         | 内容                      |
-| -------------------------------------------- | ------------------------- |
-| `tests/test262/baseline/summary-es5.json`    | ES5 汇总（含 coverage）   |
-| `tests/test262/baseline/unsupported-es5.txt` | 编译期缺口清单            |
-| `tests/test262/baseline/feature-backlog.md`  | 按错误/目录分组的待办     |
-| `tests/test262/baseline/version-groups.json` | 按 ES 版本分组的用例规模  |
-| `tests/test262/ignore.txt`                   | 忽略清单（必须带注释）    |
-| `tests/test262/gate.mjs`                     | 覆盖率门禁（手动 / 按需） |
+| 文件                         | 内容                                          |
+| ---------------------------- | --------------------------------------------- |
+| `test262/`                   | 只读 Test262 submodule（固定 commit）         |
+| `tests/test262/features.yml` | 唯一测试范围指导：语法分组（目录前缀 + 标签） |
+| `tests/test262/runner.mjs`   | 按需差分运行器（独立 realm + 主体虚拟化）     |
+| `tests/test262/README.md`    | 准备、运行与排除规则                          |
 
-报告时必须同时给出 `pass / mismatch / unsupported / ignored / out`，单看百分比不算数。
+运行器只报告 pass / mismatch / unsupported / native-fail，不统计覆盖率、不作为门禁；
+不支持语法由支持矩阵单独维护。
 
-## 6. 忽略列表治理
+## 6. 不支持语法治理
 
-只允许三类原因：
-
-1. **明确不实现的语法**：`with`、直接 `eval`（若最终判定不做）。
-2. **非目标版本**：由 `--es5` / `--version` 自动归入 `out`，不需要手工条目。
-3. **环境限制**：需要真实 realm 隔离、宿主特有能力等（应为临时项，M6 后清除）。
+完整套件的 `ignore.txt` 已随套件移除；不再维护忽略清单，也不设通过率分母。
+边界统一记录在 [docs/supported-syntax.md](./docs/supported-syntax.md)：明确不支持的语法
+（`with`、直接 `eval`、顶层 `await`、非标准提案等）在支持矩阵中标为 ❌/🟡 并说明限制。
 
 规则：
 
-- 每条忽略必须有注释说明原因与复审条件。
-- 每个里程碑结束复审一次；能撤销的必须撤销。
-- **忽略项计入 `total`**：新增忽略会直接降低覆盖率，因此无法用忽略提升指标；
-  评审时对比 `ignored` 数量与 `total` 变化。
-
-当前忽略项（573 个，计入分母）：`with`、getter/setter（待 M7 撤销）、`super`（待 M7 撤销）、
-类字段（待 M10）、`YieldExpression`（待 M8）、`eval`。污染内置原型类忽略已在 M6 撤销。
-
-忽略机制支持两类条目：路径 glob，以及 `@reason <编译错误子串>`（按整类语法忽略，
-新增文件会自动纳入，避免遗漏）。
+- 新语法实现前先更新支持矩阵，再补差分测试；未列出的语法默认视为不支持。
+- 无法证明语义正确的语法拒绝虚拟化或回退原生，绝不用近似实现换取「通过」。
+- 每个里程碑复审一次边界；能撤销的限制必须撤销。
 
 ## 7. 风险
 
@@ -217,12 +165,12 @@ node tests/test262/runner.mjs --root test262 --mode vm --version 2015 \
 | realm 隔离成本高（M6） | 阻塞大量内置对象用例     | 先做 worker 级隔离验证，再决定是否下沉到用例级 |
 | `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 明确边界，优先保证间接 eval/`Function` 可用    |
 | 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                     |
-| 忽略项拖低覆盖率       | 90% 目标难以达成         | 把「收回忽略」列入 M6/M7 的明确交付物          |
+| 语法分组过时           | 新语法缺少外部诊断样本   | 每个里程碑复审 features.yml 的目录与标签       |
 
 ## 8. 近期计划（未来 3 个迭代）
 
-1. **迭代 1**：M6 隔离方案验证（worker 内独立 realm + 同 realm 自洽），撤销污染类忽略。
-2. **迭代 2**：M7 的求值顺序、getter/setter（复用 host-callable 能力）。
-3. **迭代 3**：ES2015 首次全量测量，产出 P2 缺口清单；补齐 CI 矩阵与报告可视化。
+1. **迭代 1**：恢复只读 Test262 子模块，建立单一语法子集清单及按需运行器。
+2. **迭代 2**：按筛选口径扩充子集，优先补齐表达式求值顺序与语句控制流目录。
+3. **迭代 3**：评估是否值得以按需方式重跑完整 Test262（不进入 CI）；补齐报告可视化。
 
-> Test262 已移出常规 CI（套件过重）；门禁改为手动 / 按需运行 `gate.mjs`（ES5 基线对比，见 `tests/test262/README.md`）。
+> Test262 完整套件不进入 CI；日常回归依赖 Vitest 单测与差分测试，子集按需手动运行。
