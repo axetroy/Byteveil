@@ -287,31 +287,97 @@ export class IRBuilder {
         // GetIterator：调用 arr[Symbol.iterator]()，若抛错则传播。
         const iterTemp = this.newTemp();
         this.emit({ op: "load-local", binding: arrTemp });
-        this.emit({ op: "dup" });
-        this.emit({ op: "load-global", name: "Symbol" });
-        this.emit({ op: "push-const", value: "iterator" });
-        this.emit({ op: "get-property" });
-        this.emit({ op: "get-property" });
-        this.emit({ op: "call", argc: 0 });
+        this.emit({ op: "get-iterator" });
         this.emit({ op: "store-local", binding: iterTemp });
-        pattern.elements.forEach((element, index) => {
+        let lastResultTemp: BindingId | undefined;
+        pattern.elements.forEach((element) => {
+          // IteratorStep：调用 iter.next()
+          this.emit({ op: "load-local", binding: iterTemp });
+          this.emit({ op: "iterator-step" });
+          const resultTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: resultTemp });
           if (element?.kind === "rest") {
-            // 剩余元素切片：arr.slice(index)
-            this.emit({ op: "load-local", binding: arrTemp });
-            this.emit({ op: "dup" });
-            this.emit({ op: "push-const", value: "slice" });
+            // rest：收集剩余元素到数组
+            const restArrTemp = this.newTemp();
+            this.emit({ op: "new-array", length: 0 });
+            this.emit({ op: "store-local", binding: restArrTemp });
+            const loopBlock = this.newBlock();
+            const loopBodyBlock = this.newBlock();
+            const endLoopBlock = this.newBlock();
+            this.terminate({ op: "jump", target: loopBlock.id });
+            this.start(loopBlock.id);
+            this.emit({ op: "load-local", binding: resultTemp });
+            this.emit({ op: "push-const", value: "done" });
             this.emit({ op: "get-property" });
-            this.emit({ op: "push-const", value: index });
-            this.emit({ op: "call", argc: 1 });
+            this.terminate({
+              op: "branch",
+              then: endLoopBlock.id,
+              else: loopBodyBlock.id,
+            });
+            this.start(loopBodyBlock.id);
+            // restArr[restArr.length] = result.value
+            this.emit({ op: "load-local", binding: restArrTemp });
+            this.emit({ op: "dup" });
+            this.emit({ op: "push-const", value: "length" });
+            this.emit({ op: "get-property" });
+            this.emit({ op: "load-local", binding: resultTemp });
+            this.emit({ op: "push-const", value: "value" });
+            this.emit({ op: "get-property" });
+            this.emit({ op: "set-property" });
+            // result = iter.next()
+            this.emit({ op: "load-local", binding: iterTemp });
+            this.emit({ op: "iterator-step" });
+            this.emit({ op: "store-local", binding: resultTemp });
+            this.terminate({ op: "jump", target: loopBlock.id });
+            this.start(endLoopBlock.id);
+            this.emit({ op: "load-local", binding: restArrTemp });
             this.initPattern(element.argument);
+            lastResultTemp = resultTemp;
             return;
           }
-          this.emit({ op: "load-local", binding: arrTemp });
-          this.emit({ op: "push-const", value: index });
+          // 非 rest：根据 done 决定值
+          this.emit({ op: "load-local", binding: resultTemp });
+          this.emit({ op: "push-const", value: "done" });
           this.emit({ op: "get-property" });
+          const doneBlock = this.newBlock();
+          const notDoneBlock = this.newBlock();
+          const assignBlock = this.newBlock();
+          this.terminate({
+            op: "branch",
+            then: doneBlock.id,
+            else: notDoneBlock.id,
+          });
+          this.start(doneBlock.id);
+          this.emit({ op: "push-undefined" });
+          this.terminate({ op: "jump", target: assignBlock.id });
+          this.start(notDoneBlock.id);
+          this.emit({ op: "load-local", binding: resultTemp });
+          this.emit({ op: "push-const", value: "value" });
+          this.emit({ op: "get-property" });
+          this.terminate({ op: "jump", target: assignBlock.id });
+          this.start(assignBlock.id);
           if (element) this.initPattern(element);
           else this.emit({ op: "pop" });
+          lastResultTemp = resultTemp;
         });
+        // IteratorClose：若未耗尽则调用 iter.return()
+        if (lastResultTemp !== undefined) {
+          this.emit({ op: "load-local", binding: lastResultTemp });
+          this.emit({ op: "push-const", value: "done" });
+          this.emit({ op: "get-property" });
+          const closeBlock = this.newBlock();
+          const endBlock = this.newBlock();
+          this.terminate({
+            op: "branch",
+            then: endBlock.id,
+            else: closeBlock.id,
+          });
+          this.start(closeBlock.id);
+          this.emit({ op: "load-local", binding: iterTemp });
+          this.emit({ op: "iterator-close" });
+          this.terminate({ op: "jump", target: endBlock.id });
+          this.start(endBlock.id);
+        }
         return;
       }
     }

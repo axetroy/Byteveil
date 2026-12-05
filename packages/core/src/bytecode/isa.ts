@@ -90,6 +90,9 @@ export const OP = {
   SUPER_GET: 78,
   MAKE_ACCESSOR: 79,
   LOAD_DYNAMIC_HOME: 80,
+  GET_ITERATOR: 81,
+  ITERATOR_STEP: 82,
+  ITERATOR_CLOSE: 83,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -192,6 +195,9 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SUPER_GET]: { name: "SUPER_GET", operand: "none" },
   [OP.MAKE_ACCESSOR]: { name: "MAKE_ACCESSOR", operand: "slot" }, // slot 存储 function
   [OP.LOAD_DYNAMIC_HOME]: { name: "LOAD_DYNAMIC_HOME", operand: "none" },
+  [OP.GET_ITERATOR]: { name: "GET_ITERATOR", operand: "none" },
+  [OP.ITERATOR_STEP]: { name: "ITERATOR_STEP", operand: "none" },
+  [OP.ITERATOR_CLOSE]: { name: "ITERATOR_CLOSE", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

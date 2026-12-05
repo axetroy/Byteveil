@@ -370,6 +370,18 @@ export class BytecodeBuilder {
     this.emit(OP.LOAD_DYNAMIC_HOME);
     return this;
   }
+  getIterator(): this {
+    this.emit(OP.GET_ITERATOR);
+    return this;
+  }
+  iteratorStep(): this {
+    this.emit(OP.ITERATOR_STEP);
+    return this;
+  }
+  iteratorClose(): this {
+    this.emit(OP.ITERATOR_CLOSE);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

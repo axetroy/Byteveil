@@ -698,6 +698,29 @@ function* runGenerator(
           );
           break;
         }
+        case OP.GET_ITERATOR: {
+          // 弹出值，调用 value[Symbol.iterator]()，压入迭代器。
+          const value = popStack(frame);
+          const method = getProperty(value, Symbol.iterator);
+          frame.stack.push(callHost(method, value, []));
+          break;
+        }
+        case OP.ITERATOR_STEP: {
+          // 弹出迭代器，调用 iter.next()，压入结果。
+          const iter = popStack(frame);
+          const nextMethod = getProperty(iter, "next");
+          frame.stack.push(callHost(nextMethod, iter, []));
+          break;
+        }
+        case OP.ITERATOR_CLOSE: {
+          // 弹出迭代器，若存在 return 方法则调用。
+          const iter = popStack(frame);
+          const returnMethod = getProperty(iter, "return");
+          if (typeof returnMethod === "function") {
+            callHost(returnMethod, iter, []);
+          }
+          break;
+        }
         case OP.GET_PROP: {
           const key = popStack(frame);
           const object = popStack(frame);

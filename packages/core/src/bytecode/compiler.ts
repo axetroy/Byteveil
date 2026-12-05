@@ -192,6 +192,15 @@ function emitInstruction(
     case "load-dynamic-home":
       builder.loadDynamicHome();
       return;
+    case "get-iterator":
+      builder.getIterator();
+      return;
+    case "iterator-step":
+      builder.iteratorStep();
+      return;
+    case "iterator-close":
+      builder.iteratorClose();
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;
