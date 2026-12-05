@@ -1946,13 +1946,39 @@ export class IRBuilder {
         throw new Error("IR build error: assignment target missing binding");
       this.loadBinding(ref.binding, ref.depth);
     } else if (left.type === "MemberExpression") {
-      this.compileExpression(asNode(field(left, "object"))!);
-      this.emit({ op: "store-local", binding: obj });
-      this.compileComputedKey(left);
-      this.emit({ op: "store-local", binding: key });
-      this.emit({ op: "load-local", binding: obj });
-      this.emit({ op: "load-local", binding: key });
-      this.emit({ op: "get-property" });
+      const propNode = asNode(field(left, "property"));
+      if (propNode?.type === "PrivateIdentifier") {
+        // 私有字段：先求值 obj 并存槽，再读取私有成员。
+        this.compileExpression(asNode(field(left, "object"))!);
+        this.emit({ op: "store-local", binding: obj });
+        const p = this.resolvePriv(String(field(propNode, "name")));
+        if (p.kind === "method") {
+          const privKey = this.privMethodKey(p.privId);
+          this.emit({ op: "load-local", binding: obj });
+          this.emitPrivateBrandCheck(privKey);
+          this.emit({ op: "push-const", value: privKey });
+          this.emit({ op: "get-property" });
+        } else if (p.kind === "accessor") {
+          const privKey = this.privMethodKey(p.privId);
+          this.emit({ op: "load-local", binding: obj });
+          this.emitPrivateBrandCheck(privKey);
+          this.emit({ op: "push-const", value: privKey });
+          this.emit({ op: "get-property" });
+        } else if (p.kind === "static") {
+          this.emit({ op: "get-priv-static", priv: p.privId });
+        } else {
+          this.emit({ op: "load-local", binding: obj });
+          this.emit({ op: "get-priv", priv: p.privId });
+        }
+      } else {
+        this.compileExpression(asNode(field(left, "object"))!);
+        this.emit({ op: "store-local", binding: obj });
+        this.compileComputedKey(left);
+        this.emit({ op: "store-local", binding: key });
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "get-property" });
+      }
     } else {
       throw new Error(
         "IR build error: unsupported assignment target or compound assignment",
@@ -1991,10 +2017,30 @@ export class IRBuilder {
       const ref = this.analyzed.references.get(left)!;
       this.storeBinding(ref.binding, ref.depth);
     } else {
-      this.emit({ op: "load-local", binding: obj });
-      this.emit({ op: "load-local", binding: key });
-      this.emit({ op: "load-local", binding: result });
-      this.emit({ op: "set-property" });
+      const propNode = asNode(field(left, "property"));
+      if (propNode?.type === "PrivateIdentifier") {
+        // 私有字段写回。
+        const p = this.resolvePriv(String(field(propNode, "name")));
+        if (p.kind === "accessor") {
+          const privKey = this.privMethodKey(p.privId);
+          this.emit({ op: "load-local", binding: obj });
+          this.emitPrivateBrandCheck(privKey);
+          this.emit({ op: "push-const", value: privKey });
+          this.emit({ op: "load-local", binding: result });
+          this.emit({ op: "set-property" });
+        } else if (p.kind === "static") {
+          this.emit({ op: "load-local", binding: result });
+          this.emit({ op: "set-priv-static", priv: p.privId });
+        } else {
+          this.emit({ op: "load-local", binding: result });
+          this.emit({ op: "set-priv", priv: p.privId });
+        }
+      } else {
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "load-local", binding: result });
+        this.emit({ op: "set-property" });
+      }
     }
     this.terminate({ op: "jump", target: endBlock.id });
 
