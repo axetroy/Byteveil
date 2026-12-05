@@ -54,6 +54,36 @@ jobs:
           path: coverage/
           if-no-files-found: ignore
 
-# 注：Test262 套件过重（全量 54k 文件），不纳入常规 CI。
-# 需要时手动运行：node tests/test262/runner.mjs --root test262 --mode vm --concurrency 8
-# （见 tests/test262/README.md；AGENTS.md 约定：未明确要求不运行）。
+  # Test262 语法层诊断（不阻塞主 pipeline；退出码始终 0）。
+  # 全量 features.yml 18 组（~9k 文件）耗时约 90 秒，在独立 job 中运行。
+  test262:
+    name: Test262 语法诊断（非门禁）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - uses: pnpm/action-setup@v6.1.1
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Run Test262 diagnostic runner
+        run: node tests/test262/runner.mjs --report test262-report.json
+
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test262-report
+          path: test262-report.json
+          if-no-files-found: warn

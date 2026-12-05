@@ -1,8 +1,10 @@
-# Test262 语法层核验（按需诊断）
+# Test262 语法层核验（CI 诊断步骤，不作为门禁）
 
 Test262 以**只读 git submodule** 固定在仓库根目录 `test262/`（提交 `380d42b73e4b386bdd4364655ca130b03c3ba735`）。
 本目录不复制、不修改子模块代码，也**不维护任何用例清单**；测试范围的唯一指导是 `features.yml`。
-完整套件有 54k 文件、单次要跑数十分钟，因此不进入 CI；日常回归仍由 Vitest 差分测试承担。
+完整套件有 54k 文件，但 `features.yml` 覆盖的 `test/language` 分组约 9k 文件，单次运行 ~90 秒，
+已纳入 GitHub Actions 的 `test262` job 作为**诊断步骤（非门禁）**：全量 features.yml 分组，
+退出码始终 0，报告作为 `test262-report` artifact 上传。日常回归仍由 Vitest 差分测试承担。
 
 ## 组成
 
@@ -44,6 +46,7 @@ frontmatter features 标签、原始错误与归一化签名，供后续排序�
 
 **仅诊断，不作为门禁**：退出码始终为 0，因为已知语义缺口会产生大量 mismatch，
 没有绿色基线就无法区分新回归与既有失败。需要门禁时仍用 Vitest 差分测试。
+CI 中该 job 的 `if: always()` 上传报告 artifact，不影响主 pipeline 状态。
 
 ## 排除范围
 
