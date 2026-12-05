@@ -13,6 +13,7 @@ import type {
 import type { Binding, BindingId } from "../analysis/binding.js";
 import { NO_NAME } from "../bytecode/container.js";
 import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
+import { walk } from "../ast/visitor.js";
 import type {
   BasicBlock,
   BinaryOperator,
@@ -45,6 +46,15 @@ function isAnonymousFunctionLike(node: Node | undefined): boolean {
   }
   const id = field(node, "id");
   return id === undefined || id === null;
+}
+
+/** 检查函数体是否包含 Super 节点（用于判断访问器是否需要 home 对象支持 super）。 */
+function functionContainsSuper(node: FunctionLikeNode): boolean {
+  let hasSuper = false;
+  walk(node.body, (n) => {
+    if (n.type === "Super") hasSuper = true;
+  });
+  return hasSuper;
 }
 
 const TEMP_BINDING_BASE = 0x40000000;
@@ -459,6 +469,14 @@ export class IRBuilder {
       throw new Error("IR build error: function declaration missing binding");
     this.emit({ op: "make-closure", function: child.id });
     this.storeBinding(ref.binding, ref.depth);
+  }
+
+  /** 编译函数表达式（FunctionExpression / ArrowFunctionExpression），返回函数 ID。 */
+  private compileFunctionExpression(node: Node): number {
+    const child = this.analyzed.childByNode.get(node);
+    if (!child)
+      throw new Error("IR build error: missing nested function analysis");
+    return child.id;
   }
 
   private compileStatement(node: Node): void {
@@ -2725,10 +2743,22 @@ export class IRBuilder {
 
         if (kind !== "init") {
           // getter / setter：构造访问器描述符后交给 Object.defineProperty。
+          // 先创建描述符对象，再编译函数表达式（产生闭包/访问器），再设置描述符属性。
           this.emit({ op: "new-object" });
           this.emit({ op: "dup" });
           this.emit({ op: "push-const", value: kind });
-          this.compileExpression(asNode(field(prop, "value"))!);
+          const valueNode = asNode(field(prop, "value"))!;
+          const fnId = this.compileFunctionExpression(valueNode);
+          const needsDynamicHome = functionContainsSuper(
+            valueNode as FunctionLikeNode,
+          );
+          if (needsDynamicHome) {
+            // 对象字面量访问器中的 super：需动态解析 home（当前 this 的原型）。
+            this.emit({ op: "load-dynamic-home" });
+            this.emit({ op: "make-accessor", function: fnId });
+          } else {
+            this.emit({ op: "make-closure", function: fnId });
+          }
           this.emit({ op: "set-property" });
           this.emit({ op: "dup" });
           this.emit({ op: "push-const", value: "enumerable" });
@@ -2754,8 +2784,27 @@ export class IRBuilder {
         this.emit({ op: "load-local", binding: obj });
         this.emit({ op: "load-local", binding: key });
         const valueNode = asNode(field(prop, "value"));
-        this.compileExpression(valueNode);
-        if (staticKeyName !== undefined && isAnonymousFunctionLike(valueNode)) {
+        const isMethod = field(prop, "method") === true;
+        if (valueNode && isMethod && valueNode.type === "FunctionExpression") {
+          // 对象字面量简写方法：检查是否包含 super。
+          const fnId = this.compileFunctionExpression(valueNode);
+          const needsDynamicHome = functionContainsSuper(
+            valueNode as FunctionLikeNode,
+          );
+          if (needsDynamicHome) {
+            this.emit({ op: "load-dynamic-home" });
+            this.emit({ op: "make-method", function: fnId });
+          } else {
+            this.emit({ op: "make-closure", function: fnId });
+          }
+        } else if (valueNode) {
+          this.compileExpression(valueNode);
+        }
+        if (
+          staticKeyName !== undefined &&
+          valueNode &&
+          isAnonymousFunctionLike(valueNode)
+        ) {
           this.emitSetFunctionName(staticKeyName);
         }
         this.emit({ op: "set-property" });

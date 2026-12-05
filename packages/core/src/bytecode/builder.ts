@@ -366,6 +366,10 @@ export class BytecodeBuilder {
     this.emitU32(fn);
     return this;
   }
+  loadDynamicHome(): this {
+    this.emit(OP.LOAD_DYNAMIC_HOME);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

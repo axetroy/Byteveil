@@ -89,6 +89,7 @@ export const OP = {
   TYPEOF_GLOBAL: 77,
   SUPER_GET: 78,
   MAKE_ACCESSOR: 79,
+  LOAD_DYNAMIC_HOME: 80,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -190,6 +191,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.TYPEOF_GLOBAL]: { name: "TYPEOF_GLOBAL", operand: "none" },
   [OP.SUPER_GET]: { name: "SUPER_GET", operand: "none" },
   [OP.MAKE_ACCESSOR]: { name: "MAKE_ACCESSOR", operand: "slot" }, // slot 存储 function
+  [OP.LOAD_DYNAMIC_HOME]: { name: "LOAD_DYNAMIC_HOME", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

@@ -191,7 +191,10 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
     for (var j = 0; j < fn.paramCount; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: home, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
+    // 支持动态 home：若 home 为函数，以 thisArg 为参数调用获取实际 home 对象。
+    // 用于对象字面量访问器中的 super，需在调用时按当前 this 的原型解析。
+    var actualHome = typeof home === "function" ? home(thisArg) : home;
+    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: actualHome, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
   }
 
   function* run(rt, functionId, args, thisValue, captured, home, newTarget) {
@@ -218,7 +221,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { if (!(gname in rt.globals)) { throw new ReferenceError(gname + " is not defined"); } frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
         case 77: { var tn = pop(frame.stack); if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, tn)) { frame.stack.push("function"); } else { frame.stack.push((tn in rt.globals) ? typeof Reflect.get(rt.globals, tn) : "undefined"); } break; }
         case 78: { var k78 = pop(frame.stack); var h78 = pop(frame.stack); frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue)); break; }
-        case 79: { var fn79 = r.u32(); var h79 = pop(frame.stack); frame.stack.push(rt.makeFunction(fn79, frame.environment, h79)); break; }
+        case 79: { var fn79 = r.u32(); var h79 = pop(frame.stack); if (h79 === rt.__byteveilDynamicHome) { h79 = function (thisArg) { return Object.getPrototypeOf(thisArg); }; } frame.stack.push(rt.makeFunction(fn79, frame.environment, h79)); break; }
+        case 80: { frame.stack.push(rt.__byteveilDynamicHome); break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
         case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
@@ -264,7 +268,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
         case 74: { var ydi = pop(frame.stack); var ydm = Reflect.get(Object(ydi), Symbol.iterator); if (typeof ydm !== "function") { throw new TypeError("Byteveil VM: value is not iterable"); } var ydit = Reflect.apply(ydm, ydi, []); if (ydit === null || (typeof ydit !== "object" && typeof ydit !== "function")) { throw new TypeError("Byteveil VM: iterator is not an object"); } var ydn = Reflect.get(Object(ydit), "next"); if (typeof ydn !== "function") { throw new TypeError("Byteveil VM: iterator has no next method"); } var yds = undefined; for (;;) { var ydr = Reflect.apply(ydn, ydit, [yds]); if (ydr.done) { frame.stack.push(ydr.value); break; } yds = yield { type: "yield", value: ydr.value }; } break; }
         case 62: frame.stack.push(frame.homeObject); break;
-        case 63: { var f63 = r.u32(); var home63 = pop(frame.stack); frame.stack.push(rt.makeMethod(f63, frame.environment, home63)); break; }
+        case 63: { var f63 = r.u32(); var home63 = pop(frame.stack); if (home63 === rt.__byteveilDynamicHome) { home63 = function (thisArg) { return Object.getPrototypeOf(thisArg); }; } frame.stack.push(rt.makeMethod(f63, frame.environment, home63)); break; }
         case 64: { var o64 = pop(frame.stack); frame.stack.push(Object.getPrototypeOf(Object(o64))); break; }
         case 65: { var c65 = r.u32(); var sc65 = pop(frame.stack); var pr65 = pop(frame.stack); frame.stack.push(buildClass(rt, pr65, c65, sc65, frame.environment)); break; }
         case 66: { var p66 = r.u32(); var rec66 = pop(frame.stack); var sl66 = rt.privMap(p66).get(rec66); if (sl66 === undefined) { throw new TypeError("Byteveil VM: cannot read private field without an instance from the declaring class"); } var val66 = sl66[p66]; if (val66 && typeof val66 === "object" && "get" in val66 && typeof val66.get === "function") { frame.stack.push(val66.get.call(rec66)); } else { frame.stack.push(val66); } break; }
@@ -315,6 +319,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     this.nameToFunc = {};
     this.privMaps = [];
     this.privStatic = [];
+    // 用于对象字面量访问器中 super 的动态 home 解析。
+    this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     for (var i = 0; i < module.functions.length; i++) {
       var fn = module.functions[i];
       if (fn.nameIndex !== NO_NAME) {

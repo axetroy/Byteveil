@@ -92,6 +92,7 @@ export type IRInstruction =
   | { readonly op: "typeof-global" }
   | { readonly op: "super-get" }
   | { readonly op: "make-accessor"; readonly function: number }
+  | { readonly op: "load-dynamic-home" }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };
 

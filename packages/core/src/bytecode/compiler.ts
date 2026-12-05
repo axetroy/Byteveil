@@ -189,6 +189,9 @@ function emitInstruction(
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;
+    case "load-dynamic-home":
+      builder.loadDynamicHome();
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;
