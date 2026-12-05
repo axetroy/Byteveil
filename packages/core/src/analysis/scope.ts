@@ -92,6 +92,10 @@ export type ParamPattern =
       readonly name?: string;
     }
   | {
+      readonly kind: "global";
+      readonly name: string;
+    }
+  | {
       readonly kind: "default";
       readonly left: ParamPattern;
       readonly defaultExpr: Node;
@@ -537,8 +541,8 @@ export class ScopeAnalyzer {
         const name = String(field(node, "name"));
         const ref = this.resolve(ctx, name);
         if (!ref) {
-          // 隐式全局：写全局对象。
-          throw new Error("M4: assignment target resolves to no binding");
+          // 未绑定标识符：隐式全局赋值。
+          return { kind: "global", name };
         }
         ctx.analyzed.references.set(node, {
           binding: ref.binding,

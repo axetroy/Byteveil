@@ -187,6 +187,11 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding: pattern.binding });
         return;
 
+      case "global":
+        // 未绑定标识符：写全局对象。
+        this.emitWriteGlobal(pattern.name);
+        return;
+
       case "member": {
         // 解构赋值目标 obj.x / obj[k]：先暂存待写入的值（消费栈顶），
         // 再求值对象与键，set-property 消费 [obj, key, value]，净效应 0。
