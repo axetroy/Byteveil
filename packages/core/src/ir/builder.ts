@@ -2332,20 +2332,40 @@ export class IRBuilder {
     for (const arg of args) {
       const node = asNode(arg);
       if (node?.type === "SpreadElement") {
-        // arr.concat(Array.from(x))：走迭代协议，正确处理字符串、Set 等可迭代对象，
-        // 并把数组空洞转为 undefined（concat 会保留空洞，不符合展开语义）。
+        // 用迭代器协议展开：GetIterator + IteratorStep + IteratorClose。
+        this.compileExpression(asNode(field(node, "argument"))!);
+        const iterTemp = this.newTemp();
+        this.emit({ op: "get-iterator" });
+        this.emit({ op: "store-local", binding: iterTemp });
+        const loopBlock = this.newBlock();
+        const bodyBlock = this.newBlock();
+        const endBlock = this.newBlock();
+        this.terminate({ op: "jump", target: loopBlock.id });
+        this.start(loopBlock.id);
+        this.emit({ op: "load-local", binding: iterTemp });
+        this.emit({ op: "iterator-step" });
+        const resultTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: resultTemp });
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "push-const", value: "done" });
+        this.emit({ op: "get-property" });
+        this.terminate({
+          op: "branch",
+          then: endBlock.id,
+          else: bodyBlock.id,
+        });
+        this.start(bodyBlock.id);
+        // arr[arr.length] = result.value
         this.emit({ op: "load-local", binding: arr });
         this.emit({ op: "dup" });
-        this.emit({ op: "push-const", value: "concat" });
+        this.emit({ op: "push-const", value: "length" });
         this.emit({ op: "get-property" });
-        this.emit({ op: "load-global", name: "Array" });
-        this.emit({ op: "dup" });
-        this.emit({ op: "push-const", value: "from" });
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "push-const", value: "value" });
         this.emit({ op: "get-property" });
-        this.compileExpression(asNode(field(node, "argument"))!);
-        this.emit({ op: "call", argc: 1 });
-        this.emit({ op: "call", argc: 1 });
-        this.emit({ op: "store-local", binding: arr });
+        this.emit({ op: "set-property" });
+        this.terminate({ op: "jump", target: loopBlock.id });
+        this.start(endBlock.id);
       } else {
         this.emit({ op: "load-local", binding: arr });
         this.emit({ op: "load-local", binding: arr });
