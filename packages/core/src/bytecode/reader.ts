@@ -17,6 +17,8 @@ export class BytecodeReader {
   private readonly view: DataView;
   /** 当前读取位置（绝对偏移）。解释器会直接修改它以完成跳转。 */
   pos: number;
+  /** 读取区间终点（不含）。生成器 prologue 执行后可扩展。 */
+  end: number;
 
   /**
    * @param bytes 完整字节数组
@@ -26,7 +28,7 @@ export class BytecodeReader {
   constructor(
     readonly bytes: Uint8Array,
     readonly start: number,
-    readonly end: number,
+    end: number,
   ) {
     if (start < 0 || end < start || end > bytes.length) {
       throw new BytecodeFormatError(
@@ -35,6 +37,7 @@ export class BytecodeReader {
     }
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.pos = start;
+    this.end = end;
   }
 
   /** 剩余可读字节数。 */

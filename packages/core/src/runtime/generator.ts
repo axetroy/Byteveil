@@ -144,7 +144,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   }
 
   function makeGeneratorObject(rt, fid, env, thisArg, args) {
-    var gen = run(rt, fid, args, thisArg, env);
+    var fnEntry = rt.module.functions[fid];
+    var bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
+    var gen;
+    if (bodyOffset > 0) {
+      var frames = [];
+      pushFrame(frames, rt.module, fid, thisArg, args, env);
+      frames[0].pauseAt = fnEntry.codeOffset + bodyOffset;
+      var prologueGen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, frames);
+      prologueGen.next();
+      frames[0].pauseAt = undefined;
+      gen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, frames);
+    } else {
+      gen = run(rt, fid, args, thisArg, env);
+    }
     var done = false;
     function step(type, value) {
       if (done) { return { value: undefined, done: true }; }
@@ -202,13 +215,15 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     frames.push({ reader: new Reader(module.code, fn.codeOffset + (startOverride || 0), fn.codeOffset + (endOverride || fn.codeLength)), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: actualHome, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
   }
 
-  function* run(rt, functionId, args, thisValue, captured, home, newTarget, startOverride, endOverride) {
+  function* run(rt, functionId, args, thisValue, captured, home, newTarget, startOverride, endOverride, existingFrames) {
     var module = rt.module;
-    var frames = [];
-    pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget, startOverride, endOverride);
+    var frames = existingFrames || [];
+    if (!existingFrames) { pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget, startOverride, endOverride); }
     while (frames.length > 0) {
       var frame = frames[frames.length - 1];
       var r = frame.reader;
+      // 生成器 prologue 暂停：reader 到达 pauseAt 时暂停（不弹帧）。
+      if (frame.pauseAt !== undefined && r.pos >= frame.pauseAt) { return; }
       if (r.remaining() === 0) {
         frames.pop();
         var ev = frame.constructResult !== undefined ? frame.constructResult : undefined;
@@ -346,7 +361,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var self = this;
     var resolve, reject;
     var promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
-    var gen = run(this, fid, argv, thisArg, captured, home, newTarget);
+    var fnEntry = this.module.functions[fid];
+    var bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
+    var gen;
+    if (bodyOffset > 0) {
+      var frames = [];
+      pushFrame(frames, this.module, fid, thisArg, argv, captured, home, newTarget);
+      frames[0].pauseAt = fnEntry.codeOffset + bodyOffset;
+      var prologueGen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, frames);
+      prologueGen.next();
+      frames[0].pauseAt = undefined;
+      gen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, frames);
+    } else {
+      gen = run(this, fid, argv, thisArg, captured, home, newTarget);
+    }
     this.tasks.push({ gen: gen, done: false, waiting: false, hasResume: false, resumeIsError: false, resumeValue: undefined, resumeError: undefined, resolve: resolve, reject: reject });
     return promise;
   };

@@ -35,4 +35,6 @@ export interface VMFrame {
   isArrow?: boolean;
   /** 本帧的 arguments 对象（惰性创建并缓存，保证同一帧内引用稳定）。 */
   argumentsObject?: unknown[];
+  /** 生成器 prologue 暂停点：reader.pos 到达此值时生成器暂停（不弹帧）。 */
+  pauseAt?: number;
 }

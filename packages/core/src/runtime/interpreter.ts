@@ -289,9 +289,46 @@ function makeGeneratorObject(
   thisArg: unknown,
   args: unknown[],
 ): Generator<unknown, unknown, unknown> {
-  // 注：prologue 和 body 必须共享同一帧的 cells，不能分两个生成器运行。
-  // bodyOffset 已记录在 FunctionEntry 中，但当前 VM 架构下无法安全分离。
-  const gen = runGenerator(rt, functionId, args, thisArg, environment);
+  // 生成器函数：先在调用时执行 prologue（参数初始化），再创建 generator 复用同一帧。
+  const fnEntry = rt.module.functions[functionId];
+  const bodyOffset = fnEntry?.bodyOffset ?? 0;
+  let gen: Generator<unknown, unknown, unknown>;
+  if (bodyOffset > 0) {
+    // 创建帧（全范围），设置 pauseAt 暂停点。
+    const frames: VMFrame[] = [];
+    pushFrame(frames, rt.module, functionId, thisArg, args, environment);
+    frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
+    // 用已有帧运行 prologue - 到达 pauseAt 时暂停（不弹帧）。
+    const prologueGen = runGenerator(
+      rt,
+      functionId,
+      args,
+      thisArg,
+      environment,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      frames,
+    );
+    prologueGen.next(); // 运行 prologue 到 pauseAt
+    // 清除暂停点，用同一帧创建 body generator。
+    frames[0]!.pauseAt = undefined;
+    gen = runGenerator(
+      rt,
+      functionId,
+      args,
+      thisArg,
+      environment,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      frames,
+    );
+  } else {
+    gen = runGenerator(rt, functionId, args, thisArg, environment);
+  }
   let done = false;
   const step = (
     type: "next" | "return" | "throw",
@@ -388,25 +425,33 @@ function* runGenerator(
   newTarget?: unknown,
   startOverride?: number,
   endOverride?: number,
+  existingFrames?: VMFrame[],
 ): Generator<unknown, unknown, unknown> {
   const module = rt.module;
-  const frames: VMFrame[] = [];
-  pushFrame(
-    frames,
-    module,
-    functionId,
-    thisValue,
-    args,
-    captured,
-    home,
-    newTarget,
-    startOverride,
-    endOverride,
-  );
+  const frames: VMFrame[] = existingFrames ?? [];
+  if (!existingFrames) {
+    pushFrame(
+      frames,
+      module,
+      functionId,
+      thisValue,
+      args,
+      captured,
+      home,
+      newTarget,
+      startOverride,
+      endOverride,
+    );
+  }
 
   while (frames.length > 0) {
     const frame = frames[frames.length - 1]!;
     const reader = frame.reader;
+
+    // 生成器 prologue 暂停：reader 到达 pauseAt 时暂停（不弹帧）。
+    if (frame.pauseAt !== undefined && reader.pos >= frame.pauseAt) {
+      return;
+    }
 
     if (reader.remaining() === 0) {
       frames.pop();
@@ -1399,15 +1444,59 @@ class Runtime {
       resolve = res;
       reject = rej;
     });
-    const gen = runGenerator(
-      this,
-      functionId,
-      args,
-      thisArg,
-      captured,
-      home,
-      newTarget,
-    );
+    const fnEntry = this.module.functions[functionId];
+    const bodyOffset = fnEntry?.bodyOffset ?? 0;
+    let gen: Generator<unknown, unknown, unknown>;
+    if (bodyOffset > 0) {
+      const frames: VMFrame[] = [];
+      pushFrame(
+        frames,
+        this.module,
+        functionId,
+        thisArg,
+        args,
+        captured,
+        home,
+        newTarget,
+      );
+      frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
+      const prologueGen = runGenerator(
+        this,
+        functionId,
+        args,
+        thisArg,
+        captured,
+        home,
+        newTarget,
+        undefined,
+        undefined,
+        frames,
+      );
+      prologueGen.next();
+      frames[0]!.pauseAt = undefined;
+      gen = runGenerator(
+        this,
+        functionId,
+        args,
+        thisArg,
+        captured,
+        home,
+        newTarget,
+        undefined,
+        undefined,
+        frames,
+      );
+    } else {
+      gen = runGenerator(
+        this,
+        functionId,
+        args,
+        thisArg,
+        captured,
+        home,
+        newTarget,
+      );
+    }
     this.tasks.push({
       gen,
       done: false,
