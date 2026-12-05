@@ -210,8 +210,8 @@ function createContext() {
 function runInFreshRealm(prelude, source) {
   const context = createContext();
   try {
-    vm.runInContext(prelude, context, { timeout: 5000, filename: "harness.js" });
-    vm.runInContext(source, context, { timeout: 5000, filename: "test262.js" });
+    vm.runInContext(prelude, context, { timeout: 3000, filename: "harness.js" });
+    vm.runInContext(source, context, { timeout: 3000, filename: "test262.js" });
     return { ok: true, error: "" };
   } catch (err) {
     return {
@@ -230,19 +230,22 @@ for (const { rel, info, groups } of selected) {
 
   let vmResult = { ok: false, error: "", message: "" };
   let compileError = "";
-  try {
-    // 把整个测试主体包进函数并虚拟化，否则 harness 会先被虚拟化，测试仍跑原生。
-    const wrapped =
-      strictPrefix + "(function __bv_main(){\n" + info.body + "\n}).call(globalThis);";
-    const { code } = obfuscate(wrapped, {
-      fallback: "error",
-      format: "iife",
-      sourceType: "script",
-      functionName: "__bv_main",
-    });
-    vmResult = runInFreshRealm(prelude, code);
-  } catch (err) {
-    compileError = String((err && err.message) || err).slice(0, 400);
+  // native 失败时跳过 VM 编译/执行（native-fail 不依赖 VM 结果）。
+  if (native.ok) {
+    try {
+      // 把整个测试主体包进函数并虚拟化，否则 harness 会先被虚拟化，测试仍跑原生。
+      const wrapped =
+        strictPrefix + "(function __bv_main(){\n" + info.body + "\n}).call(globalThis);";
+      const { code } = obfuscate(wrapped, {
+        fallback: "error",
+        format: "iife",
+        sourceType: "script",
+        functionName: "__bv_main",
+      });
+      vmResult = runInFreshRealm(prelude, code);
+    } catch (err) {
+      compileError = String((err && err.message) || err).slice(0, 400);
+    }
   }
 
   const status = compileError
