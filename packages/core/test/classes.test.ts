@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
 import { compile } from "@byteveil/core";
 
-describe("M4：类与构造调用", () => {
+import { expectVM } from "./helpers.js";
+
+describe("类与构造调用", () => {
   it("构造函数与方法", () => {
     const src = `
       function f() {
@@ -14,7 +15,7 @@ describe("M4：类与构造调用", () => {
         var c = new C(5);
         return c.get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 5);
   });
 
   it("多个方法 + this 调用", () => {
@@ -29,7 +30,7 @@ describe("M4：类与构造调用", () => {
         c.inc();
         return c.add(10);
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 11);
   });
 
   it("类表达式", () => {
@@ -41,7 +42,7 @@ describe("M4：类与构造调用", () => {
         var c = new C(3);
         return c.x;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 3);
   });
 
   it("无构造函数", () => {
@@ -51,7 +52,7 @@ describe("M4：类与构造调用", () => {
         var c = new C();
         return typeof c;
       }`;
-    expect(runVM(src, "f")).toBe("object");
+    expectVM(src, "f", "object");
   });
 
   it("构造函数默认 / rest 参数", () => {
@@ -62,7 +63,7 @@ describe("M4：类与构造调用", () => {
         }
         return new C(1, 2, 3, 4).sum;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 5);
   });
 
   it("方法捕获外部变量（闭包）", () => {
@@ -75,7 +76,7 @@ describe("M4：类与构造调用", () => {
         }
         return new C(5).get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 105);
   });
 
   it("支持静态方法", () => {
@@ -85,7 +86,7 @@ describe("M4：类与构造调用", () => {
   });
 });
 
-describe("M4：继承 extends / super", () => {
+describe("继承 extends / super", () => {
   it("派生类调用父构造并继承方法", () => {
     const src = `
       function f() {
@@ -99,7 +100,7 @@ describe("M4：继承 extends / super", () => {
         }
         return new B(5).sum();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 8);
   });
 
   it("super 方法调用", () => {
@@ -113,7 +114,7 @@ describe("M4：继承 extends / super", () => {
         }
         return new B().m();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 2);
   });
 
   it("派生类无显式构造时默认转发参数", () => {
@@ -125,7 +126,7 @@ describe("M4：继承 extends / super", () => {
         class B extends A {}
         return new B(7).x;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 7);
   });
 
   it("静态继承", () => {
@@ -139,7 +140,7 @@ describe("M4：继承 extends / super", () => {
         }
         return B.s();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 15);
   });
 
   it("继承链 instanceof", () => {
@@ -150,7 +151,7 @@ describe("M4：继承 extends / super", () => {
         var b = new B();
         return (b instanceof A) && (b instanceof B);
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", true);
   });
 
   it("super 属性读取", () => {
@@ -164,6 +165,7 @@ describe("M4：继承 extends / super", () => {
         }
         return new B().w;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    // super.v 读取原型链（v 是实例自有属性，原型上无 v → undefined）。
+    expectVM(src, "f", undefined);
   });
 });

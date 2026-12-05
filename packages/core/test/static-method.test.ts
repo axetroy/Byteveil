@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：静态方法", () => {
+describe("静态方法", () => {
   it("调用静态方法", () => {
     const src = `function f() { class C { static m(a) { return a * 2; } } return C.m(3); }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));

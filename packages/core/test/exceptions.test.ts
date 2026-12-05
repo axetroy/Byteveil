@@ -6,7 +6,7 @@ afterEach(() => {
   delete (globalThis as { __finally?: unknown }).__finally;
 });
 
-describe("M4：try / catch / finally", () => {
+describe("try / catch / finally", () => {
   it("catch 捕获抛出的值", () => {
     const src = `function f() { try { throw "x"; } catch (e) { return e; } }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));

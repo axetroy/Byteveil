@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("M4：for...in / for...of", () => {
+describe("for...in / for...of", () => {
   it("for...in 遍历键", () => {
     const src = `function f(o) { var s = ""; for (var k in o) { s += k; } return s; }`;
     expect(runVM(src, "f", [{ a: 1, b: 2 }])).toBe(

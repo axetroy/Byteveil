@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：隐式全局循环变量", () => {
+describe("隐式全局循环变量", () => {
   it("for-in 未声明变量写全局", () => {
     delete (globalThis as Record<string, unknown>).bvForIn;
     const src = `function f(o) { var s = ""; for (bvForIn in o) { s += bvForIn; } return s; }`;

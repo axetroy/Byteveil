@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("M4：switch / break / continue", () => {
+describe("switch / break / continue", () => {
   it("switch 基本匹配", () => {
     const src = `
       function f(n) {

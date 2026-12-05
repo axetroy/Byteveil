@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：模板字面量 / 标签模板", () => {
+describe("模板字面量 / 标签模板", () => {
   it("简单插值", () => {
     const src = "function f(a) { return `x${a}y`; }";
     expect(runVM(src, "f", [1])).toBe(native(src, "f", [1]));

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("M4/ES5：位运算 / instanceof / in / 逗号 / delete / do-while", () => {
+describe("位运算 / instanceof / in / 逗号 / delete / do-while", () => {
   it("位运算 & | ^", () => {
     const src = `function f(a, b) { return (a & b) | (a ^ b); }`;
     for (const [a, b] of [

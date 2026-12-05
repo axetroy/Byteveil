@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { native, runVM } from "./helpers.js";
 import { compile } from "@byteveil/core";
 
-describe("M4：标签语句 / break label / continue label", () => {
+describe("标签语句 / break label / continue label", () => {
   it("break label 跳出外层循环", () => {
     const src = `
       function f(n) {

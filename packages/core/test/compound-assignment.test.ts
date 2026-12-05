@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：复合赋值 / 逻辑赋值", () => {
+describe("复合赋值 / 逻辑赋值", () => {
   it("位运算复合赋值", () => {
     const src = `function f(a, b) { a &= b; a |= b; a ^= b; a <<= 1; a >>= 1; a >>>= 1; return a; }`;
     for (const [a, b] of [

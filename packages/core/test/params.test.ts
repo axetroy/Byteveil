@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("M4：默认 / rest / 解构参数", () => {
+describe("默认 / rest / 解构参数", () => {
   it("默认参数", () => {
     const src = `function f(a, b = 10) { return a + b; }`;
     expect(runVM(src, "f", [5])).toBe(native(src, "f", [5]));

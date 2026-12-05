@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：简洁体箭头函数", () => {
+describe("简洁体箭头函数", () => {
   it("单参数表达式体", () => {
     const src = `function f() { var g = x => x + 1; return g(2); }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));

@@ -7,7 +7,7 @@ import { makeVMFunction } from "@byteveil/core";
 
 // 通过 new Function 提取原生函数，用于差分对比。
 
-describe("M2 差分：算术 / 比较", () => {
+describe("算术 / 比较", () => {
   const src = `
     function add(a, b) { return a + b; }
     function sub(a, b) { return a - b; }
@@ -41,7 +41,7 @@ describe("M2 差分：算术 / 比较", () => {
   });
 });
 
-describe("M2 差分：控制流", () => {
+describe("控制流", () => {
   it("if / else", () => {
     const src = `function max(a, b) { if (a > b) { return a; } return b; }`;
     for (const [a, b] of [
@@ -88,7 +88,7 @@ describe("M2 差分：控制流", () => {
   });
 });
 
-describe("M2 差分：逻辑 / 字符串 / 成员", () => {
+describe("逻辑 / 字符串 / 成员", () => {
   it("&& 与 || 的短路返回值", () => {
     const andSrc = `function land(a, b) { return a && b; }`;
     const orSrc = `function lor(a, b) { return a || b; }`;
@@ -115,7 +115,7 @@ describe("M2 差分：逻辑 / 字符串 / 成员", () => {
   });
 });
 
-describe("M2：不支持语法应报错", () => {
+describe("不支持语法应报错", () => {
   it("支持默认参数", () => {
     const src = `function f(a, b = 10) { return a + b; }`;
     expect(runVM(src, "f", [5])).toBe(15);

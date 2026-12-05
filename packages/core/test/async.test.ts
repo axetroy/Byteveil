@@ -1,16 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
-import { runVMAsync as runVM } from "./helpers.js";
+import { expectVMAsync } from "./helpers.js";
 
-describe("M4：async / await", () => {
+describe("async / await", () => {
   it("async 函数返回 Promise", async () => {
     const src = `async function f(x) { return x + 1; }`;
-    await expect(runVM(src, "f", [1])).resolves.toBe(2);
+    await expectVMAsync(src, "f", 2, [1]);
   });
 
   it("await 宿主 Promise", async () => {
     const src = `async function f() { var v = await Promise.resolve(5); return v + 1; }`;
-    await expect(runVM(src, "f")).resolves.toBe(6);
+    await expectVMAsync(src, "f", 6);
   });
 
   it("await 异步 VM 函数（嵌套）", async () => {
@@ -19,7 +19,7 @@ describe("M4：async / await", () => {
         async function g(x) { return x * 2; }
         return await g(5);
       }`;
-    await expect(runVM(src, "f")).resolves.toBe(10);
+    await expectVMAsync(src, "f", 10);
   });
 
   it("try/catch 捕获 await 拒绝", async () => {
@@ -28,7 +28,7 @@ describe("M4：async / await", () => {
         try { await Promise.reject("e"); } catch (e) { return "caught"; }
         return "no";
       }`;
-    await expect(runVM(src, "f")).resolves.toBe("caught");
+    await expectVMAsync(src, "f", "caught");
   });
 
   it("async 函数顺序执行多个 await", async () => {
@@ -38,6 +38,6 @@ describe("M4：async / await", () => {
         var b = await Promise.resolve(2);
         return a + b;
       }`;
-    await expect(runVM(src, "f")).resolves.toBe(3);
+    await expectVMAsync(src, "f", 3);
   });
 });

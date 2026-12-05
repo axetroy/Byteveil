@@ -6,7 +6,7 @@ function clear(name: string): void {
   delete (globalThis as Record<string, unknown>)[name];
 }
 
-describe("A 类：隐式全局赋值", () => {
+describe("隐式全局赋值", () => {
   it("简单赋值与读取", () => {
     clear("bvImplicitA");
     const src = `function f() { bvImplicitA = 5; return bvImplicitA; }`;

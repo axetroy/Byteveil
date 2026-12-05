@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM, runVMOptions } from "./helpers.js";
 
-describe("M4：对象与数组字面量", () => {
+describe("对象与数组字面量", () => {
   it("对象字面量", () => {
     const src = `function f() { return { a: 1, b: 2 }; }`;
     expect(runVM(src, "f")).toEqual(native(src, "f"));
@@ -34,7 +34,7 @@ describe("M4：对象与数组字面量", () => {
   });
 });
 
-describe("M4：this 绑定与方法调用", () => {
+describe("this 绑定与方法调用", () => {
   it("读取 this 属性", () => {
     const src = `function f() { return this.x; }`;
     const thisArg = { x: 5 };
@@ -60,7 +60,7 @@ describe("M4：this 绑定与方法调用", () => {
   });
 });
 
-describe("M4：typeof / void", () => {
+describe("typeof / void", () => {
   const cases: Array<[unknown, string]> = [
     [1, "number"],
     ["s", "string"],

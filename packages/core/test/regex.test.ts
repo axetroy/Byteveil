@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("M4：正则字面量", () => {
+describe("正则字面量", () => {
   it("test 方法", () => {
     const src = `function f() { return /ab+c/i.test("ABBC"); }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));

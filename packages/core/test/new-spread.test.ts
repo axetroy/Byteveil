@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：new 中的 spread", () => {
+describe("new 中的 spread", () => {
   it("new 数组展开", () => {
     const src = `function f(a) { return new Array(...a).length; }`;
     expect(runVM(src, "f", [[1, 2, 3]])).toBe(native(src, "f", [[1, 2, 3]]));

@@ -4,6 +4,8 @@
  * 差分测试约定：`native` 与 `runVM` 签名一致（source、name、args、thisValue、
  * globalObject），只有执行引擎不同，便于逐用例对比返回值 / 异常 / 副作用。
  */
+import { expect } from "vitest";
+
 import { compile, executeFunction } from "@byteveil/core";
 
 /** 通过 new Function 提取原生函数并直接执行，返回其结果。 */
@@ -59,6 +61,37 @@ export async function runVMAsync(
     thisValue,
     globalObject,
   })) as unknown;
+}
+
+/**
+ * 断言 VM 结果既等于预期值，又与原生一致。
+ * 用于差分测试：同时校验「正确」与「与宿主一致」。
+ */
+export function expectVM(
+  source: string,
+  name: string,
+  expected: unknown,
+  args: unknown[] = [],
+  thisValue?: unknown,
+  globalObject?: object,
+): void {
+  const vm = runVM(source, name, args, thisValue, globalObject);
+  expect(vm).toEqual(expected);
+  expect(vm).toEqual(native(source, name, args, thisValue, globalObject));
+}
+
+/** async 入口的 expectVM 变体。 */
+export async function expectVMAsync(
+  source: string,
+  name: string,
+  expected: unknown,
+  args: unknown[] = [],
+  thisValue?: unknown,
+  globalObject?: object,
+): Promise<void> {
+  const vm = await runVMAsync(source, name, args, thisValue, globalObject);
+  expect(vm).toEqual(expected);
+  expect(vm).toEqual(await native(source, name, args, thisValue, globalObject));
 }
 
 /** options 对象形态的 VM 执行入口（兼容旧 runVM(src,name,{args,...}) 调用）。 */

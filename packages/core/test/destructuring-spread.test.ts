@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { native, runVM } from "./helpers.js";
 
-describe("A 类：解构声明 / spread", () => {
+describe("解构声明 / spread", () => {
   it("数组解构声明", () => {
     const src = `function f(a) { var [x, y] = a; return x + y; }`;
     expect(runVM(src, "f", [[1, 2]])).toBe(native(src, "f", [[1, 2]]));

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile, executeFunction, obfuscate } from "@byteveil/core";
 
-describe("M4：ESM 模块边界", () => {
+describe("ESM 模块边界", () => {
   it("导入名作为宿主全局在 VM 中解析", () => {
     const src = `import { helper } from "./h.js";\nfunction f(x) { return helper(x) + 1; }`;
     const { module } = compile(src, { functionName: "f" });
