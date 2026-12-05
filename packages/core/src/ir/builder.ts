@@ -126,9 +126,9 @@ export class IRBuilder {
 
   compileBody(): void {
     this.compilePrologue();
-    // 生成器函数：记录 prologue 指令数，供 VM 在调用时执行参数初始化。
+    // 生成器函数：发射 prologue-end 标记，供编译器记录 bodyOffset。
     if (this.analyzed.generator) {
-      this.prologueInstructionCount = this.blocks[0]!.instructions.length;
+      this.emit({ op: "prologue-end" });
     }
     // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
     for (const binding of this.analyzed.hoistedVars) {

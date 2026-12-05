@@ -92,6 +92,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出迭代器，压入 next() 结果
     case "iterator-close":
       return -1; // 弹出迭代器
+    case "prologue-end":
+      return 0; // 伪指令，无栈效应
   }
 }
 

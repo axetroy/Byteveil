@@ -96,6 +96,7 @@ export type IRInstruction =
   | { readonly op: "get-iterator" }
   | { readonly op: "iterator-step" }
   | { readonly op: "iterator-close" }
+  | { readonly op: "prologue-end" }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };
 
