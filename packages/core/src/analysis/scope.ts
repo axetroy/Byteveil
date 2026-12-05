@@ -292,6 +292,7 @@ export class ScopeAnalyzer {
     fn: FunctionLikeNode,
     parent: FuncContext | undefined,
     definingScope: Scope | undefined,
+    classInfo?: ClassInfo,
   ): AnalyzedFunction {
     const id = this.functions.length;
     const functionScope = this.createScope("function", undefined, id);
@@ -318,6 +319,11 @@ export class ScopeAnalyzer {
       strict: parent ? parent.analyzed.strict : false,
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
+      // 箭头函数不创建新的 this 上下文，继承父函数的 classInfo 以支持私有字段访问。
+      classInfo:
+        fn.type === "ArrowFunctionExpression"
+          ? (parent?.analyzed.classInfo ?? classInfo)
+          : classInfo,
     };
     this.functions.push(analyzed);
 
@@ -733,6 +739,7 @@ export class ScopeAnalyzer {
           value as FunctionLikeNode,
           ctx,
           ctx.currentScope,
+          info,
         );
         child.classInfo = info;
         if (mKind === "get" || mKind === "set") {
@@ -787,8 +794,8 @@ export class ScopeAnalyzer {
         value as FunctionLikeNode,
         ctx,
         ctx.currentScope,
+        info,
       );
-      child.classInfo = info;
       const kind = String(field(method, "kind"));
       if (kind === "get" || kind === "set") {
         // 访问器：经 defineProperty 安装，函数体在自身作用域分析（可闭包外部绑定）。
@@ -810,8 +817,7 @@ export class ScopeAnalyzer {
     // 注入构造器体（基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
     const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
     if (ctorNode !== undefined) {
-      const child = this.analyzeFunction(ctorNode, ctx, ctx.currentScope);
-      child.classInfo = info;
+      const child = this.analyzeFunction(ctorNode, ctx, ctx.currentScope, info);
       info.ctor = child.id;
     }
     return info;

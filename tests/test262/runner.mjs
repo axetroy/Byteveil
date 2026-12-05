@@ -90,8 +90,19 @@ function parseFeatureGroups() {
 }
 
 /** 明确不支持 / runner 无法承载的用例，不计入诊断范围。 */
+// 路径命中（如 statements/with/）直接跳过；
+// 正文命中（with / eval / 动态 import / 顶层 await 等）在下方 shouldSkip 里二次检查，
+// 因为某些用例散落在 arrow-function、class 等目录下，文件名不含 "with" 但体内使用了
+// with 语句（Byteveil 明确不支持），必须同样排除，否则会被当作可执行用例并报
+// "M4: unsupported statement type: WithStatement" 的 unsupported。
 const unsupportedPath =
   /eval-code|\bwith\b|dynamic-import|import-defer|module-code|top-level-await|atomics|temporal|decorators/i;
+
+// 正文级检测：只在测试主体（frontmatter 之后）扫描，避免误伤 frontmatter 注释。
+// 针对 Byteveil 明确不支持的 with 语句；仅匹配语句位置（前置为起始 / ; / } / 换行
+// 后的 with (），避免命中字符串字面量、注释或属性调用（obj.with(）等误报。
+const unsupportedBody =
+  /(^|[;}\n])\s*with\s*\(/; // with 语句：with (...) / ; with (...)
 
 function shouldSkip(rel, raw, info) {
   if (info.flags.includes("module")) return "module";
@@ -99,6 +110,8 @@ function shouldSkip(rel, raw, info) {
   if (/\bnegative\s*:/.test(info.yaml)) return "negative";
   if (info.flags.includes("raw")) return "raw";
   if (unsupportedPath.test(rel)) return "unsupported-path";
+  // 正文里出现 with 语句：Byteveil 不支持，跳过（与路径匹配归一化为 unsupported-path）。
+  if (unsupportedBody.test(info.body)) return "unsupported-path";
   if (raw.length > 1_000_000) return "too-large";
   return "";
 }
