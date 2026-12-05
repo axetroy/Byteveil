@@ -89,6 +89,9 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: operand stack underflow"); } return stack.pop(); }
   function isHandle(v) { return v != null && (typeof v === "function" || typeof v === "object") && v.__byteveilVM === true; }
   function isClassHandle(v) { return (typeof v === "function" || typeof v === "object") && v !== null && v.__byteveilClass === true; }
+  var STRICT_RESERVED_RE = /\\b(?:implements|interface|let|package|private|protected|public|static|yield)\\b/;
+  var STRICT_EVAL_ARGS_RE = /\\b(?:eval|arguments)\\s*=/;
+  function checkStrictEval(code) { if (typeof code !== "string") { return; } if (STRICT_RESERVED_RE.test(code) || STRICT_EVAL_ARGS_RE.test(code)) { throw new SyntaxError("Invalid or unexpected token"); } }
   function buildClass(rt, proto, ctor, superCtor, ctorEnv) {
     var C = function () {
       var instance = this instanceof C ? this : Object.create(proto);
@@ -241,7 +244,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 17: frame.stack.push(-pop(frame.stack)); break;
         case 18: { var t18 = r.u32(); r.pos = t18; break; }
         case 19: { var t19 = r.u32(); if (!pop(frame.stack)) { r.pos = t19; } break; }
-        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment, callee.home)); } else { var fnMeta = module.functions[callee.functionId]; var isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false; var t20 = isStrict && (thisArg === globalThis || thisArg === rt.globals) ? undefined : (!isStrict && thisArg === undefined ? rt.globals : thisArg); pushFrame(frames, module, callee.functionId, t20, argv, callee.environment, callee.home); } } else { frame.stack.push(callHost(callee, thisArg, argv)); } break; }
+        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment, callee.home)); } else { var fnMeta = module.functions[callee.functionId]; var isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false; var t20 = isStrict && (thisArg === globalThis || thisArg === rt.globals) ? undefined : (!isStrict && thisArg === undefined ? rt.globals : thisArg); pushFrame(frames, module, callee.functionId, t20, argv, callee.environment, callee.home); } } else { var fnMeta20 = module.functions[frame.functionId]; var isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false; if (isStrict20 && callee === rt.globals.eval && typeof argv[0] === "string") { checkStrictEval(argv[0]); } frame.stack.push(callHost(callee, thisArg, argv)); } break; }
         case 21: { var rv = frame.constructResult !== undefined ? frame.constructResult : frame.stack.pop(); frames.pop(); if (frames.length > 0) { frames[frames.length - 1].stack.push(rv); } else { return rv; } break; }
         case 22: throw pop(frame.stack);
         case 23: return undefined;

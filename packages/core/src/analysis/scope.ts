@@ -399,14 +399,24 @@ export class ScopeAnalyzer {
     const body = asNode(field(fn, "body"));
     if (!body) throw new Error("M4: missing function body");
     if (body.type === "BlockStatement") {
-      // 检测函数体首条指令是否为 "use strict"。
+      // 检测指令序言（directive prologue）中是否有 "use strict"。
+      // 指令序言是函数体开头连续的字符串字面量表达式语句序列。
       const stmts = field(body, "body");
-      const first = asNode(Array.isArray(stmts) ? stmts[0] : undefined);
-      if (first && first.type === "ExpressionStatement") {
-        const expr = asNode(field(first, "expression"));
-        const directive = expr ? field(expr, "value") : undefined;
-        analyzed.strict =
-          expr?.type === "Literal" && directive === "use strict";
+      const list = Array.isArray(stmts) ? stmts : [];
+      for (const stmt of list) {
+        const s = asNode(stmt);
+        if (!s || s.type !== "ExpressionStatement") break;
+        const expr = asNode(field(s, "expression"));
+        if (
+          !expr ||
+          expr.type !== "Literal" ||
+          typeof field(expr, "value") !== "string"
+        )
+          break;
+        if (field(expr, "value") === "use strict") {
+          analyzed.strict = true;
+          break;
+        }
       }
       // 函数体块已由 analyzeFunction 解包，内部语句按普通语句遍历（嵌套块各自建作用域）。
       this.visitStatements(field(body, "body"), ctx, false);

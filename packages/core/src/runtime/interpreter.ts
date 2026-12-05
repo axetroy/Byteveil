@@ -40,6 +40,24 @@ function isVMMethodHandle(value: unknown): value is VMFunctionHandle {
   );
 }
 
+/** 严格模式下不能作为标识符的未来保留字。 */
+const STRICT_RESERVED_RE =
+  /\b(?:implements|interface|let|package|private|protected|public|static|yield)\b/;
+
+/** 严格模式下 eval / arguments 不能作为赋值目标。 */
+const STRICT_EVAL_ARGS_RE = /\b(?:eval|arguments)\s*=/;
+
+/**
+ * 严格模式直接 eval 调用时校验代码字符串。
+ * 若包含未来保留字或对 eval/arguments 赋值，抛 SyntaxError。
+ */
+function checkStrictEval(code: unknown): void {
+  if (typeof code !== "string") return;
+  if (STRICT_RESERVED_RE.test(code) || STRICT_EVAL_ARGS_RE.test(code)) {
+    throw new SyntaxError("Invalid or unexpected token");
+  }
+}
+
 export function makeVMFunction(
   functionId: number,
   environment?: EnvironmentRecord,
@@ -897,6 +915,16 @@ function* runGenerator(
               );
             }
           } else {
+            // 严格模式直接 eval 调用：校验代码字符串中的保留字。
+            const fnMeta = module.functions[frame.functionId];
+            const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
+            if (
+              isStrict &&
+              callee === (rt.globals as Record<string, unknown>).eval &&
+              typeof argv[0] === "string"
+            ) {
+              checkStrictEval(argv[0]);
+            }
             frame.stack.push(callHost(callee, thisArg, argv));
           }
           break;
