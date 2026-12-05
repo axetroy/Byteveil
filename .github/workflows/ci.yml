@@ -54,10 +54,10 @@ jobs:
           path: coverage/
           if-no-files-found: ignore
 
-  # Test262 语法层诊断（不阻塞主 pipeline；退出码始终 0）。
-  # 全量 features.yml 18 组（~9k 文件）耗时约 90 秒，在独立 job 中运行。
+  # Test262 syntax diagnostics (non-blocking; exit code is always 0).
+  # Full features.yml (18 groups, ~9k files) takes ~90s; runs in a standalone job.
   test262:
-    name: Test262 语法诊断（非门禁）
+    name: Test262 syntax diagnostics (non-gating)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
