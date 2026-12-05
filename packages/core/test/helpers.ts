@@ -87,3 +87,27 @@ export async function expectVMAsync(
   expect(vm).toEqual(expected);
   expect(vm).toEqual(await native(source, name, args, thisValue, globalObject));
 }
+
+/** 仅断言 VM 结果与原生执行一致（不指定期望值）。用于差分测试。 */
+export function expectVMMatchesNative(
+  source: string,
+  name = "f",
+  args: unknown[] = [],
+  thisValue?: unknown,
+  globalObject?: object,
+): void {
+  const vm = runVM(source, name, args, thisValue, globalObject);
+  expect(vm).toEqual(native(source, name, args, thisValue, globalObject));
+}
+
+/** async 入口的 expectVMMatchesNative 变体。 */
+export async function expectVMMatchesNativeAsync(
+  source: string,
+  name = "f",
+  args: unknown[] = [],
+  thisValue?: unknown,
+  globalObject?: object,
+): Promise<void> {
+  const vm = await runVMAsync(source, name, args, thisValue, globalObject);
+  expect(vm).toEqual(await native(source, name, args, thisValue, globalObject));
+}

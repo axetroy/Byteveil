@@ -1,10 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
-
-function compare(src: string, name = "f", args: unknown[] = []): void {
-  expect(runVM(src, name, args)).toEqual(native(src, name, args));
-}
+import { expectVMMatchesNative } from "./helpers.js";
 
 describe("生成器 function* / yield", () => {
   it("逐个 next()", () => {
@@ -15,7 +11,7 @@ describe("生成器 function* / yield", () => {
       "  return [it.next().value, it.next().value, it.next().done];",
       "}",
     ].join("\n");
-    compare(src);
+    expectVMMatchesNative(src);
   });
 
   it("for...of 遍历生成器", () => {
@@ -27,7 +23,7 @@ describe("生成器 function* / yield", () => {
       "  return s;",
       "}",
     ].join("\n");
-    compare(src, "f", [4]);
+    expectVMMatchesNative(src, "f", [4]);
   });
 
   it("next(v) 回传值作为 yield 结果", () => {
@@ -39,7 +35,7 @@ describe("生成器 function* / yield", () => {
       "  return it.next(5).value;",
       "}",
     ].join("\n");
-    compare(src);
+    expectVMMatchesNative(src);
   });
 
   it("生成器对象可迭代（展开）", () => {
@@ -49,7 +45,7 @@ describe("生成器 function* / yield", () => {
       "  return [...g()].join(',');",
       "}",
     ].join("\n");
-    compare(src);
+    expectVMMatchesNative(src);
   });
 
   it("生成器内 return 提前结束", () => {
@@ -62,7 +58,7 @@ describe("生成器 function* / yield", () => {
       "  return [a.value, b.value, b.done];",
       "}",
     ].join("\n");
-    compare(src);
+    expectVMMatchesNative(src);
   });
 
   it("闭包与生成器", () => {
@@ -74,6 +70,6 @@ describe("生成器 function* / yield", () => {
       "  return s;",
       "}",
     ].join("\n");
-    compare(src, "f", [5]);
+    expectVMMatchesNative(src, "f", [5]);
   });
 });

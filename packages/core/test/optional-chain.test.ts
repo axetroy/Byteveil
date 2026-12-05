@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM, expectVM } from "./helpers.js";
-
-function compare(src: string, name: string, args: unknown[] = []): void {
-  expect(runVM(src, name, args)).toEqual(native(src, name, args));
-}
+import { expectVM, expectVMMatchesNative, runVM } from "./helpers.js";
 
 describe("ES2020：可选链 ?.", () => {
   it("对象属性访问", () => {
-    compare(`function f(o) { return o?.a; }`, "f", [{ a: 1 }]);
-    compare(`function f(o) { return o?.a; }`, "f", [null]);
-    compare(`function f(o) { return o?.a; }`, "f", [undefined]);
+    expectVMMatchesNative(`function f(o) { return o?.a; }`, "f", [{ a: 1 }]);
+    expectVMMatchesNative(`function f(o) { return o?.a; }`, "f", [null]);
+    expectVMMatchesNative(`function f(o) { return o?.a; }`, "f", [undefined]);
   });
 
   it("计算属性", () => {
-    compare(`function f(o, k) { return o?.[k]; }`, "f", [{ x: 2 }, "x"]);
-    compare(`function f(o, k) { return o?.[k]; }`, "f", [null, "x"]);
+    expectVMMatchesNative(`function f(o, k) { return o?.[k]; }`, "f", [
+      { x: 2 },
+      "x",
+    ]);
+    expectVMMatchesNative(`function f(o, k) { return o?.[k]; }`, "f", [
+      null,
+      "x",
+    ]);
   });
 
   it("方法调用与 this", () => {
@@ -26,13 +28,15 @@ describe("ES2020：可选链 ?.", () => {
         return this.v + x;
       },
     };
-    compare(src, "f", [obj]);
-    compare(src, "f", [null]);
+    expectVMMatchesNative(src, "f", [obj]);
+    expectVMMatchesNative(src, "f", [null]);
   });
 
   it("函数可选调用", () => {
-    compare(`function f(g) { return g?.(1); }`, "f", [(x: number) => x + 1]);
-    compare(`function f(g) { return g?.(1); }`, "f", [null]);
+    expectVMMatchesNative(`function f(g) { return g?.(1); }`, "f", [
+      (x: number) => x + 1,
+    ]);
+    expectVMMatchesNative(`function f(g) { return g?.(1); }`, "f", [null]);
   });
 
   it("链式短路：后续环节不求值", () => {
@@ -76,15 +80,15 @@ describe("ES2020：可选链 ?.", () => {
 describe("ES2020：空值合并 ??", () => {
   it("仅 null / undefined 走右侧", () => {
     const src = `function f(a, b) { return a ?? b; }`;
-    compare(src, "f", [null, 1]);
-    compare(src, "f", [undefined, 1]);
+    expectVMMatchesNative(src, "f", [null, 1]);
+    expectVMMatchesNative(src, "f", [undefined, 1]);
   });
 
   it("0 / '' / false 保留左值", () => {
     const src = `function f(a, b) { return a ?? b; }`;
-    compare(src, "f", [0, 1]);
-    compare(src, "f", ["", 1]);
-    compare(src, "f", [false, 1]);
+    expectVMMatchesNative(src, "f", [0, 1]);
+    expectVMMatchesNative(src, "f", ["", 1]);
+    expectVMMatchesNative(src, "f", [false, 1]);
   });
 
   it("右侧惰性求值", () => {
@@ -96,20 +100,20 @@ describe("ES2020：空值合并 ??", () => {
 
 describe("ES2016：幂运算 **", () => {
   it("基本运算", () => {
-    compare(`function f(a, b) { return a ** b; }`, "f", [2, 10]);
+    expectVMMatchesNative(`function f(a, b) { return a ** b; }`, "f", [2, 10]);
   });
 
   it("右结合", () => {
-    compare(`function f() { return 2 ** 3 ** 2; }`, "f");
+    expectVMMatchesNative(`function f() { return 2 ** 3 ** 2; }`, "f");
   });
 
   it("与一元负号配合", () => {
-    compare(`function f() { return (-2) ** 2; }`, "f");
+    expectVMMatchesNative(`function f() { return (-2) ** 2; }`, "f");
   });
 
   it("小数与零次幂", () => {
-    compare(`function f(a) { return a ** 0; }`, "f", [7]);
-    compare(`function f(a) { return a ** 0.5; }`, "f", [9]);
+    expectVMMatchesNative(`function f(a) { return a ** 0; }`, "f", [7]);
+    expectVMMatchesNative(`function f(a) { return a ** 0.5; }`, "f", [9]);
   });
 
   it("可选链 + 空值合并", () => {
