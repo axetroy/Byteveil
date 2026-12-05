@@ -130,4 +130,6 @@ export interface FunctionIR {
   readonly generator: boolean;
   /** 是否为箭头函数（词法 this / arguments）。 */
   readonly arrow?: boolean;
+  /** 生成器函数 prologue（参数初始化）的指令数。非生成器为 0。 */
+  readonly prologueInstructionCount: number;
 }

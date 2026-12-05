@@ -193,6 +193,8 @@ function pushFrame(
   captured?: EnvironmentRecord,
   home?: object,
   newTarget?: unknown,
+  startOverride?: number,
+  endOverride?: number,
 ): void {
   const fn = module.functions[functionId];
   if (!fn) {
@@ -212,8 +214,8 @@ function pushFrame(
 
   const reader = new BytecodeReader(
     module.code,
-    fn.codeOffset,
-    fn.codeOffset + fn.codeLength,
+    fn.codeOffset + (startOverride ?? 0),
+    fn.codeOffset + (endOverride ?? fn.codeLength),
   );
   frames.push({
     functionId,
@@ -287,6 +289,8 @@ function makeGeneratorObject(
   thisArg: unknown,
   args: unknown[],
 ): Generator<unknown, unknown, unknown> {
+  // 注：prologue 和 body 必须共享同一帧的 cells，不能分两个生成器运行。
+  // bodyOffset 已记录在 FunctionEntry 中，但当前 VM 架构下无法安全分离。
   const gen = runGenerator(rt, functionId, args, thisArg, environment);
   let done = false;
   const step = (
@@ -382,6 +386,8 @@ function* runGenerator(
   captured?: EnvironmentRecord,
   home?: object,
   newTarget?: unknown,
+  startOverride?: number,
+  endOverride?: number,
 ): Generator<unknown, unknown, unknown> {
   const module = rt.module;
   const frames: VMFrame[] = [];
@@ -394,6 +400,8 @@ function* runGenerator(
     captured,
     home,
     newTarget,
+    startOverride,
+    endOverride,
   );
 
   while (frames.length > 0) {

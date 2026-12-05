@@ -93,6 +93,8 @@ export class IRBuilder {
     continue?: BlockId;
   }[] = [];
 
+  private prologueInstructionCount = 0;
+
   constructor(
     private readonly analyzed: AnalyzedFunction,
     private readonly fn: FunctionLikeNode,
@@ -118,11 +120,16 @@ export class IRBuilder {
       strict: this.analyzed.strict,
       generator: this.analyzed.generator,
       arrow: this.analyzed.arrow,
+      prologueInstructionCount: this.prologueInstructionCount,
     };
   }
 
   compileBody(): void {
     this.compilePrologue();
+    // 生成器函数：记录 prologue 指令数，供 VM 在调用时执行参数初始化。
+    if (this.analyzed.generator) {
+      this.prologueInstructionCount = this.blocks[0]!.instructions.length;
+    }
     // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
     for (const binding of this.analyzed.hoistedVars) {
       this.emit({ op: "push-undefined" });

@@ -109,6 +109,7 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
     const codeOffset = reader.readU32();
     const codeLength = reader.readU32();
     const flags = reader.readU32();
+    const bodyOffset = reader.readU32();
     functions.push({
       nameIndex: nameIndex === NO_NAME ? NO_NAME : nameIndex,
       paramCount,
@@ -116,6 +117,7 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
       codeOffset,
       codeLength,
       flags,
+      bodyOffset,
     });
   }
 

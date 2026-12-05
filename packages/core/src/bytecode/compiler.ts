@@ -53,11 +53,21 @@ export function compileFunctionIRs(
     });
 
     const offsets = new Map<BlockId, { start: number; end: number }>();
+    let prologueEmitted = 0;
+    let bodyOffsetSet = false;
     for (const block of ir.blocks) {
       const start = builder.currentFunctionLength;
       builder.label(blockLabel(block.id));
       for (const instruction of block.instructions) {
         emitInstruction(builder, instruction, slotOf);
+        // 生成器函数：仅在 entry block 中计数 prologue 指令。
+        if (ir.generator && !bodyOffsetSet && block.id === ir.entry) {
+          prologueEmitted++;
+          if (prologueEmitted === ir.prologueInstructionCount) {
+            builder.setBodyOffset(builder.currentFunctionLength);
+            bodyOffsetSet = true;
+          }
+        }
       }
       emitTerminator(builder, block.terminator);
       offsets.set(block.id, { start, end: builder.currentFunctionLength });

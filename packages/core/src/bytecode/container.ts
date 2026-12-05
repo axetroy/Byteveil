@@ -29,6 +29,8 @@ export interface FunctionEntry {
   readonly codeLength: number;
   /** 函数标志位（预留）。 */
   readonly flags: number;
+  /** 生成器函数体起始偏移（prologue 之后的字节偏移）。非生成器为 0。 */
+  readonly bodyOffset: number;
 }
 
 /** nameIndex 为“无名称”时的哨兵值。 */

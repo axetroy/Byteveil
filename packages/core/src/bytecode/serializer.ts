@@ -134,6 +134,7 @@ export function serialize(module: BytecodeModule, map?: OpcodeMap): Uint8Array {
     writer.u32(fn.codeOffset);
     writer.u32(fn.codeLength);
     writer.u32(fn.flags);
+    writer.u32(fn.bodyOffset);
   }
 
   writer.u32(module.exceptions.length);

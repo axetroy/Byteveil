@@ -30,6 +30,7 @@ interface FunctionState {
   fixups: Fixup[];
   exceptions: { start: number; end: number; handler: number }[];
   flags: number;
+  bodyOffset: number;
 }
 
 export interface BeginFunctionOptions {
@@ -69,7 +70,14 @@ export class BytecodeBuilder {
       fixups: [],
       exceptions: [],
       flags: options.flags ?? 0,
+      bodyOffset: 0,
     };
+    return this;
+  }
+
+  /** 设置当前函数的 bodyOffset（prologue 之后的字节偏移）。 */
+  setBodyOffset(offset: number): this {
+    if (this.current) this.current.bodyOffset = offset;
     return this;
   }
 
@@ -528,6 +536,7 @@ export class BytecodeBuilder {
         codeOffset: base,
         codeLength: fn.code.length,
         flags: fn.flags,
+        bodyOffset: fn.bodyOffset,
       });
       for (const entry of fn.exceptions) {
         exceptions.push({

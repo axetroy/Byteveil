@@ -67,7 +67,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     for (var f = 0; f < fc; f++) {
       functions.push({
         nameIndex: r.u32(), paramCount: r.u32(), localCount: r.u32(),
-        codeOffset: r.u32(), codeLength: r.u32(), flags: r.u32()
+        codeOffset: r.u32(), codeLength: r.u32(), flags: r.u32(), bodyOffset: r.u32()
       });
     }
     var ec = r.u32();
@@ -192,22 +192,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return it;
   }
 
-  function pushFrame(frames, module, fid, thisArg, argv, captured, home, newTarget) {
+  function pushFrame(frames, module, fid, thisArg, argv, captured, home, newTarget, startOverride, endOverride) {
     var fn = module.functions[fid];
     if (!fn) { throw new Error("Byteveil VM: invalid function index " + fid); }
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
     for (var j = 0; j < fn.paramCount; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-    // 支持动态 home：若 home 为函数，以 thisArg 为参数调用获取实际 home 对象。
-    // 用于对象字面量访问器中的 super，需在调用时按当前 this 的原型解析。
     var actualHome = typeof home === "function" ? home(thisArg) : home;
-    frames.push({ reader: new Reader(module.code, fn.codeOffset, fn.codeOffset + fn.codeLength), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: actualHome, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
+    frames.push({ reader: new Reader(module.code, fn.codeOffset + (startOverride || 0), fn.codeOffset + (endOverride || fn.codeLength)), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: actualHome, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
   }
 
-  function* run(rt, functionId, args, thisValue, captured, home, newTarget) {
+  function* run(rt, functionId, args, thisValue, captured, home, newTarget, startOverride, endOverride) {
     var module = rt.module;
     var frames = [];
-    pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget);
+    pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget, startOverride, endOverride);
     while (frames.length > 0) {
       var frame = frames[frames.length - 1];
       var r = frame.reader;
