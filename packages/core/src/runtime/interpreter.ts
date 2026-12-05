@@ -281,6 +281,14 @@ function isGeneratorFunction(
   return !!fn && (fn.flags & 4) !== 0;
 }
 
+function isAsyncGeneratorFunction(
+  module: BytecodeModule,
+  functionId: number,
+): boolean {
+  const fn = module.functions[functionId];
+  return !!fn && (fn.flags & 5) === 5; // async (1) | generator (4)
+}
+
 /** 生成器对象：按需驱动 VM 生成器，实现 next / return / throw 与自迭代。 */
 function makeGeneratorObject(
   rt: Runtime,
@@ -400,6 +408,100 @@ function makeGeneratorObject(
     },
   } as Generator<unknown, unknown, unknown>;
   return iterator;
+}
+
+/** 异步生成器对象：返回异步迭代器，next/return/throw 返回 Promise。 */
+function makeAsyncGeneratorObject(
+  rt: Runtime,
+  functionId: number,
+  environment: EnvironmentRecord | undefined,
+  thisArg: unknown,
+  args: unknown[],
+): AsyncGenerator<unknown, unknown, unknown> {
+  const fnEntry = rt.module.functions[functionId];
+  const bodyOffset = fnEntry?.bodyOffset ?? 0;
+  let gen: Generator<unknown, unknown, unknown>;
+  if (bodyOffset > 0) {
+    // 创建帧（全范围），设置 pauseAt 暂停点。
+    const frames: VMFrame[] = [];
+    pushFrame(frames, rt.module, functionId, thisArg, args, environment);
+    frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
+    // 用已有帧运行 prologue - 到达 pauseAt 时暂停（不弹帧）。
+    const prologueGen = runGenerator(
+      rt,
+      functionId,
+      args,
+      thisArg,
+      environment,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      frames,
+    );
+    prologueGen.next(); // 运行 prologue 到 pauseAt
+    // 清除暂停点，用同一帧创建 body generator。
+    frames[0]!.pauseAt = undefined;
+    gen = runGenerator(
+      rt,
+      functionId,
+      args,
+      thisArg,
+      environment,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      frames,
+    );
+  } else {
+    gen = runGenerator(rt, functionId, args, thisArg, environment);
+  }
+  let done = false;
+  const step = async (
+    type: "next" | "return" | "throw",
+    value: unknown,
+  ): Promise<IteratorResult<unknown>> => {
+    if (done) return { value: undefined, done: true };
+    let res: IteratorResult<unknown>;
+    if (type === "throw") res = gen.throw(value);
+    else if (type === "return") res = gen.return(value);
+    else res = gen.next(value);
+    if (res.done) {
+      done = true;
+      return { value: res.value, done: true };
+    }
+    const marker = res.value as { type?: string; value?: unknown } | undefined;
+    if (marker && marker.type === "yield") {
+      return { value: marker.value, done: false };
+    }
+    // 内层 await：OP.AWAIT 直接产出被 await 的原始值；非 yield 标记即视为 await，
+    // 等待 settle 后以其结果恢复生成器（循环处理连续 await）。
+    while (!res.done) {
+      const marker = res.value as
+        { type?: string; value?: unknown } | undefined;
+      if (marker && marker.type === "yield") break;
+      const resolved = await res.value;
+      res = gen.next(resolved);
+    }
+    if (res.done) {
+      done = true;
+      return { value: res.value, done: true };
+    }
+    return { value: (res.value as { value?: unknown }).value, done: false };
+  };
+  const asyncIterator: AsyncIterator<unknown, unknown, unknown> = {
+    next: (value?: unknown) => step("next", value),
+    return: (value?: unknown) => step("return", value),
+    throw: (value?: unknown) => step("throw", value),
+    [Symbol.asyncIterator]() {
+      return asyncIterator;
+    },
+    [Symbol.iterator]() {
+      return asyncIterator;
+    },
+  };
+  return asyncIterator;
 }
 
 interface Task {
@@ -924,7 +1026,18 @@ function* runGenerator(
           const callee = popStack(frame);
           const thisArg = popStack(frame);
           if (isVMMethodHandle(callee)) {
-            if (isGeneratorFunction(module, callee.functionId)) {
+            if (isAsyncGeneratorFunction(module, callee.functionId)) {
+              // 异步生成器：返回异步生成器对象，由调度器驱动。
+              frame.stack.push(
+                makeAsyncGeneratorObject(
+                  rt,
+                  callee.functionId,
+                  callee.environment,
+                  thisArg,
+                  argv,
+                ),
+              );
+            } else if (isGeneratorFunction(module, callee.functionId)) {
               // 生成器 VM 函数：返回惰性迭代器对象。
               frame.stack.push(
                 makeGeneratorObject(
@@ -936,7 +1049,7 @@ function* runGenerator(
                 ),
               );
             } else if (isAsyncFunction(module, callee.functionId)) {
-              // 异步 VM 函数：立即返回 Promise，由调度器驱动。
+              // 异步 VM 函数：返回 Promise，由调度器驱动。
               frame.stack.push(
                 rt.spawn(
                   callee.functionId,
