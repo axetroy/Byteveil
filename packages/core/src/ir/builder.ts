@@ -284,6 +284,16 @@ export class IRBuilder {
       case "array": {
         const arrTemp = this.newTemp();
         this.emit({ op: "store-local", binding: arrTemp });
+        // GetIterator：调用 arr[Symbol.iterator]()，若抛错则传播。
+        const iterTemp = this.newTemp();
+        this.emit({ op: "load-local", binding: arrTemp });
+        this.emit({ op: "dup" });
+        this.emit({ op: "load-global", name: "Symbol" });
+        this.emit({ op: "push-const", value: "iterator" });
+        this.emit({ op: "get-property" });
+        this.emit({ op: "get-property" });
+        this.emit({ op: "call", argc: 0 });
+        this.emit({ op: "store-local", binding: iterTemp });
         pattern.elements.forEach((element, index) => {
           if (element?.kind === "rest") {
             // 剩余元素切片：arr.slice(index)
