@@ -401,6 +401,8 @@ export class ScopeAnalyzer {
     if (body.type === "BlockStatement") {
       // 检测指令序言（directive prologue）中是否有 "use strict"。
       // 指令序言是函数体开头连续的字符串字面量表达式语句序列。
+      // 规范要求字面量源码文本恰好是 "use strict" 或 'use strict'，
+      // 含行连续符等转义的（如 'use str\ict'）不算 Use Strict Directive。
       const stmts = field(body, "body");
       const list = Array.isArray(stmts) ? stmts : [];
       for (const stmt of list) {
@@ -413,7 +415,12 @@ export class ScopeAnalyzer {
           typeof field(expr, "value") !== "string"
         )
           break;
-        if (field(expr, "value") === "use strict") {
+        const raw = field(expr, "raw");
+        const isUseStrict =
+          typeof raw === "string"
+            ? raw === '"use strict"' || raw === "'use strict'"
+            : field(expr, "value") === "use strict";
+        if (isUseStrict) {
           analyzed.strict = true;
           break;
         }
