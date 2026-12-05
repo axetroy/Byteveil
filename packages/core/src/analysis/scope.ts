@@ -105,7 +105,14 @@ export type ParamPattern =
         readonly value: ParamPattern;
       }[];
     }
-  | { readonly kind: "array"; readonly elements: (ParamPattern | null)[] };
+  | { readonly kind: "array"; readonly elements: (ParamPattern | null)[] }
+  | {
+      readonly kind: "member";
+      readonly object: Node;
+      readonly property: Node;
+      readonly computed: boolean;
+      readonly privateId?: number;
+    };
 
 /** 单个函数的分析结果（构成树）。 */
 export interface AnalyzedFunction {
@@ -437,13 +444,21 @@ export class ScopeAnalyzer {
         return { kind: "default", left, defaultExpr: def };
       }
       case "RestElement": {
-        const argument = this.declarePattern(
-          asNode(field(node, "argument"))!,
-          ctx,
-          scope,
-          kind,
-        );
-        return { kind: "rest", argument };
+        const argument = asNode(field(node, "argument"))!;
+        const pattern = this.declarePattern(argument, ctx, scope, kind);
+        return { kind: "rest", argument: pattern };
+      }
+      case "MemberExpression": {
+        this.visitExpression(asNode(field(node, "object")), ctx);
+        const computed = field(node, "computed") === true;
+        if (computed)
+          this.visitExpression(asNode(field(node, "property")), ctx);
+        return {
+          kind: "member",
+          object: node,
+          property: asNode(field(node, "property"))!,
+          computed,
+        };
       }
       case "ObjectPattern": {
         const props = field(node, "properties");
@@ -486,6 +501,89 @@ export class ScopeAnalyzer {
       }
       default:
         throw new Error(`M4: unsupported parameter pattern: ${node.type}`);
+    }
+  }
+
+  /**
+   * 递归解析赋值目标模式（与 declarePattern 同构），标识符解析为既有绑定
+   * 而非新声明——解构赋值目标 / 循环目标不引入新名字。
+   */
+  private resolvePattern(node: Node, ctx: FuncContext): ParamPattern {
+    switch (node.type) {
+      case "Identifier": {
+        const name = String(field(node, "name"));
+        const ref = this.resolve(ctx, name);
+        if (!ref) {
+          // 隐式全局：写全局对象。
+          throw new Error("M4: assignment target resolves to no binding");
+        }
+        ctx.analyzed.references.set(node, {
+          binding: ref.binding,
+          depth: ref.depth,
+        });
+        return { kind: "identifier", binding: ref.binding, name };
+      }
+      case "AssignmentPattern": {
+        const left = this.resolvePattern(asNode(field(node, "left"))!, ctx);
+        const def = asNode(field(node, "right"))!;
+        this.visitExpression(def, ctx);
+        return { kind: "default", left, defaultExpr: def };
+      }
+      case "RestElement": {
+        const argument = this.resolvePattern(
+          asNode(field(node, "argument"))!,
+          ctx,
+        );
+        return { kind: "rest", argument };
+      }
+      case "MemberExpression": {
+        this.visitExpression(asNode(field(node, "object")), ctx);
+        const computed = field(node, "computed") === true;
+        if (computed)
+          this.visitExpression(asNode(field(node, "property")), ctx);
+        return {
+          kind: "member",
+          object: node,
+          property: asNode(field(node, "property"))!,
+          computed,
+        };
+      }
+      case "ObjectPattern": {
+        const props = field(node, "properties");
+        const properties: {
+          key: Node;
+          computed: boolean;
+          value: ParamPattern;
+        }[] = [];
+        if (Array.isArray(props)) {
+          for (const prop of props) {
+            const p = asNode(prop);
+            if (!p || p.type !== "Property") {
+              throw new Error("M4: unsupported object property type");
+            }
+            const computed = field(p, "computed") === true;
+            if (computed) {
+              this.visitExpression(asNode(field(p, "key")), ctx);
+            }
+            const value = this.resolvePattern(asNode(field(p, "value"))!, ctx);
+            properties.push({ key: asNode(field(p, "key"))!, computed, value });
+          }
+        }
+        return { kind: "object", properties };
+      }
+      case "ArrayPattern": {
+        const elems = field(node, "elements");
+        const elements: (ParamPattern | null)[] = [];
+        if (Array.isArray(elems)) {
+          for (const el of elems) {
+            const e = asNode(el);
+            elements.push(e ? this.resolvePattern(e, ctx) : null);
+          }
+        }
+        return { kind: "array", elements };
+      }
+      default:
+        throw new Error(`M4: unsupported assignment target: ${node.type}`);
     }
   }
 
@@ -1337,10 +1435,27 @@ export class ScopeAnalyzer {
       const name = String(field(node, "name"));
       ctx.analyzed.references.set(node, this.resolve(ctx, name));
     } else if (node.type === "MemberExpression") {
+      // 成员目标（obj.k / obj[k]）：成员表达式不是绑定，直接注册为
+      // member 模式，IR 端用 set-property 写回。
       this.visitExpression(asNode(field(node, "object")), ctx);
-      if (field(node, "computed") === true) {
-        this.visitExpression(asNode(field(node, "property")), ctx);
-      }
+      const computed = field(node, "computed") === true;
+      if (computed) this.visitExpression(asNode(field(node, "property")), ctx);
+      ctx.analyzed.declarationPatterns.set(node, {
+        kind: "member",
+        object: node,
+        property: asNode(field(node, "property"))!,
+        computed,
+      });
+    } else if (
+      node.type === "ObjectPattern" ||
+      node.type === "ArrayPattern" ||
+      node.type === "AssignmentPattern" ||
+      node.type === "RestElement"
+    ) {
+      // 赋值目标中的标识符引用既有绑定（可能跨块作用域），不能声明新绑定，
+      // 否则会遮蔽外层变量。
+      const pattern = this.resolvePattern(node, ctx);
+      ctx.analyzed.declarationPatterns.set(node, pattern);
     } else {
       throw new Error("M4: unsupported assignment target");
     }

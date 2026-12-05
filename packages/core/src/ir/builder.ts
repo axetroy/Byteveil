@@ -177,6 +177,26 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding: pattern.binding });
         return;
 
+      case "member": {
+        // 解构赋值目标 obj.x / obj[k]：先暂存待写入的值（消费栈顶），
+        // 再求值对象与键，set-property 消费 [obj, key, value]，净效应 0。
+        const valueTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: valueTemp });
+        this.compileExpression(asNode(field(pattern.object, "object"))!);
+        if (pattern.computed) this.compileExpression(pattern.property);
+        else
+          this.emit({
+            op: "push-const",
+            value:
+              pattern.property.type === "Identifier"
+                ? String(field(pattern.property, "name"))
+                : (field(pattern.property, "value") as never),
+          });
+        this.emit({ op: "load-local", binding: valueTemp });
+        this.emit({ op: "set-property" });
+        return;
+      }
+
       case "default": {
         // [v] → 若 v === undefined 则用默认值
         this.emit({ op: "dup" });
@@ -190,7 +210,7 @@ export class IRBuilder {
           else: endBlock.id,
         });
         this.start(defaultBlock.id);
-        this.emit({ op: "pop" }); // 丢弃 undefined
+        this.emit({ op: "pop" }); // 丢弃条件
         this.compileExpression(pattern.defaultExpr);
         if (
           pattern.left.kind === "identifier" &&
@@ -486,9 +506,13 @@ export class IRBuilder {
           }
 
           // 普通变量声明（var / let / const）。
-          if (init) {
-            this.compileExpression(init);
-            if (idNode.type === "Identifier" && isAnonymousFunctionLike(init)) {
+          const initNode = asNode(field(declarator, "init"));
+          if (initNode) {
+            this.compileExpression(initNode);
+            if (
+              idNode.type === "Identifier" &&
+              isAnonymousFunctionLike(initNode)
+            ) {
               this.emitSetFunctionName(String(field(idNode, "name")));
             }
           } else this.emit({ op: "push-undefined" });
@@ -883,15 +907,21 @@ export class IRBuilder {
         Array.isArray(declarations) ? declarations[0] : undefined,
       );
       idNode = declarator ? asNode(field(declarator, "id")) : undefined;
-    } else if (left.type === "Identifier") {
+    } else if (
+      left.type === "Identifier" ||
+      left.type === "MemberExpression" ||
+      left.type === "ObjectPattern" ||
+      left.type === "ArrayPattern"
+    ) {
       idNode = left;
     }
 
-    // 解构循环变量：按声明模式初始化（复用变量声明的绑定分析）。
+    // 解构 / 成员循环目标：按模式初始化（复用变量声明的绑定分析）。
     const pattern = idNode
       ? this.analyzed.declarationPatterns.get(idNode)
       : undefined;
     if (pattern) {
+      // 模式会消费迭代值；循环目标不产生表达式结果。
       this.initPattern(pattern);
       return;
     }
@@ -1612,6 +1642,28 @@ export class IRBuilder {
     const operator = String(field(node, "operator"));
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
+
+    // 解构赋值：({a} = obj) / [a] = arr / ({a = 1} = obj)。
+    if (
+      operator === "=" &&
+      (left.type === "ObjectPattern" || left.type === "ArrayPattern")
+    ) {
+      const pattern = this.analyzed.declarationPatterns.get(left);
+      if (pattern) {
+        // 解构表达式结果是右值：先把 RHS 存入临时变量（initPattern 会消费它），
+        // 再压回栈顶作为表达式的求值结果。
+        const rhsTemp = this.newTemp();
+        this.compileExpression(right);
+        this.emit({ op: "store-local", binding: rhsTemp });
+        this.emit({ op: "load-local", binding: rhsTemp });
+        this.initPattern(pattern);
+        this.emit({ op: "load-local", binding: rhsTemp });
+        return;
+      }
+      throw new Error(
+        "IR build error: destructuring assignment missing pattern",
+      );
+    }
 
     // 逻辑赋值先算一次目标值，按需短路，最后把结果写回。
     if (operator === "&&=" || operator === "||=" || operator === "??=") {

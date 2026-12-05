@@ -1,0 +1,103 @@
+import { describe, it } from "vitest";
+
+import { expectVM } from "./helpers.js";
+
+describe("解构赋值目标（对象 / 数组 / 成员 / 循环）", () => {
+  it("对象解构赋值到已有变量", () => {
+    const src = `function f() { var a, b; ({ a, b } = { a: 1, b: 2 }); return a + b; }`;
+    expectVM(src, "f", 3);
+  });
+
+  it("数组解构赋值到已有变量", () => {
+    const src = `function f() { var a, b; ([a, b] = [1, 2]); return a + b; }`;
+    expectVM(src, "f", 3);
+  });
+
+  it("解构赋值表达式值是 RHS", () => {
+    const src = `function f() { var a, b; var r = ([a, b] = [5, 6]); return r[0] + r[1] + a + b; }`;
+    expectVM(src, "f", 22);
+  });
+
+  it("对象解构带默认值", () => {
+    const src = `function f() { var a; ({ a = 5 } = {}); return a; }`;
+    expectVM(src, "f", 5);
+  });
+
+  it("对象解构带默认值（已有值）", () => {
+    const src = `function f() { var a; ({ a = 5 } = { a: 9 }); return a; }`;
+    expectVM(src, "f", 9);
+  });
+
+  it("嵌套对象解构赋值", () => {
+    const src = `function f() { var o = {}; ({ x: o.p, y: o.q } = { x: 1, y: 2 }); return o.p + o.q; }`;
+    expectVM(src, "f", 3);
+  });
+
+  it("嵌套数组解构赋值", () => {
+    const src = `function f() { var x, y; ([[x], [y]] = [[1], [2]]); return x + y; }`;
+    expectVM(src, "f", 3);
+  });
+
+  it("成员解构赋值（obj.k = rhs）", () => {
+    const src = `function f() { var o = {}; ({ x: o.p } = { x: 9 }); return o.p; }`;
+    expectVM(src, "f", 9);
+  });
+
+  it("计算属性键解构赋值", () => {
+    const src = `function f() { var o = {}, k = "p"; ({ [k]: o.v } = { p: 7 }); return o.v; }`;
+    expectVM(src, "f", 7);
+  });
+
+  it("for-of 数组解构目标（var 已声明）", () => {
+    const src = `function f() { var a, b; for ([a, b] of [[1, 2], [3, 4]]) {} return a + b; }`;
+    expectVM(src, "f", 7);
+  });
+
+  it("for-of 对象解构目标（var 已声明）", () => {
+    const src = `function f() { var a; for ({ x: a } of [{ x: 7 }]) {} return a; }`;
+    expectVM(src, "f", 7);
+  });
+
+  it("for-in 数组解构目标", () => {
+    const src = `function f() { var a, b; for ([a, b] in { ab: 1 }) {} return a + b; }`;
+    expectVM(src, "f", "ab");
+  });
+
+  it("for-in 解构目标写入 var", () => {
+    const src = `function f() { var a, b; for ([a, b] in { x: [1, 2], y: [3, 4] }) {} return a + b; }`;
+    expectVM(src, "f", "y" + "undefined");
+  });
+
+  it("for-of 成员解构目标（o.k of …）", () => {
+    const src = `function f() { var o = {}; for (o.k of [3]) {} return o.k; }`;
+    expectVM(src, "f", 3);
+  });
+
+  it("for-of 嵌套成员解构目标（{k: o.k} of …）", () => {
+    const src = `function f() { var o = {}; for ({ k: o.k } of [{ k: 4 }]) {} return o.k; }`;
+    expectVM(src, "f", 4);
+  });
+
+  it("for-of 解构默认值（var 已声明）", () => {
+    const src = `function f() { var a; for ([a = 1] of [[], [5]]) {} return a; }`;
+    expectVM(src, "f", 5);
+  });
+
+  it("for-of 解构 + break", () => {
+    const src = `function f() { var a, b; for ([a, b] of [[1, 2], [3, 4]]) { if (a === 3) break; } return a + b; }`;
+    expectVM(src, "f", 7);
+  });
+
+  it("解构赋值 rest 目标", () => {
+    const src = `function f() { var a, rest; ([a, ...rest] = [1, 2, 3, 4]); return a + rest.length; }`;
+    expectVM(src, "f", 4);
+  });
+
+  // 对象 rest 赋值暂不支持（M4 限制：declarationPatterns 中 RestElement
+  // 在对象属性的 value 位置尚未被 declarePattern 处理），待后续补充。
+
+  it("连续解构赋值", () => {
+    const src = `function f() { var a, b; ([a, b] = [1, 2]); ({ a, b } = { a: 10, b: 20 }); return a + b; }`;
+    expectVM(src, "f", 30);
+  });
+});
