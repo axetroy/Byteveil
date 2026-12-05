@@ -739,6 +739,10 @@ function* runGenerator(
           const value = popStack(frame);
           const key = popStack(frame);
           const object = popStack(frame);
+          if (object === null || object === undefined)
+            throw new TypeError(
+              `cannot set property '${String(key)}' of ${object}`,
+            );
           setProperty(object, key, value);
           break;
         }
