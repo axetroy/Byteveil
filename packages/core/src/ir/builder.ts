@@ -1661,11 +1661,32 @@ export class IRBuilder {
     operator: string,
     right: Node,
   ): void {
-    if (this.analyzed.strict) {
-      this.compileStrictGlobalAssignment(name, operator, right);
-      return;
-    }
     if (operator === "&&=" || operator === "||=" || operator === "??=") {
+      // 逻辑赋值：严格模式下读取未定义全局抛 ReferenceError。
+      if (this.analyzed.strict) {
+        this.emit({ op: "push-const", value: name });
+        this.emit({ op: "load-global", name: "globalThis" });
+        this.emit({ op: "binary", operator: "in" });
+        const has = this.newTemp();
+        this.emit({ op: "store-local", binding: has });
+        const throwBlock = this.newBlock();
+        const continueBlock = this.newBlock();
+        this.emit({ op: "load-local", binding: has });
+        this.terminate({
+          op: "branch",
+          then: continueBlock.id,
+          else: throwBlock.id,
+        });
+        this.start(throwBlock.id);
+        this.emit({ op: "load-global", name: "ReferenceError" });
+        this.emit({
+          op: "push-const",
+          value: `cannot assign to unresolvable reference '${name}'`,
+        });
+        this.emit({ op: "construct", argc: 1 });
+        this.terminate({ op: "throw" });
+        this.start(continueBlock.id);
+      }
       const current = this.newTemp();
       const result = this.newTemp();
       this.emitReadGlobal(name);
@@ -1935,15 +1956,22 @@ export class IRBuilder {
     right: Node,
     operator: string,
   ): void {
+    // 未绑定标识符：委托给隐式全局赋值（含严格模式 ReferenceError 检查）。
+    if (left.type === "Identifier" && !this.analyzed.references.has(left)) {
+      this.compileImplicitGlobalAssignment(
+        String(field(left, "name")),
+        operator,
+        right,
+      );
+      return;
+    }
     const current = this.newTemp();
     const result = this.newTemp();
     const obj = this.newTemp();
     const key = this.newTemp();
 
     if (left.type === "Identifier") {
-      const ref = this.analyzed.references.get(left);
-      if (!ref)
-        throw new Error("IR build error: assignment target missing binding");
+      const ref = this.analyzed.references.get(left)!;
       this.loadBinding(ref.binding, ref.depth);
     } else if (left.type === "MemberExpression") {
       const propNode = asNode(field(left, "property"));
@@ -2011,6 +2039,10 @@ export class IRBuilder {
 
     this.start(assignBlock.id);
     this.compileExpression(right);
+    // 命名求值：匿名函数赋值给标识符时推断函数名。
+    if (left.type === "Identifier" && isAnonymousFunctionLike(right)) {
+      this.emitSetFunctionName(String(field(left, "name")));
+    }
     this.emit({ op: "dup" });
     this.emit({ op: "store-local", binding: result });
     if (left.type === "Identifier") {
@@ -2032,6 +2064,7 @@ export class IRBuilder {
           this.emit({ op: "load-local", binding: result });
           this.emit({ op: "set-priv-static", priv: p.privId });
         } else {
+          this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "load-local", binding: result });
           this.emit({ op: "set-priv", priv: p.privId });
         }

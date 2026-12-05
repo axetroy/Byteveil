@@ -731,7 +731,18 @@ function* runGenerator(
           const value = popStack(frame);
           const key = popStack(frame);
           const object = popStack(frame);
-          setProperty(object, key, value);
+          const fnMeta = module.functions[frame.functionId];
+          const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
+          if (isStrict) {
+            // 严格模式：set 失败抛 TypeError。
+            const ok = Reflect.set(Object(object), key as PropertyKey, value);
+            if (!ok)
+              throw new TypeError(
+                `cannot set property '${String(key)}' of ${typeof object}`,
+              );
+          } else {
+            setProperty(object, key, value);
+          }
           break;
         }
         case OP.DUP:

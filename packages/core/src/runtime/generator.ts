@@ -234,7 +234,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 82: { var it82 = pop(frame.stack); var nm82 = Reflect.get(Object(it82), "next"); frame.stack.push(Reflect.apply(nm82, it82, [])); break; }
         case 83: { var it83 = pop(frame.stack); var rm83 = Reflect.get(Object(it83), "return"); if (typeof rm83 === "function") { Reflect.apply(rm83, it83, []); } break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
-        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
+        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); var fnMeta7 = module.functions[frame.functionId]; var isStrict7 = fnMeta7 ? (fnMeta7.flags & 2) !== 0 : false; if (isStrict7) { if (!Reflect.set(Object(o7), k7, v7)) { throw new TypeError("cannot set property '" + String(k7) + "' of " + typeof o7); } } else { Reflect.set(Object(o7), k7, v7); } break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
         case 9: pop(frame.stack); break;
         case 10: { var r10 = pop(frame.stack); var l10 = pop(frame.stack); frame.stack.push(l10 + r10); break; }
