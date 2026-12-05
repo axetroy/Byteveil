@@ -54,8 +54,12 @@ export class IRBuilder {
   private current: BasicBlock;
   private nextSlot: number;
   private tempCount = 0;
-  /** 从内到外的 finally 块（用于 return 时依次执行）。 */
-  private readonly finallyStack: (() => void)[] = [];
+  /** 从内到外的 finally 块（用于 return/break/continue 时依次执行）。 */
+  private readonly finallyStack: {
+    thunk: () => void;
+    breakDepth: number;
+    continueDepth: number;
+  }[] = [];
   /** 当前正在内联的 finally 体（其中 return 只执行外层 finally，避免无限递归）。 */
   private currentFinally: (() => void) | undefined;
   /** 标签目标栈：标签名 → { break, continue? }。 */
@@ -334,7 +338,11 @@ export class IRBuilder {
     // try 体：异常处理器指向 rethrow 块（释放后重抛）。
     this.current.handler = rethrowBlock.id;
     this.handlerStack.push(rethrowBlock.id);
-    this.finallyStack.push(disposeThunk);
+    this.finallyStack.push({
+      thunk: disposeThunk,
+      breakDepth: this.breakStack.length,
+      continueDepth: this.continueStack.length,
+    });
     bodyThunk();
     this.finallyStack.pop();
     this.handlerStack.pop();
@@ -537,16 +545,13 @@ export class IRBuilder {
           const entry = this.findLabel(name);
           if (!entry)
             throw new Error(`IR build error: undefined label ${name}`);
-          this.terminate({ op: "jump", target: entry.break });
+          this.compileJump(entry.break, true);
           return;
         }
         if (this.breakStack.length === 0) {
           throw new Error("IR build error: break outside loop or switch");
         }
-        this.terminate({
-          op: "jump",
-          target: this.breakStack[this.breakStack.length - 1]!,
-        });
+        this.compileJump(this.breakStack[this.breakStack.length - 1]!, true);
         return;
       }
 
@@ -560,16 +565,16 @@ export class IRBuilder {
               `IR build error: label ${name} is not a continueable loop`,
             );
           }
-          this.terminate({ op: "jump", target: entry.continue });
+          this.compileJump(entry.continue, false);
           return;
         }
         if (this.continueStack.length === 0) {
           throw new Error("IR build error: continue outside loop");
         }
-        this.terminate({
-          op: "jump",
-          target: this.continueStack[this.continueStack.length - 1]!,
-        });
+        this.compileJump(
+          this.continueStack[this.continueStack.length - 1]!,
+          false,
+        );
         return;
       }
 
@@ -626,7 +631,12 @@ export class IRBuilder {
     // try 体：起始块标记为 handler，并在编译期间压栈（嵌套块自动继承）。
     this.current.handler = handlerId;
     this.handlerStack.push(handlerId);
-    if (finallyThunk) this.finallyStack.push(finallyThunk);
+    if (finallyThunk)
+      this.finallyStack.push({
+        thunk: finallyThunk,
+        breakDepth: this.breakStack.length,
+        continueDepth: this.continueStack.length,
+      });
     this.compileStatement(blockNode);
     if (finallyThunk) this.finallyStack.pop();
     this.handlerStack.pop();
@@ -643,7 +653,12 @@ export class IRBuilder {
       this.start(catchBlock.id);
       catchBlock.handler = rethrowBlock.id;
       this.handlerStack.push(rethrowBlock.id);
-      if (finallyThunk) this.finallyStack.push(finallyThunk);
+      if (finallyThunk)
+        this.finallyStack.push({
+          thunk: finallyThunk,
+          breakDepth: this.breakStack.length,
+          continueDepth: this.continueStack.length,
+        });
       const param = asNode(field(handlerNode, "param"));
       const ref = param ? this.analyzed.references.get(param) : undefined;
       if (ref) this.storeBinding(ref.binding, ref.depth);
@@ -682,19 +697,49 @@ export class IRBuilder {
     // 暂存返回值，依次执行从内到外的 finally，再取回返回值。
     const tmp = this.newTemp();
     this.emit({ op: "store-local", binding: tmp });
+    if (this.runFinallyStack()) return; // finally 内 throw/return，return 被中止
+    this.emit({ op: "load-local", binding: tmp });
+    this.terminate({ op: "return" });
+  }
+
+  /**
+   * 依次内联执行 finally 栈（从内到外，跳过当前正在内联的 finally），
+   * 返回是否已终止（finally 内 throw/return）。
+   */
+  private runFinallyStack(): boolean {
     const stack = this.finallyStack;
-    // 从当前 finally 往外（下标更小）依次执行；当前 finally 不在栈上（正常完成路径）则全部执行。
     const curIdx =
       this.currentFinally !== undefined
-        ? stack.lastIndexOf(this.currentFinally)
+        ? stack.findIndex((f) => f.thunk === this.currentFinally)
         : -1;
     const start = curIdx >= 0 ? curIdx - 1 : stack.length - 1;
     for (let i = start; i >= 0; i--) {
-      this.inlineFinally(stack[i]!);
-      if (this.isClosed(this.current.id)) return; // finally 内 throw/return，return 被中止
+      this.inlineFinally(stack[i]!.thunk);
+      if (this.isClosed(this.current.id)) return true;
     }
-    this.emit({ op: "load-local", binding: tmp });
-    this.terminate({ op: "return" });
+    return false;
+  }
+
+  /**
+   * 执行外层 finally 后跳转（break / continue 用）。
+   * 仅执行被本次 break/continue 退出的 finally（目标在该 finally 之外）。
+   */
+  private compileJump(target: BlockId, isBreak: boolean): void {
+    const stack = this.finallyStack;
+    const curIdx =
+      this.currentFinally !== undefined
+        ? stack.findIndex((f) => f.thunk === this.currentFinally)
+        : -1;
+    const depth = isBreak ? this.breakStack.length : this.continueStack.length;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (i === curIdx) continue; // 跳过当前正在内联的 finally
+      const f = stack[i]!;
+      const limit = isBreak ? f.breakDepth : f.continueDepth;
+      if (depth > limit) continue; // 目标在 finally 内部（内层循环/switch），不触发
+      this.inlineFinally(f.thunk);
+      if (this.isClosed(this.current.id)) return;
+    }
+    if (!this.isClosed(this.current.id)) this.terminate({ op: "jump", target });
   }
 
   /** 内联执行 finally 体（其中 return 覆盖未决完成，throw 允许）。 */

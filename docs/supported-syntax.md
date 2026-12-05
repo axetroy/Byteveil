@@ -30,7 +30,6 @@
 **🟡 部分支持（有使用限制）**
 
 - `arguments`：无参数别名（`arguments[i]` 与形参不联动）
-- `try/catch/finally`：`try` 内 `break`/`continue` 不会触发 `finally`
 - `eval` / `Function`：宿主原样调用（间接 eval，全局作用域，不访问 VM 局部；动态生成代码无法虚拟化）
 
 **❌ 不支持（会回退/报错）**
@@ -69,7 +68,7 @@
 | `switch`                                                | ✅   |                                                                                            |
 | `break` / `continue`                                    | ✅   | 支持 break/continue label                                                                  |
 | `return`、`throw`                                       | ✅   | `try`/`catch`/`finally` 内 `return` 均先执行 `finally`；`finally` 内 `return` 覆盖未决完成 |
-| `try / catch / finally`                                 | 🟡   | `try` 内 `break`/`continue` 不触发 `finally`                                               |
+| `try / catch / finally`                                 | ✅   | `return`/`break`/`continue` 均先执行 `finally`                                             |
 | `with`                                                  | ❌   |                                                                                            |
 | `debugger`                                              | ✅   | 空操作                                                                                     |
 | 函数声明 / 函数表达式                                   | ✅   | 简单标识符参数                                                                             |
@@ -212,7 +211,6 @@
 | 语法 / 特性         | 限制                                                                      |
 | ------------------- | ------------------------------------------------------------------------- |
 | `arguments`         | 无参数别名（`arguments[i]` 与形参不联动）                                 |
-| `try/catch/finally` | `try` 内 `break`/`continue` 不触发 `finally`                              |
 | `eval` / `Function` | 宿主原样调用（间接 eval，全局作用域，不访问 VM 局部；动态代码不可虚拟化） |
 
 ## 15. 备注
