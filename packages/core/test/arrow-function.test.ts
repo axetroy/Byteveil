@@ -46,4 +46,28 @@ describe("箭头函数词法 this / arguments", () => {
     const thisArg = { tag: 4 };
     expectVM(src, "f", true, [], thisArg);
   });
+
+  it("匿名函数按绑定 / 属性 / 默认值推导 name", () => {
+    expectVM(
+      `function f() { var arrow = () => {}; return arrow.name; }`,
+      "f",
+      "arrow",
+    );
+    expectVM(
+      `function f() { var o = { m: () => {} }; return o.m.name; }`,
+      "f",
+      "m",
+    );
+    expectVM(
+      `function f() { var fn = function() {}; return fn.name; }`,
+      "f",
+      "fn",
+    );
+    expectVM(
+      `function f() { var g = ([arrow = () => {}]) => arrow.name; return g([]); }`,
+      "f",
+      "arrow",
+    );
+    expectVM(`function f() { var C = class {}; return C.name; }`, "f", "C");
+  });
 });

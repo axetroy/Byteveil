@@ -33,6 +33,20 @@ function asNode(value: unknown): Node | undefined {
   return undefined;
 }
 
+/** 匿名函数 / 箭头函数 / 类表达式才会获得 NameInference 推导的名字。 */
+function isAnonymousFunctionLike(node: Node | undefined): boolean {
+  if (!node) return false;
+  if (
+    node.type !== "FunctionExpression" &&
+    node.type !== "ArrowFunctionExpression" &&
+    node.type !== "ClassExpression"
+  ) {
+    return false;
+  }
+  const id = field(node, "id");
+  return id === undefined || id === null;
+}
+
 const TEMP_BINDING_BASE = 0x40000000;
 
 /** 单个 using 资源：资源值槽、释放方法槽与是否异步释放。 */
@@ -178,6 +192,13 @@ export class IRBuilder {
         this.start(defaultBlock.id);
         this.emit({ op: "pop" }); // 丢弃 undefined
         this.compileExpression(pattern.defaultExpr);
+        if (
+          pattern.left.kind === "identifier" &&
+          pattern.left.name !== undefined &&
+          isAnonymousFunctionLike(pattern.defaultExpr)
+        ) {
+          this.emitSetFunctionName(pattern.left.name);
+        }
         this.terminate({ op: "jump", target: endBlock.id });
         this.start(endBlock.id);
         this.initPattern(pattern.left);
@@ -465,8 +486,12 @@ export class IRBuilder {
           }
 
           // 普通变量声明（var / let / const）。
-          if (init) this.compileExpression(init);
-          else this.emit({ op: "push-undefined" });
+          if (init) {
+            this.compileExpression(init);
+            if (idNode.type === "Identifier" && isAnonymousFunctionLike(init)) {
+              this.emitSetFunctionName(String(field(idNode, "name")));
+            }
+          } else this.emit({ op: "push-undefined" });
 
           const pattern = this.analyzed.declarationPatterns.get(idNode);
           if (pattern) {
@@ -2415,6 +2440,36 @@ export class IRBuilder {
   }
 
   /**
+   * 栈顶是匿名函数 / 类时，按宿主语义设置其推导出的 name，再把值留在栈顶。
+   * name 属性可配置，直接用 defineProperty 覆盖运行时写入的 <anonymous>。
+   */
+  private emitSetFunctionName(name: string): void {
+    const fn = this.newTemp();
+    this.emit({ op: "store-local", binding: fn });
+
+    this.emit({ op: "load-global", name: "Object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "defineProperty" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: fn });
+    this.emit({ op: "push-const", value: "name" });
+
+    this.emit({ op: "new-object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "value" });
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "set-property" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "configurable" });
+    this.emit({ op: "push-const", value: true });
+    this.emit({ op: "set-property" });
+
+    this.emit({ op: "call", argc: 3 });
+    this.emit({ op: "pop" }); // load-global 的 dup 会留下一个 Object
+    this.emit({ op: "load-local", binding: fn });
+  }
+
+  /**
    * 在目标对象上安装类方法：原生 class 方法不可枚举、可写、可配置。
    *
    * 先求值键与方法值（保持声明顺序），再用 defineProperty 安装；
@@ -2598,16 +2653,16 @@ export class IRBuilder {
         const kind = String(field(prop, "kind"));
         // 键只求值一次，存入临时槽。
         const key = this.newTemp();
+        let staticKeyName: string | undefined;
         if (field(prop, "computed") === true) {
           this.compileExpression(asNode(field(prop, "key"))!);
         } else {
           const keyNode = asNode(field(prop, "key"))!;
           if (keyNode.type === "Identifier") {
-            this.emit({
-              op: "push-const",
-              value: String(field(keyNode, "name")),
-            });
+            staticKeyName = String(field(keyNode, "name"));
+            this.emit({ op: "push-const", value: staticKeyName });
           } else {
+            staticKeyName = String(field(keyNode, "value"));
             this.emit({
               op: "push-const",
               value: field(keyNode, "value") as never,
@@ -2646,7 +2701,11 @@ export class IRBuilder {
         }
         this.emit({ op: "load-local", binding: obj });
         this.emit({ op: "load-local", binding: key });
-        this.compileExpression(asNode(field(prop, "value"))!);
+        const valueNode = asNode(field(prop, "value"));
+        this.compileExpression(valueNode);
+        if (staticKeyName !== undefined && isAnonymousFunctionLike(valueNode)) {
+          this.emitSetFunctionName(staticKeyName);
+        }
         this.emit({ op: "set-property" });
       }
     }

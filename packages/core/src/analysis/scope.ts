@@ -86,7 +86,11 @@ export interface ClassInfo {
 
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
 export type ParamPattern =
-  | { readonly kind: "identifier"; readonly binding: BindingId }
+  | {
+      readonly kind: "identifier";
+      readonly binding: BindingId;
+      readonly name?: string;
+    }
   | {
       readonly kind: "default";
       readonly left: ParamPattern;
@@ -419,7 +423,7 @@ export class ScopeAnalyzer {
         const name = String(field(node, "name"));
         const bid = this.declare(ctx, scope, name, kind);
         ctx.analyzed.references.set(node, { binding: bid, depth: 0 });
-        return { kind: "identifier", binding: bid };
+        return { kind: "identifier", binding: bid, name };
       }
       case "AssignmentPattern": {
         const left = this.declarePattern(
