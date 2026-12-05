@@ -110,6 +110,8 @@ export interface AnalyzedFunction {
   readonly name: string;
   readonly params: BindingId[];
   readonly locals: BindingId[];
+  /** 提升的 var 绑定（函数入口初始化为 undefined）。 */
+  readonly hoistedVars: BindingId[];
   readonly bindings: Map<BindingId, Binding>;
   /** 本函数内 Identifier 节点 → 解析结果；null 表示全局。 */
   readonly references: Map<Node, ResolvedRef | null>;
@@ -244,6 +246,7 @@ export class ScopeAnalyzer {
     this.bindings.set(id, binding);
     target.bindings.set(name, id);
     ctx.analyzed.bindings.set(id, binding);
+    if (kind === "var") ctx.analyzed.hoistedVars.push(id);
     if (kind !== "parameter") ctx.analyzed.locals.push(id);
     return id;
   }
@@ -288,6 +291,7 @@ export class ScopeAnalyzer {
       name: functionName(fn),
       params: [],
       locals: [],
+      hoistedVars: [],
       bindings: new Map(),
       references: new Map(),
       children: [],
@@ -887,7 +891,8 @@ export class ScopeAnalyzer {
       }
       if (node.type !== "VariableDeclaration") continue;
       const kind = String(field(node, "kind"));
-      if (kind !== "let" && kind !== "const") continue;
+      // var 提升到函数作用域（declare 内部处理），块入口预声明以支持提升读取。
+      if (kind !== "let" && kind !== "const" && kind !== "var") continue;
       const declarations = field(node, "declarations");
       for (const declaration of Array.isArray(declarations)
         ? declarations

@@ -99,6 +99,11 @@ export class IRBuilder {
 
   compileBody(): void {
     this.compilePrologue();
+    // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
+    for (const binding of this.analyzed.hoistedVars) {
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "store-local", binding });
+    }
     const body = asNode(field(this.fn, "body"));
     if (body?.type === "BlockStatement") {
       this.compileBlock(field(body, "body"));
