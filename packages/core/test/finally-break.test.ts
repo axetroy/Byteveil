@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { expectVM } from "./helpers.js";
 
 describe("try/finally 内 break/continue", () => {
   it("try 内 break 触发 finally", () => {
@@ -10,7 +10,7 @@ describe("try/finally 内 break/continue", () => {
         for (var i = 0; i < 3; i++) { try { break; } finally { log.push(i); } }
         return log;
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", [0]);
   });
 
   it("try 内 continue 触发 finally", () => {
@@ -20,7 +20,7 @@ describe("try/finally 内 break/continue", () => {
         for (var i = 0; i < 3; i++) { try { continue; } finally { log.push(i); } }
         return log;
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", [0, 1, 2]);
   });
 
   it("try/catch/finally 内 break 触发 finally", () => {
@@ -32,7 +32,7 @@ describe("try/finally 内 break/continue", () => {
         }
         return log;
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", ["f0"]);
   });
 
   it("嵌套 try/finally 内 break 依次触发", () => {
@@ -46,7 +46,7 @@ describe("try/finally 内 break/continue", () => {
         }
         return log;
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", ["inner", "outer"]);
   });
 
   it("带标签 break 触发 finally", () => {
@@ -58,7 +58,7 @@ describe("try/finally 内 break/continue", () => {
         }
         return log;
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", [0]);
   });
 
   it("switch 内 break 触发外层 finally", () => {
@@ -70,7 +70,7 @@ describe("try/finally 内 break/continue", () => {
         } finally { log.push("f"); }
         return log;
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", ["f"]);
   });
 
   it("finally 内 return 覆盖 break", () => {
@@ -80,6 +80,6 @@ describe("try/finally 内 break/continue", () => {
           try { break; } finally { return "done"; }
         }
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", "done");
   });
 });

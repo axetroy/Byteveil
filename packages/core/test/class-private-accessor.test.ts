@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { expectVM } from "./helpers.js";
 
 describe("私有访问器 get/set #x", () => {
   it("实例私有 getter", () => {
@@ -13,7 +13,7 @@ describe("私有访问器 get/set #x", () => {
         }
         return new C().read();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 42);
   });
 
   it("实例私有 setter 修改状态", () => {
@@ -30,7 +30,7 @@ describe("私有访问器 get/set #x", () => {
         c.set(v);
         return c.get();
       }`;
-    expect(runVM(src, "f", [5])).toBe(native(src, "f", [5]));
+    expectVM(src, "f", 10, [5]);
   });
 
   it("私有 getter 内 this 绑定接收者", () => {
@@ -43,7 +43,7 @@ describe("私有访问器 get/set #x", () => {
         }
         return new C().read();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 4);
   });
 
   it("私有访问器复合赋值", () => {
@@ -57,7 +57,7 @@ describe("私有访问器 get/set #x", () => {
         }
         return new C().add(5);
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 15);
   });
 
   it("静态私有访问器", () => {
@@ -73,7 +73,7 @@ describe("私有访问器 get/set #x", () => {
         C.set(9);
         return C.get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 9);
   });
 
   it("仅 getter 的私有访问器可读", () => {
@@ -86,6 +86,6 @@ describe("私有访问器 get/set #x", () => {
         }
         return new C().read();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 1);
   });
 });

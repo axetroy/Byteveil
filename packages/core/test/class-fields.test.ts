@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { expectVM } from "./helpers.js";
 
 describe("类实例字段 class C { x = 1 }", () => {
   it("基本实例字段（无显式构造器）", () => {
@@ -10,7 +10,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         var c = new C();
         return c.x + c.y;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 3);
   });
 
   it("字段引用外层变量（闭包捕获）", () => {
@@ -20,7 +20,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         class C { x = outer + 1; }
         return new C().x;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 41);
   });
 
   it("字段被方法读取", () => {
@@ -32,7 +32,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         }
         return new C().double();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 20);
   });
 
   it("字段引用 this（声明顺序）", () => {
@@ -42,7 +42,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         var o = new C();
         return [o.a, o.b, o.c];
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", [1, 2, 3]);
   });
 
   it("派生类字段（super 之后初始化）", () => {
@@ -55,7 +55,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         }
         return new B().total();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 6);
   });
 
   it("派生类无显式构造器 + 字段（合成 super 转发）", () => {
@@ -66,7 +66,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         var b = new B(7);
         return b.x + b.y;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 107);
   });
 
   it("无初始化器字段（x; 等价 x = undefined）", () => {
@@ -76,7 +76,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         var c = new C();
         return [c.x, c.y];
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", [undefined, 1]);
   });
 
   it("实例字段与静态字段并存", () => {
@@ -85,7 +85,7 @@ describe("类实例字段 class C { x = 1 }", () => {
         class C { s = 1; static t = 9; }
         return C.t + new C().s;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 10);
   });
 
   it("实例字段与访问器并存", () => {
@@ -94,6 +94,6 @@ describe("类实例字段 class C { x = 1 }", () => {
         class C { base = 3; get v() { return this.base * 2; } }
         return new C().v;
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 6);
   });
 });

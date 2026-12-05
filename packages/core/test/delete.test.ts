@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { native, runVM, expectVM } from "./helpers.js";
 
 function outcome(
   source: string,
@@ -28,28 +28,27 @@ function nativeOutcome(
 describe("delete 运算", () => {
   it("delete obj.x 成员", () => {
     const src = `function f() { var o = { x: 1 }; return delete o.x; }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", true);
   });
 
   it("delete obj[k] 计算成员", () => {
     const src = `function f() { var o = { x: 1 }; return delete o["x"]; }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", true);
   });
 
   it("delete 标识符（sloppy）返回 false", () => {
     const src = `function f() { var x = 1; return delete x; }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
-    expect(runVM(src, "f")).toBe(false);
+    expectVM(src, "f", false);
   });
 
   it("delete 非引用表达式返回 true", () => {
     const src = `function f() { return delete (1 + 2); }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", true);
   });
 
   it("delete 标识符参与运算", () => {
     const src = `function f() { var x = 1; return delete x + 1; }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 1);
   });
 
   it("严格模式 delete 标识符为 SyntaxError", () => {

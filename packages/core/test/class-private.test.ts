@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { expectVM } from "./helpers.js";
 
 describe("私有成员 #x（字段 / 方法 / 静态）", () => {
   it("私有实例字段读写", () => {
@@ -15,7 +15,7 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         c.add(4);
         return c.get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 5);
   });
 
   it("私有方法", () => {
@@ -28,7 +28,7 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         }
         return new C().get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 10);
   });
 
   it("私有字段捕获外层变量", () => {
@@ -41,7 +41,7 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         }
         return new C().get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 11);
   });
 
   it("多个私有字段 + 写入", () => {
@@ -57,7 +57,7 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         c.setB(10);
         return c.sum();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 11);
   });
 
   it("私有静态字段", () => {
@@ -70,7 +70,7 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         C.bump();
         return C.bump();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 3);
   });
 
   it("派生类继承父类私有字段", () => {
@@ -83,7 +83,7 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         class B extends A {}
         return new B().get();
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", 1);
   });
 
   it("两个类各自 #v 互不干扰", () => {
@@ -93,10 +93,10 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
         class B { #v = 9; g() { return this.#v; } }
         return [new A().g(), new B().g()];
       }`;
-    expect(runVM(src, "f")).toEqual(native(src, "f"));
+    expectVM(src, "f", [1, 9]);
   });
 
-  it("品牌检查：非类实例访问私有字段抛 TypeError（顶层 catch）", () => {
+  it("品牌检查：非类实例访问私有字段抛 TypeError", () => {
     const src = `
       function f() {
         class C {
@@ -111,6 +111,6 @@ describe("私有成员 #x（字段 / 方法 / 静态）", () => {
           return e instanceof TypeError ? "threw-type" : "threw-other";
         }
       }`;
-    expect(runVM(src, "f")).toBe(native(src, "f"));
+    expectVM(src, "f", "threw-type");
   });
 });
