@@ -13,5 +13,6 @@
       "byteveil": ["./packages/cli/src/index.ts"]
     }
   },
-  "include": ["tests"]
+  "include": ["tests"],
+  "exclude": ["test262"]
 }
