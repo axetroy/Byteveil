@@ -289,6 +289,11 @@ export class IRBuilder {
         this.emit({ op: "load-local", binding: arrTemp });
         this.emit({ op: "get-iterator" });
         this.emit({ op: "store-local", binding: iterTemp });
+        // 为 abrupt completion 设置 IteratorClose 处理器。
+        const closeHandlerBlock = this.newBlock();
+        const endBlock = this.newBlock();
+        const prevHandler = this.current.handler;
+        this.current.handler = closeHandlerBlock.id;
         let lastResultTemp: BindingId | undefined;
         pattern.elements.forEach((element) => {
           // IteratorStep：调用 iter.next()
@@ -366,18 +371,30 @@ export class IRBuilder {
           this.emit({ op: "push-const", value: "done" });
           this.emit({ op: "get-property" });
           const closeBlock = this.newBlock();
-          const endBlock = this.newBlock();
+          const endCloseBlock = this.newBlock();
           this.terminate({
             op: "branch",
-            then: endBlock.id,
+            then: endCloseBlock.id,
             else: closeBlock.id,
           });
           this.start(closeBlock.id);
           this.emit({ op: "load-local", binding: iterTemp });
           this.emit({ op: "iterator-close" });
-          this.terminate({ op: "jump", target: endBlock.id });
-          this.start(endBlock.id);
+          this.terminate({ op: "jump", target: endCloseBlock.id });
+          this.start(endCloseBlock.id);
         }
+        // 正常完成：跳到 end。
+        if (!this.isClosed(this.current.id))
+          this.terminate({ op: "jump", target: endBlock.id });
+        // closeHandler 块：abrupt completion 时调用 IteratorClose 后重新抛出。
+        this.start(closeHandlerBlock.id);
+        closeHandlerBlock.handler = prevHandler;
+        this.emit({ op: "load-local", binding: iterTemp });
+        this.emit({ op: "iterator-close" });
+        this.terminate({ op: "throw" });
+        // end 块。
+        this.start(endBlock.id);
+        endBlock.handler = prevHandler;
         return;
       }
     }
