@@ -290,6 +290,37 @@ export class IRBuilder {
           this.emit({ op: "get-property" });
           this.initPattern(prop.value);
         }
+        // 对象 rest：复制所有自有可枚举属性，再删除已消费键。
+        if (pattern.rest) {
+          const restTemp = this.newTemp();
+          // rest = Object.assign({}, obj)
+          this.emit({ op: "load-global", name: "Object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "assign" });
+          this.emit({ op: "get-property" });
+          this.emit({ op: "new-object" });
+          this.emit({ op: "load-local", binding: objTemp });
+          this.emit({ op: "call", argc: 2 });
+          this.emit({ op: "store-local", binding: restTemp });
+          // 删除已消费键
+          for (const prop of pattern.properties) {
+            this.emit({ op: "load-local", binding: restTemp });
+            if (prop.computed) {
+              // 计算键：重新求值（可能有副作用，但 spec 要求删除）。
+              this.compileExpression(prop.key);
+            } else {
+              const key = prop.key;
+              const name =
+                key.type === "Identifier"
+                  ? String(field(key, "name"))
+                  : (field(key, "value") as string);
+              this.emit({ op: "push-const", value: name });
+            }
+            this.emit({ op: "delete" });
+          }
+          this.emit({ op: "load-local", binding: restTemp });
+          this.initPattern(pattern.rest);
+        }
         return;
       }
 

@@ -108,6 +108,7 @@ export type ParamPattern =
         readonly computed: boolean;
         readonly value: ParamPattern;
       }[];
+      readonly rest?: ParamPattern;
     }
   | { readonly kind: "array"; readonly elements: (ParamPattern | null)[] }
   | {
@@ -494,10 +495,21 @@ export class ScopeAnalyzer {
           computed: boolean;
           value: ParamPattern;
         }[] = [];
+        let rest: ParamPattern | undefined;
         if (Array.isArray(props)) {
           for (const prop of props) {
             const p = asNode(prop);
-            if (!p || p.type !== "Property") {
+            if (!p) continue;
+            if (p.type === "RestElement") {
+              rest = this.declarePattern(
+                asNode(field(p, "argument"))!,
+                ctx,
+                scope,
+                kind,
+              );
+              continue;
+            }
+            if (p.type !== "Property") {
               throw new Error("M4: unsupported object parameter property type");
             }
             const computed = field(p, "computed") === true;
@@ -513,7 +525,7 @@ export class ScopeAnalyzer {
             properties.push({ key: asNode(field(p, "key"))!, computed, value });
           }
         }
-        return { kind: "object", properties };
+        return { kind: "object", properties, rest };
       }
       case "ArrayPattern": {
         const elems = field(node, "elements");
