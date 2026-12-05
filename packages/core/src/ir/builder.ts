@@ -1617,8 +1617,8 @@ export class IRBuilder {
     }
 
     // has = name in globalThis
-    this.emit({ op: "load-global", name: "globalThis" });
     this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-global", name: "globalThis" });
     this.emit({ op: "binary", operator: "in" });
     this.emit({ op: "store-local", binding: has });
 
