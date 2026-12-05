@@ -724,6 +724,10 @@ function* runGenerator(
         case OP.GET_PROP: {
           const key = popStack(frame);
           const object = popStack(frame);
+          if (object === null || object === undefined)
+            throw new TypeError(
+              `cannot read property '${String(key)}' of ${object}`,
+            );
           frame.stack.push(getProperty(object, key));
           break;
         }
