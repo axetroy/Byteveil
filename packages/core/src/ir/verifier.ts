@@ -80,6 +80,10 @@ function stackEffect(instruction: IRInstruction): number {
       return 1 - instruction.argc; // 弹出 argc 个参数，压入 Promise
     case "typeof-global":
       return 0; // 弹出名字字符串，压入 "undefined" 或类型字符串
+    case "super-get":
+      return -1; // 弹出 key + home，压入 Reflect.get(home, key, this)
+    case "make-accessor":
+      return 0; // 弹出 home，压入访问器闭包
   }
 }
 

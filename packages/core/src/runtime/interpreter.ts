@@ -640,6 +640,24 @@ function* runGenerator(
           frame.stack.push(name in g ? typeof getGlobal(g, name) : "undefined");
           break;
         }
+        case OP.SUPER_GET: {
+          // super.x：Reflect.get(home, key, this)，receiver 为当前 this。
+          const key = popStack(frame);
+          const home = popStack(frame);
+          frame.stack.push(
+            Reflect.get(Object(home), key as PropertyKey, frame.thisValue),
+          );
+          break;
+        }
+        case OP.MAKE_ACCESSOR: {
+          // 访问器闭包：携带 home（父原型/父类）以支持 super。
+          const fn = reader.readU32();
+          const home = popStack(frame);
+          frame.stack.push(
+            rt.makeFunction(fn, frame.environment, home as object | undefined),
+          );
+          break;
+        }
         case OP.GET_PROP: {
           const key = popStack(frame);
           const object = popStack(frame);
@@ -1251,6 +1269,9 @@ class Runtime {
     // 严格模式函数以 undefined 作为 this（sloppy 包装器会传入全局对象）。
     if (strict && (thisArg === globalThis || thisArg === this.globals)) {
       thisArg = undefined;
+    } else if (!strict && thisArg === undefined) {
+      // sloppy 模式普通调用：undefined this 归一为全局对象。
+      thisArg = this.globals;
     }
     if (isGeneratorFunction(this.module, functionId)) {
       return makeGeneratorObject(this, functionId, environment, thisArg, args);

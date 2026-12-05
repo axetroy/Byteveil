@@ -357,6 +357,15 @@ export class BytecodeBuilder {
     this.emit(OP.TYPEOF_GLOBAL);
     return this;
   }
+  superGet(): this {
+    this.emit(OP.SUPER_GET);
+    return this;
+  }
+  makeAccessor(fn: number): this {
+    this.emit(OP.MAKE_ACCESSOR);
+    this.emitU32(fn);
+    return this;
+  }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
     this.emitU32(index);

@@ -183,6 +183,12 @@ function emitInstruction(
     case "typeof-global":
       builder.typeofGlobal();
       return;
+    case "super-get":
+      builder.superGet();
+      return;
+    case "make-accessor":
+      builder.makeAccessor(instruction.function);
+      return;
     case "load-arguments":
       builder.loadArguments();
       return;

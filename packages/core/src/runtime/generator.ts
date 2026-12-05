@@ -217,6 +217,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
         case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { if (!(gname in rt.globals)) { throw new ReferenceError(gname + " is not defined"); } frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
         case 77: { var tn = pop(frame.stack); if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, tn)) { frame.stack.push("function"); } else { frame.stack.push((tn in rt.globals) ? typeof Reflect.get(rt.globals, tn) : "undefined"); } break; }
+        case 78: { var k78 = pop(frame.stack); var h78 = pop(frame.stack); frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue)); break; }
+        case 79: { var fn79 = r.u32(); var h79 = pop(frame.stack); frame.stack.push(rt.makeFunction(fn79, frame.environment, h79)); break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
         case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); Reflect.set(Object(o7), k7, v7); break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
@@ -338,11 +340,11 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var handle = { __byteveilVM: true, functionId: fid, environment: env, home: home, __byteveilMethod: true };
     return handle;
   };
-  Runtime.prototype.makeFunction = function (fid, env) {
+  Runtime.prototype.makeFunction = function (fid, env, home) {
     var rt = this;
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
-    var fn = function () { return rt.callSync(fid, env, this, arguments, undefined, new.target); };
+    var fn = function () { return rt.callSync(fid, env, this, arguments, home, new.target); };
     var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
     Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
@@ -359,6 +361,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
     if (strict && (thisArg === globalThis || thisArg === this.globals)) { thisArg = undefined; }
+    else if (!strict && thisArg === undefined) { thisArg = this.globals; }
     if (isAsync(this.module, fid)) { return this.spawn(fid, Array.from(args), thisArg, env, home, newTarget); }
     var gen = run(this, fid, Array.from(args), thisArg, env, home, newTarget);
     var step = gen.next();

@@ -90,6 +90,8 @@ export type IRInstruction =
   | { readonly op: "load-import-meta" }
   | { readonly op: "dynamic-import"; readonly argc: number }
   | { readonly op: "typeof-global" }
+  | { readonly op: "super-get" }
+  | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };
 

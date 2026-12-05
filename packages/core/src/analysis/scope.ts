@@ -141,6 +141,8 @@ export interface AnalyzedFunction {
   thisBinding?: BindingId;
   /** 隐藏 @arguments 绑定（非箭头函数，词法 arguments 捕获）。 */
   argumentsBinding?: BindingId;
+  /** 隐藏 @newTarget 绑定（非箭头函数，词法 new.target 捕获）。 */
+  newTargetBinding?: BindingId;
 }
 
 interface FuncContext {
@@ -368,6 +370,12 @@ export class ScopeAnalyzer {
         ctx,
         functionScope,
         "@arguments",
+        "let",
+      );
+      analyzed.newTargetBinding = this.declare(
+        ctx,
+        functionScope,
+        "@newTarget",
         "let",
       );
     }
@@ -811,6 +819,20 @@ export class ScopeAnalyzer {
   }
 
   // —— 语句遍历 ——
+  /** 预声明函数声明（提升）：块入口声明其名绑定，供声明前引用。 */
+  private hoistFunctions(statements: unknown[], ctx: FuncContext): void {
+    for (const statement of statements) {
+      const node = asNode(statement);
+      if (!node || node.type !== "FunctionDeclaration") continue;
+      const idNode = asNode(field(node, "id"));
+      if (!idNode || this.predeclared.has(idNode)) continue;
+      this.predeclared.add(idNode);
+      const name = String(field(idNode, "name"));
+      const binding = this.declare(ctx, ctx.currentScope, name, "let");
+      ctx.analyzed.references.set(idNode, { binding, depth: 0 });
+    }
+  }
+
   /**
    * 为计算成员名（`[k]`）求值表达式，并在类定义作用域内建立临时绑定，
    * 返回其声明序索引（供编译器按序求值并供构造器经 up-scope 捕获）。
@@ -835,6 +857,8 @@ export class ScopeAnalyzer {
     if (!Array.isArray(statements)) return;
     // 块入口预声明 let/const，使提前引用解析到绑定（TDZ 由运行期 initialized 标志保证）。
     this.hoistLexical(statements, ctx);
+    // 预声明函数声明（提升），使声明前可调用。
+    this.hoistFunctions(statements, ctx);
     for (const statement of statements) {
       const node = asNode(statement);
       if (node) this.visitStatement(node, ctx, isFunctionBody);
@@ -1175,7 +1199,13 @@ export class ScopeAnalyzer {
         return;
 
       case "MetaProperty":
-        // new.target / import.meta：无绑定，由 IR 构建期解析。
+        // new.target：词法捕获（非箭头函数 @newTarget，箭头函数经 up-scope）。
+        if (
+          String(field(asNode(field(node, "meta"))!, "name")) === "new" &&
+          String(field(asNode(field(node, "property"))!, "name")) === "target"
+        ) {
+          ctx.analyzed.references.set(node, this.resolve(ctx, "@newTarget"));
+        }
         return;
 
       case "ImportExpression":

@@ -143,6 +143,11 @@ export class IRBuilder {
         op: "store-local",
         binding: this.analyzed.argumentsBinding!,
       });
+      this.emit({ op: "load-new-target" });
+      this.emit({
+        op: "store-local",
+        binding: this.analyzed.newTargetBinding!,
+      });
     }
   }
 
@@ -382,12 +387,32 @@ export class IRBuilder {
 
   private compileStatements(statements: unknown): void {
     if (!Array.isArray(statements)) return;
+    // 提升函数声明：先生成闭包并绑定，保证声明前可调用。
+    for (const statement of statements) {
+      const node = asNode(statement);
+      if (node?.type === "FunctionDeclaration")
+        this.compileFunctionDeclaration(node);
+    }
     for (const statement of statements) {
       // 块已终结（如 break/return/throw）后，后续语句不可达，停止编译。
       if (this.isClosed(this.current.id)) break;
       const node = asNode(statement);
+      if (node?.type === "FunctionDeclaration") continue; // 已提升
       if (node) this.compileStatement(node);
     }
+  }
+
+  /** 编译函数声明：生成闭包并绑定到其名（供提升）。 */
+  private compileFunctionDeclaration(node: Node): void {
+    const child = this.analyzed.childByNode.get(node);
+    if (!child)
+      throw new Error("IR build error: missing nested function analysis");
+    const idNode = asNode(field(node, "id"));
+    const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
+    if (!ref)
+      throw new Error("IR build error: function declaration missing binding");
+    this.emit({ op: "make-closure", function: child.id });
+    this.storeBinding(ref.binding, ref.depth);
   }
 
   private compileStatement(node: Node): void {
@@ -452,20 +477,9 @@ export class IRBuilder {
         return;
       }
 
-      case "FunctionDeclaration": {
-        const child = this.analyzed.childByNode.get(node);
-        if (!child)
-          throw new Error("IR build error: missing nested function analysis");
-        this.emit({ op: "make-closure", function: child.id });
-        const idNode = asNode(field(node, "id"));
-        const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
-        if (!ref)
-          throw new Error(
-            "IR build error: function declaration missing binding",
-          );
-        this.storeBinding(ref.binding, 0);
+      case "FunctionDeclaration":
+        this.compileFunctionDeclaration(node);
         return;
-      }
 
       case "ClassDeclaration": {
         const idNode = asNode(field(node, "id"));
@@ -1234,12 +1248,14 @@ export class IRBuilder {
         const property = asNode(field(node, "property"));
         const metaName = meta ? String(field(meta, "name")) : "";
         const propName = property ? String(field(property, "name")) : "";
-        // new.target：压入当前调用的 new.target（构造器为类句柄，普通调用为 undefined）。
+        // new.target：词法捕获（@newTarget 绑定，箭头函数经 up-scope 取外层）。
         if (metaName === "new" && propName === "target") {
-          this.emit({ op: "load-new-target" });
+          const ref = this.analyzed.references.get(node);
+          if (ref) this.loadBinding(ref.binding, ref.depth);
+          else this.emit({ op: "load-new-target" });
           return;
         }
-        // import.meta：压入宿主提供的模块元对象（每模块一份）。
+        // import.meta：压入宿主提供的模块元对象。
         if (metaName === "import" && propName === "meta") {
           this.emit({ op: "load-import-meta" });
           return;
@@ -1859,11 +1875,11 @@ export class IRBuilder {
 
   private compileMember(node: Node): void {
     const objectNode = asNode(field(node, "object"))!;
-    // super.x：home 对象即 super 的目标（父原型 / 父构造）。
+    // super.x：home 对象即 super 的目标（父原型 / 父构造），receiver 为当前 this。
     if (objectNode.type === "Super") {
       this.emit({ op: "load-home" });
       this.compileComputedKey(node);
-      this.emit({ op: "get-property" });
+      this.emit({ op: "super-get" });
       return;
     }
     // 私有成员：#x（字段经 get-priv 品牌检查）、#s（静态槽）、#m（mangled 键）、#x 访问器（mangled 键）。
@@ -2195,6 +2211,7 @@ export class IRBuilder {
         accessor.computedIndex !== undefined
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
+        superProtoTemp,
       );
     }
 
@@ -2217,9 +2234,23 @@ export class IRBuilder {
       if (priv.kind !== "accessor" || priv.isStatic) continue;
       const key = this.privMethodKey(priv.privId);
       if (priv.getFnId !== undefined)
-        this.emitAccessor(protoTemp, key, "get", priv.getFnId);
+        this.emitAccessor(
+          protoTemp,
+          key,
+          "get",
+          priv.getFnId,
+          undefined,
+          superProtoTemp,
+        );
       if (priv.setFnId !== undefined)
-        this.emitAccessor(protoTemp, key, "set", priv.setFnId);
+        this.emitAccessor(
+          protoTemp,
+          key,
+          "set",
+          priv.setFnId,
+          undefined,
+          superProtoTemp,
+        );
     }
 
     // 5. 生成类句柄（派生类额外传入父构造以建立静态继承）。
@@ -2263,6 +2294,7 @@ export class IRBuilder {
         accessor.computedIndex !== undefined
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
+        staticHomeTemp,
       );
     }
 
@@ -2302,9 +2334,23 @@ export class IRBuilder {
       if (priv.kind !== "accessor" || !priv.isStatic) continue;
       const key = this.privMethodKey(priv.privId);
       if (priv.getFnId !== undefined)
-        this.emitAccessor(classTemp, key, "get", priv.getFnId);
+        this.emitAccessor(
+          classTemp,
+          key,
+          "get",
+          priv.getFnId,
+          undefined,
+          staticHomeTemp,
+        );
       if (priv.setFnId !== undefined)
-        this.emitAccessor(classTemp, key, "set", priv.setFnId);
+        this.emitAccessor(
+          classTemp,
+          key,
+          "set",
+          priv.setFnId,
+          undefined,
+          staticHomeTemp,
+        );
     }
 
     // 7c. 静态私有字段：类定义时求值，写入模块级私有槽（每类一份）。
@@ -2359,6 +2405,7 @@ export class IRBuilder {
     kind: "get" | "set",
     fnId: number,
     keyBinding?: BindingId,
+    home?: BindingId,
   ): void {
     const desc = this.newTemp();
     // 构造描述符 { kind: closure, enumerable: false, configurable: true }。
@@ -2368,7 +2415,13 @@ export class IRBuilder {
     this.emit({ op: "store-local", binding: desc });
     this.emit({ op: "load-local", binding: desc });
     this.emit({ op: "push-const", value: kind });
-    this.emit({ op: "make-closure", function: fnId });
+    if (home !== undefined) {
+      // 访问器需要 home（父原型/父类）以支持 super。
+      this.emit({ op: "load-local", binding: home });
+      this.emit({ op: "make-accessor", function: fnId });
+    } else {
+      this.emit({ op: "make-closure", function: fnId });
+    }
     this.emit({ op: "set-property" });
     this.emit({ op: "load-local", binding: desc });
     this.emit({ op: "push-const", value: "enumerable" });
@@ -2430,7 +2483,24 @@ export class IRBuilder {
   private compileArray(node: Node): void {
     const elements = field(node, "elements");
     const list = Array.isArray(elements) ? elements : [];
-    this.compileArgumentArray(list);
+    if (list.some((e) => asNode(e)?.type === "SpreadElement")) {
+      // 含展开：用 append 方式（空洞转 undefined，可接受）。
+      this.compileArgumentArray(list);
+      return;
+    }
+    // 无展开：预分配长度，按索引设置非空元素（保留空洞 / elision）。
+    const arr = this.newTemp();
+    this.emit({ op: "new-array", length: list.length });
+    this.emit({ op: "store-local", binding: arr });
+    for (let i = 0; i < list.length; i++) {
+      const el = asNode(list[i]);
+      if (!el) continue; // 空洞
+      this.emit({ op: "load-local", binding: arr });
+      this.emit({ op: "push-const", value: i });
+      this.compileExpression(el);
+      this.emit({ op: "set-property" });
+    }
+    this.emit({ op: "load-local", binding: arr });
   }
 
   private compileObject(node: Node): void {
