@@ -45,6 +45,21 @@ describe("类与构造调用", () => {
     expectVM(src, "f", 3);
   });
 
+  it("实例 / 静态方法不可枚举且可写可配置", () => {
+    const src = `
+      function f() {
+        class C {
+          m() { return 1; }
+          static s() { return 2; }
+        }
+        var a = Object.getOwnPropertyDescriptor(C.prototype, "m");
+        var b = Object.getOwnPropertyDescriptor(C, "s");
+        return [a.enumerable, a.writable, a.configurable,
+                b.enumerable, b.writable, b.configurable];
+      }`;
+    expectVM(src, "f", [false, true, true, false, true, true]);
+  });
+
   it("无构造函数", () => {
     const src = `
       function f() {

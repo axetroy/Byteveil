@@ -2197,11 +2197,14 @@ export class IRBuilder {
 
     // 4. 实例方法：home = superProto，挂到原型上。
     for (const method of info.methods) {
-      this.emit({ op: "load-local", binding: protoTemp });
-      this.emitKeyName(info, method.name, method.computedIndex);
-      this.emit({ op: "load-local", binding: superProtoTemp });
-      this.emit({ op: "make-method", function: method.id });
-      this.emit({ op: "set-property" });
+      this.emitDefineClassMethod(
+        protoTemp,
+        () => this.emitKeyName(info, method.name, method.computedIndex),
+        () => {
+          this.emit({ op: "load-local", binding: superProtoTemp });
+          this.emit({ op: "make-method", function: method.id });
+        },
+      );
     }
 
     // 4b. 实例访问器（get/set）：经 Object.defineProperty 安装到原型，
@@ -2223,14 +2226,19 @@ export class IRBuilder {
     // 4c. 实例私有方法：以 mangled 键挂到原型（this.#m() 经原型链查找）。
     for (const priv of info.privates) {
       if (priv.kind !== "method" || priv.isStatic) continue;
-      this.emit({ op: "load-local", binding: protoTemp });
-      this.emit({
-        op: "push-const",
-        value: this.privMethodKey(priv.privId),
-      });
-      this.emit({ op: "load-local", binding: superProtoTemp });
-      this.emit({ op: "make-method", function: priv.fnId! });
-      this.emit({ op: "set-property" });
+      this.emitDefineClassMethod(
+        protoTemp,
+        () => {
+          this.emit({
+            op: "push-const",
+            value: this.privMethodKey(priv.privId),
+          });
+        },
+        () => {
+          this.emit({ op: "load-local", binding: superProtoTemp });
+          this.emit({ op: "make-method", function: priv.fnId! });
+        },
+      );
     }
 
     // 4d. 实例私有访问器（get/set #x）：经 Object.defineProperty 安装到原型，
@@ -2281,11 +2289,14 @@ export class IRBuilder {
     const staticHomeTemp = this.newTemp();
     this.emit({ op: "store-local", binding: staticHomeTemp });
     for (const method of info.staticMethods) {
-      this.emit({ op: "load-local", binding: classTemp });
-      this.emitKeyName(info, method.name, method.computedIndex);
-      this.emit({ op: "load-local", binding: staticHomeTemp });
-      this.emit({ op: "make-method", function: method.id });
-      this.emit({ op: "set-property" });
+      this.emitDefineClassMethod(
+        classTemp,
+        () => this.emitKeyName(info, method.name, method.computedIndex),
+        () => {
+          this.emit({ op: "load-local", binding: staticHomeTemp });
+          this.emit({ op: "make-method", function: method.id });
+        },
+      );
     }
 
     // 6b. 静态访问器：经 defineProperty 安装到类句柄（home = 类句柄的上级）。
@@ -2324,14 +2335,19 @@ export class IRBuilder {
     // 7b. 静态私有方法：以 mangled 键挂到类句柄（C.#m() 经类句柄查找）。
     for (const priv of info.privates) {
       if (priv.kind !== "method" || !priv.isStatic) continue;
-      this.emit({ op: "load-local", binding: classTemp });
-      this.emit({
-        op: "push-const",
-        value: this.privMethodKey(priv.privId),
-      });
-      this.emit({ op: "load-local", binding: staticHomeTemp });
-      this.emit({ op: "make-method", function: priv.fnId! });
-      this.emit({ op: "set-property" });
+      this.emitDefineClassMethod(
+        classTemp,
+        () => {
+          this.emit({
+            op: "push-const",
+            value: this.privMethodKey(priv.privId),
+          });
+        },
+        () => {
+          this.emit({ op: "load-local", binding: staticHomeTemp });
+          this.emit({ op: "make-method", function: priv.fnId! });
+        },
+      );
     }
 
     // 7d. 静态私有访问器：经 Object.defineProperty 安装到类句柄。
@@ -2396,6 +2412,53 @@ export class IRBuilder {
 
     this.start(okBlock.id);
     this.emit({ op: "load-local", binding: objTemp }); // 恢复接收者
+  }
+
+  /**
+   * 在目标对象上安装类方法：原生 class 方法不可枚举、可写、可配置。
+   *
+   * 先求值键与方法值（保持声明顺序），再用 defineProperty 安装；
+   * 直接用 set-property 会创建可枚举属性，与原生 class 语义不符。
+   */
+  private emitDefineClassMethod(
+    target: BindingId,
+    emitKey: () => void,
+    emitValue: () => void,
+  ): void {
+    emitKey();
+    const keyTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: keyTemp });
+
+    emitValue();
+    const valueTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: valueTemp });
+
+    const desc = this.newTemp();
+    this.emit({ op: "new-object" });
+    this.emit({ op: "store-local", binding: desc });
+    const fields: Array<[string, boolean | BindingId]> = [
+      ["value", valueTemp],
+      ["writable", true],
+      ["enumerable", false],
+      ["configurable", true],
+    ];
+    for (const [name, value] of fields) {
+      this.emit({ op: "load-local", binding: desc });
+      this.emit({ op: "push-const", value: name });
+      if (typeof value === "boolean") this.emit({ op: "push-const", value });
+      else this.emit({ op: "load-local", binding: value });
+      this.emit({ op: "set-property" });
+    }
+
+    this.emit({ op: "load-global", name: "Object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "defineProperty" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: target });
+    this.emit({ op: "load-local", binding: keyTemp });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "call", argc: 3 });
+    this.emit({ op: "pop" });
   }
 
   /**
