@@ -2914,10 +2914,68 @@ export class IRBuilder {
           this.emit({ op: "pop" });
           continue;
         }
-        this.emit({ op: "load-local", binding: obj });
-        this.emit({ op: "load-local", binding: key });
         const valueNode = asNode(field(prop, "value"));
         const isMethod = field(prop, "method") === true;
+        if (field(prop, "computed") === true) {
+          // 计算属性：用 Object.defineProperty 创建自有属性，避免触发 __proto__ 设置器等。
+          // 先编译值并存入临时槽。
+          if (
+            valueNode &&
+            isMethod &&
+            valueNode.type === "FunctionExpression"
+          ) {
+            const fnId = this.compileFunctionExpression(valueNode);
+            const needsDynamicHome = functionContainsSuper(
+              valueNode as FunctionLikeNode,
+            );
+            if (needsDynamicHome) {
+              this.emit({ op: "load-dynamic-home" });
+              this.emit({ op: "make-method", function: fnId });
+            } else {
+              this.emit({ op: "make-closure", function: fnId });
+            }
+          } else if (valueNode) {
+            this.compileExpression(valueNode);
+          }
+          if (
+            staticKeyName !== undefined &&
+            valueNode &&
+            isAnonymousFunctionLike(valueNode)
+          ) {
+            this.emitSetFunctionName(staticKeyName);
+          }
+          const valTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: valTemp });
+          // Object.defineProperty(obj, key, {value: val, writable: true, enumerable: true, configurable: true})
+          this.emit({ op: "load-global", name: "Object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "defineProperty" });
+          this.emit({ op: "get-property" });
+          this.emit({ op: "load-local", binding: obj });
+          this.emit({ op: "load-local", binding: key });
+          this.emit({ op: "new-object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "value" });
+          this.emit({ op: "load-local", binding: valTemp });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "writable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "enumerable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "configurable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "call", argc: 3 });
+          this.emit({ op: "pop" });
+          continue;
+        }
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
         if (valueNode && isMethod && valueNode.type === "FunctionExpression") {
           // 对象字面量简写方法：检查是否包含 super。
           const fnId = this.compileFunctionExpression(valueNode);
