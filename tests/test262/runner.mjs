@@ -9,8 +9,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+import os from "node:os";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
@@ -37,10 +38,6 @@ if (!existsSync(join(repo, "packages/core/dist/index.js"))) {
   console.error("找不到 @byteveil/core 构建产物，请先执行：pnpm run build");
   process.exit(1);
 }
-
-const { obfuscate } = await import(
-  pathToFileURL(join(repo, "packages/core/dist/index.js")).href
-);
 
 /** 解析 Test262 frontmatter 中的 flags / features / includes。 */
 function parseFrontmatter(source) {
@@ -161,15 +158,6 @@ for await (const file of walk(languageRoot)) {
 cases.sort((a, b) => a.rel.localeCompare(b.rel));
 const selected = limit > 0 ? cases.slice(0, limit) : cases;
 
-/** 最小宿主桩：assert.js 及部分 harness 依赖这些全局名。 */
-const hostStub =
-  'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
-  'var Test262Error = Test262Error || function Test262Error(m){ this.message = m || ""; };\n' +
-  'Test262Error.prototype = Object.create(Error.prototype);\n' +
-  // Object.create 不会带上 constructor，assert.throws 依赖它做构造器判型。
-  'Test262Error.prototype.constructor = Test262Error;\n' +
-  'var $DONOTE = $DONOTE || function(){};\n';
-
 const harnessCache = new Map();
 function loadHarness(includes) {
   const parts = ["assert.js", ...includes];
@@ -187,83 +175,86 @@ function loadHarness(includes) {
     .join("\n");
 }
 
-function createContext() {
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    TextDecoder,
-    TextEncoder,
-    URL,
-    URLSearchParams,
-    Buffer,
-    structuredClone,
-    atob,
-    btoa,
-  };
-  return vm.createContext(sandbox);
-}
-
-/** 在全新 realm 中先装 harness，再执行测试代码。 */
-function runInFreshRealm(prelude, source) {
-  const context = createContext();
-  try {
-    vm.runInContext(prelude, context, { timeout: 3000, filename: "harness.js" });
-    vm.runInContext(source, context, { timeout: 3000, filename: "test262.js" });
-    return { ok: true, error: "" };
-  } catch (err) {
-    return {
-      ok: false,
-      error: String((err && err.stack) || err).slice(0, 400),
-      message: String((err && err.message) || err).slice(0, 300),
-    };
-  }
-}
+// ── Worker 池并行执行 ──
+const workerCount = Math.min(os.cpus().length - 1, 8);
+const batchSize = Number(option("batch-size", "200")) || 200;
+const workerPath = join(here, "worker.mjs");
 
 const results = [];
-for (const { rel, info, groups } of selected) {
-  const prelude = hostStub + loadHarness(info.includes);
-  const strictPrefix = info.flags.includes("strict") ? '"use strict";\n' : "";
-  const native = runInFreshRealm(prelude, strictPrefix + info.body);
+let done = 0;
+const total = selected.length;
 
-  let vmResult = { ok: false, error: "", message: "" };
-  let compileError = "";
-  // native 失败时跳过 VM 编译/执行（native-fail 不依赖 VM 结果）。
-  if (native.ok) {
-    try {
-      // 把整个测试主体包进函数并虚拟化，否则 harness 会先被虚拟化，测试仍跑原生。
-      const wrapped =
-        strictPrefix + "(function __bv_main(){\n" + info.body + "\n}).call(globalThis);";
-      const { code } = obfuscate(wrapped, {
-        fallback: "error",
-        format: "iife",
-        sourceType: "script",
-        functionName: "__bv_main",
-      });
-      vmResult = runInFreshRealm(prelude, code);
-    } catch (err) {
-      compileError = String((err && err.message) || err).slice(0, 400);
-    }
-  }
-
-  const status = compileError
-    ? "unsupported"
-    : native.ok && vmResult.ok
-      ? "pass"
-      : native.ok
-        ? "mismatch"
-        : "native-fail";
-  results.push({
-    rel,
-    status,
-    groups,
-    features: info.features,
-    error: compileError || (native.ok ? vmResult.error : native.error),
-    message: compileError || (native.ok ? vmResult.message : native.message),
+function runBatch(worker, batch) {
+  return new Promise((resolve) => {
+    worker.once("message", (msg) => resolve(msg.results));
+    worker.postMessage(batch);
   });
 }
+
+// 把用例分批
+const batches = [];
+for (let i = 0; i < selected.length; i += batchSize) {
+  batches.push(
+    selected.slice(i, i + batchSize).map(({ rel, info }) => ({
+      rel,
+      body: info.body,
+      includes: loadHarness(info.includes),
+      strictPrefix: info.flags.includes("strict") ? '"use strict";\n' : "",
+    })),
+  );
+}
+
+// 创建 worker 池
+const workers = [];
+for (let i = 0; i < workerCount; i++) {
+  workers.push(new Worker(workerPath));
+}
+
+// 分发批次
+let batchIdx = 0;
+function dispatch() {
+  if (batchIdx >= batches.length) {
+    // 所有批次完成，关闭 worker
+    Promise.all(workers.map((w) => w.terminate())).then(() => {
+      done = total;
+    });
+    return;
+  }
+  const batch = batches[batchIdx++];
+  const worker = workers[batchIdx % workers.length];
+  runBatch(worker, batch).then((batchResults) => {
+    for (const r of batchResults) {
+      // 从 selected 中找到对应的 groups/features
+      const sel = selected.find((s) => s.rel === r.rel);
+      results.push({
+        ...r,
+        groups: sel?.groups ?? [],
+        features: sel?.info.features ?? [],
+      });
+      done++;
+    }
+    // 增量进度输出
+    if (done % 500 === 0 || done === total) {
+      console.log(`  进度: ${done}/${total}`);
+    }
+    dispatch();
+  });
+}
+
+// 启动
+for (let i = 0; i < workerCount && i < batches.length; i++) {
+  dispatch();
+}
+
+// 等待完成
+await new Promise((resolve) => {
+  const check = setInterval(() => {
+    if (done >= total) {
+      clearInterval(check);
+      resolve();
+    }
+  }, 100);
+});
 
 const counts = {};
 for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;

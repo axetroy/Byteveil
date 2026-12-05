@@ -1,0 +1,97 @@
+/**
+ * Test262 worker：在独立线程中执行 native + VM 测试。
+ * 由 runner.mjs 通过 worker_threads 调度。
+ */
+import { parentPort } from "node:worker_threads";
+import vm from "node:vm";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+
+const repo = join(import.meta.dirname, "..", "..");
+
+const { obfuscate } = await import(
+  pathToFileURL(join(repo, "packages/core/dist/index.js")).href
+);
+
+const hostStub =
+  'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
+  'var Test262Error = Test262Error || function Test262Error(m){ this.message = m || ""; };\n' +
+  'Test262Error.prototype = Object.create(Error.prototype);\n' +
+  'Test262Error.prototype.constructor = Test262Error;\n' +
+  'var $DONOTE = $DONOTE || function(){};\n';
+
+function createContext() {
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    TextDecoder,
+    TextEncoder,
+    URL,
+    URLSearchParams,
+    Buffer,
+    structuredClone,
+    atob,
+    btoa,
+  };
+  return vm.createContext(sandbox);
+}
+
+function runInFreshRealm(prelude, source) {
+  const context = createContext();
+  try {
+    vm.runInContext(prelude, context, { timeout: 3000, filename: "harness.js" });
+    vm.runInContext(source, context, { timeout: 3000, filename: "test262.js" });
+    return { ok: true, error: "" };
+  } catch (err) {
+    return {
+      ok: false,
+      error: String((err && err.stack) || err).slice(0, 400),
+      message: String((err && err.message) || err).slice(0, 300),
+    };
+  }
+}
+
+parentPort.on("message", (batch) => {
+  const results = [];
+  for (const { rel, body, includes, strictPrefix } of batch) {
+    const prelude = hostStub + includes;
+    const native = runInFreshRealm(prelude, strictPrefix + body);
+
+    let vmResult = { ok: false, error: "", message: "" };
+    let compileError = "";
+    if (native.ok) {
+      try {
+        const wrapped =
+          strictPrefix + "(function __bv_main(){\n" + body + "\n}).call(globalThis);";
+        const { code } = obfuscate(wrapped, {
+          fallback: "error",
+          format: "iife",
+          sourceType: "script",
+          functionName: "__bv_main",
+        });
+        vmResult = runInFreshRealm(prelude, code);
+      } catch (err) {
+        compileError = String((err && err.message) || err).slice(0, 400);
+      }
+    }
+
+    const status = compileError
+      ? "unsupported"
+      : native.ok && vmResult.ok
+        ? "pass"
+        : native.ok
+          ? "mismatch"
+          : "native-fail";
+
+    results.push({
+      rel,
+      status,
+      error: compileError || (native.ok ? vmResult.error : native.error),
+      message: compileError || (native.ok ? vmResult.message : native.message),
+    });
+  }
+  parentPort.postMessage({ results });
+});
