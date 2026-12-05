@@ -42,4 +42,9 @@ describe("复合赋值 / 逻辑赋值", () => {
     const src = `function f() { var o = { x: 0 }; var n = 0; o.x ||= (n++, 7); return [o.x, n]; }`;
     expectVM(src, "f", [7, 1]);
   });
+
+  it("复合赋值链", () => {
+    const src = `function f() { var x = 10; x += 5; x -= 3; x *= 2; x /= 4; return x; }`;
+    expectVM(src, "f", 6);
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { native, runVM, expectVM } from "./helpers.js";
 
 describe("switch / break / continue", () => {
   it("switch 基本匹配", () => {
@@ -91,5 +91,19 @@ describe("switch / break / continue", () => {
         return s;
       }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("default 居中 + fallthrough", () => {
+    const src = `
+      function f() {
+        switch (2) {
+          default: var r = "d";
+          case 1: r += "1";
+          case 2: r += "2";
+        }
+        return r;
+      }`;
+    // switch(2) 命中 case 2，default 不执行；var r 提升为 undefined。
+    expectVM(src, "f", "undefined2");
   });
 });

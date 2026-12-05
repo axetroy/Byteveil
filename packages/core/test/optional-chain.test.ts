@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { native, runVM, expectVM } from "./helpers.js";
 
 function compare(src: string, name: string, args: unknown[] = []): void {
   expect(runVM(src, name, args)).toEqual(native(src, name, args));
@@ -110,5 +110,10 @@ describe("ES2016：幂运算 **", () => {
   it("小数与零次幂", () => {
     compare(`function f(a) { return a ** 0; }`, "f", [7]);
     compare(`function f(a) { return a ** 0.5; }`, "f", [9]);
+  });
+
+  it("可选链 + 空值合并", () => {
+    const src = `function f(o) { return o?.m?.() ?? "fallback"; }`;
+    expectVM(src, "f", "fallback", [{}]);
   });
 });

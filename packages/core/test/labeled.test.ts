@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { native, runVM, expectVM } from "./helpers.js";
 import { compile } from "@byteveil/core";
 
 describe("标签语句 / break label / continue label", () => {
@@ -59,5 +59,31 @@ describe("标签语句 / break label / continue label", () => {
 
   it("未定义标签被拒绝", () => {
     expect(() => compile(`function f(){ break nope; }`)).toThrow();
+  });
+
+  it("嵌套循环 + 标签 break/continue", () => {
+    const src = `
+      function f() {
+        var r = [];
+        outer: for (var i = 0; i < 3; i++) {
+          for (var j = 0; j < 3; j++) {
+            if (j == 1) continue outer;
+            if (i == 2) break outer;
+            r.push(i + "" + j);
+          }
+        }
+        return r;
+      }`;
+    expectVM(src, "f", ["00", "10"]);
+  });
+
+  it("do-while + continue", () => {
+    const src = `
+      function f() {
+        var i = 0, s = 0;
+        do { i++; if (i < 3) continue; s += i; } while (i < 5);
+        return s;
+      }`;
+    expectVM(src, "f", 12);
   });
 });

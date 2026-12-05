@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { native, runVM, expectVM } from "./helpers.js";
 
 describe("解构声明 / spread", () => {
   it("数组解构声明", () => {
@@ -126,5 +126,19 @@ describe("解构声明 / spread", () => {
     expect(runVM(src, "f", [[1, 2], [3]])).toBe(
       native(src, "f", [[1, 2], [3]]),
     );
+  });
+
+  it("解构默认 / rest", () => {
+    const src = `
+      function f() {
+        var [a = 1, b = 2, ...r] = [undefined, 5, 6, 7];
+        return [a, b, r];
+      }`;
+    expectVM(src, "f", [1, 5, [6, 7]]);
+  });
+
+  it("嵌套解构", () => {
+    const src = `function f() { var { a: { b } } = { a: { b: 5 } }; return b; }`;
+    expectVM(src, "f", 5);
   });
 });

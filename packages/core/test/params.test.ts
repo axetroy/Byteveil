@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { native, runVM, expectVM } from "./helpers.js";
 
 describe("默认 / rest / 解构参数", () => {
   it("默认参数", () => {
@@ -55,5 +55,15 @@ describe("默认 / rest / 解构参数", () => {
     expect(runVM(src, "f", [1, { b: 2 }, 3, 4])).toBe(
       native(src, "f", [1, { b: 2 }, 3, 4]),
     );
+  });
+
+  it("默认参数引用外层变量", () => {
+    const src = `
+      function f() {
+        var x = 10;
+        function g(a = x) { return a; }
+        return g();
+      }`;
+    expectVM(src, "f", 10);
   });
 });

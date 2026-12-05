@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM, runVMAsync } from "./helpers.js";
+import { native, runVM, runVMAsync, expectVM } from "./helpers.js";
 
 describe("显式资源管理 using / await using", () => {
   it("基本 using 语句", () => {
@@ -134,5 +134,18 @@ describe("显式资源管理 using / await using", () => {
     return expect(runVMAsync(src, "f")).resolves.toEqual(
       await native(src, "f"),
     );
+  });
+
+  it("using 逆序释放", () => {
+    const src = `
+      function f() {
+        var log = [];
+        {
+          using a = { [Symbol.dispose]() { log.push("a"); } },
+                b = { [Symbol.dispose]() { log.push("b"); } };
+        }
+        return log;
+      }`;
+    expectVM(src, "f", ["b", "a"]);
   });
 });

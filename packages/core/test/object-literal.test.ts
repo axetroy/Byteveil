@@ -27,4 +27,9 @@ describe("对象与数组字面量", () => {
     const src = `function f() { return [1, , 3]; }`;
     expectVM(src, "f", [1, undefined, 3]);
   });
+
+  it("对象展开", () => {
+    const src = `function f() { return { ...{ a: 1 }, b: 2 }; }`;
+    expectVM(src, "f", { a: 1, b: 2 });
+  });
 });

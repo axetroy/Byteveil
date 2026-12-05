@@ -68,4 +68,23 @@ describe("闭包：共享可变状态", () => {
       }`;
     expectVM(src, "f", [15, 20]);
   });
+
+  it("var 循环变量共享", () => {
+    const src = `
+      function f() {
+        var r = [];
+        for (var i = 0; i < 3; i++) { r.push(() => i); }
+        return r.map(g => g());
+      }`;
+    expectVM(src, "f", [3, 3, 3]);
+  });
+
+  it("递归（斐波那契）", () => {
+    const src = `
+      function f() {
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+        return fib(10);
+      }`;
+    expectVM(src, "f", 55);
+  });
 });
