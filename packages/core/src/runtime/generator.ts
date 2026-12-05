@@ -233,7 +233,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 17: frame.stack.push(-pop(frame.stack)); break;
         case 18: { var t18 = r.u32(); r.pos = t18; break; }
         case 19: { var t19 = r.u32(); if (!pop(frame.stack)) { r.pos = t19; } break; }
-        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment, callee.home)); } else { pushFrame(frames, module, callee.functionId, thisArg, argv, callee.environment, callee.home); } } else { frame.stack.push(callHost(callee, thisArg, argv)); } break; }
+        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment, callee.home)); } else { var fnMeta = module.functions[callee.functionId]; var isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false; var t20 = isStrict && (thisArg === globalThis || thisArg === rt.globals) ? undefined : (!isStrict && thisArg === undefined ? rt.globals : thisArg); pushFrame(frames, module, callee.functionId, t20, argv, callee.environment, callee.home); } } else { frame.stack.push(callHost(callee, thisArg, argv)); } break; }
         case 21: { var rv = frame.constructResult !== undefined ? frame.constructResult : frame.stack.pop(); frames.pop(); if (frames.length > 0) { frames[frames.length - 1].stack.push(rv); } else { return rv; } break; }
         case 22: throw pop(frame.stack);
         case 23: return undefined;
@@ -344,7 +344,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var rt = this;
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
-    var fn = function () { return rt.callSync(fid, env, this, arguments, home, new.target); };
+    var fn = function () { var t = this; if (!strict && t === undefined) { t = rt.globals; } return rt.callSync(fid, env, t, arguments, home, new.target); };
     var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
     Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });

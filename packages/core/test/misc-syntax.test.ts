@@ -36,7 +36,12 @@ describe("数组空位（elision）", () => {
   });
 });
 
-describe("this 绑定（strict）", () => {
+describe("this 绑定（sloppy / strict）", () => {
+  it("sloppy 普通调用 this 为全局对象", () => {
+    const src = `function f() { return (function () { return this; })() === globalThis; }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
   it("strict 普通调用 this 为 undefined", () => {
     const src = `function f() { "use strict"; return this === undefined; }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));

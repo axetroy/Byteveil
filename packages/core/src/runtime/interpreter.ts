@@ -147,6 +147,18 @@ function popStack(frame: VMFrame): unknown {
   return frame.stack.pop();
 }
 
+/** 归一 this：strict 下 undefined 保持；sloppy 下 undefined → 全局对象。 */
+function coerceThis(
+  thisArg: unknown,
+  strict: boolean,
+  globals: object,
+): unknown {
+  if (strict && (thisArg === globalThis || thisArg === globals))
+    return undefined;
+  if (!strict && thisArg === undefined) return globals;
+  return thisArg;
+}
+
 function pushFrame(
   frames: VMFrame[],
   module: BytecodeModule,
@@ -827,11 +839,13 @@ function* runGenerator(
                 ),
               );
             } else {
+              const fnMeta = module.functions[callee.functionId];
+              const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
               pushFrame(
                 frames,
                 module,
                 callee.functionId,
-                thisArg,
+                coerceThis(thisArg, isStrict, rt.globals),
                 argv,
                 callee.environment,
                 callee.home,
@@ -860,11 +874,13 @@ function* runGenerator(
                 ),
               );
             } else {
+              const fnMeta = module.functions[handle.functionId];
+              const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
               pushFrame(
                 frames,
                 module,
                 handle.functionId,
-                thisArg,
+                coerceThis(thisArg, isStrict, rt.globals),
                 argv,
                 handle.environment,
                 handle.home,
@@ -1222,8 +1238,10 @@ class Runtime {
     const meta = this.module.functions[functionId];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     const fn = function (this: unknown, ...args: unknown[]) {
+      // sloppy 函数普通调用：undefined this 归一为全局对象（strict 保持 undefined）。
+      const t = !strict && this === undefined ? rt.globals : this;
       // new.target 由调用方式决定：Reflect.construct 时为构造函数本身，普通调用为 undefined。
-      return rt.callSync(functionId, environment, this, args, home, new.target);
+      return rt.callSync(functionId, environment, t, args, home, new.target);
     };
     const name =
       meta && meta.nameIndex !== NO_NAME
@@ -1266,13 +1284,7 @@ class Runtime {
   ): unknown {
     const meta = this.module.functions[functionId];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
-    // 严格模式函数以 undefined 作为 this（sloppy 包装器会传入全局对象）。
-    if (strict && (thisArg === globalThis || thisArg === this.globals)) {
-      thisArg = undefined;
-    } else if (!strict && thisArg === undefined) {
-      // sloppy 模式普通调用：undefined this 归一为全局对象。
-      thisArg = this.globals;
-    }
+    thisArg = coerceThis(thisArg, strict, this.globals);
     if (isGeneratorFunction(this.module, functionId)) {
       return makeGeneratorObject(this, functionId, environment, thisArg, args);
     }

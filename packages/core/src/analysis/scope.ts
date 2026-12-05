@@ -299,7 +299,8 @@ export class ScopeAnalyzer {
       fixedParamCount: 0,
       classByNode: new Map(),
       async: fn.async,
-      strict: false,
+      // 严格性沿作用域链继承（父严格则子严格），自身 "use strict" 指令再置真。
+      strict: parent ? parent.analyzed.strict : false,
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
     };
