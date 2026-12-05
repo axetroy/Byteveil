@@ -180,20 +180,18 @@
 
 ## 12. ES2025
 
-| 语法                                                                                                                   | 状态 | 备注                       |
-| ---------------------------------------------------------------------------------------------------------------------- | ---- | -------------------------- |
-| 显式资源管理 `using` / `await using`                                                                                   | ✅   |                            |
-| `Float16Array`                                                                                                         | ✅   |                            |
-| `RegExp.escape`                                                                                                        | ✅   |                            |
-| `Promise.try`                                                                                                          | ✅   |                            |
-| `Iterator` 助手（`map`/`filter`/`take`/`drop`/`flatMap`/`reduce`/`toArray` 等）                                        | ✅   |                            |
-| `Set` 集合运算（`union`/`intersection`/`difference`/`symmetricDifference`/`isSubsetOf`/`isSupersetOf`/`isDisjointOf`） | ✅   |                            |
-| `Error.isError`                                                                                                        | ✅   |                            |
-| `Atomics.pause`                                                                                                        | ✅   |                            |
-| `Uint8Array` 编解码（`toBase64`/`toHex`/`fromBase64`/`fromHex`）                                                       | ✅   |                            |
-| 正则修饰符 `(?i:...)` / `v` flag                                                                                       | ✅   |                            |
-| `import defer` / `import source`（提案）                                                                               | ❌   | 未进入标准，解析器层面拒绝 |
-| 装饰器（提案）                                                                                                         | ❌   | 未进入标准，解析器层面拒绝 |
+| 语法                                                                                                                   | 状态 | 备注 |
+| ---------------------------------------------------------------------------------------------------------------------- | ---- | ---- |
+| 显式资源管理 `using` / `await using`                                                                                   | ✅   |      |
+| `Float16Array`                                                                                                         | ✅   |      |
+| `RegExp.escape`                                                                                                        | ✅   |      |
+| `Promise.try`                                                                                                          | ✅   |      |
+| `Iterator` 助手（`map`/`filter`/`take`/`drop`/`flatMap`/`reduce`/`toArray` 等）                                        | ✅   |      |
+| `Set` 集合运算（`union`/`intersection`/`difference`/`symmetricDifference`/`isSubsetOf`/`isSupersetOf`/`isDisjointOf`） | ✅   |      |
+| `Error.isError`                                                                                                        | ✅   |      |
+| `Atomics.pause`                                                                                                        | ✅   |      |
+| `Uint8Array` 编解码（`toBase64`/`toHex`/`fromBase64`/`fromHex`）                                                       | ✅   |      |
+| 正则修饰符 `(?i:...)` / `v` flag                                                                                       | ✅   |      |
 
 ---
 
@@ -204,7 +202,6 @@
 - **语句**：`with`
 - **顶层**：`await`（VM 为函数入口模型，无模块顶层）
 - **提案 / 非标准**：装饰器、`import defer` / `import source` 等未进入 ECMAScript 标准的语法
-- **说明**：`with` 已在 Test262 忽略清单中（见 `tests/test262/ignore.txt`），不纳入覆盖率。
 
 ## 14. 限制汇总（🟡 明细）
 
