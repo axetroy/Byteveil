@@ -150,4 +150,107 @@ console.log(untouched());`;
     expect(code).toContain('function untouched() { return "keep me"; }');
     expect((await runNode(code)).trim()).toBe("keep me");
   });
+
+  it("用户覆盖 Array.prototype[Symbol.iterator] 后数组解构仍可迭代", async () => {
+    const src = `/* @virtualize */
+function run() {
+  var orig = Array.prototype[Symbol.iterator];
+  Array.prototype[Symbol.iterator] = function* () {
+    if (this.length > 0) yield this[0];
+    if (this.length > 1) yield this[1];
+    if (this.length > 2) yield 42;
+  };
+  try {
+    var [x, y, z] = [1, 2, 3];
+    return [x, y, z].join(",");
+  } finally {
+    Array.prototype[Symbol.iterator] = orig;
+  }
+}
+console.log(run());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("1,2,42");
+  });
+
+  it("用户覆盖 Array.prototype[Symbol.iterator] 为生成器后 for-of 仍可迭代", async () => {
+    const src = `/* @virtualize */
+function run() {
+  var orig = Array.prototype[Symbol.iterator];
+  Array.prototype[Symbol.iterator] = function* () {
+    for (var i = 0; i < this.length; i++) yield this[i] * 2;
+  };
+  try {
+    var out = [];
+    for (var v of [1, 2, 3]) { out.push(v); }
+    return out.join(",");
+  } finally {
+    Array.prototype[Symbol.iterator] = orig;
+  }
+}
+console.log(run());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("2,4,6");
+  });
+
+  it("派生类继承内置构造器 Map（自包含运行时）", async () => {
+    const src = `/* @virtualize */
+function run() {
+  class C extends Map {
+    constructor() { super(); this.set("a", 1); }
+  }
+  var c = new C();
+  return [c instanceof Map, c.size, c.get("a")].join(",");
+}
+console.log(run());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("true,1,1");
+  });
+
+  it("派生类继承内置构造器 Array（自包含运行时）", async () => {
+    const src = `/* @virtualize */
+function run() {
+  class C extends Array {
+    constructor() { super(1, 2, 3); }
+  }
+  var c = new C();
+  return [c instanceof Array, c.length, c[2]].join(",");
+}
+console.log(run());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("true,3,3");
+  });
+
+  it("类方法中的 super（实例 / 静态 / 箭头）在自包含运行时正确", async () => {
+    const src = `/* @virtualize */
+function run() {
+  class A {
+    get x() { return 2; }
+    m() { return 1; }
+    static s() { return 10; }
+  }
+  class B extends A {
+    m() {
+      var f = () => super.x;
+      return super.x + super.m() + f();
+    }
+    static s() { return super.s() + 5; }
+  }
+  return [new B().m(), B.s()].join(",");
+}
+console.log(run());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("5,15");
+  });
+
+  it("空值合并用作计算属性键在自包含运行时正确", async () => {
+    const src = `/* @virtualize */
+function run() {
+  var x;
+  var o = { 1: 5, m() { return 7; } };
+  return [o[x ?? 1], o[x ?? "m"]()].join(",");
+}
+console.log(run());`;
+    const { code } = obfuscate(src);
+    expect((await runNode(code)).trim()).toBe("5,7");
+  });
 });

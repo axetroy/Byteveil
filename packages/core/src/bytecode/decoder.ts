@@ -105,6 +105,7 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
   for (let i = 0; i < functionCount; i++) {
     const nameIndex = reader.readU32();
     const paramCount = reader.readU32();
+    const length = reader.readU32();
     const localCount = reader.readU32();
     const codeOffset = reader.readU32();
     const codeLength = reader.readU32();
@@ -113,6 +114,7 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
     functions.push({
       nameIndex: nameIndex === NO_NAME ? NO_NAME : nameIndex,
       paramCount,
+      length,
       localCount,
       codeOffset,
       codeLength,

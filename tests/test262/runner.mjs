@@ -29,6 +29,7 @@ function option(name, fallback) {
 const filter = option("filter", "");
 const feature = option("feature", "");
 const limit = Number(option("limit", "0")) || 0;
+const offset = Number(option("offset", "0")) || 0;
 
 if (!existsSync(languageRoot)) {
   console.error("找不到 Test262 子模块，请先执行：git submodule update --init test262");
@@ -156,7 +157,9 @@ for await (const file of walk(languageRoot)) {
   cases.push({ rel, info, groups: matchedGroups.map((g) => g.name) });
 }
 cases.sort((a, b) => a.rel.localeCompare(b.rel));
-const selected = limit > 0 ? cases.slice(0, limit) : cases;
+const selected = limit > 0
+  ? cases.slice(offset, offset + limit)
+  : cases.slice(offset);
 
 const harnessCache = new Map();
 function loadHarness(includes) {
@@ -210,18 +213,27 @@ for (let i = 0; i < workerCount; i++) {
   workers.push(new Worker(workerPath));
 }
 
-// 分发批次
+// 分发批次。每个 worker 同一时刻只承载一个批次：批次完成后继续交给同一个
+// worker，避免并发复用导致同一消息被多个 once 监听器重复接收（会丢失批次）。
 let batchIdx = 0;
-function dispatch() {
+let activeBatches = 0;
+let finishing = false;
+
+function finishIfDone() {
+  if (finishing || activeBatches > 0 || batchIdx < batches.length) return;
+  finishing = true;
+  Promise.all(workers.map((w) => w.terminate())).then(() => {
+    done = total;
+  });
+}
+
+function dispatch(worker) {
   if (batchIdx >= batches.length) {
-    // 所有批次完成，关闭 worker
-    Promise.all(workers.map((w) => w.terminate())).then(() => {
-      done = total;
-    });
+    finishIfDone();
     return;
   }
   const batch = batches[batchIdx++];
-  const worker = workers[batchIdx % workers.length];
+  activeBatches++;
   runBatch(worker, batch).then((batchResults) => {
     for (const r of batchResults) {
       // 从 selected 中找到对应的 groups/features
@@ -237,14 +249,17 @@ function dispatch() {
     if (done % 500 === 0 || done === total) {
       console.log(`  进度: ${done}/${total}`);
     }
-    dispatch();
+    activeBatches--;
+    dispatch(worker);
+    finishIfDone();
   });
 }
 
 // 启动
-for (let i = 0; i < workerCount && i < batches.length; i++) {
-  dispatch();
+for (let i = 0; i < workerCount; i++) {
+  dispatch(workers[i]);
 }
+finishIfDone();
 
 // 等待完成
 await new Promise((resolve) => {

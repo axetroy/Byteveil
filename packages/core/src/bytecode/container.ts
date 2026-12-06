@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 
 /** 常量池可存储的值类型。 */
 export type Constant =
@@ -21,6 +21,8 @@ export interface FunctionEntry {
   readonly nameIndex: number;
   /** 形参个数（对应局部槽位 0..paramCount-1）。 */
   readonly paramCount: number;
+  /** 函数 length（首个默认 / rest 形参之前的形参个数）。 */
+  readonly length: number;
   /** 局部槽位总数（含形参）。 */
   readonly localCount: number;
   /** 代码段内的起始偏移。 */

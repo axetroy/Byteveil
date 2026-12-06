@@ -57,4 +57,25 @@ describe("异步生成器 async function*（含内层 await）", () => {
       }`;
     await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
+
+  it("参数解构错误在调用时抛出", async () => {
+    const src = `
+      async function f() {
+        async function* g([[x]]) {}
+        try { g([null]); return 'no-throw'; }
+        catch (e) { return e instanceof TypeError; }
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
+
+  it("参数解构在 prologue 完成后再恢复 body", async () => {
+    const src = `
+      async function f() {
+        async function* g([[x]]) { yield x; }
+        var it = g([['ok']]);
+        var r = await it.next();
+        return r.value;
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
 });

@@ -9,6 +9,12 @@
 import type { BindingId } from "../analysis/binding.js";
 import type { FunctionIR, IRInstruction } from "./nodes.js";
 
+/**
+ * 栈深度数据流的上限。正常函数的操作数栈远低于此值；一旦超过，说明存在
+ * 净效应为正的环（例如回边未清理临时值），继续传播会无限增长而不是报错。
+ */
+const MAX_STACK_DEPTH = 4096;
+
 /** 计算单条指令对操作数栈的净影响（入栈为正，出栈为负）。 */
 function stackEffect(instruction: IRInstruction): number {
   switch (instruction.op) {
@@ -37,6 +43,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "set-priv":
       return -2;
+    case "init-priv":
+      return -2;
     case "get-priv-static":
       return 1;
     case "set-priv-static":
@@ -47,6 +55,8 @@ function stackEffect(instruction: IRInstruction): number {
     case "store-up":
     case "pop":
     case "get-property":
+    case "set-construct-result":
+    case "super-construct-spread":
     case "binary":
       return -1;
     case "binary-const":
@@ -80,6 +90,18 @@ function stackEffect(instruction: IRInstruction): number {
       return 1 - instruction.argc; // 弹出 argc 个参数，压入 Promise
     case "typeof-global":
       return 0; // 弹出名字字符串，压入 "undefined" 或类型字符串
+    case "to-property-key":
+      return 0; // 弹出任意值，压入 ToPropertyKey 结果
+    case "define-field":
+      return -3; // 弹出 recv + key + value
+    case "set-this":
+      return -1; // 弹出值，覆盖当前帧 this
+    case "set-handle-brand":
+      return -1; // 弹出品牌值，附加到栈顶函数句柄
+    case "init-brand":
+      return 0; // 使用当前帧 this 与 brand，无栈效应
+    case "brand-check":
+      return -1; // 弹出接收者并做品牌检查
     case "super-get":
       return -1; // 弹出 key + home，压入 Reflect.get(home, key, this)
     case "make-accessor":
@@ -92,6 +114,8 @@ function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出迭代器，压入 next() 结果
     case "iterator-close":
       return -1; // 弹出迭代器
+    case "iterator-close-throw":
+      return -1; // 弹出迭代器；关闭过程中的错误被吞掉
     case "prologue-end":
       return 0; // 伪指令，无栈效应
   }
@@ -178,6 +202,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       if (depth < 0) {
         throw new Error(
           `IR verification failed: block ${id} operand stack underflow`,
+        );
+      }
+      if (depth > MAX_STACK_DEPTH) {
+        throw new Error(
+          `IR verification failed: block ${id} operand stack depth ${depth} exceeds ${MAX_STACK_DEPTH} (unbalanced back edge?)`,
         );
       }
     }

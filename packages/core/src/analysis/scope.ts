@@ -123,7 +123,8 @@ export type ParamPattern =
 export interface AnalyzedFunction {
   readonly id: number;
   readonly fn: FunctionLikeNode;
-  readonly name: string;
+  /** 函数名；匿名函数可在分析期按 NamedEvaluation 推断（赋值 / 属性名）。 */
+  name: string;
   readonly params: BindingId[];
   readonly locals: BindingId[];
   /** 提升的 var 绑定（函数入口初始化为 undefined）。 */
@@ -143,6 +144,8 @@ export interface AnalyzedFunction {
   readonly paramTemps: (BindingId | undefined)[];
   /** 固定形参数量（不含 rest），即函数表 paramCount。 */
   fixedParamCount: number;
+  /** 函数 length：首个默认 / rest 形参之前的固定形参数量。 */
+  length: number;
   /** 类节点 → 类信息（构造函数 / 方法）。 */
   readonly classByNode: Map<Node, ClassInfo>;
   /** 若本函数是某个类的方法 / 构造器，则为其所属类的信息（用于解析 #私有成员）。 */
@@ -161,6 +164,8 @@ export interface AnalyzedFunction {
   argumentsBinding?: BindingId;
   /** 隐藏 @newTarget 绑定（非箭头函数，词法 new.target 捕获）。 */
   newTargetBinding?: BindingId;
+  /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
+  isDerivedConstructor: boolean;
 }
 
 interface FuncContext {
@@ -318,12 +323,14 @@ export class ScopeAnalyzer {
       declarationPatterns: new Map(),
       paramTemps: [],
       fixedParamCount: 0,
+      length: 0,
       classByNode: new Map(),
       async: fn.async,
       // 严格性沿作用域链继承（父严格则子严格），自身 "use strict" 指令再置真。
       strict: parent ? parent.analyzed.strict : false,
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
+      isDerivedConstructor: false,
       // 箭头函数不创建新的 this 上下文，继承父函数的 classInfo 以支持私有字段访问。
       classInfo:
         fn.type === "ArrowFunctionExpression"
@@ -388,6 +395,11 @@ export class ScopeAnalyzer {
     analyzed.fixedParamCount = analyzed.paramPatterns.filter(
       (pattern) => pattern.kind !== "rest",
     ).length;
+    // 函数 length：首个默认参数（AssignmentPattern）或 rest 之前的形参个数。
+    for (const p of paramNodes) {
+      if (p.type === "RestElement" || p.type === "AssignmentPattern") break;
+      analyzed.length++;
+    }
 
     // 非箭头函数：在形参槽之后声明隐藏 @this / @arguments 绑定（词法捕获）。
     // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
@@ -446,6 +458,20 @@ export class ScopeAnalyzer {
     return analyzed;
   }
 
+  /**
+   * 匿名函数 / 箭头函数的 NamedEvaluation 取名：仅当子函数尚无显式名时写入。
+   * 调用前须已 visitExpression，使 childByNode 建立映射。
+   */
+  private inferFunctionName(
+    node: Node | undefined,
+    name: string,
+    ctx: FuncContext,
+  ): void {
+    if (!node || name === "" || name === "<anonymous>") return;
+    const child = ctx.analyzed.childByNode.get(node);
+    if (child && child.name === "") child.name = name;
+  }
+
   /** 递归声明参数模式中的绑定，返回模式描述。 */
   private declarePattern(
     node: Node,
@@ -469,6 +495,10 @@ export class ScopeAnalyzer {
         );
         const def = asNode(field(node, "right"))!;
         this.visitExpression(def, ctx);
+        // 默认值中的匿名函数：按 NamedEvaluation 取绑定名。
+        if (left.kind === "identifier") {
+          this.inferFunctionName(def, left.name ?? "", ctx);
+        }
         return { kind: "default", left, defaultExpr: def };
       }
       case "RestElement": {
@@ -566,6 +596,10 @@ export class ScopeAnalyzer {
         const left = this.resolvePattern(asNode(field(node, "left"))!, ctx);
         const def = asNode(field(node, "right"))!;
         this.visitExpression(def, ctx);
+        // 解构赋值默认值：匿名函数按 NamedEvaluation 取绑定名。
+        if (left.kind === "identifier") {
+          this.inferFunctionName(def, left.name ?? "", ctx);
+        }
         return { kind: "default", left, defaultExpr: def };
       }
       case "RestElement": {
@@ -813,6 +847,13 @@ export class ScopeAnalyzer {
         info,
       );
       const kind = String(field(method, "kind"));
+      // 类体始终处于严格模式（无论外层脚本是否严格）。
+      child.strict = true;
+      // 类方法 / 访问器：匿名函数按方法键推断 name（getter/setter 带前缀）。
+      if (computedIndex === undefined && child.name === "") {
+        child.name =
+          kind === "get" || kind === "set" ? `${kind} ${name}` : name;
+      }
       if (kind === "get" || kind === "set") {
         // 访问器：经 defineProperty 安装，函数体在自身作用域分析（可闭包外部绑定）。
         info.accessors.push({
@@ -834,6 +875,10 @@ export class ScopeAnalyzer {
     const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
     if (ctorNode !== undefined) {
       const child = this.analyzeFunction(ctorNode, ctx, ctx.currentScope, info);
+      // 派生类构造器在 super() 之前 this 未初始化，运行期据此做 TDZ 检查。
+      child.isDerivedConstructor = isDerived;
+      // 类构造器同样处于严格模式。
+      child.strict = true;
       info.ctor = child.id;
     }
     return info;
@@ -960,6 +1005,9 @@ export class ScopeAnalyzer {
         left: member,
         operator: "=",
         right,
+        // 标记为「字段声明初始化」：私有字段须先在接收者上安装品牌，
+        // 与普通赋值（要求品牌已存在）区分，否则声明前的访问无法按规范抛错。
+        ...(f.isPrivate === true ? { bvPrivInit: true } : {}),
       }),
     });
   }
@@ -1085,7 +1133,15 @@ export class ScopeAnalyzer {
           if (!idNode) continue;
           // 已在块入口预声明：跳过重复声明，仅访问初始化表达式。
           if (this.predeclared.has(idNode)) {
-            this.visitExpression(asNode(field(declarator, "init")), ctx);
+            const initNode = asNode(field(declarator, "init"));
+            this.visitExpression(initNode, ctx);
+            if (idNode.type === "Identifier") {
+              this.inferFunctionName(
+                initNode,
+                String(field(idNode, "name")),
+                ctx,
+              );
+            }
             continue;
           }
           if (idNode.type !== "Identifier") {
@@ -1102,6 +1158,13 @@ export class ScopeAnalyzer {
             ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
           }
           this.visitExpression(asNode(field(declarator, "init")), ctx);
+          if (idNode.type === "Identifier") {
+            this.inferFunctionName(
+              asNode(field(declarator, "init")),
+              String(field(idNode, "name")),
+              ctx,
+            );
+          }
         }
         return;
       }
@@ -1202,10 +1265,22 @@ export class ScopeAnalyzer {
           const prev = ctx.currentScope;
           ctx.currentScope = catchScope;
           const param = asNode(field(handler, "param"));
-          if (param && param.type === "Identifier") {
-            const name = String(field(param, "name"));
-            const bid = this.declare(ctx, catchScope, name, "let");
-            ctx.analyzed.references.set(param, { binding: bid, depth: 0 });
+          if (param) {
+            if (param.type === "Identifier") {
+              const name = String(field(param, "name"));
+              const bid = this.declare(ctx, catchScope, name, "let");
+              ctx.analyzed.references.set(param, { binding: bid, depth: 0 });
+            } else {
+              // catch 形参支持解构模式：声明其中的绑定并记录初始化描述，
+              // 由 IR 在 catch 入口用异常值执行模式初始化。
+              const pattern = this.declarePattern(
+                param,
+                ctx,
+                catchScope,
+                "let",
+              );
+              ctx.analyzed.declarationPatterns.set(param, pattern);
+            }
           }
           const body = asNode(field(handler, "body"));
           if (body) this.visitStatement(body, ctx, false);
@@ -1315,7 +1390,15 @@ export class ScopeAnalyzer {
 
       case "AssignmentExpression":
         this.visitAssignmentTarget(asNode(field(node, "left")), ctx);
-        this.visitExpression(asNode(field(node, "right")), ctx);
+        {
+          const right = asNode(field(node, "right"));
+          this.visitExpression(right, ctx);
+          // 标识符直接赋值：匿名函数按 NamedEvaluation 取名（成员赋值不推断）。
+          const left = asNode(field(node, "left"));
+          if (field(node, "operator") === "=" && left?.type === "Identifier") {
+            this.inferFunctionName(right, String(field(left, "name")), ctx);
+          }
+        }
         return;
 
       case "UpdateExpression":
@@ -1391,7 +1474,36 @@ export class ScopeAnalyzer {
             if (field(prop, "computed") === true) {
               this.visitExpression(asNode(field(prop, "key")), ctx);
             }
-            this.visitExpression(asNode(field(prop, "value")), ctx);
+            const value = asNode(field(prop, "value"));
+            this.visitExpression(value, ctx);
+            // 对象字面量属性 / 方法 / 访问器：匿名函数按属性名推断 name。
+            const keyNode = asNode(field(prop, "key"));
+            const computed = field(prop, "computed") === true;
+            const kind = String(field(prop, "kind"));
+            const propName = computed
+              ? keyNode?.type === "Literal" &&
+                (typeof field(keyNode, "value") === "string" ||
+                  typeof field(keyNode, "value") === "number")
+                ? String(field(keyNode, "value"))
+                : undefined
+              : keyNode && !computed
+                ? keyNode.type === "Identifier"
+                  ? String(field(keyNode, "name"))
+                  : keyNode.type === "Literal"
+                    ? String(field(keyNode, "value"))
+                    : undefined
+                : undefined;
+            // 属性名 "__proto__" 且非计算键时是原型设置器，不推断函数名。
+            if (
+              propName !== undefined &&
+              !(propName === "__proto__" && !computed)
+            ) {
+              const inferred =
+                kind === "get" || kind === "set"
+                  ? `${kind} ${propName}`
+                  : propName;
+              this.inferFunctionName(value, inferred, ctx);
+            }
           }
         }
         return;
@@ -1522,5 +1634,6 @@ export class ScopeAnalyzer {
 
 function functionName(fn: FunctionLikeNode): string {
   const id = fn.id as { name?: unknown } | null;
-  return id && typeof id.name === "string" ? id.name : "<anonymous>";
+  // 匿名函数的 name 属性为空串（而非展示用的占位符）。
+  return id && typeof id.name === "string" ? id.name : "";
 }

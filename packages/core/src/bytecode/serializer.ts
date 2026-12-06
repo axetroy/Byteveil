@@ -130,6 +130,7 @@ export function serialize(module: BytecodeModule, map?: OpcodeMap): Uint8Array {
   for (const fn of module.functions) {
     writer.u32(fn.nameIndex === NO_NAME ? NO_NAME : fn.nameIndex);
     writer.u32(fn.paramCount);
+    writer.u32(fn.length);
     writer.u32(fn.localCount);
     writer.u32(fn.codeOffset);
     writer.u32(fn.codeLength);

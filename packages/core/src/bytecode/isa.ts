@@ -93,6 +93,26 @@ export const OP = {
   GET_ITERATOR: 81,
   ITERATOR_STEP: 82,
   ITERATOR_CLOSE: 83,
+  /** 派生构造器 super() 后写入构造结果（栈顶值），供 RETURN 返回新 this。 */
+  SET_CONSTRUCT_RESULT: 84,
+  /** 以数组展开实参构造父类：栈 [fn, argsArray] → [result]。 */
+  CONSTRUCT_SPREAD: 85,
+  /** 私有字段声明初始化：安装品牌并写入初值（栈 [recv, value] → []）。 */
+  INIT_PRIV: 86,
+  /** 因 throw 完成而关闭迭代器：忽略 return 取值/调用过程中的所有错误。 */
+  ITERATOR_CLOSE_THROW: 87,
+  /** 弹出值，按 ToPropertyKey 转成字符串 / Symbol 后压回。 */
+  TO_PROPERTY_KEY: 88,
+  /** 定义数据属性：栈 [recv, key, value] → []，失败（如 prototype / 冻结对象）抛 TypeError。 */
+  DEFINE_FIELD: 89,
+  /** 弹出值并覆盖当前帧的 this（静态字段初始化器 / 静态块用）。 */
+  SET_THIS: 90,
+  /** 弹出品牌值，附加到栈顶函数句柄的 brand 字段（类方法 / 访问器）。 */
+  SET_HANDLE_BRAND: 91,
+  /** 为当前 this 添加帧品牌（基类构造器入口；实例品牌初始化）。 */
+  INIT_BRAND: 92,
+  /** 弹出接收者并做 PrivateBrandCheck：帧品牌必须隶属于该对象，否则 TypeError。 */
+  BRAND_CHECK: 93,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -198,6 +218,19 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.GET_ITERATOR]: { name: "GET_ITERATOR", operand: "none" },
   [OP.ITERATOR_STEP]: { name: "ITERATOR_STEP", operand: "none" },
   [OP.ITERATOR_CLOSE]: { name: "ITERATOR_CLOSE", operand: "none" },
+  [OP.ITERATOR_CLOSE_THROW]: {
+    name: "ITERATOR_CLOSE_THROW",
+    operand: "none",
+  },
+  [OP.SET_CONSTRUCT_RESULT]: { name: "SET_CONSTRUCT_RESULT", operand: "none" },
+  [OP.CONSTRUCT_SPREAD]: { name: "CONSTRUCT_SPREAD", operand: "none" },
+  [OP.INIT_PRIV]: { name: "INIT_PRIV", operand: "slot" },
+  [OP.TO_PROPERTY_KEY]: { name: "TO_PROPERTY_KEY", operand: "none" },
+  [OP.DEFINE_FIELD]: { name: "DEFINE_FIELD", operand: "none" },
+  [OP.SET_THIS]: { name: "SET_THIS", operand: "none" },
+  [OP.SET_HANDLE_BRAND]: { name: "SET_HANDLE_BRAND", operand: "none" },
+  [OP.INIT_BRAND]: { name: "INIT_BRAND", operand: "none" },
+  [OP.BRAND_CHECK]: { name: "BRAND_CHECK", operand: "argc" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

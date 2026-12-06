@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile } from "@byteveil/core";
 
-import { expectVM } from "./helpers.js";
+import { expectVM, expectVMMatchesNative } from "./helpers.js";
 
 describe("类与构造调用", () => {
   it("构造函数与方法", () => {
@@ -182,5 +182,105 @@ describe("继承 extends / super", () => {
       }`;
     // super.v 读取原型链（v 是实例自有属性，原型上无 v → undefined）。
     expectVM(src, "f", undefined);
+  });
+
+  it("派生类继承内置构造器 Map", () => {
+    const src = `
+      function f() {
+        class C extends Map {
+          constructor() { super(); this.set("a", 1); }
+        }
+        var c = new C();
+        return [c instanceof Map, c instanceof C, c.size, c.get("a")];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("派生类继承内置构造器 Array", () => {
+    const src = `
+      function f() {
+        class C extends Array {
+          constructor() { super(1, 2, 3); }
+        }
+        var c = new C();
+        return [c instanceof Array, c.length, c[0], c[2]];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("派生类无显式构造器继承内置构造器", () => {
+    const src = `
+      function f() {
+        class C extends Set {}
+        var c = new C();
+        c.add(1);
+        return [c instanceof Set, c.size];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("多层派生类构造链传播 this 与 new.target", () => {
+    const src = `
+      function f() {
+        class A { constructor() { this.a = 1; } }
+        class B extends A { constructor() { super(); this.b = 2; } }
+        class C extends B {
+          constructor() { super(); this.c = this.a + this.b; }
+        }
+        var c = new C();
+        return [c.a, c.b, c.c, c instanceof A, c instanceof B];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("派生类继承内置构造器并添加字段", () => {
+    const src = `
+      function f() {
+        class C extends Map {
+          constructor() { super(); this.extra = 7; }
+        }
+        var c = new C();
+        return [c.extra, c instanceof Map, c.constructor === C];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("类构造器作为普通函数调用抛 TypeError 且不执行构造器", () => {
+    // 与原生一致：不带 new 调用类构造器抛 TypeError，且不进入构造器体。
+    const src = `
+      function f() {
+        var calls = 0;
+        class A { constructor() { calls++; } }
+        class B extends A {}
+        try { B(); } catch (e) { return [e instanceof TypeError, calls]; }
+        return ["no throw", calls];
+      }`;
+    expectVMMatchesNative(src, "f");
+    expectVM(src, "f", [true, 0]);
+  });
+
+  it("extends null 的原型与构造器父级", () => {
+    const src = `
+      function f() {
+        class Foo extends null {}
+        return [
+          Object.getPrototypeOf(Foo.prototype),
+          Object.getPrototypeOf(Foo.prototype.constructor) === Function.prototype,
+          Foo === Foo.prototype.constructor,
+        ];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("super 读取 null 原型的 home 抛 TypeError", () => {
+    const src = `
+      function f() {
+        var caught;
+        var obj = { method() { try { super.x; } catch (e) { caught = e; } } };
+        Object.setPrototypeOf(obj, null);
+        obj.method();
+        return [typeof caught, caught instanceof TypeError];
+      }`;
+    expectVMMatchesNative(src, "f");
   });
 });

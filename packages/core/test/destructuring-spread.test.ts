@@ -141,4 +141,43 @@ describe("解构声明 / spread", () => {
     const src = `function f() { var { a: { b } } = { a: { b: 5 } }; return b; }`;
     expectVM(src, "f", 5);
   });
+
+  it("对象解构 rest 排除已消费键", () => {
+    const src = `function f(o) { const { a, ...rest } = o; return [a, Object.keys(rest).join(",")]; }`;
+    expect(runVM(src, "f", [{ a: 1, b: 2, c: 3 }])).toEqual(
+      native(src, "f", [{ a: 1, b: 2, c: 3 }]),
+    );
+  });
+
+  it("for-of 对象解构 rest（循环内删除已消费键）", () => {
+    const src = `
+      function f(list) {
+        var out = [];
+        for (const { x, ...rest } of list) {
+          out.push(x, Object.keys(rest).join(","));
+        }
+        return out;
+      }`;
+    const list = [
+      { x: 1, y: 2, z: 3 },
+      { x: 4, extra: 5 },
+    ];
+    expect(runVM(src, "f", [list])).toEqual(native(src, "f", [list]));
+  });
+
+  it("for-of 嵌套解构 rest", () => {
+    const src = `
+      function f(list) {
+        var out = [];
+        for (const { a: [head, ...tail], ...rest } of list) {
+          out.push(head, tail.join("|"), Object.keys(rest).join(","));
+        }
+        return out;
+      }`;
+    const list = [
+      { a: [1, 2, 3], b: 4 },
+      { a: [5], c: 6, d: 7 },
+    ];
+    expect(runVM(src, "f", [list])).toEqual(native(src, "f", [list]));
+  });
 });

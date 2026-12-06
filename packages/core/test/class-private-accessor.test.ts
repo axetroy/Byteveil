@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 
-import { expectVM } from "./helpers.js";
+import { expectVM, expectVMThrows } from "./helpers.js";
 
 describe("私有访问器 get/set #x", () => {
   it("实例私有 getter", () => {
@@ -87,5 +87,18 @@ describe("私有访问器 get/set #x", () => {
         return new C().read();
       }`;
     expectVM(src, "f", 1);
+  });
+
+  it("只读私有访问器复合赋值抛 TypeError", () => {
+    // 只读私有访问器不可写：PutValue 抛 TypeError（读取与 RHS 求值均已发生）。
+    const src = `
+      function f() {
+        class C {
+          get #field() { return 1; }
+          compoundAssignment() { return this.#field += 1; }
+        }
+        return new C().compoundAssignment();
+      }`;
+    expectVMThrows(src, "f", "TypeError");
   });
 });

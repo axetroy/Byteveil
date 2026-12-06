@@ -68,4 +68,41 @@ describe("try / catch / finally", () => {
       }`;
     expect(runVM(src, "f")).toBe(5);
   });
+
+  it("嵌套函数内的 try / catch 正常捕获（异常表使用绝对偏移）", () => {
+    const src = `
+      function f() {
+        var g = function () {
+          try { throw 1; } catch (e) { return e + 1; }
+        };
+        return g();
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("catch 形参支持数组解构", () => {
+    const src = `
+      function f() {
+        try { throw [1, 2]; } catch ([a, b]) { return a + b; }
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("catch 形参支持对象解构", () => {
+    const src = `
+      function f() {
+        try { throw { message: "boom", code: 7 }; } catch ({ code }) { return code; }
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+
+  it("catch 形参解构失败时向外传播", () => {
+    const src = `
+      function f() {
+        try {
+          try { throw null; } catch ({}) {}
+        } catch (e) { return e instanceof TypeError; }
+      }`;
+    expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
 });

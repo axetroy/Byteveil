@@ -72,4 +72,50 @@ describe("生成器 function* / yield", () => {
     ].join("\n");
     expectVMMatchesNative(src, "f", [5]);
   });
+
+  it("参数解构错误在调用时抛出（数组）", () => {
+    // 生成器调用只执行 prologue（参数初始化），嵌套解构失败必须同步抛出，
+    // 不能延迟到首次 next()。用精确 pauseAt 边界避免跳过 body 起点之后的
+    // 解构续接块。
+    const src = [
+      "function f() {",
+      "  function* g([[x]]) {}",
+      "  try {",
+      "    g([null]);",
+      "    return 'no-throw';",
+      "  } catch (e) {",
+      "    return e instanceof TypeError;",
+      "  }",
+      "}",
+    ].join("\n");
+    expectVMMatchesNative(src);
+  });
+
+  it("参数解构错误在调用时抛出（对象）", () => {
+    const src = [
+      "function f() {",
+      "  function* g({ a }) {}",
+      "  try {",
+      "    g(null);",
+      "    return 'no-throw';",
+      "  } catch (e) {",
+      "    return e instanceof TypeError;",
+      "  }",
+      "}",
+    ].join("\n");
+    expectVMMatchesNative(src);
+  });
+
+  it("参数解构在 prologue 完成后再恢复 body", () => {
+    // 解构续接块排在 body 起点之后，修复后 prologue 必须执行完这些块，
+    // 再在 body 起点精确暂停；首次 next() 应看到解构后的值。
+    const src = [
+      "function f() {",
+      "  function* g([[x]]) { yield x; }",
+      "  var it = g([['ok']]);",
+      "  return it.next().value;",
+      "}",
+    ].join("\n");
+    expectVMMatchesNative(src);
+  });
 });

@@ -111,3 +111,35 @@ export async function expectVMMatchesNativeAsync(
   const vm = await runVMAsync(source, name, args, thisValue, globalObject);
   expect(vm).toEqual(await native(source, name, args, thisValue, globalObject));
 }
+
+/** 捕获同步执行抛出的错误构造器名（无异常时返回空串）。 */
+function thrownName(run: () => unknown): string {
+  try {
+    run();
+  } catch (error) {
+    return (
+      (error as { constructor?: { name?: string } })?.constructor?.name ?? ""
+    );
+  }
+  return "";
+}
+
+/**
+ * 差分断言原生与 VM 都抛出指定类型的错误（按错误构造器名比较）。
+ * 用于异常语义测试：既验证 VM 行为，又确保与宿主一致。
+ */
+export function expectVMThrows(
+  source: string,
+  name: string,
+  errorName: string,
+  args: unknown[] = [],
+  thisValue?: unknown,
+  globalObject?: object,
+): void {
+  expect(
+    thrownName(() => native(source, name, args, thisValue, globalObject)),
+  ).toBe(errorName);
+  expect(
+    thrownName(() => runVM(source, name, args, thisValue, globalObject)),
+  ).toBe(errorName);
+}

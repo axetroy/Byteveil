@@ -24,6 +24,7 @@ interface Fixup {
 interface FunctionState {
   nameIndex: number;
   paramCount: number;
+  length: number;
   localCount: number;
   code: number[];
   labels: Map<string, number>;
@@ -36,6 +37,7 @@ interface FunctionState {
 export interface BeginFunctionOptions {
   name?: string;
   paramCount?: number;
+  length?: number;
   localCount?: number;
   /** 函数标志位（bit0 = async）。 */
   flags?: number;
@@ -64,6 +66,7 @@ export class BytecodeBuilder {
       nameIndex:
         options.name !== undefined ? this.addConstant(options.name) : NO_NAME,
       paramCount,
+      length: options.length ?? paramCount,
       localCount: options.localCount ?? paramCount,
       code: [],
       labels: new Map(),
@@ -190,6 +193,31 @@ export class BytecodeBuilder {
     this.emit(OP.TO_NUMBER);
     return this;
   }
+  toPropertyKey(): this {
+    this.emit(OP.TO_PROPERTY_KEY);
+    return this;
+  }
+  defineField(): this {
+    this.emit(OP.DEFINE_FIELD);
+    return this;
+  }
+  setThis(): this {
+    this.emit(OP.SET_THIS);
+    return this;
+  }
+  setHandleBrand(): this {
+    this.emit(OP.SET_HANDLE_BRAND);
+    return this;
+  }
+  initBrand(): this {
+    this.emit(OP.INIT_BRAND);
+    return this;
+  }
+  brandCheck(isStatic: boolean): this {
+    this.emit(OP.BRAND_CHECK);
+    this.emitU32(isStatic ? 1 : 0);
+    return this;
+  }
   div(): this {
     this.emit(OP.DIV);
     return this;
@@ -306,6 +334,11 @@ export class BytecodeBuilder {
     this.emitU32(priv);
     return this;
   }
+  initPriv(priv: number): this {
+    this.emit(OP.INIT_PRIV);
+    this.emitU32(priv);
+    return this;
+  }
   getPrivStatic(priv: number): this {
     this.emit(OP.GET_PRIV_STATIC);
     this.emitU32(priv);
@@ -348,6 +381,14 @@ export class BytecodeBuilder {
     this.emitU32(argc);
     return this;
   }
+  setConstructResult(): this {
+    this.emit(OP.SET_CONSTRUCT_RESULT);
+    return this;
+  }
+  constructSpread(): this {
+    this.emit(OP.CONSTRUCT_SPREAD);
+    return this;
+  }
   yieldDelegate(): this {
     this.emit(OP.YIELD_DELEGATE);
     return this;
@@ -388,6 +429,10 @@ export class BytecodeBuilder {
   }
   iteratorClose(): this {
     this.emit(OP.ITERATOR_CLOSE);
+    return this;
+  }
+  iteratorCloseThrow(): this {
+    this.emit(OP.ITERATOR_CLOSE_THROW);
     return this;
   }
   addConst(index: number): this {
@@ -532,6 +577,7 @@ export class BytecodeBuilder {
       functions.push({
         nameIndex: fn.nameIndex,
         paramCount: fn.paramCount,
+        length: fn.length,
         localCount: fn.localCount,
         codeOffset: base,
         codeLength: fn.code.length,
@@ -539,11 +585,13 @@ export class BytecodeBuilder {
         bodyOffset: fn.bodyOffset,
       });
       for (const entry of fn.exceptions) {
+        // IR 记录的区间与 handler 是函数内相对偏移；运行期 reader.pos 是
+        // 模块绝对偏移，这里统一加上函数基址，否则嵌套函数的异常表不生效。
         exceptions.push({
           functionId,
-          start: entry.start,
-          end: entry.end,
-          handler: entry.handler,
+          start: base + entry.start,
+          end: base + entry.end,
+          handler: base + entry.handler,
         });
       }
       codeParts.push(...fn.code);

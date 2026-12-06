@@ -61,6 +61,7 @@ export type IRInstruction =
   | { readonly op: "get-proto" }
   | { readonly op: "get-priv"; readonly priv: number }
   | { readonly op: "set-priv"; readonly priv: number }
+  | { readonly op: "init-priv"; readonly priv: number }
   | { readonly op: "get-priv-static"; readonly priv: number }
   | { readonly op: "set-priv-static"; readonly priv: number }
   | { readonly op: "await" }
@@ -85,17 +86,26 @@ export type IRInstruction =
   | { readonly op: "pop" }
   | { readonly op: "call"; readonly argc: number }
   | { readonly op: "super-call"; readonly argc: number }
+  | { readonly op: "set-construct-result" }
+  | { readonly op: "super-construct-spread" }
   | { readonly op: "load-new-target" }
   | { readonly op: "yield-delegate" }
   | { readonly op: "load-import-meta" }
   | { readonly op: "dynamic-import"; readonly argc: number }
   | { readonly op: "typeof-global" }
+  | { readonly op: "to-property-key" }
+  | { readonly op: "define-field" }
+  | { readonly op: "set-this" }
+  | { readonly op: "set-handle-brand" }
+  | { readonly op: "init-brand" }
+  | { readonly op: "brand-check"; readonly static: boolean }
   | { readonly op: "super-get" }
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }
   | { readonly op: "iterator-step" }
   | { readonly op: "iterator-close" }
+  | { readonly op: "iterator-close-throw" }
   | { readonly op: "prologue-end" }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };
@@ -119,6 +129,8 @@ export interface FunctionIR {
   readonly id: number;
   readonly name?: string;
   readonly params: BindingId[];
+  /** 函数 length（用于 Function.prototype.length 语义）。 */
+  readonly length: number;
   readonly locals: BindingId[];
   readonly blocks: BasicBlock[];
   readonly entry: BlockId;
@@ -131,6 +143,8 @@ export interface FunctionIR {
   readonly generator: boolean;
   /** 是否为箭头函数（词法 this / arguments）。 */
   readonly arrow?: boolean;
+  /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
+  readonly derived?: boolean;
   /** 生成器函数 prologue（参数初始化）的指令数。非生成器为 0。 */
   readonly prologueInstructionCount: number;
 }

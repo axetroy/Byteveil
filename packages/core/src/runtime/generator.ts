@@ -10,7 +10,7 @@ import type { OpcodeMap } from "../bytecode/opcode-map.js";
 
 const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   var MAGIC = [66, 86, 66, 67];
-  var FORMAT_VERSION = 3;
+  var FORMAT_VERSION = 4;
   var NO_NAME = 4294967295;
 
   function Reader(bytes, start, end) {
@@ -66,7 +66,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var functions = [];
     for (var f = 0; f < fc; f++) {
       functions.push({
-        nameIndex: r.u32(), paramCount: r.u32(), localCount: r.u32(),
+        nameIndex: r.u32(), paramCount: r.u32(), length: r.u32(), localCount: r.u32(),
         codeOffset: r.u32(), codeLength: r.u32(), flags: r.u32(), bodyOffset: r.u32()
       });
     }
@@ -87,29 +87,72 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   }
 
   function pop(stack) { if (stack.length === 0) { throw new Error("Byteveil VM: operand stack underflow"); } return stack.pop(); }
+  // 内部复制实参：不能用 Array.from —— 它会读取元素的 Symbol.iterator，
+  // 用户覆盖 Array.prototype[Symbol.iterator] 时会把 VM 自身拖入递归。
+  function copyArgs(source) {
+    var out = [];
+    if (source != null) { var n = source.length >>> 0; for (var i = 0; i < n; i++) { out.push(source[i]); } }
+    return out;
+  }
+  // 按 ToPropertyKey 转换：Symbol 保留，其余交给宿主 defineProperty 做
+  // ToPrimitive(hint string) 与字符串化，完整保留规范抛错语义。
+  function toPropertyKey(value) {
+    if (typeof value === "symbol") { return value; }
+    return Reflect.ownKeys(Object.defineProperty({}, value, { value: 0 }))[0];
+  }
   function isHandle(v) { return v != null && (typeof v === "function" || typeof v === "object") && v.__byteveilVM === true; }
+  // 私有品牌映射：对象（实例 / 类句柄）→ 品牌列表。
+  var brands = new WeakMap();
+  function hasBrand(target, brand) {
+    if (target === null || (typeof target !== "object" && typeof target !== "function")) { return false; }
+    if (brand === undefined) { return true; }
+    var list = brands.get(target);
+    return !!list && list.indexOf(brand) !== -1;
+  }
+  function addBrand(target, brand) {
+    if (target === null || brand === undefined || (typeof target !== "object" && typeof target !== "function")) { return; }
+    var list = brands.get(target);
+    if (!list) { brands.set(target, [brand]); }
+    else if (list.indexOf(brand) === -1) { list.push(brand); }
+  }
   function isClassHandle(v) { return (typeof v === "function" || typeof v === "object") && v !== null && v.__byteveilClass === true; }
   var STRICT_RESERVED_RE = /\\b(?:implements|interface|let|package|private|protected|public|static|yield)\\b/;
   var STRICT_EVAL_ARGS_RE = /\\b(?:eval|arguments)\\s*=/;
   function checkStrictEval(code) { if (typeof code !== "string") { return; } if (STRICT_RESERVED_RE.test(code) || STRICT_EVAL_ARGS_RE.test(code)) { throw new SyntaxError("Invalid or unexpected token"); } }
-  function buildClass(rt, proto, ctor, superCtor, ctorEnv) {
+  function buildClass(rt, proto, ctor, superCtor, ctorEnv, brand) {
     var C = function () {
+      // 类构造器禁止作为普通函数调用（不带 new），与原生 class 行为一致。
+      if (new.target === undefined) { throw new TypeError("Class constructor cannot be invoked without 'new'"); }
+      // 以 new.target 构造实例：派生类 super() 时保持原型链与 new.target 传播。
+      var newTarget = new.target || C;
+      if (ctor !== NO_NAME) {
+        var instance = this instanceof C ? this : Object.create(proto);
+        var result = rt.callSync(ctor, ctorEnv, instance, copyArgs(arguments), Object.getPrototypeOf(proto), newTarget, brand);
+        return (typeof result === "object" && result !== null) || typeof result === "function" ? result : instance;
+      }
+      if (superCtor !== undefined) {
+        var result = Reflect.construct(superCtor, copyArgs(arguments), newTarget);
+        addBrand(result, brand);
+        return result;
+      }
       var instance = this instanceof C ? this : Object.create(proto);
-      if (ctor !== NO_NAME) { rt.callSync(ctor, ctorEnv, instance, Array.from(arguments)); }
-      else if (superCtor !== undefined) { Reflect.apply(superCtor, instance, Array.from(arguments)); }
+      addBrand(instance, brand);
       return instance;
     };
     Object.defineProperty(C, "prototype", { value: proto, writable: false });
-    // 只有当原型上没有自有 constructor 属性时，才设置 proto.constructor = C。
-    // 这匹配原生行为：类体中通过计算属性名定义的 "constructor" 方法会覆盖默认 constructor。
-    if (!Object.prototype.hasOwnProperty.call(proto, "constructor")) {
+    // 当原型上没有自有 constructor 属性，或只有预置的 undefined 占位时才设置
+    // proto.constructor = C。这匹配原生行为，且属性顺序保持 constructor 在首位。
+    var ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
+    if (ctorDesc === undefined || ctorDesc.value === undefined) {
       Object.defineProperty(proto, "constructor", { value: C, writable: true, configurable: true, enumerable: false });
     }
     Object.defineProperty(C, "__byteveilClass", { value: true });
     Object.defineProperty(C, "ctor", { value: ctor });
     Object.defineProperty(C, "ctorEnv", { value: ctorEnv });
-    if (superCtor !== undefined) { Object.setPrototypeOf(C, superCtor); }
+    if (superCtor !== undefined && superCtor !== null) { Object.setPrototypeOf(C, superCtor); }
     Object.defineProperty(C, "superCtor", { value: superCtor });
+    // 静态私有方法品牌：类句柄以自身为品牌。
+    addBrand(C, C);
     return C;
   }
   function callHost(fn, thisArg, args) {
@@ -143,20 +186,20 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return !!fn && (fn.flags & 4) !== 0;
   }
 
-  function makeGeneratorObject(rt, fid, env, thisArg, args) {
+  function makeGeneratorObject(rt, fid, env, thisArg, args, brand) {
     var fnEntry = rt.module.functions[fid];
     var bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
     var gen;
     if (bodyOffset > 0) {
       var frames = [];
-      pushFrame(frames, rt.module, fid, thisArg, args, env);
+      pushFrame(frames, rt.module, fid, thisArg, args, env, undefined, undefined, undefined, undefined, brand);
       frames[0].pauseAt = fnEntry.codeOffset + bodyOffset;
-      var prologueGen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, frames);
+      var prologueGen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, frames, brand);
       prologueGen.next();
       frames[0].pauseAt = undefined;
-      gen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, frames);
+      gen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, frames, brand);
     } else {
-      gen = run(rt, fid, args, thisArg, env);
+      gen = run(rt, fid, args, thisArg, env, undefined, undefined, undefined, undefined, undefined, brand);
     }
     var done = false;
     function step(type, value) {
@@ -205,25 +248,27 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     return it;
   }
 
-  function pushFrame(frames, module, fid, thisArg, argv, captured, home, newTarget, startOverride, endOverride) {
+  function pushFrame(frames, module, fid, thisArg, argv, captured, home, newTarget, startOverride, endOverride, brand) {
     var fn = module.functions[fid];
     if (!fn) { throw new Error("Byteveil VM: invalid function index " + fid); }
     var cells = new Array(fn.localCount);
     for (var i = 0; i < fn.localCount; i++) { cells[i] = { value: undefined, initialized: false }; }
     for (var j = 0; j < fn.paramCount; j++) { cells[j].value = argv[j]; cells[j].initialized = true; }
-    var actualHome = typeof home === "function" ? home(thisArg) : home;
-    frames.push({ reader: new Reader(module.code, fn.codeOffset + (startOverride || 0), fn.codeOffset + (endOverride || fn.codeLength)), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: actualHome, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0 });
+    var actualHome = typeof home === "function" && home.__byteveilDynamicHome === true ? home(thisArg) : home;
+    frames.push({ reader: new Reader(module.code, fn.codeOffset + (startOverride || 0), fn.codeOffset + (endOverride || fn.codeLength)), environment: { parent: captured, cells: cells }, stack: [], thisValue: thisArg, args: argv, constructResult: undefined, functionId: fid, homeObject: actualHome, newTarget: newTarget, isArrow: (fn.flags & 8) !== 0, derived: (fn.flags & 16) !== 0, strict: (fn.flags & 2) !== 0, brand: brand !== undefined ? brand : captured });
   }
 
-  function* run(rt, functionId, args, thisValue, captured, home, newTarget, startOverride, endOverride, existingFrames) {
+  function* run(rt, functionId, args, thisValue, captured, home, newTarget, startOverride, endOverride, existingFrames, brand) {
     var module = rt.module;
     var frames = existingFrames || [];
-    if (!existingFrames) { pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget, startOverride, endOverride); }
+    if (!existingFrames) { pushFrame(frames, module, functionId, thisValue, args, captured, home, newTarget, startOverride, endOverride, brand); }
     while (frames.length > 0) {
       var frame = frames[frames.length - 1];
       var r = frame.reader;
-      // 生成器 prologue 暂停：reader 到达 pauseAt 时暂停（不弹帧）。
-      if (frame.pauseAt !== undefined && r.pos >= frame.pauseAt) { return; }
+      // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
+      // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
+      // 续接块，用 >= 会在尚未执行完 prologue 时就提前暂停。
+      if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) { return; }
       if (r.remaining() === 0) {
         frames.pop();
         var ev = frame.constructResult !== undefined ? frame.constructResult : undefined;
@@ -240,14 +285,23 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 4: { var s4 = r.u32(); var c4 = resolveCell(frame, 0, s4); c4.value = pop(frame.stack); c4.initialized = true; break; }
         case 5: { var ni = r.u32(); var gname = module.constants[ni]; if (typeof gname !== "string") { throw new Error("invalid global name index"); } if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)) { frame.stack.push(rt.makeFunction(rt.nameToFunc[gname])); } else { if (!(gname in rt.globals)) { throw new ReferenceError(gname + " is not defined"); } frame.stack.push(Reflect.get(rt.globals, gname)); } break; }
         case 77: { var tn = pop(frame.stack); if (rt.nameToFunc && Object.prototype.hasOwnProperty.call(rt.nameToFunc, tn)) { frame.stack.push("function"); } else { frame.stack.push((tn in rt.globals) ? typeof Reflect.get(rt.globals, tn) : "undefined"); } break; }
-        case 78: { var k78 = pop(frame.stack); var h78 = pop(frame.stack); frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue)); break; }
-        case 79: { var fn79 = r.u32(); var h79 = pop(frame.stack); if (h79 === rt.__byteveilDynamicHome) { h79 = function (thisArg) { return Object.getPrototypeOf(thisArg); }; } frame.stack.push(rt.makeFunction(fn79, frame.environment, h79)); break; }
+        case 78: { var k78 = pop(frame.stack); var h78 = pop(frame.stack); if (h78 === null || h78 === undefined) { throw new TypeError("Byteveil VM: cannot read super property of null"); } frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue)); break; }
+        case 79: { var fn79 = r.u32(); var h79 = pop(frame.stack); if (h79 === rt.__byteveilDynamicHome) { h79 = function (thisArg) { return Object.getPrototypeOf(thisArg); }; h79.__byteveilDynamicHome = true; } frame.stack.push(rt.makeFunction(fn79, frame.environment, h79)); break; }
         case 80: { frame.stack.push(rt.__byteveilDynamicHome); break; }
         case 81: { var v81 = pop(frame.stack); var m81 = Reflect.get(Object(v81), Symbol.iterator); frame.stack.push(Reflect.apply(m81, v81, [])); break; }
         case 82: { var it82 = pop(frame.stack); var nm82 = Reflect.get(Object(it82), "next"); frame.stack.push(Reflect.apply(nm82, it82, [])); break; }
-        case 83: { var it83 = pop(frame.stack); var rm83 = Reflect.get(Object(it83), "return"); if (typeof rm83 === "function") { Reflect.apply(rm83, it83, []); } break; }
-        case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); frame.stack.push(Reflect.get(Object(o6), k6)); break; }
-        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); if (o7 === null || o7 === undefined) { throw new TypeError("cannot set property '" + String(k7) + "' of " + o7); } Reflect.set(Object(o7), k7, v7); break; }
+        case 83: { var it83 = pop(frame.stack); var rm83 = Reflect.get(Object(it83), "return"); if (rm83 === undefined || rm83 === null) { break; } if (typeof rm83 !== "function") { throw new TypeError("Byteveil VM: iterator return method is not callable"); } var rr83 = Reflect.apply(rm83, it83, []); if (rr83 === null || (typeof rr83 !== "object" && typeof rr83 !== "function")) { throw new TypeError("Byteveil VM: iterator return method did not return an object"); } break; }
+        case 87: { var it87 = pop(frame.stack); try { var rm87 = Reflect.get(Object(it87), "return"); if (rm87 !== undefined && rm87 !== null && typeof rm87 === "function") { Reflect.apply(rm87, it87, []); } } catch (e87) { } break; }
+        case 88: frame.stack.push(toPropertyKey(pop(frame.stack))); break;
+        case 89: { var v89 = pop(frame.stack); var k89 = pop(frame.stack); var o89 = pop(frame.stack); Object.defineProperty(Object(o89), k89, { value: v89, writable: true, enumerable: true, configurable: true }); break; }
+        case 90: frame.thisValue = pop(frame.stack); break;
+        case 91: { var b91 = pop(frame.stack); var h91 = frame.stack[frame.stack.length - 1]; h91.brand = b91; break; }
+        case 92: { addBrand(frame.thisValue, frame.brand); break; }
+        case 93: { var st93 = r.u32() === 1; var r93 = pop(frame.stack); var bd93 = frame.brand; if (bd93 !== undefined) { var ex93 = typeof bd93 === "function" ? (st93 ? bd93 : bd93.prototype) : (st93 ? bd93.constructor : bd93); if (!hasBrand(r93, ex93)) { throw new TypeError("Byteveil VM: cannot access private member on non-instance"); } } break; }
+        case 84: frame.constructResult = pop(frame.stack); break;
+        case 85: { var csargs = pop(frame.stack); var csfn = pop(frame.stack); frame.stack.push(Reflect.construct(csfn, csargs, frame.newTarget || csfn)); break; }
+        case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); if (o6 === null || o6 === undefined) { throw new TypeError("cannot read property of " + o6); } frame.stack.push(Reflect.get(Object(o6), k6)); break; }
+        case 7: { var v7 = pop(frame.stack); var k7 = pop(frame.stack); var o7 = pop(frame.stack); if (o7 === null || o7 === undefined) { throw new TypeError("cannot set property of " + o7); } if (!Reflect.set(Object(o7), k7, v7) && frame.strict) { throw new TypeError("Cannot assign to read only property " + String(k7) + " of " + typeof o7); } break; }
         case 8: frame.stack.push(frame.stack[frame.stack.length - 1]); break;
         case 9: pop(frame.stack); break;
         case 10: { var r10 = pop(frame.stack); var l10 = pop(frame.stack); frame.stack.push(l10 + r10); break; }
@@ -260,8 +314,8 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 17: frame.stack.push(-pop(frame.stack)); break;
         case 18: { var t18 = r.u32(); r.pos = t18; break; }
         case 19: { var t19 = r.u32(); if (!pop(frame.stack)) { r.pos = t19; } break; }
-        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment, callee.home)); } else { var fnMeta = module.functions[callee.functionId]; var isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false; var t20 = isStrict && (thisArg === globalThis || thisArg === rt.globals) ? undefined : (!isStrict && thisArg === undefined ? rt.globals : thisArg); pushFrame(frames, module, callee.functionId, t20, argv, callee.environment, callee.home); } } else { var fnMeta20 = module.functions[frame.functionId]; var isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false; if (isStrict20 && callee === rt.globals.eval && typeof argv[0] === "string") { checkStrictEval(argv[0]); } frame.stack.push(callHost(callee, thisArg, argv)); } break; }
-        case 21: { var rv = frame.constructResult !== undefined ? frame.constructResult : frame.stack.pop(); frames.pop(); if (frames.length > 0) { frames[frames.length - 1].stack.push(rv); } else { return rv; } break; }
+        case 20: { var argc = r.u32(); var argv = frame.stack.splice(frame.stack.length - argc, argc); var callee = pop(frame.stack); var thisArg = pop(frame.stack); if (isHandle(callee)) { if (isGenerator(module, callee.functionId)) { frame.stack.push(makeGeneratorObject(rt, callee.functionId, callee.environment, thisArg, argv, callee.brand)); } else if (isAsync(module, callee.functionId)) { frame.stack.push(rt.spawn(callee.functionId, argv, thisArg, callee.environment, callee.home, undefined, callee.brand)); } else { var fnMeta = module.functions[callee.functionId]; var isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false; var t20 = isStrict && (thisArg === globalThis || thisArg === rt.globals) ? undefined : (!isStrict && thisArg === undefined ? rt.globals : thisArg); pushFrame(frames, module, callee.functionId, t20, argv, callee.environment, callee.home, undefined, undefined, undefined, callee.brand); } } else { var fnMeta20 = module.functions[frame.functionId]; var isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false; if (isStrict20 && callee === rt.globals.eval && typeof argv[0] === "string") { checkStrictEval(argv[0]); } frame.stack.push(callHost(callee, thisArg, argv)); } break; }
+        case 21: { var rv; if (frame.derived) { var exp = frame.stack.length > 0 ? frame.stack.pop() : undefined; if (exp === undefined) { if (frame.constructResult === undefined) { throw new ReferenceError("Byteveil VM: must call super() before returning from a derived constructor"); } rv = frame.constructResult; } else if (exp === null || (typeof exp !== "object" && typeof exp !== "function")) { throw new TypeError("Byteveil VM: derived constructor may only return an object or undefined"); } else { rv = exp; } } else { rv = frame.constructResult !== undefined ? frame.constructResult : frame.stack.pop(); } frames.pop(); if (frames.length > 0) { frames[frames.length - 1].stack.push(rv); } else { return rv; } break; }
         case 22: throw pop(frame.stack);
         case 23: return undefined;
         case 24: { var r24 = pop(frame.stack); var l24 = pop(frame.stack); frame.stack.push(l24 % r24); break; }
@@ -279,25 +333,26 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 35: pop(frame.stack); frame.stack.push(undefined); break;
         case 36: { var d36 = r.u32(); var s36 = r.u32(); var c36 = resolveCell(frame, d36, s36); if (!c36.initialized) { throw new ReferenceError("Byteveil VM: cannot access binding before initialization"); } frame.stack.push(c36.value); break; }
         case 37: { var d37 = r.u32(); var s37 = r.u32(); var c37 = resolveCell(frame, d37, s37); c37.value = pop(frame.stack); c37.initialized = true; break; }
-        case 38: { var f38 = r.u32(); frame.stack.push(rt.makeFunction(f38, frame.environment)); break; }
+        case 38: { var f38 = r.u32(); var isArrow38 = (module.functions[f38].flags & 8) !== 0; frame.stack.push(rt.makeFunction(f38, frame.environment, isArrow38 ? frame.homeObject : undefined, frame.brand)); break; }
         case 39: { var rs = r.u32(); frame.stack.push(frame.args.slice(rs)); break; }
-        case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc, undefined, frame.environment)); break; }
-        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); var home = Object.getPrototypeOf(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv, home, ccallee)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv, home, ccallee); frames[frames.length - 1].constructResult = inst; } } else if (ccallee.superCtor !== undefined) { var sp = ccallee.superCtor; if (isClassHandle(sp) && sp.ctor !== NO_NAME) { var sphome = Object.getPrototypeOf(sp.prototype); rt.callSync(sp.ctor, sp.ctorEnv, inst, cargs, sphome, ccallee); } else { Reflect.apply(sp, inst, cargs); } frame.stack.push(inst); } else { frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
+        case 40: { var mc = r.u32(); var proto = pop(frame.stack); frame.stack.push(buildClass(rt, proto, mc, undefined, frame.environment, proto)); break; }
+        case 41: { var cc = r.u32(); var cargs = frame.stack.splice(frame.stack.length - cc, cc); var ccallee = pop(frame.stack); if (isClassHandle(ccallee)) { var inst = Object.create(ccallee.prototype); var home = Object.getPrototypeOf(ccallee.prototype); if (ccallee.ctor !== NO_NAME) { if (isAsync(module, ccallee.ctor)) { frame.stack.push(rt.spawn(ccallee.ctor, cargs, inst, ccallee.ctorEnv, home, ccallee, undefined, ccallee.prototype)); } else { pushFrame(frames, module, ccallee.ctor, inst, cargs, ccallee.ctorEnv, home, ccallee, undefined, undefined, ccallee.prototype); frames[frames.length - 1].constructResult = (module.functions[ccallee.ctor].flags & 16) !== 0 ? undefined : inst; } } else if (ccallee.superCtor !== undefined) { var sp = ccallee.superCtor; if (isClassHandle(sp) && sp.ctor !== NO_NAME) { var sphome = Object.getPrototypeOf(sp.prototype); rt.callSync(sp.ctor, sp.ctorEnv, inst, cargs, sphome, ccallee, ccallee.prototype); frame.stack.push(inst); } else { var sres = Reflect.construct(sp, cargs, ccallee); addBrand(sres, ccallee.prototype); frame.stack.push(sres); } } else { addBrand(inst, ccallee.prototype); frame.stack.push(inst); } } else if (typeof ccallee === "function") { frame.stack.push(Reflect.construct(ccallee, cargs)); } else { throw new TypeError("Byteveil VM: construct target is not constructible"); } break; }        case 42: { var av = pop(frame.stack); var ar = yield av; frame.stack.push(ar); break; }
         case 72: frame.stack.push(frame.newTarget); break;
         case 75: frame.stack.push(rt.importMeta); break;
         case 76: { var a76 = r.u32(); var v76 = frame.stack.splice(frame.stack.length - a76, a76); frame.stack.push(rt.importFn(v76[0], v76[1])); break; }
-        case 73: { var scargc = r.u32(); var scargv = frame.stack.splice(frame.stack.length - scargc, scargc); var sccallee = pop(frame.stack); var scthis = pop(frame.stack); if (isClassHandle(sccallee) && sccallee.ctor !== NO_NAME) { var schome = Object.getPrototypeOf(sccallee.prototype); frame.stack.push(rt.callSync(sccallee.ctor, sccallee.ctorEnv, scthis, scargv, schome, frame.newTarget)); } else { frame.stack.push(callHost(sccallee, scthis, scargv)); } break; }
+        case 73: { var scargc = r.u32(); var scargv = frame.stack.splice(frame.stack.length - scargc, scargc); var sccallee = pop(frame.stack); var scthis = pop(frame.stack); if (isClassHandle(sccallee) && sccallee.ctor !== NO_NAME) { var schome = Object.getPrototypeOf(sccallee.prototype); var scmeta = module.functions[sccallee.ctor]; pushFrame(frames, module, sccallee.ctor, scthis, scargv, sccallee.ctorEnv, schome, frame.newTarget, undefined, undefined, sccallee.prototype); frames[frames.length - 1].constructResult = (scmeta.flags & 16) !== 0 ? undefined : scthis; } else if (typeof sccallee === "function") { var scres = Reflect.construct(sccallee, scargv, frame.newTarget || sccallee); addBrand(scres, frame.brand); frame.thisValue = scres; frame.constructResult = scres; frame.stack.push(scres); } else { frame.stack.push(callHost(sccallee, scthis, scargv)); } break; }
         case 60: frame.stack.push(+(pop(frame.stack))); break;
         case 61: { var yv = pop(frame.stack); var ys = yield { type: "yield", value: yv }; frame.stack.push(ys); break; }
         case 74: { var ydi = pop(frame.stack); var ydm = Reflect.get(Object(ydi), Symbol.iterator); if (typeof ydm !== "function") { throw new TypeError("Byteveil VM: value is not iterable"); } var ydit = Reflect.apply(ydm, ydi, []); if (ydit === null || (typeof ydit !== "object" && typeof ydit !== "function")) { throw new TypeError("Byteveil VM: iterator is not an object"); } var ydn = Reflect.get(Object(ydit), "next"); if (typeof ydn !== "function") { throw new TypeError("Byteveil VM: iterator has no next method"); } var yds = undefined; for (;;) { var ydr = Reflect.apply(ydn, ydit, [yds]); if (ydr.done) { frame.stack.push(ydr.value); break; } yds = yield { type: "yield", value: ydr.value }; } break; }
         case 62: frame.stack.push(frame.homeObject); break;
-        case 63: { var f63 = r.u32(); var home63 = pop(frame.stack); if (home63 === rt.__byteveilDynamicHome) { home63 = function (thisArg) { return Object.getPrototypeOf(thisArg); }; } frame.stack.push(rt.makeMethod(f63, frame.environment, home63)); break; }
+        case 63: { var f63 = r.u32(); var home63 = pop(frame.stack); if (home63 === rt.__byteveilDynamicHome) { home63 = function (thisArg) { return Object.getPrototypeOf(thisArg); }; home63.__byteveilDynamicHome = true; } frame.stack.push(rt.makeMethod(f63, frame.environment, home63)); break; }
         case 64: { var o64 = pop(frame.stack); frame.stack.push(Object.getPrototypeOf(Object(o64))); break; }
-        case 65: { var c65 = r.u32(); var sc65 = pop(frame.stack); var pr65 = pop(frame.stack); frame.stack.push(buildClass(rt, pr65, c65, sc65, frame.environment)); break; }
-        case 66: { var p66 = r.u32(); var rec66 = pop(frame.stack); var sl66 = rt.privMap(p66).get(rec66); if (sl66 === undefined) { throw new TypeError("Byteveil VM: cannot read private field without an instance from the declaring class"); } var val66 = sl66[p66]; if (val66 && typeof val66 === "object" && "get" in val66 && typeof val66.get === "function") { frame.stack.push(val66.get.call(rec66)); } else { frame.stack.push(val66); } break; }
-        case 67: { var p67 = r.u32(); var v67 = pop(frame.stack); var rec67 = pop(frame.stack); var m67 = rt.privMap(p67); var sl67 = m67.get(rec67); if (sl67 === undefined) { sl67 = {}; m67.set(rec67, sl67); } var cur67 = sl67[p67]; if (cur67 && typeof cur67 === "object" && "set" in cur67 && typeof cur67.set === "function") { cur67.set.call(rec67, v67); } else { sl67[p67] = v67; } break; }
+        case 65: { var c65 = r.u32(); var sc65 = pop(frame.stack); var pr65 = pop(frame.stack); frame.stack.push(buildClass(rt, pr65, c65, sc65, frame.environment, pr65)); break; }
+        case 66: { var p66 = r.u32(); var rec66 = pop(frame.stack); var sl66 = rt.privMap(p66).get(rec66); if (sl66 === undefined || !(p66 in sl66)) { throw new TypeError("Byteveil VM: cannot read private field without an instance from the declaring class"); } var val66 = sl66[p66]; if (val66 && typeof val66 === "object" && "get" in val66 && typeof val66.get === "function") { frame.stack.push(val66.get.call(rec66)); } else { frame.stack.push(val66); } break; }
+        case 67: { var p67 = r.u32(); var v67 = pop(frame.stack); var rec67 = pop(frame.stack); var m67 = rt.privMap(p67); var sl67 = m67.get(rec67); if (sl67 === undefined || !(p67 in sl67)) { throw new TypeError("Byteveil VM: cannot set private field without an instance from the declaring class"); } var cur67 = sl67[p67]; if (cur67 && typeof cur67 === "object" && "set" in cur67 && typeof cur67.set === "function") { cur67.set.call(rec67, v67); } else { sl67[p67] = v67; } break; }
         case 68: { var p68 = r.u32(); frame.stack.push(rt.privStatic[p68]); break; }
         case 69: { var p69 = r.u32(); rt.privStatic[p69] = pop(frame.stack); break; }
+        case 86: { var p86 = r.u32(); var v86 = pop(frame.stack); var rec86 = pop(frame.stack); var m86 = rt.privMap(p86); var sl86 = m86.get(rec86); if (sl86 === undefined) { sl86 = {}; m86.set(rec86, sl86); } sl86[p86] = v86; break; }
         case 43: { var i43 = r.u32(); var l43 = pop(frame.stack); frame.stack.push(l43 + module.constants[i43]); break; }
         case 44: { var i44 = r.u32(); var l44 = pop(frame.stack); frame.stack.push(l44 - module.constants[i44]); break; }
         case 45: { var i45 = r.u32(); var l45 = pop(frame.stack); frame.stack.push(l45 * module.constants[i45]); break; }
@@ -315,7 +370,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 57: { var k57 = pop(frame.stack); var o57 = pop(frame.stack); frame.stack.push(Reflect.deleteProperty(o57, k57)); break; }
         case 70: { var isAsync70 = r.u32() === 1; var res70 = pop(frame.stack); if (res70 === null || res70 === undefined) { frame.stack.push(null); break; } var dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose; var disp70 = res70[dispKey70]; if (!isHandle(disp70) && typeof disp70 !== "function") { throw new TypeError("Byteveil VM: resource has no " + (isAsync70 ? "Symbol.asyncDispose" : "Symbol.dispose") + " method"); } frame.stack.push(disp70); break; }
         case 71: { var isAsync71 = r.u32() === 1; var disp71 = pop(frame.stack); var rec71 = pop(frame.stack); var dres71; if (isHandle(disp71)) { dres71 = rt.callSync(disp71.functionId, disp71.environment, rec71, []); } else if (typeof disp71 === "function") { dres71 = disp71.call(rec71); } else { break; } if (isAsync71) { yield dres71; } break; }
-        case 58: { var ai = frames.length - 1; while (ai > 0 && frames[ai].isArrow) { ai--; } var af = frames[ai]; if (!af.argumentsObject) af.argumentsObject = Array.from(af.args); frame.stack.push(af.argumentsObject); break; }
+        case 58: { var ai = frames.length - 1; while (ai > 0 && frames[ai].isArrow) { ai--; } var af = frames[ai]; if (!af.argumentsObject) af.argumentsObject = copyArgs(af.args); frame.stack.push(af.argumentsObject); break; }
         default: throw new Error("invalid opcode: " + op);
       }
       } catch (err) {
@@ -357,7 +412,7 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     if (!m) { m = new WeakMap(); this.privMaps[pid] = m; }
     return m;
   };
-  Runtime.prototype.spawn = function (fid, argv, thisArg, captured, home, newTarget) {
+  Runtime.prototype.spawn = function (fid, argv, thisArg, captured, home, newTarget, brand) {
     var self = this;
     var resolve, reject;
     var promise = new Promise(function (res, rej) { resolve = res; reject = rej; });
@@ -366,46 +421,56 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
     var gen;
     if (bodyOffset > 0) {
       var frames = [];
-      pushFrame(frames, this.module, fid, thisArg, argv, captured, home, newTarget);
+      pushFrame(frames, this.module, fid, thisArg, argv, captured, home, newTarget, undefined, undefined, brand);
       frames[0].pauseAt = fnEntry.codeOffset + bodyOffset;
-      var prologueGen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, frames);
+      var prologueGen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, frames, brand);
       prologueGen.next();
       frames[0].pauseAt = undefined;
-      gen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, frames);
+      gen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, frames, brand);
     } else {
-      gen = run(this, fid, argv, thisArg, captured, home, newTarget);
+      gen = run(this, fid, argv, thisArg, captured, home, newTarget, undefined, undefined, undefined, brand);
     }
     this.tasks.push({ gen: gen, done: false, waiting: false, hasResume: false, resumeIsError: false, resumeValue: undefined, resumeError: undefined, resolve: resolve, reject: reject });
     return promise;
   };
-  Runtime.prototype.makeMethod = function (fid, env, home) {
-    var handle = { __byteveilVM: true, functionId: fid, environment: env, home: home, __byteveilMethod: true };
-    return handle;
+  Runtime.prototype.makeMethod = function (fid, env, home, brand) {
+    // 方法句柄复用真实函数包装：保证 typeof / length / name 与原生一致，
+    // 同时保留 home 供 super 解析；内部调用仍按 metadata 走帧。
+    var fn = this.makeFunction(fid, env, home, brand);
+    fn.__byteveilMethod = true;
+    return fn;
   };
-  Runtime.prototype.makeFunction = function (fid, env, home) {
+  Runtime.prototype.makeFunction = function (fid, env, home, brand) {
     var rt = this;
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
-    var fn = function () { var t = this; if (!strict && t === undefined) { t = rt.globals; } return rt.callSync(fid, env, t, arguments, home, new.target); };
-    var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
-    Object.defineProperty(fn, "length", { value: meta ? meta.paramCount : 0, configurable: true });
-    Object.defineProperty(fn, "name", { value: nm, configurable: true });
+    // 严格函数句柄本身也由严格包装器创建（函数体内 use strict）：这样
+    // caller / arguments 走 Function.prototype 的毒化访问器，既没有自有属性，
+    // 直接访问时也能抛 TypeError。非严格函数保留 sloppy 包装器以归一 this。
+    var fn;
     if (strict) {
-      var poison = function () { throw new TypeError("'arguments' / 'caller' are not accessible"); };
-      Object.defineProperty(fn, "arguments", { get: poison, configurable: true });
-      Object.defineProperty(fn, "caller", { get: poison, configurable: true });
+      fn = function () { "use strict"; return rt.callSync(fid, env, this, arguments, home, new.target, fn.brand !== undefined ? fn.brand : brand); };
+    } else {
+      fn = function () { var t = this; if (t === undefined) { t = rt.globals; } return rt.callSync(fid, env, t, arguments, home, new.target, fn.brand !== undefined ? fn.brand : brand); };
     }
+    var nm = meta && meta.nameIndex !== NO_NAME ? String(this.module.constants[meta.nameIndex]) : "";
+    Object.defineProperty(fn, "length", { value: meta ? meta.length : 0, configurable: true });
+    Object.defineProperty(fn, "name", { value: nm, configurable: true });
     fn.__byteveilVM = true; fn.functionId = fid; fn.environment = env;
     fn.__functionId = fid; fn.__environment = env;
+    // 保存 home 供内部 CALL 传播到子帧，否则类方法中的 super 解析会拿到 undefined。
+    fn.home = home;
+    fn.brand = brand;
     return fn;
   };
-  Runtime.prototype.callSync = function (fid, env, thisArg, args, home, newTarget) {
+  Runtime.prototype.callSync = function (fid, env, thisArg, args, home, newTarget, brand) {
     var meta = this.module.functions[fid];
     var strict = meta ? (meta.flags & 2) !== 0 : false;
     if (strict && (thisArg === globalThis || thisArg === this.globals)) { thisArg = undefined; }
     else if (!strict && thisArg === undefined) { thisArg = this.globals; }
-    if (isAsync(this.module, fid)) { return this.spawn(fid, Array.from(args), thisArg, env, home, newTarget); }
-    var gen = run(this, fid, Array.from(args), thisArg, env, home, newTarget);
+    if (isGenerator(this.module, fid)) { return makeGeneratorObject(this, fid, env, thisArg, copyArgs(args), brand); }
+    if (isAsync(this.module, fid)) { return this.spawn(fid, copyArgs(args), thisArg, env, home, newTarget, brand); }
+    var gen = run(this, fid, copyArgs(args), thisArg, env, home, newTarget, undefined, undefined, undefined, brand);
     var step = gen.next();
     while (!step.done) { step = gen.next(); }
     return step.value;

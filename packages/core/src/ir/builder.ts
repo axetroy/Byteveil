@@ -66,6 +66,13 @@ interface UsingResource {
   readonly isAsync: boolean;
 }
 
+/** 数组解构中提前求值的成员引用目标（lref），valueTemp 用于稍后写入。 */
+interface PreparedMemberRef {
+  readonly objTemp: BindingId;
+  readonly keyTemp: BindingId;
+  readonly valueTemp: BindingId;
+}
+
 export class IRBuilder {
   private readonly blocks: BasicBlock[] = [];
   private readonly closed = new Set<BlockId>();
@@ -94,6 +101,11 @@ export class IRBuilder {
   }[] = [];
 
   private prologueInstructionCount = 0;
+  /** 数组解构元素提前求值的成员引用：pattern → 已求值的 obj / key / value 槽。 */
+  private readonly preparedMemberRefs = new Map<
+    ParamPattern,
+    PreparedMemberRef
+  >();
 
   constructor(
     private readonly analyzed: AnalyzedFunction,
@@ -112,6 +124,7 @@ export class IRBuilder {
       id: this.analyzed.id,
       name: this.analyzed.name,
       params: this.analyzed.params,
+      length: this.analyzed.length,
       locals,
       blocks: this.blocks,
       entry: 0,
@@ -120,6 +133,7 @@ export class IRBuilder {
       strict: this.analyzed.strict,
       generator: this.analyzed.generator,
       arrow: this.analyzed.arrow,
+      derived: this.analyzed.isDerivedConstructor,
       prologueInstructionCount: this.prologueInstructionCount,
     };
   }
@@ -171,9 +185,17 @@ export class IRBuilder {
 
     // 词法 this / arguments：非箭头函数把帧的 this 与 arguments 存入隐藏绑定，
     // 供本函数及嵌套箭头函数经 up-scope 读取（跨 callSync 边界也正确）。
+    // 派生类构造器在 super() 之前不写 @this：绑定保持未初始化，使任何 this
+    // 读取（含嵌套箭头）都触发 TDZ ReferenceError，super() 之后才由调用点写入。
     if (this.analyzed.thisBinding !== undefined) {
-      this.emit({ op: "load-this" });
-      this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+      if (!this.analyzed.isDerivedConstructor) {
+        this.emit({ op: "load-this" });
+        this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+        // 基类构造器：初始化实例品牌（私有成员访问凭此区分多次求值）。
+        if (this.analyzed.classInfo?.ctor === this.analyzed.id) {
+          this.emit({ op: "init-brand" });
+        }
+      }
       this.emit({ op: "load-arguments" });
       this.emit({
         op: "store-local",
@@ -188,6 +210,39 @@ export class IRBuilder {
   }
 
   /** 栈顶为待初始化的值，按模式写入绑定（可能创建基本块）。 */
+  /** 数组解构：在 IteratorStep 之前求值成员目标的引用（lref）。
+   *  规范要求先求值 DestructuringAssignmentTarget，再取下一个迭代值；这样
+   *  目标求值抛错时迭代器尚未前进，IteratorClose 的行为才能与原生一致。 */
+  private prepareMemberRef(pattern: ParamPattern | undefined): void {
+    let target = pattern;
+    if (target?.kind === "default") target = target.left;
+    if (target?.kind === "rest") target = target.argument;
+    if (target?.kind !== "member") return;
+    const propNode = target.property;
+    // 私有成员写回（#x）不能当普通属性处理，交由 initPattern 的品牌安全路径。
+    if (propNode.type === "PrivateIdentifier") return;
+    const objTemp = this.newTemp();
+    const keyTemp = this.newTemp();
+    const valueTemp = this.newTemp();
+    this.compileExpression(asNode(field(target.object, "object"))!);
+    this.emit({ op: "store-local", binding: objTemp });
+    if (target.computed) {
+      this.compileExpression(target.property);
+      // 计算属性键在引用求值时即做 ToPropertyKey（与 Set 之前求值一致）。
+      this.emit({ op: "to-property-key" });
+    } else {
+      this.emit({
+        op: "push-const",
+        value:
+          target.property.type === "Identifier"
+            ? String(field(target.property, "name"))
+            : (field(target.property, "value") as never),
+      });
+    }
+    this.emit({ op: "store-local", binding: keyTemp });
+    this.preparedMemberRefs.set(target, { objTemp, keyTemp, valueTemp });
+  }
+
   private initPattern(pattern: ParamPattern): void {
     switch (pattern.kind) {
       case "identifier":
@@ -200,6 +255,52 @@ export class IRBuilder {
         return;
 
       case "member": {
+        const prepared = this.preparedMemberRefs.get(pattern);
+        if (prepared) {
+          // 引用已在 IteratorStep 之前求值：此处只写入值并清理缓存。
+          this.emit({ op: "store-local", binding: prepared.valueTemp });
+          this.emit({ op: "load-local", binding: prepared.objTemp });
+          this.emit({ op: "load-local", binding: prepared.keyTemp });
+          this.emit({ op: "load-local", binding: prepared.valueTemp });
+          this.emit({ op: "set-property" });
+          this.preparedMemberRefs.delete(pattern);
+          return;
+        }
+        // 解构目标 obj.#x：私有字段 / 方法 / 访问器必须按品牌安全写入，
+        // 不能当普通属性处理（否则会用错误键静默写失败）。
+        const propNode = pattern.property;
+        if (propNode.type === "PrivateIdentifier") {
+          const p = this.resolvePriv(String(field(propNode, "name")));
+          const privValueTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: privValueTemp });
+          this.compileExpression(asNode(field(pattern.object, "object"))!);
+          if (p.kind === "accessor" || p.kind === "method") {
+            const privKey = this.privMethodKey(p.privId);
+            if (p.setFnId === undefined) {
+              // 私有方法 / 只有 getter 的访问器不可写：PutValue 抛 TypeError。
+              this.emit({ op: "pop" });
+              this.emitThrowExpression(
+                "Byteveil VM: cannot set private accessor without a setter",
+              );
+              // 抛错块不可达；丢弃其表达式结果以恢复净零栈效应。
+              this.emit({ op: "pop" });
+              return;
+            }
+            this.emitPrivateBrandCheck(p.isStatic);
+            this.emit({ op: "push-const", value: privKey });
+            this.emit({ op: "load-local", binding: privValueTemp });
+            this.emit({ op: "set-property" });
+          } else if (p.kind === "static") {
+            // 静态字段与接收者无关：丢弃接收者，直接写模块槽。
+            this.emit({ op: "pop" });
+            this.emit({ op: "load-local", binding: privValueTemp });
+            this.emit({ op: "set-priv-static", priv: p.privId });
+          } else {
+            this.emit({ op: "load-local", binding: privValueTemp });
+            this.emit({ op: "set-priv", priv: p.privId });
+          }
+          return;
+        }
         // 解构赋值目标 obj.x / obj[k]：先暂存待写入的值（消费栈顶），
         // 再求值对象与键，set-property 消费 [obj, key, value]，净效应 0。
         const valueTemp = this.newTemp();
@@ -317,6 +418,8 @@ export class IRBuilder {
               this.emit({ op: "push-const", value: name });
             }
             this.emit({ op: "delete" });
+            // delete 会压入布尔结果，这里仅用于删除已消费键，丢弃结果。
+            this.emit({ op: "pop" });
           }
           this.emit({ op: "load-local", binding: restTemp });
           this.initPattern(pattern.rest);
@@ -327,18 +430,25 @@ export class IRBuilder {
       case "array": {
         const arrTemp = this.newTemp();
         this.emit({ op: "store-local", binding: arrTemp });
-        // GetIterator：调用 arr[Symbol.iterator]()，若抛错则传播。
+        // GetIterator：调用 arr[Symbol.iterator]()，若抛错则传播，不需要 IteratorClose。
         const iterTemp = this.newTemp();
         this.emit({ op: "load-local", binding: arrTemp });
         this.emit({ op: "get-iterator" });
         this.emit({ op: "store-local", binding: iterTemp });
-        // 为 abrupt completion 设置 IteratorClose 处理器。
+        // 为 abrupt completion 设置 IteratorClose 处理器。注意受保护区域必须
+        // 从成功取得迭代器之后开始：GetIterator 本身抛错时没有可关闭的迭代器。
         const closeHandlerBlock = this.newBlock();
         const endBlock = this.newBlock();
+        const protectedBlock = this.newBlock();
         const prevHandler = this.current.handler;
+        this.terminate({ op: "jump", target: protectedBlock.id });
+        this.start(protectedBlock.id);
         this.current.handler = closeHandlerBlock.id;
         let lastResultTemp: BindingId | undefined;
         pattern.elements.forEach((element) => {
+          // 先求值元素的成员目标引用（若有），再调用 next()：规范顺序要求
+          // DestructuringAssignmentTarget 的求值早于 IteratorStep。
+          this.prepareMemberRef(element ?? undefined);
           // IteratorStep：调用 iter.next()
           this.emit({ op: "load-local", binding: iterTemp });
           this.emit({ op: "iterator-step" });
@@ -408,6 +518,16 @@ export class IRBuilder {
           else this.emit({ op: "pop" });
           lastResultTemp = resultTemp;
         });
+        // 受保护区域到此结束：正常完成路径（含 IteratorClose 检查）必须放到
+        // 不受 close handler 保护的块，避免 return() 抛错时被再次 close。
+        const savedHandler = this.current.handler;
+        this.current.handler = prevHandler;
+        const afterProtectedBlock = this.newBlock();
+        this.current.handler = savedHandler;
+        if (!this.isClosed(this.current.id)) {
+          this.terminate({ op: "jump", target: afterProtectedBlock.id });
+        }
+        this.start(afterProtectedBlock.id);
         // IteratorClose：若未耗尽则调用 iter.return()
         if (lastResultTemp !== undefined) {
           this.emit({ op: "load-local", binding: lastResultTemp });
@@ -425,15 +545,21 @@ export class IRBuilder {
           this.emit({ op: "iterator-close" });
           this.terminate({ op: "jump", target: endCloseBlock.id });
           this.start(endCloseBlock.id);
+        } else if (pattern.elements.length === 0) {
+          // 空模式 []：迭代器从未推进，done 仍为 false，正常完成也须关闭。
+          this.emit({ op: "load-local", binding: iterTemp });
+          this.emit({ op: "iterator-close" });
         }
         // 正常完成：跳到 end。
         if (!this.isClosed(this.current.id))
           this.terminate({ op: "jump", target: endBlock.id });
-        // closeHandler 块：abrupt completion 时调用 IteratorClose 后重新抛出。
+        // closeHandler 块：throw 完成时调用 IteratorClose 后重新抛出原始异常。
+        // 必须使用 ITERATOR_CLOSE_THROW：规范要求以 throw 完成关闭迭代器时，
+        // 忽略 GetMethod / Call / 返回值检查过程中的所有错误，保留原始异常。
         this.start(closeHandlerBlock.id);
         closeHandlerBlock.handler = prevHandler;
         this.emit({ op: "load-local", binding: iterTemp });
-        this.emit({ op: "iterator-close" });
+        this.emit({ op: "iterator-close-throw" });
         this.terminate({ op: "throw" });
         // end 块。
         this.start(endBlock.id);
@@ -449,7 +575,9 @@ export class IRBuilder {
       id: this.blocks.length,
       instructions: [],
       terminator: { op: "unreachable" },
-      handler: this.currentHandler(),
+      // 继承当前块的处理器：受保护区域（如解构的 IteratorClose）内新建的
+      // 块都应归属同一处理器；未显式设置时沿用异常处理器栈顶。
+      handler: this.current ? this.current.handler : this.currentHandler(),
     };
     this.blocks.push(block);
     return block;
@@ -659,6 +787,14 @@ export class IRBuilder {
             // 并登记到当前 using 作用域，块结束时逆序释放。
             if (init) this.compileExpression(init);
             else this.emit({ op: "push-undefined" });
+            // using 声明的匿名函数 / 类表达式按绑定名推断 name。
+            if (
+              init &&
+              idNode.type === "Identifier" &&
+              isAnonymousFunctionLike(init)
+            ) {
+              this.emitSetFunctionName(String(field(idNode, "name")));
+            }
             const resourceTemp = this.newTemp();
             this.emit({ op: "store-local", binding: resourceTemp });
             this.emit({ op: "load-local", binding: resourceTemp });
@@ -902,9 +1038,18 @@ export class IRBuilder {
           continueDepth: this.continueStack.length,
         });
       const param = asNode(field(handlerNode, "param"));
-      const ref = param ? this.analyzed.references.get(param) : undefined;
-      if (ref) this.storeBinding(ref.binding, ref.depth);
-      else this.emit({ op: "pop" });
+      const pattern = param
+        ? this.analyzed.declarationPatterns.get(param)
+        : undefined;
+      if (pattern) {
+        // catch (模式)：用入口异常值执行模式初始化，初始化本身抛错时由
+        // rethrow 处理器（catchBlock.handler）接管，符合规范。
+        this.initPattern(pattern);
+      } else {
+        const ref = param ? this.analyzed.references.get(param) : undefined;
+        if (ref) this.storeBinding(ref.binding, ref.depth);
+        else this.emit({ op: "pop" });
+      }
       const body = asNode(field(handlerNode, "body"));
       if (body) this.compileStatement(body);
       if (finallyThunk) this.finallyStack.pop();
@@ -1180,6 +1325,7 @@ export class IRBuilder {
     const iterTemp = this.newTemp();
     const itTemp = this.newTemp();
     const resultTemp = this.newTemp();
+    const valueTemp = this.newTemp();
     // iterator = right[Symbol.asyncIterator|iterator]()
     this.compileExpression(right);
     this.emit({ op: "store-local", binding: iterTemp });
@@ -1238,9 +1384,21 @@ export class IRBuilder {
     }
 
     const loopBlock = this.newBlock();
+    const valueBlock = this.newBlock();
     const bodyBlock = this.newBlock();
     const exitBlock = this.newBlock();
+    const closeHandlerBlock = this.newBlock();
+    // 循环体 / 解构赋值的 abrupt completion 都要关闭迭代器；next() 调用、以及
+    // 从 IteratorResult 取 value 的错误不关闭迭代器（此时尚未进入循环体求值），
+    // 故 loopBlock / valueBlock 沿用外层处理器。
+    bodyBlock.handler = closeHandlerBlock.id;
     this.terminate({ op: "jump", target: loopBlock.id });
+
+    // 受保护区域开始：迭代器已取得，循环体内的异常都要 IteratorClose 后重新抛出。
+    // 注意不要改写当前块（含 GetIterator 指令）的处理器，否则 GetIterator 抛错
+    // 时会误进入关闭逻辑而访问尚未初始化的迭代器临时量。
+    const prevHandler = this.current.handler;
+    this.handlerStack.push(closeHandlerBlock.id);
 
     this.start(loopBlock.id);
     // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
@@ -1255,24 +1413,54 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: resultTemp });
     this.emit({ op: "push-const", value: "done" });
     this.emit({ op: "get-property" });
-    this.terminate({ op: "branch", then: exitBlock.id, else: bodyBlock.id });
+    this.terminate({ op: "branch", then: exitBlock.id, else: valueBlock.id });
 
-    this.start(bodyBlock.id);
+    // 从 IteratorResult 取 value：属循环体求值之前的步骤，错误不触发 IteratorClose。
+    this.start(valueBlock.id);
     this.emit({ op: "load-local", binding: resultTemp });
     this.emit({ op: "push-const", value: "value" });
     this.emit({ op: "get-property" });
     // for await：await 产出值（同步回退时为 AsyncFromSyncIterator 语义；异步迭代器值非 Promise 时为无操作）。
     if (isAwait) this.emit({ op: "await" });
+    this.emit({ op: "store-local", binding: valueTemp });
+    this.terminate({ op: "jump", target: bodyBlock.id });
+
+    this.start(bodyBlock.id);
+    this.emit({ op: "load-local", binding: valueTemp });
     this.assignLoopTarget(left);
+
+    // break / return 退出循环体时关闭迭代器；continue 不关闭（仅在 finally 深度规则下跳过）。
+    const closeThunk = () => {
+      this.emit({ op: "load-local", binding: itTemp });
+      this.emit({ op: "iterator-close" });
+    };
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(loopBlock.id);
+    this.finallyStack.push({
+      thunk: closeThunk,
+      breakDepth: this.breakStack.length,
+      continueDepth: this.continueStack.length - 1,
+    });
     this.compileStatement(body);
+    this.finallyStack.pop();
     this.breakStack.pop();
     this.continueStack.pop();
     if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: loopBlock.id });
 
+    // 受保护区域结束。
+    this.handlerStack.pop();
+
+    // 异常路径：关闭迭代器后重新抛出。因当前完成类型是 throw，
+    // 关闭过程中 return 取值/调用的错误按规范被吞掉，保留原始异常。
+    this.start(closeHandlerBlock.id);
+    closeHandlerBlock.handler = prevHandler;
+    this.emit({ op: "load-local", binding: itTemp });
+    this.emit({ op: "iterator-close-throw" });
+    this.terminate({ op: "throw" });
+
     this.start(exitBlock.id);
+    exitBlock.handler = prevHandler;
   }
 
   private compileFor(node: Node, label?: string): void {
@@ -1595,13 +1783,14 @@ export class IRBuilder {
     const tmp = this.newTemp();
 
     this.compileExpression(asNode(field(node, "left"))!);
-    this.emit({ op: "dup" });
-    this.emit({ op: "store-local", binding: tmp });
 
     const rightBlock = this.newBlock();
     const endBlock = this.newBlock();
     if (operator === "??") {
-      // 空值合并：左值为 null/undefined 时才求右值。
+      // 空值合并：把左值存入临时槽（不保留栈副本），再判断是否为 null/undefined。
+      // 若保留副本，短路与非短路路径都会残留一个左值，嵌套在成员访问等位置时
+      // 会破坏栈平衡（例如 `o[x ?? 1]` 取到错误的对象）。
+      this.emit({ op: "store-local", binding: tmp });
       this.emit({ op: "load-local", binding: tmp });
       this.emit({ op: "push-const", value: null });
       this.emit({ op: "binary", operator: "==" });
@@ -1611,6 +1800,9 @@ export class IRBuilder {
         else: endBlock.id,
       });
     } else {
+      // || / &&：保留一份左值作为短路结果，分支条件消费其副本。
+      this.emit({ op: "dup" });
+      this.emit({ op: "store-local", binding: tmp });
       this.terminate(
         operator === "&&"
           ? { op: "branch", then: rightBlock.id, else: endBlock.id }
@@ -1704,10 +1896,6 @@ export class IRBuilder {
     operator: string,
     right: Node,
   ): void {
-    if (this.analyzed.strict) {
-      this.compileStrictGlobalAssignment(name, operator, right);
-      return;
-    }
     if (operator === "&&=" || operator === "||=" || operator === "??=") {
       const current = this.newTemp();
       const result = this.newTemp();
@@ -1715,6 +1903,27 @@ export class IRBuilder {
       this.emit({ op: "store-local", binding: current });
       this.emit({ op: "load-local", binding: current });
       this.emit({ op: "store-local", binding: result });
+
+      // 未解析标识符的逻辑赋值：先检查存在性，不存在则抛 ReferenceError。
+      this.emit({ op: "push-const", value: name });
+      this.emit({ op: "load-global", name: "globalThis" });
+      this.emit({ op: "binary", operator: "in" });
+      const throwBlock = this.newBlock();
+      const continueBlock = this.newBlock();
+      this.terminate({
+        op: "branch",
+        then: continueBlock.id,
+        else: throwBlock.id,
+      });
+      this.start(throwBlock.id);
+      this.emit({ op: "load-global", name: "ReferenceError" });
+      this.emit({
+        op: "push-const",
+        value: `cannot assign to unresolvable reference '${name}'`,
+      });
+      this.emit({ op: "construct", argc: 1 });
+      this.terminate({ op: "throw" });
+      this.start(continueBlock.id);
 
       const assignBlock = this.newBlock();
       const endBlock = this.newBlock();
@@ -1746,13 +1955,12 @@ export class IRBuilder {
       return;
     }
 
-    if (operator !== "=") {
-      this.emitReadGlobal(name);
-      this.compileExpression(right);
-      this.emit({ op: "binary", operator: compoundToBinary(operator) });
-    } else {
-      this.compileExpression(right);
+    if (this.analyzed.strict || operator !== "=") {
+      // 复合赋值/严格模式：先检查存在性，不存在则抛 ReferenceError（非 "=" 的松模式也如此）。
+      this.compileStrictGlobalAssignment(name, operator, right);
+      return;
     }
+    this.compileExpression(right);
     this.emitWriteGlobal(name);
   }
 
@@ -1863,6 +2071,10 @@ export class IRBuilder {
       }
       if (operator === "=") {
         this.compileExpression(right);
+        // 命名求值：匿名函数 / 类表达式赋值给标识符时推断 name。
+        if (isAnonymousFunctionLike(right)) {
+          this.emitSetFunctionName(name);
+        }
       } else {
         this.loadBinding(ref.binding, ref.depth);
         this.compileExpression(right);
@@ -1878,10 +2090,8 @@ export class IRBuilder {
       const leftProp = asNode(field(left, "property"));
       if (leftProp?.type === "PrivateIdentifier") {
         const p = this.resolvePriv(String(field(leftProp, "name")));
-        if (p.kind === "method") {
-          throw new Error("IR build error: cannot assign to a private method");
-        }
-        if (p.kind === "accessor") {
+        // 私有方法与只读访问器都不可写：统一走访问器分支，在 PutValue 处抛 TypeError。
+        if (p.kind === "accessor" || p.kind === "method") {
           // 私有访问器赋值 obj.#x = v / obj.#x op= v：经 mangled 键触发 setter。
           const key = this.privMethodKey(p.privId);
           const objTemp = this.newTemp();
@@ -1898,8 +2108,15 @@ export class IRBuilder {
             this.emit({ op: "binary", operator: compoundToBinary(operator) });
           }
           this.emit({ op: "store-local", binding: valueTemp });
+          if (p.setFnId === undefined) {
+            // 只读私有访问器赋值：没有 setter 时抛 TypeError（读取与 RHS 求值均已发生）。
+            this.emitThrowExpression(
+              "Byteveil VM: cannot set private accessor without a setter",
+            );
+            return;
+          }
           this.emit({ op: "load-local", binding: objTemp });
-          this.emitPrivateBrandCheck(key);
+          this.emitPrivateBrandCheck(p.isStatic);
           this.emit({ op: "push-const", value: key });
           this.emit({ op: "load-local", binding: valueTemp });
           this.emit({ op: "set-property" });
@@ -1934,7 +2151,11 @@ export class IRBuilder {
         }
         this.emit({ op: "store-local", binding: result });
         this.emit({ op: "load-local", binding: result });
-        this.emit({ op: "set-priv", priv: p.privId });
+        // 字段声明初始化安装品牌；普通赋值的品牌检查在运行期 set-priv 完成。
+        this.emit({
+          op: field(node, "bvPrivInit") === true ? "init-priv" : "set-priv",
+          priv: p.privId,
+        });
         this.emit({ op: "load-local", binding: result });
         return;
       }
@@ -2005,15 +2226,22 @@ export class IRBuilder {
         if (p.kind === "method") {
           const privKey = this.privMethodKey(p.privId);
           this.emit({ op: "load-local", binding: obj });
-          this.emitPrivateBrandCheck(privKey);
+          this.emitPrivateBrandCheck(p.isStatic);
           this.emit({ op: "push-const", value: privKey });
           this.emit({ op: "get-property" });
         } else if (p.kind === "accessor") {
-          const privKey = this.privMethodKey(p.privId);
-          this.emit({ op: "load-local", binding: obj });
-          this.emitPrivateBrandCheck(privKey);
-          this.emit({ op: "push-const", value: privKey });
-          this.emit({ op: "get-property" });
+          // 只有 setter 的私有访问器：复合赋值的读阶段抛 TypeError。
+          if (p.getFnId === undefined) {
+            this.emitThrowExpression(
+              "Byteveil VM: cannot get private accessor without a getter",
+            );
+          } else {
+            const privKey = this.privMethodKey(p.privId);
+            this.emit({ op: "load-local", binding: obj });
+            this.emitPrivateBrandCheck(p.isStatic);
+            this.emit({ op: "push-const", value: privKey });
+            this.emit({ op: "get-property" });
+          }
         } else if (p.kind === "static") {
           this.emit({ op: "get-priv-static", priv: p.privId });
         } else {
@@ -2065,23 +2293,47 @@ export class IRBuilder {
     if (left.type === "Identifier" && isAnonymousFunctionLike(right)) {
       this.emitSetFunctionName(String(field(left, "name")));
     }
-    this.emit({ op: "dup" });
     this.emit({ op: "store-local", binding: result });
+    let threw = false;
     if (left.type === "Identifier") {
       const ref = this.analyzed.references.get(left)!;
+      this.emit({ op: "load-local", binding: result });
       this.storeBinding(ref.binding, ref.depth);
     } else {
       const propNode = asNode(field(left, "property"));
       if (propNode?.type === "PrivateIdentifier") {
         // 私有字段写回。
         const p = this.resolvePriv(String(field(propNode, "name")));
-        if (p.kind === "accessor") {
-          const privKey = this.privMethodKey(p.privId);
-          this.emit({ op: "load-local", binding: obj });
-          this.emitPrivateBrandCheck(privKey);
-          this.emit({ op: "push-const", value: privKey });
-          this.emit({ op: "load-local", binding: result });
-          this.emit({ op: "set-property" });
+        if (p.kind === "method") {
+          // 私有方法不可写：PutValue 抛 TypeError。
+          this.emit({ op: "load-global", name: "TypeError" });
+          this.emit({
+            op: "push-const",
+            value: "Byteveil VM: cannot assign to a private method",
+          });
+          this.emit({ op: "construct", argc: 1 });
+          this.terminate({ op: "throw" });
+          threw = true;
+        } else if (p.kind === "accessor") {
+          if (p.setFnId === undefined) {
+            // 只读私有访问器：没有 setter 时 PutValue 抛 TypeError。
+            this.emit({ op: "load-global", name: "TypeError" });
+            this.emit({
+              op: "push-const",
+              value:
+                "Byteveil VM: cannot set private accessor without a setter",
+            });
+            this.emit({ op: "construct", argc: 1 });
+            this.terminate({ op: "throw" });
+            threw = true;
+          } else {
+            const privKey = this.privMethodKey(p.privId);
+            this.emit({ op: "load-local", binding: obj });
+            this.emitPrivateBrandCheck(p.isStatic);
+            this.emit({ op: "push-const", value: privKey });
+            this.emit({ op: "load-local", binding: result });
+            this.emit({ op: "set-property" });
+          }
         } else if (p.kind === "static") {
           this.emit({ op: "load-local", binding: result });
           this.emit({ op: "set-priv-static", priv: p.privId });
@@ -2097,7 +2349,7 @@ export class IRBuilder {
         this.emit({ op: "set-property" });
       }
     }
-    this.terminate({ op: "jump", target: endBlock.id });
+    if (!threw) this.terminate({ op: "jump", target: endBlock.id });
 
     this.start(endBlock.id);
     this.emit({ op: "load-local", binding: result });
@@ -2203,16 +2455,27 @@ export class IRBuilder {
       if (p.kind === "method") {
         this.compileExpression(objectNode);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(key);
+        this.emitPrivateBrandCheck(p.isStatic);
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         return;
       }
       if (p.kind === "accessor") {
+        // 只有 setter 的私有访问器没有 [[Get]]：读取时须抛 TypeError
+        // （PrivateFieldGet 语义），而非返回 undefined。先求值接收者以保留副作用，
+        // 再无条件抛错。
+        if (p.getFnId === undefined) {
+          this.compileExpression(objectNode);
+          this.emit({ op: "pop" });
+          this.emitThrowExpression(
+            "Byteveil VM: cannot get private accessor without a getter",
+          );
+          return;
+        }
         // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter。
         this.compileExpression(objectNode);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(key);
+        this.emitPrivateBrandCheck(p.isStatic);
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         return;
@@ -2260,12 +2523,21 @@ export class IRBuilder {
       this.emit({ op: "push-const", value: "constructor" });
       this.emit({ op: "get-property" });
       if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
-        this.emitSuperSpreadCall(list);
-        return;
+        this.emitSuperConstructorSpreadCall(list);
+      } else {
+        for (const arg of list) this.compileExpression(asNode(arg)!);
+        // super-call：调用父构造并传播当前 new.target。
+        this.emit({ op: "super-call", argc: list.length });
       }
-      for (const arg of list) this.compileExpression(asNode(arg)!);
-      // super-call：调用父构造并传播当前 new.target。
-      this.emit({ op: "super-call", argc: list.length });
+      // super() 的返回值即派生类构造器的新 this（原生基类会返回新建对象），
+      // 回写到词法 this 绑定，供后续语句与字段初始化使用；同时保留栈值，
+      // 因为 `super()` 作为表达式时其结果可被使用。
+      if (this.analyzed.thisBinding !== undefined) {
+        this.emit({ op: "dup" });
+        this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+        this.emit({ op: "dup" });
+        this.emit({ op: "set-construct-result" });
+      }
       return;
     }
 
@@ -2298,7 +2570,7 @@ export class IRBuilder {
       if (p.kind === "method") {
         this.compileExpression(asNode(field(callee, "object"))!);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(key);
+        this.emitPrivateBrandCheck(p.isStatic);
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
@@ -2311,10 +2583,19 @@ export class IRBuilder {
         return;
       }
       if (p.kind === "accessor") {
+        // 只有 setter 的私有访问器没有 [[Get]]：调用须抛 TypeError。
+        if (p.getFnId === undefined) {
+          this.compileExpression(asNode(field(callee, "object"))!);
+          this.emit({ op: "pop" });
+          this.emitThrowExpression(
+            "Byteveil VM: cannot get private accessor without a getter",
+          );
+          return;
+        }
         // 私有访问器调用 this.#x(...args)：先取 getter 结果，再以 this 为接收者调用。
         this.compileExpression(asNode(field(callee, "object"))!);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(key);
+        this.emitPrivateBrandCheck(p.isStatic);
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
@@ -2326,10 +2607,23 @@ export class IRBuilder {
         this.emit({ op: "call", argc: list.length });
         return;
       }
+      // 私有字段也可能存放函数并被调用：`this.#f()`。先求值接收者作为 thisArg，
+      // 再读取字段值（get-priv 自带品牌检查；静态字段为每类一份的模块槽）。
       if (p.kind === "static") {
-        throw new Error("IR build error: static private field is not callable");
+        this.compileExpression(asNode(field(callee, "object"))!);
+        this.emit({ op: "get-priv-static", priv: p.privId });
+      } else {
+        this.compileExpression(asNode(field(callee, "object"))!);
+        this.emit({ op: "dup" });
+        this.emit({ op: "get-priv", priv: p.privId });
       }
-      throw new Error("IR build error: private field is not callable");
+      if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+        this.emitSuperSpreadCall(list);
+        return;
+      }
+      for (const arg of list) this.compileExpression(asNode(arg)!);
+      this.emit({ op: "call", argc: list.length });
+      return;
     }
 
     if (
@@ -2410,6 +2704,18 @@ export class IRBuilder {
   }
 
   /** super 调用含展开参数：[thisArg, fn] → Reflect.apply(fn, thisArg, argsArray)。 */
+  /** super(...args) 含展开：用 Reflect.construct 构造父类（传播 new.target）。 */
+  private emitSuperConstructorSpreadCall(args: unknown[]): void {
+    // 栈顶为 [thisArg, fn]；先暂存 fn，再丢弃构造调用不需要的 thisArg。
+    const fn = this.newTemp();
+    this.emit({ op: "store-local", binding: fn });
+    this.emit({ op: "pop" });
+    this.emit({ op: "load-local", binding: fn });
+    this.compileArgumentArray(args);
+    this.emit({ op: "super-construct-spread" });
+  }
+
+  /** super.x(...args) / 私有方法调用含展开：Reflect.apply(fn, thisArg, argsArray)。 */
   private emitSuperSpreadCall(args: unknown[]): void {
     const thisArg = this.newTemp();
     const fn = this.newTemp();
@@ -2497,7 +2803,10 @@ export class IRBuilder {
     // 1b. 计算成员名（`[k]`）按声明序求值，存入类定义作用域的临时绑定
     // （实例字段初始化在构造器中经 up-scope 读取这些绑定）。
     for (const computed of info.computedKeys) {
+      // 计算属性名在类定义时立即做 ToPropertyKey（规范在 ClassElementName
+      // 求值阶段完成），保证 @@toPrimitive 抛错不会被推迟到实例化时。
       this.compileExpression(computed.key);
+      this.emit({ op: "to-property-key" });
       this.storeBinding(computed.binding, 0);
     }
 
@@ -2507,10 +2816,31 @@ export class IRBuilder {
       this.emit({ op: "dup" });
       this.emit({ op: "push-const", value: "create" });
       this.emit({ op: "get-property" });
+      // `extends null` 时父原型为 null，需用 Object.create(null)；否则取
+      // 父构造的 prototype。用分支在运行时区分，避免对 null 取 `.prototype`。
+      const nullProtoBlock = this.newBlock();
+      const nonNullProtoBlock = this.newBlock();
+      const afterProtoBlock = this.newBlock();
       this.emit({ op: "load-local", binding: superTemp! });
-      this.emit({ op: "dup" });
+      this.emit({ op: "push-const", value: null });
+      this.emit({ op: "binary", operator: "===" });
+      this.terminate({
+        op: "branch",
+        then: nullProtoBlock.id,
+        else: nonNullProtoBlock.id,
+      });
+
+      this.start(nullProtoBlock.id);
+      this.emit({ op: "push-const", value: null });
+      this.terminate({ op: "jump", target: afterProtoBlock.id });
+
+      this.start(nonNullProtoBlock.id);
+      this.emit({ op: "load-local", binding: superTemp! });
       this.emit({ op: "push-const", value: "prototype" });
       this.emit({ op: "get-property" });
+      this.terminate({ op: "jump", target: afterProtoBlock.id });
+
+      this.start(afterProtoBlock.id);
       this.emit({ op: "call", argc: 1 });
     } else {
       this.emit({ op: "new-object" });
@@ -2524,6 +2854,10 @@ export class IRBuilder {
     const superProtoTemp = this.newTemp();
     this.emit({ op: "store-local", binding: superProtoTemp });
 
+    // 3b. 预先定义原型上的 constructor 占位（不可枚举），确保随后按声明序定义
+    // 实例方法时 constructor 仍是最先创建的属性，与原生 class 的属性顺序一致。
+    this.emitConstructorPlaceholder(protoTemp);
+
     // 4. 实例方法：home = superProto，挂到原型上。
     for (const method of info.methods) {
       this.emitDefineClassMethod(
@@ -2532,7 +2866,11 @@ export class IRBuilder {
         () => {
           this.emit({ op: "load-local", binding: superProtoTemp });
           this.emit({ op: "make-method", function: method.id });
+          // 方法句柄品牌：实例方法取声明类原型，用于私有品牌检查。
+          this.emit({ op: "load-local", binding: protoTemp });
+          this.emit({ op: "set-handle-brand" });
         },
+        method.computedIndex !== undefined,
       );
     }
 
@@ -2549,6 +2887,7 @@ export class IRBuilder {
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
         superProtoTemp,
+        protoTemp,
       );
     }
 
@@ -2566,6 +2905,11 @@ export class IRBuilder {
         () => {
           this.emit({ op: "load-local", binding: superProtoTemp });
           this.emit({ op: "make-method", function: priv.fnId! });
+          // 方法句柄品牌：实例私有方法取声明类原型。
+          this.emit({ op: "load-local", binding: protoTemp });
+          this.emit({ op: "set-handle-brand" });
+          // 私有方法名按 SetFunctionName 取 `#name`（mangled 键仅用于属性查找）。
+          this.emitSetFunctionName(`#${priv.name}`);
         },
       );
     }
@@ -2583,6 +2927,7 @@ export class IRBuilder {
           priv.getFnId,
           undefined,
           superProtoTemp,
+          protoTemp,
         );
       if (priv.setFnId !== undefined)
         this.emitAccessor(
@@ -2592,6 +2937,7 @@ export class IRBuilder {
           priv.setFnId,
           undefined,
           superProtoTemp,
+          protoTemp,
         );
     }
 
@@ -2624,7 +2970,11 @@ export class IRBuilder {
         () => {
           this.emit({ op: "load-local", binding: staticHomeTemp });
           this.emit({ op: "make-method", function: method.id });
+          // 静态方法品牌为类句柄。
+          this.emit({ op: "load-local", binding: classTemp });
+          this.emit({ op: "set-handle-brand" });
         },
+        method.computedIndex !== undefined,
       );
     }
 
@@ -2640,6 +2990,7 @@ export class IRBuilder {
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
         staticHomeTemp,
+        classTemp,
       );
     }
 
@@ -2648,11 +2999,18 @@ export class IRBuilder {
     for (const init of info.staticInits) {
       if (init.type === "field") {
         this.emit({ op: "load-local", binding: classTemp });
-        this.emit({ op: "dup" });
         this.emitKeyName(info, init.name, init.computedIndex);
         this.compileExpression(init.value);
-        this.emit({ op: "set-property" });
-        this.emit({ op: "pop" });
+        // 静态字段的匿名函数按字段名推断 name（公共字段）。
+        if (
+          init.computedIndex === undefined &&
+          isAnonymousFunctionLike(init.value)
+        ) {
+          this.emitSetFunctionName(init.name);
+        }
+        // 静态字段用 CreateDataPropertyOrThrow 语义定义（不触发 setter，
+        // 且定义 prototype 等不可重定义属性时必须抛 TypeError）。
+        this.emit({ op: "define-field" });
       } else {
         for (const stmt of init.statements) {
           const s = asNode(stmt);
@@ -2675,6 +3033,10 @@ export class IRBuilder {
         () => {
           this.emit({ op: "load-local", binding: staticHomeTemp });
           this.emit({ op: "make-method", function: priv.fnId! });
+          // 静态私有方法品牌为类句柄。
+          this.emit({ op: "load-local", binding: classTemp });
+          this.emit({ op: "set-handle-brand" });
+          this.emitSetFunctionName(`#${priv.name}`);
         },
       );
     }
@@ -2691,6 +3053,7 @@ export class IRBuilder {
           priv.getFnId,
           undefined,
           staticHomeTemp,
+          classTemp,
         );
       if (priv.setFnId !== undefined)
         this.emitAccessor(
@@ -2700,6 +3063,7 @@ export class IRBuilder {
           priv.setFnId,
           undefined,
           staticHomeTemp,
+          classTemp,
         );
     }
 
@@ -2708,6 +3072,10 @@ export class IRBuilder {
       if (priv.kind !== "static") continue;
       if (priv.value) this.compileExpression(priv.value);
       else this.emit({ op: "push-undefined" });
+      // 静态私有字段的匿名函数按 `#name` 推断 name。
+      if (isAnonymousFunctionLike(priv.value)) {
+        this.emitSetFunctionName(`#${priv.name}`);
+      }
       this.emit({ op: "set-priv-static", priv: priv.privId });
     }
 
@@ -2716,41 +3084,182 @@ export class IRBuilder {
   }
 
   /**
-   * 私有成员品牌检查：mangled 键必须存在于接收者的原型 / 类句柄链上
-   * （即接收者是声明该私有成员的类的实例 / 类本身），否则抛 TypeError。
-   * 栈约定：进入时栈顶为接收者，检查后接收者仍留在栈顶。
+   * 在表达式位置必然抛出 TypeError：运行时进入 throw 块，另建一个不可达的
+   * 继续块承载后续指令（如 return 的 RETURN），避免「块被终止两次」。
    */
-  private emitPrivateBrandCheck(key: string): void {
-    const objTemp = this.newTemp();
-    const okBlock = this.newBlock();
+  private emitThrowExpression(message: string): void {
     const throwBlock = this.newBlock();
-    this.emit({ op: "store-local", binding: objTemp }); // 暂存接收者
-    this.emit({ op: "push-const", value: key });
-    this.emit({ op: "load-local", binding: objTemp });
-    this.emit({ op: "binary", operator: "in" }); // key in obj
-    this.terminate({ op: "branch", then: okBlock.id, else: throwBlock.id });
+    const contBlock = this.newBlock();
+    this.emit({ op: "push-const", value: true });
+    this.terminate({
+      op: "branch",
+      then: throwBlock.id,
+      else: contBlock.id,
+    });
 
     this.start(throwBlock.id);
     this.emit({ op: "load-global", name: "TypeError" });
-    this.emit({
-      op: "push-const",
-      value: "Byteveil VM: cannot access private member on non-instance",
-    });
+    this.emit({ op: "push-const", value: message });
     this.emit({ op: "construct", argc: 1 });
     this.terminate({ op: "throw" });
 
-    this.start(okBlock.id);
+    // 不可达：仅为编译期后续指令提供落点，并保持表达式栈平衡。
+    this.start(contBlock.id);
+    this.emit({ op: "push-undefined" });
+  }
+
+  /**
+   * 私有成员品牌检查：接收者必须携带声明该私有成员的类的品牌。
+   * `isStatic` 决定期望品牌是类句柄（静态）还是原型（实例）。
+   * 栈约定：进入时栈顶为接收者，检查后接收者仍留在栈顶。
+   */
+  private emitPrivateBrandCheck(isStatic: boolean | undefined): void {
+    const objTemp = this.newTemp();
+    this.emit({ op: "store-local", binding: objTemp }); // 暂存接收者
+    this.emit({ op: "load-local", binding: objTemp });
+    // 私有品牌检查：接收者必须已附加正确品牌（实例为原型 / 静态为类句柄）。
+    this.emit({ op: "brand-check", static: isStatic === true });
     this.emit({ op: "load-local", binding: objTemp }); // 恢复接收者
   }
 
   /**
    * 栈顶是匿名函数 / 类时，按宿主语义设置其推导出的 name，再把值留在栈顶。
    * name 属性可配置，直接用 defineProperty 覆盖运行时写入的 <anonymous>。
+   *
+   * 类表达式可能自带静态 name 方法 / 字段 / 访问器，规范要求 HasOwnProperty
+   * 时不再推断名称；只覆盖自动生成、writable=false 的 name 描述符。
    */
   private emitSetFunctionName(name: string): void {
     const fn = this.newTemp();
     this.emit({ op: "store-local", binding: fn });
+    const nameTemp = this.newTemp();
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "store-local", binding: nameTemp });
+    this.emitApplyFunctionName(fn, nameTemp);
+  }
 
+  /**
+   * 由运行时属性键（字符串 / 数字 / Symbol）推导 name。
+   *
+   * 依据 SetFunctionName：Symbol 键取 `[description]`（无描述为空串），
+   * 其余键取 ToString(key)；访问器再加 `get ` / `set ` 前缀。
+   * 计算属性键的值只能在运行时得到，因此这里生成相应 IR。
+   */
+  private emitSetFunctionNameFromKey(
+    key: BindingId,
+    prefix?: "get" | "set",
+  ): void {
+    const fn = this.newTemp();
+    this.emit({ op: "store-local", binding: fn });
+    const nameTemp = this.newTemp();
+
+    // 默认：name = String(key)（字符串 / 数字键）。
+    this.emit({ op: "push-undefined" }); // 普通调用的 thisArg 槽
+    this.emit({ op: "load-global", name: "String" });
+    this.emit({ op: "load-local", binding: key });
+    this.emit({ op: "call", argc: 1 });
+    this.emit({ op: "store-local", binding: nameTemp });
+
+    const symBlock = this.newBlock();
+    const descBlock = this.newBlock();
+    const noDescBlock = this.newBlock();
+    const symEnd = this.newBlock();
+
+    // typeof key === "symbol" 时改走 Symbol 分支。
+    this.emit({ op: "load-local", binding: key });
+    this.emit({ op: "unary", operator: "typeof" });
+    this.emit({ op: "push-const", value: "symbol" });
+    this.emit({ op: "binary", operator: "===" });
+    this.terminate({ op: "branch", then: symBlock.id, else: symEnd.id });
+
+    this.start(symBlock.id);
+    const desc = this.newTemp();
+    this.emit({ op: "load-local", binding: key });
+    this.emit({ op: "push-const", value: "description" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "store-local", binding: desc });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "push-undefined" });
+    this.emit({ op: "binary", operator: "===" });
+    this.terminate({
+      op: "branch",
+      then: noDescBlock.id,
+      else: descBlock.id,
+    });
+
+    // 无 description：name = ""。
+    this.start(noDescBlock.id);
+    this.emit({ op: "push-const", value: "" });
+    this.emit({ op: "store-local", binding: nameTemp });
+    this.terminate({ op: "jump", target: symEnd.id });
+
+    // 有 description：name = "[" + description + "]"。
+    this.start(descBlock.id);
+    this.emit({ op: "push-const", value: "[" });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "binary", operator: "+" });
+    this.emit({ op: "push-const", value: "]" });
+    this.emit({ op: "binary", operator: "+" });
+    this.emit({ op: "store-local", binding: nameTemp });
+    this.terminate({ op: "jump", target: symEnd.id });
+
+    this.start(symEnd.id);
+    if (prefix !== undefined) {
+      this.emit({ op: "push-const", value: `${prefix} ` });
+      this.emit({ op: "load-local", binding: nameTemp });
+      this.emit({ op: "binary", operator: "+" });
+      this.emit({ op: "store-local", binding: nameTemp });
+    }
+
+    this.emitApplyFunctionName(fn, nameTemp);
+  }
+
+  /**
+   * 依据现有 name 描述符决定是否覆盖为给定名称，最后把函数值留在栈顶。
+   * 仅当没有自有 name（undefined）或其为自动生成的 writable=false 时才覆盖，
+   * 从而保留类 / 对象上用户显式定义的静态 name 成员。
+   */
+  private emitApplyFunctionName(fn: BindingId, name: BindingId): void {
+    const desc = this.newTemp();
+    this.emit({ op: "load-global", name: "Object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "getOwnPropertyDescriptor" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: fn });
+    this.emit({ op: "push-const", value: "name" });
+    this.emit({ op: "call", argc: 2 });
+    this.emit({ op: "store-local", binding: desc });
+
+    const setNameBlock = this.newBlock();
+    const checkBlock = this.newBlock();
+    const skipBlock = this.newBlock();
+    const endBlock = this.newBlock();
+
+    // desc === undefined：没有自有 name，可以写入推断名。
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "push-undefined" });
+    this.emit({ op: "binary", operator: "===" });
+    this.terminate({
+      op: "branch",
+      then: setNameBlock.id,
+      else: checkBlock.id,
+    });
+
+    // 自动生成的 name 描述符 writable=false；用户静态成员 / 访问器的
+    // writable 为 true 或 undefined，此时保留原定义。
+    this.start(checkBlock.id);
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "push-const", value: "writable" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "push-const", value: false });
+    this.emit({ op: "binary", operator: "===" });
+    this.terminate({
+      op: "branch",
+      then: setNameBlock.id,
+      else: skipBlock.id,
+    });
+
+    this.start(setNameBlock.id);
     this.emit({ op: "load-global", name: "Object" });
     this.emit({ op: "dup" });
     this.emit({ op: "push-const", value: "defineProperty" });
@@ -2761,7 +3270,7 @@ export class IRBuilder {
     this.emit({ op: "new-object" });
     this.emit({ op: "dup" });
     this.emit({ op: "push-const", value: "value" });
-    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-local", binding: name });
     this.emit({ op: "set-property" });
     this.emit({ op: "dup" });
     this.emit({ op: "push-const", value: "configurable" });
@@ -2770,6 +3279,12 @@ export class IRBuilder {
 
     this.emit({ op: "call", argc: 3 });
     this.emit({ op: "pop" }); // load-global 的 dup 会留下一个 Object
+    this.terminate({ op: "jump", target: endBlock.id });
+
+    this.start(skipBlock.id);
+    this.terminate({ op: "jump", target: endBlock.id });
+
+    this.start(endBlock.id);
     this.emit({ op: "load-local", binding: fn });
   }
 
@@ -2783,12 +3298,15 @@ export class IRBuilder {
     target: BindingId,
     emitKey: () => void,
     emitValue: () => void,
+    inferName = false,
   ): void {
     emitKey();
     const keyTemp = this.newTemp();
     this.emit({ op: "store-local", binding: keyTemp });
 
     emitValue();
+    // 计算方法名的类方法：按运行时键推导 name（Symbol 键需要运行时描述）。
+    if (inferName) this.emitSetFunctionNameFromKey(keyTemp);
     const valueTemp = this.newTemp();
     this.emit({ op: "store-local", binding: valueTemp });
 
@@ -2833,6 +3351,7 @@ export class IRBuilder {
     fnId: number,
     keyBinding?: BindingId,
     home?: BindingId,
+    brandBinding?: BindingId,
   ): void {
     const desc = this.newTemp();
     // 构造描述符 { kind: closure, enumerable: false, configurable: true }。
@@ -2848,6 +3367,15 @@ export class IRBuilder {
       this.emit({ op: "make-accessor", function: fnId });
     } else {
       this.emit({ op: "make-closure", function: fnId });
+    }
+    // 访问器函数句柄品牌。
+    if (brandBinding !== undefined) {
+      this.emit({ op: "load-local", binding: brandBinding });
+      this.emit({ op: "set-handle-brand" });
+    }
+    // 计算键的访问器：按运行时键推导 `get `/`set ` 名称。
+    if (keyBinding !== undefined) {
+      this.emitSetFunctionNameFromKey(keyBinding, kind);
     }
     this.emit({ op: "set-property" });
     this.emit({ op: "load-local", binding: desc });
@@ -2866,6 +3394,41 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: target });
     if (keyBinding !== undefined) this.loadBinding(keyBinding, 0);
     else this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-local", binding: desc });
+    this.emit({ op: "call", argc: 3 });
+    this.emit({ op: "pop" });
+  }
+
+  /**
+   * 在类原型上预先定义不可枚举的 constructor 占位（value=undefined）。
+   *
+   * 原生 class 的 `prototype.constructor` 总是最先创建的属性；本实现先建原型
+   * 再逐个定义方法，若等 make-class 最后写入 constructor 会排到方法之后。
+   * 预置占位可固定属性顺序，随后 buildClassFunction 会以真实类句柄覆盖它。
+   */
+  private emitConstructorPlaceholder(target: BindingId): void {
+    const desc = this.newTemp();
+    this.emit({ op: "new-object" });
+    this.emit({ op: "store-local", binding: desc });
+    const fields: Array<[string, boolean | undefined]> = [
+      ["value", undefined],
+      ["enumerable", false],
+      ["configurable", true],
+      ["writable", true],
+    ];
+    for (const [name, value] of fields) {
+      this.emit({ op: "load-local", binding: desc });
+      this.emit({ op: "push-const", value: name });
+      if (value === undefined) this.emit({ op: "push-undefined" });
+      else this.emit({ op: "push-const", value });
+      this.emit({ op: "set-property" });
+    }
+    this.emit({ op: "load-global", name: "Object" });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-const", value: "defineProperty" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: target });
+    this.emit({ op: "push-const", value: "constructor" });
     this.emit({ op: "load-local", binding: desc });
     this.emit({ op: "call", argc: 3 });
     this.emit({ op: "pop" });
@@ -2993,6 +3556,9 @@ export class IRBuilder {
           } else {
             this.emit({ op: "make-closure", function: fnId });
           }
+          if (isAnonymousFunctionLike(valueNode)) {
+            this.emitSetFunctionNameFromKey(key, kind as "get" | "set");
+          }
           this.emit({ op: "set-property" });
           this.emit({ op: "dup" });
           this.emit({ op: "push-const", value: "enumerable" });
@@ -3038,12 +3604,8 @@ export class IRBuilder {
           } else if (valueNode) {
             this.compileExpression(valueNode);
           }
-          if (
-            staticKeyName !== undefined &&
-            valueNode &&
-            isAnonymousFunctionLike(valueNode)
-          ) {
-            this.emitSetFunctionName(staticKeyName);
+          if (valueNode && isAnonymousFunctionLike(valueNode)) {
+            this.emitSetFunctionNameFromKey(key);
           }
           const valTemp = this.newTemp();
           this.emit({ op: "store-local", binding: valTemp });
@@ -3093,11 +3655,11 @@ export class IRBuilder {
           this.compileExpression(valueNode);
         }
         if (
-          staticKeyName !== undefined &&
+          staticKeyName !== "__proto__" &&
           valueNode &&
           isAnonymousFunctionLike(valueNode)
         ) {
-          this.emitSetFunctionName(staticKeyName);
+          this.emitSetFunctionNameFromKey(key);
         }
         this.emit({ op: "set-property" });
       }

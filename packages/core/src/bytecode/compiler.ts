@@ -44,12 +44,14 @@ export function compileFunctionIRs(
     builder.beginFunction({
       name: ir.name,
       paramCount: ir.params.length,
+      length: ir.length,
       localCount: ir.params.length + ir.locals.length,
       flags:
         (ir.async ? 1 : 0) |
         (ir.strict ? 2 : 0) |
         (ir.generator ? 4 : 0) |
-        (ir.arrow ? 8 : 0),
+        (ir.arrow ? 8 : 0) |
+        (ir.derived ? 16 : 0),
     });
 
     const offsets = new Map<BlockId, { start: number; end: number }>();
@@ -148,6 +150,9 @@ function emitInstruction(
     case "set-priv":
       builder.setPriv(instruction.priv);
       return;
+    case "init-priv":
+      builder.initPriv(instruction.priv);
+      return;
     case "get-priv-static":
       builder.getPrivStatic(instruction.priv);
       return;
@@ -178,6 +183,12 @@ function emitInstruction(
     case "super-call":
       builder.superCall(instruction.argc);
       return;
+    case "set-construct-result":
+      builder.setConstructResult();
+      return;
+    case "super-construct-spread":
+      builder.constructSpread();
+      return;
     case "yield-delegate":
       builder.yieldDelegate();
       return;
@@ -189,6 +200,24 @@ function emitInstruction(
       return;
     case "typeof-global":
       builder.typeofGlobal();
+      return;
+    case "to-property-key":
+      builder.toPropertyKey();
+      return;
+    case "define-field":
+      builder.defineField();
+      return;
+    case "set-this":
+      builder.setThis();
+      return;
+    case "set-handle-brand":
+      builder.setHandleBrand();
+      return;
+    case "init-brand":
+      builder.initBrand();
+      return;
+    case "brand-check":
+      builder.brandCheck(instruction.static);
       return;
     case "super-get":
       builder.superGet();
@@ -207,6 +236,9 @@ function emitInstruction(
       return;
     case "iterator-close":
       builder.iteratorClose();
+      return;
+    case "iterator-close-throw":
+      builder.iteratorCloseThrow();
       return;
     case "load-arguments":
       builder.loadArguments();
