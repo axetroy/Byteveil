@@ -1071,7 +1071,6 @@ byteveil/
 │   │       │   ├── frame.ts
 │   │       │   ├── interpreter.ts      # 句柄类型与执行入口（单一运行时）
 │   │       │   ├── loader.ts           # createRuntime：字节码 → 运行时实例
-│   │       │   ├── host-interop.ts
 │   │       │   ├── decoder.ts
 │   │       │   └── generator.ts        # RUNTIME_SOURCE：唯一自包含运行时
 │   │       ├── output/
