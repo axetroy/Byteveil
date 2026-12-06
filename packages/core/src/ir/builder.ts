@@ -3783,6 +3783,32 @@ export class IRBuilder {
         this.emitChainGuard(base, exit);
         this.emit({ op: "load-local", binding: base });
       }
+      const propertyNode = asNode(field(node, "property"));
+      if (propertyNode?.type === "PrivateIdentifier") {
+        // 可选链中的私有成员：按私有访问语义编译（品牌检查 / 私有槽读取）。
+        const p = this.resolvePriv(String(field(propertyNode, "name")));
+        if (p.kind === "method") {
+          const key = this.privMethodKey(p.privId);
+          this.emitPrivateBrandCheck(p.isStatic);
+          this.emit({ op: "push-const", value: key });
+          this.emit({ op: "get-property" });
+          return;
+        }
+        if (p.kind === "accessor") {
+          const key = this.privMethodKey(p.privId);
+          this.emitPrivateBrandCheck(p.isStatic);
+          this.emit({ op: "push-const", value: key });
+          this.emit({ op: "get-property" });
+          return;
+        }
+        if (p.kind === "static") {
+          this.emit({ op: "pop" });
+          this.emit({ op: "get-priv-static", priv: p.privId });
+          return;
+        }
+        this.emit({ op: "get-priv", priv: p.privId });
+        return;
+      }
       this.compileComputedKey(node);
       this.emit({ op: "get-property" });
       return;
