@@ -22,6 +22,7 @@ import {
   permuteConstantPool,
 } from "./bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
+import { toUint8ArrayLiteral } from "./runtime/generator.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
 import {
   field,
@@ -41,6 +42,10 @@ export interface ObfuscateOptions {
   fallback?: "native" | "error";
   /** 是否压缩内嵌运行时（默认 true）。 */
   minify?: boolean;
+  /** 产物形态：selfContained=内嵌运行时（默认）；runtimeImport=导入运行时。 */
+  output?: "selfContained" | "runtimeImport";
+  /** runtimeImport 时的模块标识符（默认 "byteveil/runtime"）。 */
+  runtimeSpecifier?: string;
   /** 直接提供已序列化字节码（插件 / 编程式），跳过源码编译。 */
   bytecode?: Uint8Array;
   /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
@@ -143,20 +148,35 @@ function buildWithTarget(
     bytes = serialize(module, map);
   }
 
-  // 内嵌 Uint8Array 字节码 + 压缩后的运行时（自包含产物）。
-  const runtimeSource = buildRuntime(
-    bytes,
-    buildGlobalsInit(ast),
-    map,
-    used,
-    options.minify !== false,
-  );
+  const format = options.format ?? "iife";
+
+  let runtimeSource: string;
+  if (options.output === "runtimeImport") {
+    if (format !== "module") {
+      throw new Error(
+        "byteveil: output=runtimeImport requires format=module (imports are not valid in iife/script)",
+      );
+    }
+    const specifier = options.runtimeSpecifier ?? "byteveil/runtime";
+    runtimeSource =
+      `import { createRuntime } from ${JSON.stringify(specifier)};\n` +
+      `${buildGlobalsInit(ast)}var __bv_bytes=${toUint8ArrayLiteral(bytes)};\n` +
+      `var __byteveil=createRuntime(__bv_bytes, typeof __bv_globals!=="undefined"?__bv_globals:undefined, typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined, typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined);\n`;
+  } else {
+    // 内嵌 Uint8Array 字节码 + 压缩后的运行时（自包含产物）。
+    runtimeSource = buildRuntime(
+      bytes,
+      buildGlobalsInit(ast),
+      map,
+      used,
+      options.minify !== false,
+    );
+  }
 
   const wrapper = makeWrapper(target, options.functionId ?? 0, source);
   const patched = applyEdits(source, [
     { start: target.start, end: target.end, replacement: wrapper },
   ]);
-  const format = options.format ?? "iife";
   const code = assembleOutput(runtimeSource, patched, format);
 
   return {

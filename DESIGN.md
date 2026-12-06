@@ -781,6 +781,8 @@ Runtime
 - 运行时输入统一为 `Uint8Array`（字节码容器），不再依赖 base64 / `atob`。
 - `obfuscate()` 默认把字节码嵌入为 `new Uint8Array([...])` 字面量，便于构建插件
   直接插入原始字节；内嵌运行时默认经 esbuild 压缩（`minify: false` 可关闭）。
+- 产物可自包含（默认）或 `output: "runtimeImport"`：后者只 `import { createRuntime }`
+  （`byteveil/runtime` 或 `@byteveil/core/runtime`）并内联字节码，产物最小（需 `format: "module"`）。
 - `ir/builder.ts` 产出的 `BytecodeModule.code` 与 `serialize()` 输出均为 `Uint8Array`，
   可与 `createRuntime(bytes)` 直接对接。
 

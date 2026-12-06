@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -32,7 +33,7 @@ function compileToBytes(source: string, name: string): Uint8Array {
 /** 在全新 Node 进程中执行产物，返回 stdout。 */
 function runInNode(code: string): string {
   const dir = mkdtempSync(join(tmpdir(), "byteveil-bytes-"));
-  const file = join(dir, "out.js");
+  const file = join(dir, "out.mjs");
   writeFileSync(file, code);
   return execFileSync(process.execPath, [file], { encoding: "utf8" }).trim();
 }
@@ -62,6 +63,24 @@ describe("Uint8Array 运行时", () => {
     expect(minified.length).toBeLessThan(readable.length);
     expect(minified).not.toContain("function byteveilRuntimeFactory");
     expect(runInNode(minified)).toBe("3");
+  });
+
+  it("output=runtimeImport 只 import 运行时（module）", () => {
+    const runtimeEntry = pathToFileURL(
+      join(import.meta.dirname, "..", "dist", "runtime-entry.js"),
+    ).href;
+    const { code } = obfuscate(
+      `/* @virtualize */ function run(){ return 8; }\nexport const v = run();\nconsole.log(v);`,
+      {
+        format: "module",
+        sourceType: "module",
+        output: "runtimeImport",
+        runtimeSpecifier: runtimeEntry,
+      },
+    );
+    expect(code).toContain("import { createRuntime }");
+    expect(code).not.toContain("function byteveilRuntimeFactory");
+    expect(runInNode(code)).toBe("8");
   });
 
   it("createRuntime 直接用字节码执行", () => {
