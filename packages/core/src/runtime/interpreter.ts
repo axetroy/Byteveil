@@ -12,7 +12,10 @@ import { ByteveilError } from "../diagnostics/diagnostic.js";
 import type { BytecodeModule } from "../bytecode/container.js";
 import { serialize } from "../bytecode/serializer.js";
 import { createRuntime } from "./loader.js";
+import type { ImportFn } from "./loader.js";
 import type { EnvironmentRecord } from "./frame.js";
+
+export type { ImportFn } from "./loader.js";
 
 /** 内部 VM 函数句柄：运行时（`__byteveilVM`）可识别的结构化对象。 */
 export interface VMFunctionHandle {
@@ -53,12 +56,6 @@ export interface ExecuteOptions {
   /** 宿主提供的动态 import 实现（缺省抛「未配置」）。 */
   importFn?: ImportFn;
 }
-
-/** 宿主动态 import 实现：返回模块命名空间的 Promise。 */
-export type ImportFn = (
-  specifier: unknown,
-  options?: unknown,
-) => Promise<unknown>;
 
 /** 缺省 importFn：未注入宿主实现时抛出明确错误。 */
 function defaultImportFn(): Promise<unknown> {

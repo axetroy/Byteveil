@@ -95,7 +95,6 @@ export type IRInstruction =
   | { readonly op: "typeof-global" }
   | { readonly op: "to-property-key" }
   | { readonly op: "define-field" }
-  | { readonly op: "set-this" }
   | { readonly op: "set-handle-brand" }
   | { readonly op: "init-brand" }
   | { readonly op: "brand-check"; readonly static: boolean }

@@ -201,10 +201,6 @@ export class BytecodeBuilder {
     this.emit(OP.DEFINE_FIELD);
     return this;
   }
-  setThis(): this {
-    this.emit(OP.SET_THIS);
-    return this;
-  }
   setHandleBrand(): this {
     this.emit(OP.SET_HANDLE_BRAND);
     return this;

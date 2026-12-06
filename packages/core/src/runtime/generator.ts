@@ -295,10 +295,9 @@ export const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
         case 87: { var it87 = pop(frame.stack); try { var rm87 = Reflect.get(Object(it87), "return"); if (rm87 !== undefined && rm87 !== null && typeof rm87 === "function") { Reflect.apply(rm87, it87, []); } } catch (e87) { } break; }
         case 88: frame.stack.push(toPropertyKey(pop(frame.stack))); break;
         case 89: { var v89 = pop(frame.stack); var k89 = pop(frame.stack); var o89 = pop(frame.stack); Object.defineProperty(Object(o89), k89, { value: v89, writable: true, enumerable: true, configurable: true }); break; }
-        case 90: frame.thisValue = pop(frame.stack); break;
-        case 91: { var b91 = pop(frame.stack); var h91 = frame.stack[frame.stack.length - 1]; h91.brand = b91; break; }
-        case 92: { addBrand(frame.thisValue, frame.brand); break; }
-        case 93: { var st93 = r.u32() === 1; var r93 = pop(frame.stack); var bd93 = frame.brand; if (bd93 !== undefined) { var ex93 = typeof bd93 === "function" ? (st93 ? bd93 : bd93.prototype) : (st93 ? bd93.constructor : bd93); if (!hasBrand(r93, ex93)) { throw new TypeError("Byteveil VM: cannot access private member on non-instance"); } } break; }
+        case 90: { var b91 = pop(frame.stack); var h91 = frame.stack[frame.stack.length - 1]; h91.brand = b91; break; }
+        case 91: { addBrand(frame.thisValue, frame.brand); break; }
+        case 92: { var st93 = r.u32() === 1; var r93 = pop(frame.stack); var bd93 = frame.brand; if (bd93 !== undefined) { var ex93 = typeof bd93 === "function" ? (st93 ? bd93 : bd93.prototype) : (st93 ? bd93.constructor : bd93); if (!hasBrand(r93, ex93)) { throw new TypeError("Byteveil VM: cannot access private member on non-instance"); } } break; }
         case 84: { var cr84 = pop(frame.stack); frame.constructResult = cr84; if (frame.derived && frame.brand !== undefined) { addBrand(cr84, frame.brand); } break; }
         case 85: { var csargs = pop(frame.stack); var csfn = pop(frame.stack); frame.stack.push(Reflect.construct(csfn, csargs, frame.newTarget || csfn)); break; }
         case 6: { var k6 = pop(frame.stack); var o6 = pop(frame.stack); if (o6 === null || o6 === undefined) { throw new TypeError("cannot read property of " + o6); } frame.stack.push(Reflect.get(Object(o6), k6)); break; }

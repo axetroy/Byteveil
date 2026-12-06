@@ -204,8 +204,4 @@ export function validateModule(module: BytecodeModule): void {
 }
 
 /** 便捷构造：跳转到函数代码起点（供反汇编/调试使用）。 */
-export function functionStart(fn: FunctionEntry): number {
-  return fn.codeOffset;
-}
-
 export { OP };

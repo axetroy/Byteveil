@@ -94,8 +94,6 @@ function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出任意值，压入 ToPropertyKey 结果
     case "define-field":
       return -3; // 弹出 recv + key + value
-    case "set-this":
-      return -1; // 弹出值，覆盖当前帧 this
     case "set-handle-brand":
       return -1; // 弹出品牌值，附加到栈顶函数句柄
     case "init-brand":

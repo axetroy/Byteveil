@@ -80,7 +80,7 @@ export {
   collectUsedOpcodes,
 } from "./bytecode/transform.js";
 
-export type { Cell, EnvironmentRecord, VMFrame } from "./runtime/frame.js";
+export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
   execute,
   executeFunction,

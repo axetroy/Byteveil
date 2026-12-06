@@ -207,9 +207,6 @@ function emitInstruction(
     case "define-field":
       builder.defineField();
       return;
-    case "set-this":
-      builder.setThis();
-      return;
     case "set-handle-brand":
       builder.setHandleBrand();
       return;

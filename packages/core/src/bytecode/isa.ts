@@ -105,14 +105,12 @@ export const OP = {
   TO_PROPERTY_KEY: 88,
   /** 定义数据属性：栈 [recv, key, value] → []，失败（如 prototype / 冻结对象）抛 TypeError。 */
   DEFINE_FIELD: 89,
-  /** 弹出值并覆盖当前帧的 this（静态字段初始化器 / 静态块用）。 */
-  SET_THIS: 90,
   /** 弹出品牌值，附加到栈顶函数句柄的 brand 字段（类方法 / 访问器）。 */
-  SET_HANDLE_BRAND: 91,
+  SET_HANDLE_BRAND: 90,
   /** 为当前 this 添加帧品牌（基类构造器入口；实例品牌初始化）。 */
-  INIT_BRAND: 92,
+  INIT_BRAND: 91,
   /** 弹出接收者并做 PrivateBrandCheck：帧品牌必须隶属于该对象，否则 TypeError。 */
-  BRAND_CHECK: 93,
+  BRAND_CHECK: 92,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -227,7 +225,6 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.INIT_PRIV]: { name: "INIT_PRIV", operand: "slot" },
   [OP.TO_PROPERTY_KEY]: { name: "TO_PROPERTY_KEY", operand: "none" },
   [OP.DEFINE_FIELD]: { name: "DEFINE_FIELD", operand: "none" },
-  [OP.SET_THIS]: { name: "SET_THIS", operand: "none" },
   [OP.SET_HANDLE_BRAND]: { name: "SET_HANDLE_BRAND", operand: "none" },
   [OP.INIT_BRAND]: { name: "INIT_BRAND", operand: "none" },
   [OP.BRAND_CHECK]: { name: "BRAND_CHECK", operand: "argc" },
