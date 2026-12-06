@@ -14,13 +14,21 @@ import {
   type FunctionEntry,
 } from "./container.js";
 import { OP, type Opcode } from "./isa.js";
-import type { TargetWidth } from "./container.js";
+import type { OperandWidth, TargetWidth } from "./container.js";
 
 /** 跳转目标超出所选位宽时抛出，用于触发宽编码重建。 */
 export class JumpTargetOverflowError extends Error {
   constructor(target: number) {
     super(`jump target ${target} does not fit in configured width`);
     this.name = "JumpTargetOverflowError";
+  }
+}
+
+/** 非跳转操作数超出所选位宽时抛出，用于触发宽编码重建。 */
+export class OperandOverflowError extends Error {
+  constructor(value: number) {
+    super(`operand ${value} does not fit in configured width`);
+    this.name = "OperandOverflowError";
   }
 }
 
@@ -58,7 +66,10 @@ export class BytecodeBuilder {
   private readonly functions: FunctionState[] = [];
   private current: FunctionState | null = null;
 
-  constructor(private readonly targetWidth: TargetWidth = 4) {}
+  constructor(
+    private readonly targetWidth: TargetWidth = 4,
+    private readonly operandWidth: OperandWidth = 2,
+  ) {}
 
   /** 加入常量池（按值去重），返回常量索引。 */
   addConstant(value: Constant): number {
@@ -122,7 +133,14 @@ export class BytecodeBuilder {
     this.fn().code.push(op);
   }
 
-  private emitU16(value: number): void {
+  private emitOperand(value: number): void {
+    if (this.operandWidth === 1) {
+      if ((value & ~0xff) !== 0) {
+        throw new OperandOverflowError(value);
+      }
+      this.fn().code.push(value & 0xff);
+      return;
+    }
     const v = value & 0xffff;
     this.fn().code.push(v & 0xff, (v >>> 8) & 0xff);
   }
@@ -168,7 +186,7 @@ export class BytecodeBuilder {
   }
   pushConst(value: Constant): this {
     this.emit(OP.PUSH_CONST);
-    this.emitU16(this.addConstant(value));
+    this.emitOperand(this.addConstant(value));
     return this;
   }
   pushUndefined(): this {
@@ -177,17 +195,17 @@ export class BytecodeBuilder {
   }
   loadLocal(slot: number): this {
     this.emit(OP.LOAD_LOCAL);
-    this.emitU16(slot);
+    this.emitOperand(slot);
     return this;
   }
   storeLocal(slot: number): this {
     this.emit(OP.STORE_LOCAL);
-    this.emitU16(slot);
+    this.emitOperand(slot);
     return this;
   }
   loadGlobal(name: string): this {
     this.emit(OP.LOAD_GLOBAL);
-    this.emitU16(this.addConstant(name));
+    this.emitOperand(this.addConstant(name));
     return this;
   }
   getProp(): this {
@@ -196,19 +214,19 @@ export class BytecodeBuilder {
   }
   getPropConst(key: Constant): this {
     this.emit(OP.GET_PROP_CONST);
-    this.emitU16(this.addConstant(key));
+    this.emitOperand(this.addConstant(key));
     return this;
   }
   copyLocal(source: number, target: number): this {
     this.emit(OP.COPY_LOCAL);
-    this.emitU16(source);
-    this.emitU16(target);
+    this.emitOperand(source);
+    this.emitOperand(target);
     return this;
   }
   loadLocal2(first: number, second: number): this {
     this.emit(OP.LOAD_LOCAL2);
-    this.emitU16(first);
-    this.emitU16(second);
+    this.emitOperand(first);
+    this.emitOperand(second);
     return this;
   }
   setProp(): this {
@@ -261,7 +279,7 @@ export class BytecodeBuilder {
   }
   brandCheck(isStatic: boolean): this {
     this.emit(OP.BRAND_CHECK);
-    this.emitU16(isStatic ? 1 : 0);
+    this.emitOperand(isStatic ? 1 : 0);
     return this;
   }
   div(): this {
@@ -314,7 +332,7 @@ export class BytecodeBuilder {
   }
   newArray(length: number): this {
     this.emit(OP.NEW_ARRAY);
-    this.emitU16(length);
+    this.emitOperand(length);
     return this;
   }
   typeof_(): this {
@@ -327,24 +345,24 @@ export class BytecodeBuilder {
   }
   loadUp(depth: number, binding: number): this {
     this.emit(OP.LOAD_UP);
-    this.emitU16(depth);
-    this.emitU16(binding);
+    this.emitOperand(depth);
+    this.emitOperand(binding);
     return this;
   }
   storeUp(depth: number, binding: number): this {
     this.emit(OP.STORE_UP);
-    this.emitU16(depth);
-    this.emitU16(binding);
+    this.emitOperand(depth);
+    this.emitOperand(binding);
     return this;
   }
   makeClosure(functionId: number): this {
     this.emit(OP.MAKE_CLOSURE);
-    this.emitU16(functionId);
+    this.emitOperand(functionId);
     return this;
   }
   rest(start: number): this {
     this.emit(OP.REST);
-    this.emitU16(start);
+    this.emitOperand(start);
     return this;
   }
   makeClass(ctor: number): this {
@@ -359,7 +377,7 @@ export class BytecodeBuilder {
   }
   makeMethod(functionId: number): this {
     this.emit(OP.MAKE_METHOD);
-    this.emitU16(functionId);
+    this.emitOperand(functionId);
     return this;
   }
   loadHome(): this {
@@ -372,32 +390,32 @@ export class BytecodeBuilder {
   }
   getPriv(priv: number): this {
     this.emit(OP.GET_PRIV);
-    this.emitU16(priv);
+    this.emitOperand(priv);
     return this;
   }
   setPriv(priv: number): this {
     this.emit(OP.SET_PRIV);
-    this.emitU16(priv);
+    this.emitOperand(priv);
     return this;
   }
   initPriv(priv: number): this {
     this.emit(OP.INIT_PRIV);
-    this.emitU16(priv);
+    this.emitOperand(priv);
     return this;
   }
   getPrivStatic(priv: number): this {
     this.emit(OP.GET_PRIV_STATIC);
-    this.emitU16(priv);
+    this.emitOperand(priv);
     return this;
   }
   setPrivStatic(priv: number): this {
     this.emit(OP.SET_PRIV_STATIC);
-    this.emitU16(priv);
+    this.emitOperand(priv);
     return this;
   }
   construct(argc: number): this {
     this.emit(OP.CONSTRUCT);
-    this.emitU16(argc);
+    this.emitOperand(argc);
     return this;
   }
   await_(): this {
@@ -410,12 +428,12 @@ export class BytecodeBuilder {
   }
   using(isAsync: boolean): this {
     this.emit(OP.USING);
-    this.emitU16(isAsync ? 1 : 0);
+    this.emitOperand(isAsync ? 1 : 0);
     return this;
   }
   dispose(isAsync: boolean): this {
     this.emit(OP.DISPOSE);
-    this.emitU16(isAsync ? 1 : 0);
+    this.emitOperand(isAsync ? 1 : 0);
     return this;
   }
   loadNewTarget(): this {
@@ -424,7 +442,7 @@ export class BytecodeBuilder {
   }
   superCall(argc: number): this {
     this.emit(OP.SUPER_CALL);
-    this.emitU16(argc);
+    this.emitOperand(argc);
     return this;
   }
   setConstructResult(): this {
@@ -445,7 +463,7 @@ export class BytecodeBuilder {
   }
   dynamicImport(argc: number): this {
     this.emit(OP.DYNAMIC_IMPORT);
-    this.emitU16(argc);
+    this.emitOperand(argc);
     return this;
   }
   typeofGlobal(): this {
@@ -458,7 +476,7 @@ export class BytecodeBuilder {
   }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
-    this.emitU16(fn);
+    this.emitOperand(fn);
     return this;
   }
   loadDynamicHome(): this {
@@ -483,27 +501,27 @@ export class BytecodeBuilder {
   }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
-    this.emitU16(index);
+    this.emitOperand(index);
     return this;
   }
   subConst(index: number): this {
     this.emit(OP.SUB_CONST);
-    this.emitU16(index);
+    this.emitOperand(index);
     return this;
   }
   mulConst(index: number): this {
     this.emit(OP.MUL_CONST);
-    this.emitU16(index);
+    this.emitOperand(index);
     return this;
   }
   divConst(index: number): this {
     this.emit(OP.DIV_CONST);
-    this.emitU16(index);
+    this.emitOperand(index);
     return this;
   }
   modConst(index: number): this {
     this.emit(OP.MOD_CONST);
-    this.emitU16(index);
+    this.emitOperand(index);
     return this;
   }
   bitAnd(): this {
@@ -568,7 +586,7 @@ export class BytecodeBuilder {
   }
   call(argc: number): this {
     this.emit(OP.CALL);
-    this.emitU16(argc);
+    this.emitOperand(argc);
     return this;
   }
   return_(): this {
@@ -654,6 +672,7 @@ export class BytecodeBuilder {
       version: FORMAT_VERSION,
       featureFlags: 0,
       targetWidth: this.targetWidth,
+      operandWidth: this.operandWidth,
       seed: 0,
       constants: this.constants,
       functions,

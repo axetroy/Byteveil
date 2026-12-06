@@ -21,6 +21,10 @@ function readU32(code: Uint8Array, pos: number): number {
   );
 }
 
+function readOperand(code: Uint8Array, pos: number, width: 1 | 2): number {
+  return width === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
+}
+
 function formatConstant(value: Constant | undefined): string {
   if (value === undefined) return "undefined";
   if (value === null) return "null";
@@ -74,15 +78,16 @@ export function disassemble(module: BytecodeModule): string {
       } else if (info.operand === "ctor") {
         operand = ` ${readU32(module.code, pos + 1)}`;
       } else if (info.operand === "depth-index") {
-        operand = ` ${readU16(module.code, pos + 1)} ${readU16(module.code, pos + 3)}`;
+        const w = module.operandWidth;
+        operand = ` ${readOperand(module.code, pos + 1, w)} ${readOperand(module.code, pos + 1 + w, w)}`;
       } else if (info.operand === "const" || info.operand === "name") {
-        const value = readU16(module.code, pos + 1);
+        const value = readOperand(module.code, pos + 1, module.operandWidth);
         operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
       } else if (info.operand !== "none") {
-        operand = ` ${readU16(module.code, pos + 1)}`;
+        operand = ` ${readOperand(module.code, pos + 1, module.operandWidth)}`;
       }
       lines.push(`  ${pos}: ${info.name}${operand}`);
-      pos += instructionSize(op, module.targetWidth);
+      pos += instructionSize(op, module.targetWidth, module.operandWidth);
     }
   });
 

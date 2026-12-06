@@ -35,6 +35,23 @@ function writeU16(bytes: Uint8Array, pos: number, value: number): void {
   bytes[pos + 1] = (v >>> 8) & 0xff;
 }
 
+function readOperand(bytes: Uint8Array, pos: number, width: 1 | 2): number {
+  return width === 1 ? bytes[pos]! : readU16(bytes, pos);
+}
+
+function writeOperand(
+  bytes: Uint8Array,
+  pos: number,
+  value: number,
+  width: 1 | 2,
+): void {
+  if (width === 1) {
+    bytes[pos] = value & 0xff;
+  } else {
+    writeU16(bytes, pos, value);
+  }
+}
+
 /** 常量池布局扰动：重排常量并回填 PUSH_CONST / LOAD_GLOBAL / 函数名索引。 */
 export function permuteConstantPool(
   module: BytecodeModule,
@@ -64,17 +81,17 @@ export function permuteConstantPool(
   let pos = 0;
   while (pos < code.length) {
     const op = code[pos]!;
-    const size = instructionSize(op, module.targetWidth);
+    const size = instructionSize(op, module.targetWidth, module.operandWidth);
     const operand = isOpcode(op) ? OPCODE_INFO[op].operand : undefined;
     if (operand === "const" || operand === "name") {
-      const oldIndex = readU16(code, pos + 1);
+      const oldIndex = readOperand(code, pos + 1, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {
         throw new Error(
           `constant pool shuffle error: index out of range: ${oldIndex}`,
         );
       }
-      writeU16(code, pos + 1, newIndex);
+      writeOperand(code, pos + 1, newIndex, module.operandWidth);
     }
     pos += size;
   }
@@ -102,7 +119,7 @@ export function collectUsedOpcodes(module: BytecodeModule): Set<number> {
   while (pos < code.length) {
     const op = code[pos]!;
     used.add(op);
-    pos += instructionSize(op, module.targetWidth);
+    pos += instructionSize(op, module.targetWidth, module.operandWidth);
   }
   return used;
 }

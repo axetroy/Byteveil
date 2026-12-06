@@ -15,8 +15,12 @@ import type {
   Terminator,
   UnaryOperator,
 } from "../ir/nodes.js";
-import { BytecodeBuilder, JumpTargetOverflowError } from "./builder.js";
-import type { BytecodeModule, TargetWidth } from "./container.js";
+import {
+  BytecodeBuilder,
+  JumpTargetOverflowError,
+  OperandOverflowError,
+} from "./builder.js";
+import type { BytecodeModule, OperandWidth, TargetWidth } from "./container.js";
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
@@ -35,8 +39,11 @@ export function compileFunctionIRs(
   irs: FunctionIR[],
   slotMap?: Map<BindingId, number>,
 ): BytecodeModule {
-  const emitModule = (targetWidth: TargetWidth): BytecodeModule => {
-    const builder = new BytecodeBuilder(targetWidth);
+  const emitModule = (
+    targetWidth: TargetWidth,
+    operandWidth: OperandWidth,
+  ): BytecodeModule => {
+    const builder = new BytecodeBuilder(targetWidth, operandWidth);
 
     for (const ir of irs) {
       // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
@@ -105,13 +112,30 @@ export function compileFunctionIRs(
     return builder.build();
   };
 
-  // 优先使用 u16 绝对跳转（更小）；代码段超出 u16 可寻址范围时回退 u32。
-  try {
-    return emitModule(2);
-  } catch (error) {
-    if (error instanceof JumpTargetOverflowError) return emitModule(4);
-    throw error;
+  // 优先使用最紧凑的操作数 / 跳转位宽（更小）；任一操作数超出 u8 或代码段超出
+  // u16 可寻址范围时，逐级放宽位宽并重建。
+  const candidates: readonly [TargetWidth, OperandWidth][] = [
+    [2, 1],
+    [2, 2],
+    [4, 1],
+    [4, 2],
+  ];
+  let lastError: unknown;
+  for (const [targetWidth, operandWidth] of candidates) {
+    try {
+      return emitModule(targetWidth, operandWidth);
+    } catch (error) {
+      if (
+        error instanceof JumpTargetOverflowError ||
+        error instanceof OperandOverflowError
+      ) {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
   }
+  throw lastError;
 }
 
 /** 编译单个函数 IR（保留旧接口）。 */

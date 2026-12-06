@@ -19,6 +19,8 @@ export class BytecodeReader {
   pos: number;
   /** 读取区间终点（不含）。生成器 prologue 执行后可扩展。 */
   end: number;
+  /** 操作数位宽（1 或 2 字节），由容器头部声明。 */
+  operandWidth: 1 | 2 = 2;
 
   /**
    * @param bytes 完整字节数组
@@ -64,6 +66,11 @@ export class BytecodeReader {
     const value = this.view.getUint16(this.pos, true);
     this.pos += 2;
     return value;
+  }
+
+  /** 按容器声明的操作数位宽读取（slot / const / name / argc / 环境深度等）。 */
+  readOperand(): number {
+    return this.operandWidth === 1 ? this.readU8() : this.readU16();
   }
 
   /** 读取 u32 小端无符号整数。 */

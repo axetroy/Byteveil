@@ -745,13 +745,14 @@ MVP 可以先使用紧凑的 `Uint8Array`，多字节整数采用明确约定的
 
 ### 10.3 已实现容器布局
 
-当前实现（`FORMAT_VERSION = 9`）的实际布局：
+当前实现（`FORMAT_VERSION = 10`）的实际布局：
 
 ```text
 Magic "BVBC"            (4 字节)
 formatVersion           u32
 featureFlags            u32
 targetWidth             u8   (2 或 4，跳转目标操作数位宽)
+operandWidth            u8   (1 或 2，其余操作数位宽)
 seed                    u32  (Opcode 随机化种子)
 compression             u8   (0 = 原始载荷；1 = LZSS 压缩)
   ├─ 0：载荷原样（其后即下方 payload）
@@ -764,9 +765,13 @@ payload =
     code 字节（剩余）
 ```
 
-操作数编码：无操作数 1 字节；`slot`/`const`/`name`/`argc` 为 `u16`（3 字节）；跳转为
-绝对偏移，`targetWidth` 为 2 或 4；构造器编号（含 `NO_NAME` 哨兵）与非跳转的
-`depth-index` 为 5 字节。
+操作数编码：无操作数 1 字节；`slot`/`const`/`name`/`argc` 为 `operandWidth`
+字节（1 或 2）；跳转为绝对偏移，`targetWidth` 为 2 或 4；构造器编号（含
+`NO_NAME` 哨兵）与非跳转的 `depth-index` 各分量按其自身宽度。
+
+编码位宽由编译器两趟确定：优先 `targetWidth=2`、`operandWidth=1`；若任一操作数
+超出 u8、或跳转目标超出 u16，则逐级放宽并重建（`(2,1) → (2,2) → (4,1) → (4,2)`）。
+由于典型产物槽位与常量索引都 ≪ 256，绝大多数模块使用最小的 `operandWidth=1`。
 
 `compression = 1` 时载荷使用自研 LZSS（控制字节 + 最多 8 个“字面 / 距离-长度”
 条目），仅在压缩后确实更小时采用，否则回退原始载荷；解码端按 `payloadLength`

@@ -32,7 +32,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // GET_PRIV：读取实例私有字段 / 访问器。
   66: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p66 = r.readU16();
+    const p66 = r.readOperand();
     const rec66 = pop(frame.stack);
     const sl66 = rt.privMap(p66).get(rec66);
     if (sl66 === undefined || !(p66 in sl66)) {
@@ -64,7 +64,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // SET_PRIV：写入实例私有字段 / 访问器。
   67: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p67 = r.readU16();
+    const p67 = r.readOperand();
     const v67 = pop(frame.stack);
     const rec67 = pop(frame.stack);
     const m67 = rt.privMap(p67);
@@ -98,19 +98,19 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // GET_PRIV_STATIC
   68: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p68 = r.readU16();
+    const p68 = r.readOperand();
     frame.stack.push(rt.privStatic[p68]);
   },
   // SET_PRIV_STATIC
   69: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p69 = r.readU16();
+    const p69 = r.readOperand();
     rt.privStatic[p69] = pop(frame.stack);
   },
   // INIT_PRIV：初始化实例私有字段槽。
   86: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p86 = r.readU16();
+    const p86 = r.readOperand();
     const v86 = pop(frame.stack);
     const rec86 = pop(frame.stack);
     const m86 = rt.privMap(p86);
@@ -136,7 +136,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // BRAND_CHECK：校验接收者品牌（st 通过 u16 读取）。
   92: (ctx) => {
     const { frame, reader: r } = ctx;
-    const st92 = r.readU16() === 1;
+    const st92 = r.readOperand() === 1;
     const r92 = pop(frame.stack);
     const bd92 = frame.brand;
     if (bd92 !== undefined) {

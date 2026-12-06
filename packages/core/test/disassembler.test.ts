@@ -14,7 +14,7 @@ describe("反汇编器", () => {
   const text = disassemble(sample());
 
   it("包含模块头与常量池", () => {
-    expect(text).toContain("Byteveil 字节码 v9");
+    expect(text).toContain("Byteveil 字节码 v10");
     expect(text).toContain("常量池");
   });
 

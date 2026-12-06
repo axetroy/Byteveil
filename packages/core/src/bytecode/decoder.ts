@@ -13,6 +13,7 @@ import {
   type Constant,
   type ExceptionEntry,
   type FunctionEntry,
+  type OperandWidth,
   type TargetWidth,
 } from "./container.js";
 import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
@@ -59,6 +60,7 @@ function readConstant(reader: BytecodeReader): Constant {
 function decodeCode(
   code: Uint8Array,
   targetWidth: TargetWidth,
+  operandWidth: OperandWidth,
   map?: OpcodeMap,
 ): Uint8Array {
   if (!map) return code;
@@ -72,7 +74,7 @@ function decodeCode(
         `invalid physical opcode ${physical} @ ${pos}`,
       );
     }
-    const size = instructionSize(logical, targetWidth);
+    const size = instructionSize(logical, targetWidth, operandWidth);
     out.push(logical);
     for (let i = 1; i < size; i++) out.push(code[pos + i]!);
     pos += size;
@@ -106,6 +108,13 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     );
   }
   const targetWidth: TargetWidth = targetWidthRaw;
+  const operandWidthRaw = reader.readU8();
+  if (operandWidthRaw !== 1 && operandWidthRaw !== 2) {
+    throw new BytecodeFormatError(
+      `unsupported operand width: ${operandWidthRaw} (expected 1 or 2)`,
+    );
+  }
+  const operandWidth: OperandWidth = operandWidthRaw;
   const seed = reader.readU32();
   const map: OpcodeMap | undefined =
     seed !== 0 ? createOpcodeMap(seed) : undefined;
@@ -128,9 +137,11 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
 
   const payloadReader = new BytecodeReader(payload, 0, payload.length);
+  payloadReader.operandWidth = operandWidth;
   const { constants, functions, exceptions, code } = decodePayload(
     payloadReader,
     targetWidth,
+    operandWidth,
     map,
   );
 
@@ -138,6 +149,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     version,
     featureFlags,
     targetWidth,
+    operandWidth,
     seed,
     constants,
     functions,
@@ -150,6 +162,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
 function decodePayload(
   reader: BytecodeReader,
   targetWidth: TargetWidth,
+  operandWidth: OperandWidth,
   map: OpcodeMap | undefined,
 ): {
   constants: Constant[];
@@ -209,6 +222,7 @@ function decodePayload(
   const code = decodeCode(
     reader.readBytes(reader.remaining()),
     targetWidth,
+    operandWidth,
     map,
   );
 
@@ -236,7 +250,7 @@ export function validateModule(module: BytecodeModule): void {
       if (!isOpcode(op)) {
         throw new BytecodeFormatError(`invalid opcode ${op} @ ${pos}`);
       }
-      const size = instructionSize(op, module.targetWidth);
+      const size = instructionSize(op, module.targetWidth, module.operandWidth);
       if (size < 0 || pos + size > end) {
         throw new BytecodeFormatError(`instruction truncated @ ${pos}`);
       }
@@ -259,7 +273,10 @@ export function validateModule(module: BytecodeModule): void {
           );
         }
       } else if (operand !== "none" && operand !== "depth-index") {
-        const u = code[pos + 1]! | (code[pos + 2]! << 8);
+        const u =
+          module.operandWidth === 1
+            ? code[pos + 1]!
+            : code[pos + 1]! | (code[pos + 2]! << 8);
         if (operand === "const" || operand === "name") {
           if (u >= constants.length) {
             throw new BytecodeFormatError(

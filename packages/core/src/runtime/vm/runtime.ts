@@ -223,12 +223,14 @@ function pushFrame(
     typeof home === "function" && dynamicHome?.__byteveilDynamicHome === true
       ? (home as unknown as (thisArg: Value) => Value)(thisArg)
       : home;
+  const reader = new BytecodeReader(
+    module.code,
+    fn.codeOffset + (startOverride || 0),
+    fn.codeOffset + (endOverride || fn.codeLength),
+  );
+  reader.operandWidth = module.operandWidth;
   frames.push({
-    reader: new BytecodeReader(
-      module.code,
-      fn.codeOffset + (startOverride || 0),
-      fn.codeOffset + (endOverride || fn.codeLength),
-    ),
+    reader,
     environment: { parent: captured, cells: cells },
     stack: [],
     thisValue: thisArg,
@@ -300,7 +302,7 @@ function* run(
         case 0:
           break;
         case 1: {
-          const idx = r.readU16();
+          const idx = r.readOperand();
           if (idx >= module.constants.length) {
             throw new Error("constant index out of range");
           }
@@ -311,7 +313,7 @@ function* run(
           frame.stack.push(undefined);
           break;
         case 3: {
-          const s3 = r.readU16();
+          const s3 = r.readOperand();
           const c3 = resolveCell(frame, 0, s3);
           if (!c3.initialized) {
             throw new ReferenceError(
@@ -322,14 +324,14 @@ function* run(
           break;
         }
         case 4: {
-          const s4 = r.readU16();
+          const s4 = r.readOperand();
           const c4 = resolveCell(frame, 0, s4);
           c4.value = pop(frame.stack);
           c4.initialized = true;
           break;
         }
         case 5: {
-          const ni = r.readU16();
+          const ni = r.readOperand();
           const gname = module.constants[ni];
           if (typeof gname !== "string") {
             throw new Error("invalid global name index");
@@ -369,7 +371,7 @@ function* run(
           break;
         }
         case 79: {
-          const fn79 = r.readU16();
+          const fn79 = r.readOperand();
           let h79 = pop(frame.stack);
           if (h79 === rt.__byteveilDynamicHome) {
             h79 = function (thisArg: Value) {
@@ -401,8 +403,8 @@ function* run(
         }
         case 93: {
           // COPY_LOCAL：target = source（保持 load 时 TDZ 检查语义）。
-          const src = r.readU16();
-          const dst = r.readU16();
+          const src = r.readOperand();
+          const dst = r.readOperand();
           const srcCell = resolveCell(frame, 0, src);
           if (!srcCell.initialized) {
             throw new ReferenceError(
@@ -416,7 +418,7 @@ function* run(
         }
         case 94: {
           // GET_PROP_CONST：以常量键取属性。
-          const idx94 = r.readU16();
+          const idx94 = r.readOperand();
           const obj94 = pop(frame.stack);
           if (obj94 === null || obj94 === undefined) {
             throw new TypeError("cannot read property of " + obj94);
@@ -428,8 +430,8 @@ function* run(
         }
         case 95: {
           // LOAD_LOCAL2：一次读取两个槽位压栈。
-          const a95 = r.readU16();
-          const b95 = r.readU16();
+          const a95 = r.readOperand();
+          const b95 = r.readOperand();
           const ca95 = resolveCell(frame, 0, a95);
           const cb95 = resolveCell(frame, 0, b95);
           if (!ca95.initialized || !cb95.initialized) {
@@ -543,7 +545,7 @@ function* run(
           break;
         }
         case 20: {
-          const argc = r.readU16();
+          const argc = r.readOperand();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
           const callee = pop(frame.stack);
           const thisArg = pop(frame.stack);
@@ -702,7 +704,7 @@ function* run(
           frame.stack.push({});
           break;
         case 33: {
-          const alen = r.readU16();
+          const alen = r.readOperand();
           frame.stack.push(new Array(alen));
           break;
         }
@@ -714,8 +716,8 @@ function* run(
           frame.stack.push(undefined);
           break;
         case 36: {
-          const d36 = r.readU16();
-          const s36 = r.readU16();
+          const d36 = r.readOperand();
+          const s36 = r.readOperand();
           const c36 = resolveCell(frame, d36, s36);
           if (!c36.initialized) {
             throw new ReferenceError(
@@ -726,15 +728,15 @@ function* run(
           break;
         }
         case 37: {
-          const d37 = r.readU16();
-          const s37 = r.readU16();
+          const d37 = r.readOperand();
+          const s37 = r.readOperand();
           const c37 = resolveCell(frame, d37, s37);
           c37.value = pop(frame.stack);
           c37.initialized = true;
           break;
         }
         case 38: {
-          const f38 = r.readU16();
+          const f38 = r.readOperand();
           const isArrow38 = (module.functions[f38]!.flags & 8) !== 0;
           frame.stack.push(
             rt.makeFunction(
@@ -747,12 +749,12 @@ function* run(
           break;
         }
         case 39: {
-          const rs = r.readU16();
+          const rs = r.readOperand();
           frame.stack.push(frame.args.slice(rs));
           break;
         }
         case 41: {
-          const cc = r.readU16();
+          const cc = r.readOperand();
           const cargs = frame.stack.splice(frame.stack.length - cc, cc);
           const ccallee = pop(frame.stack);
           if (isClassHandle(ccallee)) {
@@ -845,13 +847,13 @@ function* run(
           frame.stack.push(rt.importMeta);
           break;
         case 76: {
-          const a76 = r.readU16();
+          const a76 = r.readOperand();
           const v76 = frame.stack.splice(frame.stack.length - a76, a76);
           frame.stack.push(rt.importFn(v76[0], v76[1]));
           break;
         }
         case 73: {
-          const scargc = r.readU16();
+          const scargc = r.readOperand();
           const scargv = frame.stack.splice(
             frame.stack.length - scargc,
             scargc,
@@ -931,7 +933,7 @@ function* run(
           frame.stack.push(frame.homeObject);
           break;
         case 63: {
-          const f63 = r.readU16();
+          const f63 = r.readOperand();
           let home63 = pop(frame.stack);
           if (home63 === rt.__byteveilDynamicHome) {
             home63 = function (thisArg: Value) {
@@ -948,31 +950,31 @@ function* run(
           break;
         }
         case 43: {
-          const i43 = r.readU16();
+          const i43 = r.readOperand();
           const l43 = pop(frame.stack);
           frame.stack.push(l43 + (module.constants[i43] as number));
           break;
         }
         case 44: {
-          const i44 = r.readU16();
+          const i44 = r.readOperand();
           const l44 = pop(frame.stack);
           frame.stack.push(l44 - (module.constants[i44] as number));
           break;
         }
         case 45: {
-          const i45 = r.readU16();
+          const i45 = r.readOperand();
           const l45 = pop(frame.stack);
           frame.stack.push(l45 * (module.constants[i45] as number));
           break;
         }
         case 46: {
-          const i46 = r.readU16();
+          const i46 = r.readOperand();
           const l46 = pop(frame.stack);
           frame.stack.push(l46 / (module.constants[i46] as number));
           break;
         }
         case 47: {
-          const i47 = r.readU16();
+          const i47 = r.readOperand();
           const l47 = pop(frame.stack);
           frame.stack.push(l47 % (module.constants[i47] as number));
           break;
@@ -1035,7 +1037,7 @@ function* run(
           break;
         }
         case 70: {
-          const isAsync70 = r.readU16() === 1;
+          const isAsync70 = r.readOperand() === 1;
           const res70 = pop(frame.stack);
           if (res70 === null || res70 === undefined) {
             frame.stack.push(null);
@@ -1054,7 +1056,7 @@ function* run(
           break;
         }
         case 71: {
-          const isAsync71 = r.readU16() === 1;
+          const isAsync71 = r.readOperand() === 1;
           const disp71 = pop(frame.stack);
           const rec71 = pop(frame.stack);
           let dres71;

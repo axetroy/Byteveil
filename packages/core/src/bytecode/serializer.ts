@@ -10,6 +10,7 @@ import {
   NO_NAME,
   type BytecodeModule,
   type Constant,
+  type OperandWidth,
   type TargetWidth,
 } from "./container.js";
 import { instructionSize } from "./isa.js";
@@ -111,6 +112,7 @@ function writeConstant(writer: ByteWriter, value: Constant): void {
 function encodeCode(
   code: Uint8Array,
   targetWidth: TargetWidth,
+  operandWidth: OperandWidth,
   map?: OpcodeMap,
 ): Uint8Array {
   if (!map) return code;
@@ -118,7 +120,7 @@ function encodeCode(
   let pos = 0;
   while (pos < code.length) {
     const op = code[pos]!;
-    const size = instructionSize(op, targetWidth);
+    const size = instructionSize(op, targetWidth, operandWidth);
     if (size < 0) throw new Error(`serialization error: invalid opcode ${op}`);
     out.push(map.logicalToPhysical[op]!);
     for (let i = 1; i < size; i++) out.push(code[pos + i]!);
@@ -162,7 +164,9 @@ function writePayload(
     writer.u32(entry.handler);
   }
 
-  writer.bytes(encodeCode(module.code, module.targetWidth, map));
+  writer.bytes(
+    encodeCode(module.code, module.targetWidth, module.operandWidth, map),
+  );
 }
 
 /** 将模块序列化为字节数组。Opcode 随机化由 `module.seed` 决定（0 为不随机化）。 */
@@ -178,6 +182,7 @@ export function serialize(
   writer.u32(module.version);
   writer.u32(module.featureFlags);
   writer.u8(module.targetWidth);
+  writer.u8(module.operandWidth);
   writer.u32(module.seed >>> 0);
 
   const payloadWriter = new ByteWriter();
