@@ -16,7 +16,7 @@ import type { FunctionIR, IRInstruction } from "./nodes.js";
 const MAX_STACK_DEPTH = 4096;
 
 /** 计算单条指令对操作数栈的净影响（入栈为正，出栈为负）。 */
-function stackEffect(instruction: IRInstruction): number {
+export function stackEffect(instruction: IRInstruction): number {
   switch (instruction.op) {
     case "push-const":
     case "push-undefined":

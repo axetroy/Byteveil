@@ -20,6 +20,7 @@ import type {
   IRInstruction,
   Terminator,
 } from "./nodes.js";
+import { stackEffect } from "./verifier.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
 
@@ -273,6 +274,32 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
         i += 1;
         changed = true;
         continue;
+      }
+
+      // `dup …（净栈效应 0）… store-local/up … pop` → 去掉 dup 与 pop。
+      // 典型来源：作为语句被丢弃的 ++/-- 更新（dup 保留旧值供 pop 丢弃）。
+      if (current.op === "dup") {
+        let effect = 0;
+        let storeIndex = -1;
+        for (let j = i + 1; j < input.length; j++) {
+          const candidate = input[j]!;
+          if (candidate.op === "pop") break;
+          if (candidate.op === "store-local" || candidate.op === "store-up") {
+            // 抵达 store 前净栈效应为 0，store 弹出的正是 dup 的额外副本。
+            if (effect === 0) storeIndex = j;
+            break;
+          }
+          effect += stackEffect(candidate);
+          if (effect < 0) break;
+        }
+        if (storeIndex >= 0 && input[storeIndex + 1]?.op === "pop") {
+          for (let k = i + 1; k <= storeIndex; k++) {
+            output.push(input[k]!);
+          }
+          i = storeIndex + 1; // 跳过紧随其后的 pop
+          changed = true;
+          continue;
+        }
       }
 
       // `dup; store-local b; pop` → `store-local b`（丢弃的表达式语句 / 复合赋值）
