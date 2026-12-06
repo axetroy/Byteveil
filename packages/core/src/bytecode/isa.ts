@@ -111,6 +111,10 @@ export const OP = {
   INIT_BRAND: 91,
   /** 弹出接收者并做 PrivateBrandCheck：帧品牌必须隶属于该对象，否则 TypeError。 */
   BRAND_CHECK: 92,
+  /** 局部拷贝：栈不变，target = source（两个 u16 槽位）。 */
+  COPY_LOCAL: 93,
+  /** 以常量键取属性：弹出对象，压入 o[key]（u16 常量索引）。 */
+  GET_PROP_CONST: 94,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -229,6 +233,8 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SET_HANDLE_BRAND]: { name: "SET_HANDLE_BRAND", operand: "none" },
   [OP.INIT_BRAND]: { name: "INIT_BRAND", operand: "none" },
   [OP.BRAND_CHECK]: { name: "BRAND_CHECK", operand: "argc" },
+  [OP.COPY_LOCAL]: { name: "COPY_LOCAL", operand: "depth-index" },
+  [OP.GET_PROP_CONST]: { name: "GET_PROP_CONST", operand: "const" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

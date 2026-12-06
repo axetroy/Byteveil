@@ -255,6 +255,15 @@ function emitInstruction(
     case "get-property":
       builder.getProp();
       return;
+    case "get-property-const":
+      builder.getPropConst(instruction.key);
+      return;
+    case "copy-local":
+      builder.copyLocal(
+        requireSlot(slotOf, instruction.source),
+        requireSlot(slotOf, instruction.target),
+      );
+      return;
     case "set-property":
       builder.setProp();
       return;

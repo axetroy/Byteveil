@@ -61,6 +61,10 @@ function stackEffect(instruction: IRInstruction): number {
       return -1;
     case "binary-const":
       return 0;
+    case "get-property-const":
+      return 0;
+    case "copy-local":
+      return 0;
     case "delete":
       return -1;
     case "using":
@@ -154,6 +158,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     for (const instruction of block.instructions) {
       if (instruction.op === "load-local" || instruction.op === "store-local") {
         assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "copy-local") {
+        assertBinding(instruction.source, `块 ${block.id}`);
+        assertBinding(instruction.target, `块 ${block.id}`);
       }
     }
     if (block.handler !== undefined) {

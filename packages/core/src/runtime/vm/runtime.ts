@@ -460,6 +460,33 @@ function* run(
           addBrand(frame.thisValue, frame.brand);
           break;
         }
+        case 93: {
+          // COPY_LOCAL：target = source（保持 load 时 TDZ 检查语义）。
+          const src = r.readU16();
+          const dst = r.readU16();
+          const srcCell = resolveCell(frame, 0, src);
+          if (!srcCell.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const dstCell = resolveCell(frame, 0, dst);
+          dstCell.value = srcCell.value;
+          dstCell.initialized = true;
+          break;
+        }
+        case 94: {
+          // GET_PROP_CONST：以常量键取属性。
+          const idx94 = r.readU16();
+          const obj94 = pop(frame.stack);
+          if (obj94 === null || obj94 === undefined) {
+            throw new TypeError("cannot read property of " + obj94);
+          }
+          frame.stack.push(
+            Reflect.get(Object(obj94), module.constants[idx94] as PropertyKey),
+          );
+          break;
+        }
         case 92: {
           const st93 = r.readU16() === 1;
           const r93 = pop(frame.stack);

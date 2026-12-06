@@ -233,6 +233,31 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
         continue;
       }
 
+      // `push-const k; get-property` → `get-property-const k`
+      if (current.op === "push-const" && next?.op === "get-property") {
+        output.push({ op: "get-property-const", key: current.value });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
+      // `load-local a; store-local b` → `copy-local a b`
+      if (
+        current.op === "load-local" &&
+        next?.op === "store-local" &&
+        current.binding !== undefined &&
+        next.binding !== undefined
+      ) {
+        output.push({
+          op: "copy-local",
+          source: current.binding,
+          target: next.binding,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       output.push(current);
     }
     input = output;

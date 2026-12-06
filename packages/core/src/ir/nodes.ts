@@ -74,6 +74,12 @@ export type IRInstruction =
   | { readonly op: "new-object" }
   | { readonly op: "new-array"; readonly length: number }
   | { readonly op: "get-property" }
+  | { readonly op: "get-property-const"; readonly key: Constant }
+  | {
+      readonly op: "copy-local";
+      readonly source: BindingId;
+      readonly target: BindingId;
+    }
   | { readonly op: "set-property" }
   | { readonly op: "binary"; readonly operator: BinaryOperator }
   | {

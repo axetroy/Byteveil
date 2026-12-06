@@ -167,6 +167,17 @@ export class BytecodeBuilder {
     this.emit(OP.GET_PROP);
     return this;
   }
+  getPropConst(key: Constant): this {
+    this.emit(OP.GET_PROP_CONST);
+    this.emitU16(this.addConstant(key));
+    return this;
+  }
+  copyLocal(source: number, target: number): this {
+    this.emit(OP.COPY_LOCAL);
+    this.emitU16(source);
+    this.emitU16(target);
+    return this;
+  }
   setProp(): this {
     this.emit(OP.SET_PROP);
     return this;
