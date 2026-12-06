@@ -110,6 +110,12 @@ function addBrand(target: unknown, brand: unknown): void {
   const list = brands.get(obj);
   if (!list) brands.set(obj, [brand]);
   else if (!list.includes(brand)) list.push(brand);
+  else {
+    // 同一品牌重复安装（同一实例被再次初始化私有方法）应抛 TypeError。
+    throw new TypeError(
+      "Byteveil VM: private method or accessor already installed",
+    );
+  }
 }
 
 /** VM 类句柄：持有原型对象与构造函数编号。 */
@@ -999,16 +1005,23 @@ function* runGenerator(
                   const parentHome = Object.getPrototypeOf(
                     superCtor.prototype as object,
                   );
-                  rt.callSync(
+                  const result = rt.callSync(
                     superCtor.ctor,
                     superCtor.ctorEnv,
                     instance,
                     argv,
                     parentHome,
                     callee,
-                    callee.prototype,
+                    superCtor.prototype,
                   );
-                  frame.stack.push(instance);
+                  // 派生类无显式构造函数：父构造返回后，添加派生类品牌并传播父构造结果。
+                  const resultObj =
+                    (typeof result === "object" && result !== null) ||
+                    typeof result === "function"
+                      ? result
+                      : instance;
+                  addBrand(resultObj as object, callee.prototype);
+                  frame.stack.push(resultObj);
                 } else {
                   // 原生基类：由 Reflect.construct 创建实例（原型来自 new.target），
                   // 不能把预创建对象当作 this 传入原生构造器。
