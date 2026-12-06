@@ -130,6 +130,8 @@ export interface RuntimeFeatureSet {
   classes: boolean;
   /** 使用迭代协议（for-of / for-await / 展开 / 解构）：需要迭代器特性处理器。 */
   iterators: boolean;
+  /** 使用 class 方法 / 访问器 / 字段，或对象字面量方法中的 super。 */
+  methods: boolean;
 }
 
 /** 仅在定义 class / 私有成员时才发射的 Opcode。 */
@@ -154,6 +156,16 @@ const ITERATOR_OPCODES: readonly number[] = [
   OP.ITERATOR_CLOSE_THROW,
 ];
 
+/** 仅在需要 class 方法 / 访问器 / 字段 / super 时才发射的 Opcode。 */
+const METHOD_OPCODES: readonly number[] = [
+  OP.LOAD_HOME,
+  OP.MAKE_METHOD,
+  OP.GET_PROTO,
+  OP.SUPER_GET,
+  OP.MAKE_ACCESSOR,
+  OP.DEFINE_FIELD,
+];
+
 /** 按实际使用的 Opcode 推断所需 Runtime 特性（用于选择精简运行时）。 */
 export function collectRuntimeFeatures(
   module: BytecodeModule,
@@ -162,5 +174,6 @@ export function collectRuntimeFeatures(
   return {
     classes: CLASS_ONLY_OPCODES.some((op) => used.has(op)),
     iterators: ITERATOR_OPCODES.some((op) => used.has(op)),
+    methods: METHOD_OPCODES.some((op) => used.has(op)),
   };
 }

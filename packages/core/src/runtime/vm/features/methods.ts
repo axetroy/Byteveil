@@ -1,0 +1,76 @@
+/**
+ * 方法 / 访问器 / super 特性处理器。
+ *
+ * 这些 Opcode 仅在定义 `class`（方法、访问器、字段）或对象字面量方法中使用
+ * `super` 时才会发射。拆出后，仅使用普通对象字面量与函数的产物可摇树剔除它们。
+ *
+ * `SUPER_CALL`（73）需要创建帧，仍留在核心解释器中；`LOAD_DYNAMIC_HOME`（80）
+ * 只是压入一个标记，亦留在核心。
+ */
+
+import { pop } from "../helpers.js";
+import type { OpcodeHandler, Value } from "../types.js";
+
+/** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
+export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
+  // LOAD_HOME：压入当前方法的 home 对象（super 解析用）。
+  62: (ctx) => {
+    const { frame } = ctx;
+    frame.stack.push(frame.homeObject);
+  },
+  // MAKE_METHOD：以 home 创建方法句柄。
+  63: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const f63 = r.readOperand();
+    let home63 = pop(frame.stack);
+    if (home63 === rt.__byteveilDynamicHome) {
+      home63 = function (thisArg: Value) {
+        return Object.getPrototypeOf(thisArg);
+      };
+      home63.__byteveilDynamicHome = true;
+    }
+    frame.stack.push(rt.makeMethod(f63, frame.environment, home63));
+  },
+  // GET_PROTO：取对象的原型。
+  64: (ctx) => {
+    const { frame } = ctx;
+    const o64 = pop(frame.stack);
+    frame.stack.push(Object.getPrototypeOf(Object(o64)));
+  },
+  // SUPER_GET：以 this 为接收者读 super 属性。
+  78: (ctx) => {
+    const { frame } = ctx;
+    const k78 = pop(frame.stack);
+    const h78 = pop(frame.stack);
+    if (h78 === null || h78 === undefined) {
+      throw new TypeError("Byteveil VM: cannot read super property of null");
+    }
+    frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue));
+  },
+  // MAKE_ACCESSOR：以 home 创建访问器函数句柄。
+  79: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const fn79 = r.readOperand();
+    let h79 = pop(frame.stack);
+    if (h79 === rt.__byteveilDynamicHome) {
+      h79 = function (thisArg: Value) {
+        return Object.getPrototypeOf(thisArg);
+      };
+      h79.__byteveilDynamicHome = true;
+    }
+    frame.stack.push(rt.makeFunction(fn79, frame.environment, h79));
+  },
+  // DEFINE_FIELD：以 defineProperty 写入字段（类字段 / 静态字段）。
+  89: (ctx) => {
+    const { frame } = ctx;
+    const v89 = pop(frame.stack);
+    const k89 = pop(frame.stack);
+    const o89 = pop(frame.stack);
+    Object.defineProperty(Object(o89), k89, {
+      value: v89,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  },
+};

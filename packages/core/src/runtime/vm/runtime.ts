@@ -359,29 +359,6 @@ function* run(
           }
           break;
         }
-        case 78: {
-          const k78 = pop(frame.stack);
-          const h78 = pop(frame.stack);
-          if (h78 === null || h78 === undefined) {
-            throw new TypeError(
-              "Byteveil VM: cannot read super property of null",
-            );
-          }
-          frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue));
-          break;
-        }
-        case 79: {
-          const fn79 = r.readOperand();
-          let h79 = pop(frame.stack);
-          if (h79 === rt.__byteveilDynamicHome) {
-            h79 = function (thisArg: Value) {
-              return Object.getPrototypeOf(thisArg);
-            };
-            h79.__byteveilDynamicHome = true;
-          }
-          frame.stack.push(rt.makeFunction(fn79, frame.environment, h79));
-          break;
-        }
         case 80: {
           frame.stack.push(rt.__byteveilDynamicHome);
           break;
@@ -389,18 +366,6 @@ function* run(
         case 88:
           frame.stack.push(toPropertyKey(pop(frame.stack)));
           break;
-        case 89: {
-          const v89 = pop(frame.stack);
-          const k89 = pop(frame.stack);
-          const o89 = pop(frame.stack);
-          Object.defineProperty(Object(o89), k89, {
-            value: v89,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-          });
-          break;
-        }
         case 93: {
           // COPY_LOCAL：target = source（保持 load 时 TDZ 检查语义）。
           const src = r.readOperand();
@@ -940,26 +905,6 @@ function* run(
             }
             yds = yield { type: "yield", value: ydr.value };
           }
-          break;
-        }
-        case 62:
-          frame.stack.push(frame.homeObject);
-          break;
-        case 63: {
-          const f63 = r.readOperand();
-          let home63 = pop(frame.stack);
-          if (home63 === rt.__byteveilDynamicHome) {
-            home63 = function (thisArg: Value) {
-              return Object.getPrototypeOf(thisArg);
-            };
-            home63.__byteveilDynamicHome = true;
-          }
-          frame.stack.push(rt.makeMethod(f63, frame.environment, home63));
-          break;
-        }
-        case 64: {
-          const o64 = pop(frame.stack);
-          frame.stack.push(Object.getPrototypeOf(Object(o64)));
           break;
         }
         case 43: {

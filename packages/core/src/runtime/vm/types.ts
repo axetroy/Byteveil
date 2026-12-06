@@ -90,6 +90,22 @@ export interface RuntimeApi extends RuntimeLike {
   privMap(pid: number): WeakMap<object, Record<number, Value>>;
   /** 静态私有字段槽。 */
   privStatic: Value[];
+  /** 创建方法句柄（带 home，供 super 解析）。 */
+  makeMethod(
+    fid: number,
+    env: EnvironmentRecord | undefined,
+    home?: object,
+    brand?: Value,
+  ): FunctionHandle;
+  /** 创建函数句柄。 */
+  makeFunction(
+    fid: number,
+    env: EnvironmentRecord | undefined,
+    home?: object,
+    brand?: Value,
+  ): FunctionHandle;
+  /** 对象字面量方法的动态 home 标记。 */
+  readonly __byteveilDynamicHome: symbol;
 }
 
 /** 解释器执行上下文：供未内联在核心 switch 中的特性处理器使用。 */

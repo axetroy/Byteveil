@@ -8,6 +8,7 @@
 import { createCoreRuntime } from "./vm/runtime.js";
 import { classFeatureHandlers } from "./vm/features/class.js";
 import { iteratorFeatureHandlers } from "./vm/features/iterator.js";
+import { methodsFeatureHandlers } from "./vm/features/methods.js";
 import type {
   CreateRuntimeOptions,
   ImportFn,
@@ -30,6 +31,7 @@ export function createRuntime(
     featureHandlers: {
       ...classFeatureHandlers,
       ...iteratorFeatureHandlers,
+      ...methodsFeatureHandlers,
       ...options.featureHandlers,
     },
   });

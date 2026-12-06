@@ -986,6 +986,9 @@ Build B:
 | --- | --- | --- |
 | `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIV*` / `INIT_PRIV` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
 | `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径 |
+| `methods` | `LOAD_HOME` / `MAKE_METHOD` / `GET_PROTO` / `SUPER_GET` / `MAKE_ACCESSOR` / `DEFINE_FIELD` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super` |
+
+（`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。普通对象字面量方法/访问器由闭包 + 属性写入实现，不需要 `methods` 特性。）
 
 `obfuscate` 依据实际使用的 Opcode 计算出
 [`RuntimeFeatureSet`](packages/core/src/bytecode/transform.ts) 并随结果返回
@@ -1145,7 +1148,8 @@ byteveil/
 │   │       │       ├── class.ts        # buildClass（仅被类特性引用）
 │   │       │       └── features/
 │   │       │           ├── class.ts    # 类 / 私有成员 Opcode 处理器
-│   │       │           └── iterator.ts # 迭代器 Opcode 处理器
+│   │       │           ├── iterator.ts # 迭代器 Opcode 处理器
+│   │       │           └── methods.ts  # 方法 / 访问器 / 字段 / super 处理器
 │   │       ├── output/
 │   │       │   ├── source-patcher.ts
 │   │       │   ├── wrapper.ts

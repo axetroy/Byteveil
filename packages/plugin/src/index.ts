@@ -39,6 +39,11 @@ const FEATURE_MODULES: readonly {
     exportName: "iteratorFeatureHandlers",
     path: "features/iterator",
   },
+  {
+    key: "methods",
+    exportName: "methodsFeatureHandlers",
+    path: "features/methods",
+  },
 ];
 
 function createMatcher(
