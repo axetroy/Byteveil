@@ -8,6 +8,8 @@
 export interface Cell {
   value: unknown;
   initialized: boolean;
+  /** 不可变绑定（如类名内部绑定）：再次写入抛 TypeError。 */
+  constant?: boolean;
 }
 
 export interface EnvironmentRecord {

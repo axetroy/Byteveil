@@ -2491,15 +2491,15 @@ export class IRBuilder {
     }
   }
 
-  /** 解析 #name 到本类私有成员（字段 / 静态字段 / 方法）。仅同类内可解析。 */
+  /** 解析 #name：沿词法类链查找（嵌套函数 / 嵌套类可访问外层私有名）。 */
   private resolvePriv(name: string): ClassInfo["privates"][number] {
-    const info = this.analyzed.classInfo;
-    if (!info) {
-      throw new Error("IR build error: private access outside of a class");
+    let info = this.analyzed.classInfo;
+    while (info) {
+      const p = info.privates.find((pp) => pp.name === name);
+      if (p) return p;
+      info = info.parent;
     }
-    const p = info.privates.find((pp) => pp.name === name);
-    if (!p) throw new Error(`IR build error: unknown private #${name}`);
-    return p;
+    throw new Error(`IR build error: unknown private #${name}`);
   }
 
   /** 私有方法在原型 / 类句柄上的 mangled 键（编译器层隐私，非运行时强制）。 */
@@ -2857,6 +2857,22 @@ export class IRBuilder {
   private compileClass(node: Node, binding?: BindingId, depth = 0): void {
     const info = this.analyzed.classByNode.get(node);
     if (!info) throw new Error("IR build error: missing class info");
+    // 类体内（静态块 / 静态字段 / 计算键）需要本类的私有名上下文。
+    const prevClassInfo = this.analyzed.classInfo;
+    this.analyzed.classInfo = info;
+    try {
+      this.compileClassBody(node, info, binding, depth);
+    } finally {
+      this.analyzed.classInfo = prevClassInfo;
+    }
+  }
+
+  private compileClassBody(
+    node: Node,
+    info: ClassInfo,
+    binding: BindingId | undefined,
+    depth: number,
+  ): void {
     const superNode = info.superClass;
     const hasSuper = superNode !== undefined;
 
@@ -3020,7 +3036,15 @@ export class IRBuilder {
     const classTemp = this.newTemp();
     this.emit({ op: "store-local", binding: classTemp });
 
-    // 类声明：把类句柄写入绑定，供静态字段初始化器引用类名。
+    // 命名类：把类句柄写入类作用域的内部类名绑定（方法 / 静态块读取类名），
+    // 并标记为不可变（类体内再次赋值抛 TypeError）。
+    if (info.classNameBinding !== undefined) {
+      this.emit({ op: "load-local", binding: classTemp });
+      this.storeBinding(info.classNameBinding, 0);
+      this.emit({ op: "mark-const", binding: info.classNameBinding });
+    }
+
+    // 类声明：把类句柄写入外部绑定，供类名在类外引用。
     if (binding !== undefined) {
       this.emit({ op: "load-local", binding: classTemp });
       this.storeBinding(binding, depth);
@@ -3062,13 +3086,24 @@ export class IRBuilder {
       );
     }
 
-    // 7. 静态初始化（类定义时按声明序执行）：静态字段求值挂到类句柄；
-    // 静态块在外层作用域内联执行（类名/外层变量/this 自然解析）。
+    // 7. 静态初始化（类定义时按声明序执行）：静态字段求值挂到类句柄，
+    // 私有静态字段写入模块级私有槽，静态块调用其独立函数。
     for (const init of info.staticInits) {
       if (init.type === "field") {
+        if (init.privId !== undefined) {
+          // 静态私有字段：求值后写入模块级槽。
+          if (init.value) this.compileExpression(init.value);
+          else this.emit({ op: "push-undefined" });
+          if (isAnonymousFunctionLike(init.value)) {
+            this.emitSetFunctionName(`#${init.name}`);
+          }
+          this.emit({ op: "set-priv-static", priv: init.privId });
+          continue;
+        }
         this.emit({ op: "load-local", binding: classTemp });
         this.emitKeyName(info, init.name, init.computedIndex);
-        this.compileExpression(init.value);
+        if (init.value) this.compileExpression(init.value);
+        else this.emit({ op: "push-undefined" });
         // 静态字段的匿名函数按字段名推断 name（公共字段）。
         if (
           init.computedIndex === undefined &&
@@ -3080,10 +3115,13 @@ export class IRBuilder {
         // 且定义 prototype 等不可重定义属性时必须抛 TypeError）。
         this.emit({ op: "define-field" });
       } else {
-        for (const stmt of init.statements) {
-          const s = asNode(stmt);
-          if (s) this.compileStatement(s);
-        }
+        // 静态块：以类句柄为 home 创建方法并调用（持有本类私有名上下文）。
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "make-method", function: init.fnId });
+        this.emit({ op: "push-undefined" });
+        this.emit({ op: "call", argc: 1 });
+        this.emit({ op: "pop" });
       }
     }
 
@@ -3135,18 +3173,6 @@ export class IRBuilder {
         );
     }
 
-    // 7c. 静态私有字段：类定义时求值，写入模块级私有槽（每类一份）。
-    for (const priv of info.privates) {
-      if (priv.kind !== "static") continue;
-      if (priv.value) this.compileExpression(priv.value);
-      else this.emit({ op: "push-undefined" });
-      // 静态私有字段的匿名函数按 `#name` 推断 name。
-      if (isAnonymousFunctionLike(priv.value)) {
-        this.emitSetFunctionName(`#${priv.name}`);
-      }
-      this.emit({ op: "set-priv-static", priv: priv.privId });
-    }
-
     // 类句柄作为表达式结果留在栈顶。
     this.emit({ op: "load-local", binding: classTemp });
   }
@@ -3155,10 +3181,7 @@ export class IRBuilder {
    * 在表达式位置必然抛出 TypeError：运行时进入 throw 块，另建一个不可达的
    * 继续块承载后续指令（如 return 的 RETURN），避免「块被终止两次」。
    */
-  private emitThrowExpression(
-    message: string,
-    errorName = "TypeError",
-  ): void {
+  private emitThrowExpression(message: string, errorName = "TypeError"): void {
     const throwBlock = this.newBlock();
     const contBlock = this.newBlock();
     this.emit({ op: "push-const", value: true });

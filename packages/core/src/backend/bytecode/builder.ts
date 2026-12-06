@@ -490,6 +490,11 @@ export class BytecodeBuilder {
     this.emit(OP.SUPER_SET);
     return this;
   }
+  markConst(slot: number): this {
+    this.emit(OP.MAKE_CONST);
+    this.emitOperand(slot);
+    return this;
+  }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
     this.emitOperand(fn);

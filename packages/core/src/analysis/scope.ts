@@ -15,7 +15,7 @@ import {
 } from "../frontend/parser/ast-types.js";
 import type { Binding, BindingId, BindingKind, ScopeId } from "./binding.js";
 
-export type ScopeKind = "function" | "block";
+export type ScopeKind = "function" | "block" | "class";
 
 export interface Scope {
   readonly id: ScopeId;
@@ -36,6 +36,8 @@ export interface ResolvedRef {
 /** 类信息：构造函数编号与方法表。 */
 export interface ClassInfo {
   ctor?: number;
+  /** 词法外层类（嵌套类可访问外层私有名）。 */
+  parent?: ClassInfo;
   readonly methods: {
     readonly name: string;
     readonly id: number;
@@ -59,10 +61,15 @@ export interface ClassInfo {
     | {
         readonly type: "field";
         readonly name: string;
-        readonly value: Node;
+        readonly value?: Node;
         readonly computedIndex?: number;
+        /** 私有静态字段：写入模块级私有槽而非类句柄属性。 */
+        readonly privId?: number;
       }
-    | { readonly type: "block"; readonly statements: unknown[] }
+    | {
+        readonly type: "block";
+        readonly fnId: number;
+      }
   )[];
   /**
    * 计算成员名（`[k]`）按声明序求值：key 为表达式，binding 为类定义作用域内的
@@ -75,9 +82,9 @@ export interface ClassInfo {
     readonly privId: number;
     readonly kind: "instance" | "static" | "method" | "accessor";
     /** 字段初始值。 */
-    readonly value?: Node;
+    value?: Node;
     /** 方法体函数 id（对于方法）。 */
-    readonly fnId?: number;
+    fnId?: number;
     /** 访问器 getter 函数 id（kind 为 accessor）。 */
     getFnId?: number;
     /** 访问器 setter 函数 id（kind 为 accessor）。 */
@@ -87,6 +94,8 @@ export interface ClassInfo {
   }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
   superClass?: Node;
+  /** 命名类的内部类名绑定（类作用域内不可变）。 */
+  classNameBinding?: BindingId;
 }
 
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
@@ -351,11 +360,9 @@ export class ScopeAnalyzer {
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
       isDerivedConstructor: false,
-      // 箭头函数不创建新的 this 上下文，继承父函数的 classInfo 以支持私有字段访问。
-      classInfo:
-        fn.type === "ArrowFunctionExpression"
-          ? (parent?.analyzed.classInfo ?? classInfo)
-          : classInfo,
+      // 私有名是词法作用域的：嵌套函数 / 类的方法都能访问外层类的私有名。
+      // 显式传入的 classInfo（当前函数正是某个类的方法）优先，否则继承父函数。
+      classInfo: classInfo ?? parent?.analyzed.classInfo,
     };
     this.functions.push(analyzed);
 
@@ -716,8 +723,36 @@ export class ScopeAnalyzer {
       staticInits: [],
       privates: [],
       computedKeys: [],
+      parent: ctx.analyzed.classInfo,
     };
-    // 父类表达式在类定义所在作用域求值（可引用外部绑定）。
+    // 类体在“类定义作用域”中分析：类名绑定 + 私有名环境。静态初始化与计算键
+    // 都在此作用域求值，可访问本类（及外层类）的私有名。
+    const classScope = this.createScope("class", ctx.currentScope.id, ctx.id);
+    const prevClassInfo = ctx.analyzed.classInfo;
+    ctx.analyzed.classInfo = info;
+    try {
+      // 命名类：在类作用域内声明不可变的内部类名绑定（方法 / heritage 可见），
+      // 与外层同名绑定相互独立。
+      const idNode = asNode(field(node, "id"));
+      if (idNode && String(field(idNode, "name")) !== "") {
+        const name = String(field(idNode, "name"));
+        // 登记到类作用域：方法体 / heritage 中的同名标识符会解析到它。
+        const classNameBinding = this.declare(ctx, classScope, name, "let");
+        info.classNameBinding = classNameBinding;
+      }
+      return this.analyzeClassBody(node, info, ctx, classScope);
+    } finally {
+      ctx.analyzed.classInfo = prevClassInfo;
+    }
+  }
+
+  private analyzeClassBody(
+    node: Node,
+    info: ClassInfo,
+    ctx: FuncContext,
+    classScope: Scope,
+  ): ClassInfo {
+    // 父类表达式在类作用域求值（命名类可见内部类名绑定）。
     const superClass = asNode(field(node, "superClass"));
     const isDerived = superClass !== undefined;
     if (superClass) {
@@ -727,6 +762,42 @@ export class ScopeAnalyzer {
     const bodyNode = asNode(field(node, "body"));
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];
     if (!Array.isArray(methodNodes)) return info;
+
+    // 预扫描：私有名在整个类体可见（声明顺序无关），先登记再分析。
+    if (Array.isArray(methodNodes)) {
+      for (const m of methodNodes) {
+        const method = asNode(m);
+        if (!method) continue;
+        if (method.type === "PropertyDefinition") {
+          const keyNode = asNode(field(method, "key"));
+          if (keyNode?.type === "PrivateIdentifier") {
+            const pName = String(field(keyNode, "name"));
+            if (!info.privates.some((p) => p.name === pName)) {
+              info.privates.push({
+                name: pName,
+                privId: this.nextPrivId++,
+                kind: field(method, "static") === true ? "static" : "instance",
+              });
+            }
+          }
+        } else if (method.type === "MethodDefinition") {
+          const key = asNode(field(method, "key"));
+          if (key?.type === "PrivateIdentifier") {
+            const pName = String(field(key, "name"));
+            const mKind = String(field(method, "kind"));
+            if (!info.privates.some((p) => p.name === pName)) {
+              info.privates.push({
+                name: pName,
+                privId: this.nextPrivId++,
+                kind:
+                  mKind === "get" || mKind === "set" ? "accessor" : "method",
+                isStatic: field(method, "static") === true,
+              });
+            }
+          }
+        }
+      }
+    }
 
     // 第一遍：分类。构造器与实例字段延后处理（字段初始化需注入构造器 AST），
     // 其余方法 / 访问器 / 静态字段 / 私有成员就地分析。
@@ -747,21 +818,23 @@ export class ScopeAnalyzer {
         const keyNode = asNode(field(method, "key"))!;
         const value = asNode(field(method, "value"));
         if (keyNode.type === "PrivateIdentifier") {
-          // 私有字段（#x）
+          // 私有字段（#x）：复用预扫描条目，补充初始值。
           const pName = String(field(keyNode, "name"));
-          const privId = this.nextPrivId++;
+          const entry = info.privates.find((p) => p.name === pName)!;
+          const privId = entry.privId;
           if (field(method, "static") === true) {
-            // 静态私有字段：类定义时求值。
+            // 静态私有字段：类定义时按声明序求值（类作用域，可访问本类私有名）。
             if (value) this.visitExpression(value, ctx);
-            info.privates.push({ name: pName, privId, kind: "static", value });
+            entry.value = value;
+            info.staticInits.push({
+              type: "field",
+              name: pName,
+              value: value ?? undefined,
+              privId,
+            });
           } else {
             // 实例私有字段：初始值注入构造器（同实例字段）。
-            info.privates.push({
-              name: pName,
-              privId,
-              kind: "instance",
-              value,
-            });
+            entry.value = value;
             instanceFields.push({
               keyNode,
               name: pName,
@@ -773,7 +846,7 @@ export class ScopeAnalyzer {
           continue;
         }
         if (field(method, "computed") === true) {
-          // 计算字段名 `[k]`：key 在类定义作用域求值，结果存入临时绑定。
+          // 计算字段名 `[k]`：key 在类作用域求值（可访问本类私有名），结果存入临时绑定。
           const computedIndex = this.declareComputedKey(info, keyNode, ctx);
           const keyName = `__bvKey${computedIndex}`;
           if (field(method, "static") === true) {
@@ -799,7 +872,7 @@ export class ScopeAnalyzer {
             ? String(field(keyNode, "name"))
             : String(field(keyNode, "value"));
         if (field(method, "static") === true) {
-          // 静态字段：类定义时求值，挂到类句柄（与静态块按声明序执行）。
+          // 静态字段：类定义时求值（类作用域），挂到类句柄（与静态块按声明序执行）。
           if (value) this.visitExpression(value, ctx);
           info.staticInits.push({ type: "field", name, value: value! });
           continue;
@@ -809,17 +882,26 @@ export class ScopeAnalyzer {
         continue;
       }
       if (method.type === "StaticBlock") {
-        // 静态块：类定义时按声明序执行。语句在外层作用域分析
-        // （可引用类名 / 外层变量；this 取外层词法 this）。
+        // 静态块：分析为独立的类静态块函数（持有本类私有名上下文），
+        // 类定义时调用它。语句在块自身的函数作用域中分析。
         const blockStmts = field(method, "body");
-        if (Array.isArray(blockStmts)) {
-          // 静态块内部嵌套块各自建作用域（静态块本身在外层作用域求值）。
-          this.visitStatements(blockStmts, ctx, false);
-        }
-        info.staticInits.push({
-          type: "block",
-          statements: Array.isArray(blockStmts) ? blockStmts : [],
+        const statements = Array.isArray(blockStmts) ? blockStmts : [];
+        const blockFn = synNode("FunctionExpression", {
+          id: null,
+          params: [],
+          body: synNode("BlockStatement", { body: statements }),
+          async: false,
+          generator: false,
         });
+        const child = this.analyzeFunction(
+          blockFn as unknown as FunctionLikeNode,
+          ctx,
+          classScope,
+          info,
+        );
+        child.classInfo = info;
+        child.strict = true;
+        info.staticInits.push({ type: "block", fnId: child.id });
         continue;
       }
       if (method.type !== "MethodDefinition") {
@@ -835,7 +917,7 @@ export class ScopeAnalyzer {
         const child = this.analyzeFunction(
           value as FunctionLikeNode,
           ctx,
-          ctx.currentScope,
+          classScope,
           info,
         );
         child.classInfo = info;
@@ -859,21 +941,17 @@ export class ScopeAnalyzer {
           if (mKind === "get") entry.getFnId = child.id;
           else entry.setFnId = child.id;
         } else {
-          const privId = this.nextPrivId++;
-          info.privates.push({
-            name: pName,
-            privId,
-            kind: "method",
-            fnId: child.id,
-            isStatic,
-          });
+          const entry = info.privates.find(
+            (p) => p.name === pName && p.kind === "method",
+          )!;
+          entry.fnId = child.id;
         }
         continue;
       }
       let computedIndex: number | undefined;
       let name: string;
       if (field(method, "computed") === true) {
-        // 计算方法 / 访问器名 `[k]`：key 在类定义作用域求值，结果存入临时绑定。
+        // 计算方法 / 访问器名 `[k]`：key 在类作用域求值，结果存入临时绑定。
         computedIndex = this.declareComputedKey(info, key, ctx);
         name = `__bvKey${computedIndex}`;
       } else {
@@ -890,7 +968,7 @@ export class ScopeAnalyzer {
       const child = this.analyzeFunction(
         value as FunctionLikeNode,
         ctx,
-        ctx.currentScope,
+        classScope,
         info,
       );
       const kind = String(field(method, "kind"));
@@ -921,7 +999,7 @@ export class ScopeAnalyzer {
     // 注入构造器体（基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
     const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
     if (ctorNode !== undefined) {
-      const child = this.analyzeFunction(ctorNode, ctx, ctx.currentScope, info);
+      const child = this.analyzeFunction(ctorNode, ctx, classScope, info);
       // 派生类构造器在 super() 之前 this 未初始化，运行期据此做 TDZ 检查。
       child.isDerivedConstructor = isDerived;
       // 类构造器同样处于严格模式。
@@ -1558,10 +1636,12 @@ export class ScopeAnalyzer {
 
       case "FunctionExpression":
       case "ArrowFunctionExpression": {
+        // 嵌套函数继承当前（类）上下文，才能访问外层类的私有名。
         const child = this.analyzeFunction(
           node as FunctionLikeNode,
           ctx,
           ctx.currentScope,
+          ctx.analyzed.classInfo,
         );
         ctx.analyzed.childByNode.set(node, child);
         ctx.analyzed.children.push(child);

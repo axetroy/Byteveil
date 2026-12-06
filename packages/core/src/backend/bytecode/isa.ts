@@ -125,6 +125,8 @@ export const OP = {
   JUMP_IF_FALSE_SHORT: 97,
   /** super 属性写入：栈 [home, key, value] → []，receiver 为当前 this。 */
   SUPER_SET: 98,
+  /** 把局部槽标记为不可变绑定（类名内部绑定）。 */
+  MAKE_CONST: 99,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -174,6 +176,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     operand: "target-short",
   },
   [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none" },
+  [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

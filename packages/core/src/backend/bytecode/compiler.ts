@@ -272,6 +272,9 @@ function emitInstruction(
     case "super-set":
       builder.superSet();
       return;
+    case "mark-const":
+      builder.markConst(requireSlot(slotOf, instruction.binding));
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;

@@ -110,6 +110,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1; // 弹出 key + home，压入 Reflect.get(home, key, this)
     case "super-set":
       return -3; // 弹出 [home, key, value]，以 this 为 receiver 写入
+    case "mark-const":
+      return 0; // 仅标记单元不可变
     case "make-accessor":
       return 0; // 弹出 home，压入访问器闭包
     case "load-dynamic-home":
@@ -161,6 +163,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
   for (const block of ir.blocks) {
     for (const instruction of block.instructions) {
       if (instruction.op === "load-local" || instruction.op === "store-local") {
+        assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "mark-const") {
         assertBinding(instruction.binding, `块 ${block.id}`);
       }
       if (instruction.op === "copy-local") {

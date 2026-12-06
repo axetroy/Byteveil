@@ -41,15 +41,8 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
       );
     }
     const val66 = sl66[p66];
-    if (frame.brand !== undefined) {
-      const ex66 =
-        typeof frame.brand === "function" ? frame.brand.prototype : frame.brand;
-      if (!hasBrand(rec66, ex66)) {
-        throw new TypeError(
-          "Byteveil VM: cannot read private field without an instance from the declaring class",
-        );
-      }
-    }
+    // 槽存在即证明该对象是声明类的实例（字段只由 INIT_PRIV 安装），无需再按
+    // 当前帧的 brand 校验——嵌套类的方法访问外层私有名时帧 brand 属于嵌套类。
     if (
       val66 &&
       typeof val66 === "object" &&
@@ -73,15 +66,6 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
       throw new TypeError(
         "Byteveil VM: cannot set private field without an instance from the declaring class",
       );
-    }
-    if (frame.brand !== undefined) {
-      const ex67 =
-        typeof frame.brand === "function" ? frame.brand.prototype : frame.brand;
-      if (!hasBrand(rec67, ex67)) {
-        throw new TypeError(
-          "Byteveil VM: cannot set private field without an instance from the declaring class",
-        );
-      }
     }
     const cur67 = sl67[p67];
     if (

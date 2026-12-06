@@ -326,6 +326,9 @@ function* run(
         case 4: {
           const s4 = r.readOperand();
           const c4 = resolveCell(frame, 0, s4);
+          if (c4.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
           c4.value = pop(frame.stack);
           c4.initialized = true;
           break;
@@ -522,6 +525,11 @@ function* run(
           }
           break;
         }
+        case 99: {
+          // MAKE_CONST：把局部槽标记为不可变绑定。
+          resolveCell(frame, 0, r.readOperand()).constant = true;
+          break;
+        }
         case 20: {
           const argc = r.readOperand();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
@@ -709,6 +717,9 @@ function* run(
           const d37 = r.readOperand();
           const s37 = r.readOperand();
           const c37 = resolveCell(frame, d37, s37);
+          if (c37.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
           c37.value = pop(frame.stack);
           c37.initialized = true;
           break;
