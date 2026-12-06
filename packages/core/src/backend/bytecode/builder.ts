@@ -486,6 +486,10 @@ export class BytecodeBuilder {
     this.emit(OP.SUPER_GET);
     return this;
   }
+  superSet(): this {
+    this.emit(OP.SUPER_SET);
+    return this;
+  }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
     this.emitOperand(fn);

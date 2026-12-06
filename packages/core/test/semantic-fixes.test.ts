@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { compile, createRuntime, disassemble, serialize } from "@byteveil/core";
 
+import { expectVM, expectVMThrows } from "./helpers.js";
+
 describe("P0 语义修复", () => {
   it("解构赋值写外层绑定使用 store-up 且语义正确", () => {
     const source =
@@ -52,5 +54,32 @@ describe("P0 语义修复", () => {
         sourceType: "script",
       }),
     ).toThrow(/Assignment to constant variable/);
+  });
+
+  it("super 属性赋值（含计算键与复合）与原生一致", () => {
+    expectVM(
+      `function f(){ class A {} class B extends A { m(){ super.x = 5; return this.x; } } return new B().m(); }`,
+      "f",
+      5,
+    );
+    expectVM(
+      `function f(){ class A {} class B extends A { m(){ const k='x'; super[k] = 7; return this.x; } } return new B().m(); }`,
+      "f",
+      7,
+    );
+    // super.x 从父原型读取（构造器的 this.x 不在原型上），故 undefined + 4 = NaN。
+    expectVM(
+      `function f(){ class A { constructor(){ this.x=1; } } class B extends A { m(){ super.x += 4; return this.x; } } return new B().m(); }`,
+      "f",
+      NaN,
+    );
+  });
+
+  it("delete super.x 在运行时抛 ReferenceError", () => {
+    expectVMThrows(
+      `function f(){ class A {} class B extends A { constructor(){ super(); delete super.x; } } return new B(); }`,
+      "f",
+      "ReferenceError",
+    );
   });
 });

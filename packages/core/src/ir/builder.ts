@@ -260,7 +260,9 @@ export class IRBuilder {
 
       case "global":
         // 未绑定标识符：写全局对象。
+        // emitWriteGlobal 保留赋值结果（赋值表达式语义），解构目标需要消费它。
         this.emitWriteGlobal(pattern.name);
+        this.emit({ op: "pop" });
         return;
 
       case "member": {
@@ -1834,6 +1836,16 @@ export class IRBuilder {
     if (operator === "delete") {
       const argument = asNode(field(node, "argument"))!;
       if (argument.type === "MemberExpression") {
+        // delete super.x：规范要求先求值键，再抛 ReferenceError。
+        if (asNode(field(argument, "object"))?.type === "Super") {
+          this.compileComputedKey(argument);
+          this.emit({ op: "pop" });
+          this.emitThrowExpression(
+            "SuperReferences may not be deleted",
+            "ReferenceError",
+          );
+          return;
+        }
         this.compileExpression(asNode(field(argument, "object"))!);
         this.compileComputedKey(argument);
         this.emit({ op: "delete" });
@@ -2096,6 +2108,32 @@ export class IRBuilder {
     }
 
     if (left.type === "MemberExpression") {
+      // super.x = v：receiver 必须是当前 this，需专用的 super-set。
+      if (asNode(field(left, "object"))?.type === "Super") {
+        const home = this.newTemp();
+        const key = this.newTemp();
+        this.emit({ op: "load-home" });
+        this.emit({ op: "store-local", binding: home });
+        this.compileComputedKey(left);
+        this.emit({ op: "store-local", binding: key });
+        if (operator === "=") {
+          this.compileExpression(right);
+        } else {
+          this.emit({ op: "load-local", binding: home });
+          this.emit({ op: "load-local", binding: key });
+          this.emit({ op: "super-get" });
+          this.compileExpression(right);
+          this.emit({ op: "binary", operator: compoundToBinary(operator) });
+        }
+        const value = this.newTemp();
+        this.emit({ op: "store-local", binding: value });
+        this.emit({ op: "load-local", binding: home });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "load-local", binding: value });
+        this.emit({ op: "super-set" });
+        this.emit({ op: "load-local", binding: value });
+        return;
+      }
       // 私有字段赋值 this.#x = v / this.#s = v（含复合）：经 set-priv / set-priv-static。
       const leftProp = asNode(field(left, "property"));
       if (leftProp?.type === "PrivateIdentifier") {
@@ -2258,6 +2296,14 @@ export class IRBuilder {
           this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "get-priv", priv: p.privId });
         }
+      } else if (asNode(field(left, "object"))?.type === "Super") {
+        this.emit({ op: "load-home" });
+        this.emit({ op: "store-local", binding: obj });
+        this.compileComputedKey(left);
+        this.emit({ op: "store-local", binding: key });
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "super-get" });
       } else {
         this.compileExpression(asNode(field(left, "object"))!);
         this.emit({ op: "store-local", binding: obj });
@@ -2352,6 +2398,11 @@ export class IRBuilder {
           this.emit({ op: "load-local", binding: result });
           this.emit({ op: "set-priv", priv: p.privId });
         }
+      } else if (asNode(field(left, "object"))?.type === "Super") {
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "load-local", binding: result });
+        this.emit({ op: "super-set" });
       } else {
         this.emit({ op: "load-local", binding: obj });
         this.emit({ op: "load-local", binding: key });
@@ -3097,7 +3148,10 @@ export class IRBuilder {
    * 在表达式位置必然抛出 TypeError：运行时进入 throw 块，另建一个不可达的
    * 继续块承载后续指令（如 return 的 RETURN），避免「块被终止两次」。
    */
-  private emitThrowExpression(message: string): void {
+  private emitThrowExpression(
+    message: string,
+    errorName = "TypeError",
+  ): void {
     const throwBlock = this.newBlock();
     const contBlock = this.newBlock();
     this.emit({ op: "push-const", value: true });
@@ -3108,7 +3162,7 @@ export class IRBuilder {
     });
 
     this.start(throwBlock.id);
-    this.emit({ op: "load-global", name: "TypeError" });
+    this.emit({ op: "load-global", name: errorName });
     this.emit({ op: "push-const", value: message });
     this.emit({ op: "construct", argc: 1 });
     this.terminate({ op: "throw" });

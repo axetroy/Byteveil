@@ -108,6 +108,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1; // 弹出接收者并做品牌检查
     case "super-get":
       return -1; // 弹出 key + home，压入 Reflect.get(home, key, this)
+    case "super-set":
+      return -3; // 弹出 [home, key, value]，以 this 为 receiver 写入
     case "make-accessor":
       return 0; // 弹出 home，压入访问器闭包
     case "load-dynamic-home":

@@ -110,6 +110,7 @@ export type IRInstruction =
   | { readonly op: "init-brand" }
   | { readonly op: "brand-check"; readonly static: boolean }
   | { readonly op: "super-get" }
+  | { readonly op: "super-set" }
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }

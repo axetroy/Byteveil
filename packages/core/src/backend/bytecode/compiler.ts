@@ -269,6 +269,9 @@ function emitInstruction(
     case "super-get":
       builder.superGet();
       return;
+    case "super-set":
+      builder.superSet();
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;

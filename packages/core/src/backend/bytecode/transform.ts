@@ -164,6 +164,7 @@ const METHOD_OPCODES: readonly number[] = [
   OP.SUPER_GET,
   OP.MAKE_ACCESSOR,
   OP.DEFINE_FIELD,
+  OP.SUPER_SET,
 ];
 
 /** 按实际使用的 Opcode 推断所需 Runtime 特性（用于选择精简运行时）。 */

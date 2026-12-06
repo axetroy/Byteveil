@@ -123,6 +123,8 @@ export const OP = {
   JUMP_SHORT: 96,
   /** 短条件跳转：弹出条件为假时按 i8 相对偏移跳转。 */
   JUMP_IF_FALSE_SHORT: 97,
+  /** super 属性写入：栈 [home, key, value] → []，receiver 为当前 this。 */
+  SUPER_SET: 98,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -171,6 +173,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "JUMP_IF_FALSE_SHORT",
     operand: "target-short",
   },
+  [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

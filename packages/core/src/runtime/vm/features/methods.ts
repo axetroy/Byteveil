@@ -13,6 +13,13 @@ import type { OpcodeHandler, Value } from "../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
 export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
+  98: (ctx) => {
+    const { frame } = ctx;
+    const value = pop(frame.stack);
+    const key = pop(frame.stack);
+    const home = pop(frame.stack);
+    Reflect.set(Object(home), key, value, frame.thisValue);
+  },
   // LOAD_HOME：压入当前方法的 home 对象（super 解析用）。
   62: (ctx) => {
     const { frame } = ctx;
