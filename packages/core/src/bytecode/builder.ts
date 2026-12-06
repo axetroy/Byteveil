@@ -111,7 +111,13 @@ export class BytecodeBuilder {
     this.fn().code.push(op);
   }
 
-  private emitU32(value: number): void {
+  private emitU16(value: number): void {
+    const v = value & 0xffff;
+    this.fn().code.push(v & 0xff, (v >>> 8) & 0xff);
+  }
+
+  /** 跳转目标为绝对偏移，保持 4 字节。 */
+  private emitTarget(value: number): void {
     const v = value >>> 0;
     this.fn().code.push(
       v & 0xff,
@@ -125,7 +131,7 @@ export class BytecodeBuilder {
     this.emit(op);
     const fn = this.fn();
     fn.fixups.push({ pos: fn.code.length, label });
-    this.emitU32(0); // 先占位，build() 时回填绝对偏移
+    this.emitTarget(0); // 先占位，build() 时回填绝对偏移
   }
 
   // —— 指令发射方法 ——
@@ -135,7 +141,7 @@ export class BytecodeBuilder {
   }
   pushConst(value: Constant): this {
     this.emit(OP.PUSH_CONST);
-    this.emitU32(this.addConstant(value));
+    this.emitU16(this.addConstant(value));
     return this;
   }
   pushUndefined(): this {
@@ -144,17 +150,17 @@ export class BytecodeBuilder {
   }
   loadLocal(slot: number): this {
     this.emit(OP.LOAD_LOCAL);
-    this.emitU32(slot);
+    this.emitU16(slot);
     return this;
   }
   storeLocal(slot: number): this {
     this.emit(OP.STORE_LOCAL);
-    this.emitU32(slot);
+    this.emitU16(slot);
     return this;
   }
   loadGlobal(name: string): this {
     this.emit(OP.LOAD_GLOBAL);
-    this.emitU32(this.addConstant(name));
+    this.emitU16(this.addConstant(name));
     return this;
   }
   getProp(): this {
@@ -211,7 +217,7 @@ export class BytecodeBuilder {
   }
   brandCheck(isStatic: boolean): this {
     this.emit(OP.BRAND_CHECK);
-    this.emitU32(isStatic ? 1 : 0);
+    this.emitU16(isStatic ? 1 : 0);
     return this;
   }
   div(): this {
@@ -264,7 +270,7 @@ export class BytecodeBuilder {
   }
   newArray(length: number): this {
     this.emit(OP.NEW_ARRAY);
-    this.emitU32(length);
+    this.emitU16(length);
     return this;
   }
   typeof_(): this {
@@ -277,39 +283,39 @@ export class BytecodeBuilder {
   }
   loadUp(depth: number, binding: number): this {
     this.emit(OP.LOAD_UP);
-    this.emitU32(depth);
-    this.emitU32(binding);
+    this.emitU16(depth);
+    this.emitU16(binding);
     return this;
   }
   storeUp(depth: number, binding: number): this {
     this.emit(OP.STORE_UP);
-    this.emitU32(depth);
-    this.emitU32(binding);
+    this.emitU16(depth);
+    this.emitU16(binding);
     return this;
   }
   makeClosure(functionId: number): this {
     this.emit(OP.MAKE_CLOSURE);
-    this.emitU32(functionId);
+    this.emitU16(functionId);
     return this;
   }
   rest(start: number): this {
     this.emit(OP.REST);
-    this.emitU32(start);
+    this.emitU16(start);
     return this;
   }
   makeClass(ctor: number): this {
     this.emit(OP.MAKE_CLASS);
-    this.emitU32(ctor);
+    this.emitTarget(ctor);
     return this;
   }
   makeDerivedClass(ctor: number): this {
     this.emit(OP.MAKE_DERIVED_CLASS);
-    this.emitU32(ctor);
+    this.emitTarget(ctor);
     return this;
   }
   makeMethod(functionId: number): this {
     this.emit(OP.MAKE_METHOD);
-    this.emitU32(functionId);
+    this.emitU16(functionId);
     return this;
   }
   loadHome(): this {
@@ -322,32 +328,32 @@ export class BytecodeBuilder {
   }
   getPriv(priv: number): this {
     this.emit(OP.GET_PRIV);
-    this.emitU32(priv);
+    this.emitU16(priv);
     return this;
   }
   setPriv(priv: number): this {
     this.emit(OP.SET_PRIV);
-    this.emitU32(priv);
+    this.emitU16(priv);
     return this;
   }
   initPriv(priv: number): this {
     this.emit(OP.INIT_PRIV);
-    this.emitU32(priv);
+    this.emitU16(priv);
     return this;
   }
   getPrivStatic(priv: number): this {
     this.emit(OP.GET_PRIV_STATIC);
-    this.emitU32(priv);
+    this.emitU16(priv);
     return this;
   }
   setPrivStatic(priv: number): this {
     this.emit(OP.SET_PRIV_STATIC);
-    this.emitU32(priv);
+    this.emitU16(priv);
     return this;
   }
   construct(argc: number): this {
     this.emit(OP.CONSTRUCT);
-    this.emitU32(argc);
+    this.emitU16(argc);
     return this;
   }
   await_(): this {
@@ -360,12 +366,12 @@ export class BytecodeBuilder {
   }
   using(isAsync: boolean): this {
     this.emit(OP.USING);
-    this.emitU32(isAsync ? 1 : 0);
+    this.emitU16(isAsync ? 1 : 0);
     return this;
   }
   dispose(isAsync: boolean): this {
     this.emit(OP.DISPOSE);
-    this.emitU32(isAsync ? 1 : 0);
+    this.emitU16(isAsync ? 1 : 0);
     return this;
   }
   loadNewTarget(): this {
@@ -374,7 +380,7 @@ export class BytecodeBuilder {
   }
   superCall(argc: number): this {
     this.emit(OP.SUPER_CALL);
-    this.emitU32(argc);
+    this.emitU16(argc);
     return this;
   }
   setConstructResult(): this {
@@ -395,7 +401,7 @@ export class BytecodeBuilder {
   }
   dynamicImport(argc: number): this {
     this.emit(OP.DYNAMIC_IMPORT);
-    this.emitU32(argc);
+    this.emitU16(argc);
     return this;
   }
   typeofGlobal(): this {
@@ -408,7 +414,7 @@ export class BytecodeBuilder {
   }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
-    this.emitU32(fn);
+    this.emitU16(fn);
     return this;
   }
   loadDynamicHome(): this {
@@ -433,27 +439,27 @@ export class BytecodeBuilder {
   }
   addConst(index: number): this {
     this.emit(OP.ADD_CONST);
-    this.emitU32(index);
+    this.emitU16(index);
     return this;
   }
   subConst(index: number): this {
     this.emit(OP.SUB_CONST);
-    this.emitU32(index);
+    this.emitU16(index);
     return this;
   }
   mulConst(index: number): this {
     this.emit(OP.MUL_CONST);
-    this.emitU32(index);
+    this.emitU16(index);
     return this;
   }
   divConst(index: number): this {
     this.emit(OP.DIV_CONST);
-    this.emitU32(index);
+    this.emitU16(index);
     return this;
   }
   modConst(index: number): this {
     this.emit(OP.MOD_CONST);
-    this.emitU32(index);
+    this.emitU16(index);
     return this;
   }
   bitAnd(): this {
@@ -518,7 +524,7 @@ export class BytecodeBuilder {
   }
   call(argc: number): this {
     this.emit(OP.CALL);
-    this.emitU32(argc);
+    this.emitU16(argc);
     return this;
   }
   return_(): this {

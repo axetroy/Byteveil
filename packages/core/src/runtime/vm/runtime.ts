@@ -301,7 +301,7 @@ function* run(
         case 0:
           break;
         case 1: {
-          const idx = r.readU32();
+          const idx = r.readU16();
           if (idx >= module.constants.length) {
             throw new Error("constant index out of range");
           }
@@ -312,7 +312,7 @@ function* run(
           frame.stack.push(undefined);
           break;
         case 3: {
-          const s3 = r.readU32();
+          const s3 = r.readU16();
           const c3 = resolveCell(frame, 0, s3);
           if (!c3.initialized) {
             throw new ReferenceError(
@@ -323,14 +323,14 @@ function* run(
           break;
         }
         case 4: {
-          const s4 = r.readU32();
+          const s4 = r.readU16();
           const c4 = resolveCell(frame, 0, s4);
           c4.value = pop(frame.stack);
           c4.initialized = true;
           break;
         }
         case 5: {
-          const ni = r.readU32();
+          const ni = r.readU16();
           const gname = module.constants[ni];
           if (typeof gname !== "string") {
             throw new Error("invalid global name index");
@@ -370,7 +370,7 @@ function* run(
           break;
         }
         case 79: {
-          const fn79 = r.readU32();
+          const fn79 = r.readU16();
           let h79 = pop(frame.stack);
           if (h79 === rt.__byteveilDynamicHome) {
             h79 = function (thisArg: Value) {
@@ -461,7 +461,7 @@ function* run(
           break;
         }
         case 92: {
-          const st93 = r.readU32() === 1;
+          const st93 = r.readU16() === 1;
           const r93 = pop(frame.stack);
           const bd93 = frame.brand;
           if (bd93 !== undefined) {
@@ -584,7 +584,7 @@ function* run(
           break;
         }
         case 20: {
-          const argc = r.readU32();
+          const argc = r.readU16();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
           const callee = pop(frame.stack);
           const thisArg = pop(frame.stack);
@@ -743,7 +743,7 @@ function* run(
           frame.stack.push({});
           break;
         case 33: {
-          const alen = r.readU32();
+          const alen = r.readU16();
           frame.stack.push(new Array(alen));
           break;
         }
@@ -755,8 +755,8 @@ function* run(
           frame.stack.push(undefined);
           break;
         case 36: {
-          const d36 = r.readU32();
-          const s36 = r.readU32();
+          const d36 = r.readU16();
+          const s36 = r.readU16();
           const c36 = resolveCell(frame, d36, s36);
           if (!c36.initialized) {
             throw new ReferenceError(
@@ -767,15 +767,15 @@ function* run(
           break;
         }
         case 37: {
-          const d37 = r.readU32();
-          const s37 = r.readU32();
+          const d37 = r.readU16();
+          const s37 = r.readU16();
           const c37 = resolveCell(frame, d37, s37);
           c37.value = pop(frame.stack);
           c37.initialized = true;
           break;
         }
         case 38: {
-          const f38 = r.readU32();
+          const f38 = r.readU16();
           const isArrow38 = (module.functions[f38]!.flags & 8) !== 0;
           frame.stack.push(
             rt.makeFunction(
@@ -788,7 +788,7 @@ function* run(
           break;
         }
         case 39: {
-          const rs = r.readU32();
+          const rs = r.readU16();
           frame.stack.push(frame.args.slice(rs));
           break;
         }
@@ -801,7 +801,7 @@ function* run(
           break;
         }
         case 41: {
-          const cc = r.readU32();
+          const cc = r.readU16();
           const cargs = frame.stack.splice(frame.stack.length - cc, cc);
           const ccallee = pop(frame.stack);
           if (isClassHandle(ccallee)) {
@@ -894,13 +894,13 @@ function* run(
           frame.stack.push(rt.importMeta);
           break;
         case 76: {
-          const a76 = r.readU32();
+          const a76 = r.readU16();
           const v76 = frame.stack.splice(frame.stack.length - a76, a76);
           frame.stack.push(rt.importFn(v76[0], v76[1]));
           break;
         }
         case 73: {
-          const scargc = r.readU32();
+          const scargc = r.readU16();
           const scargv = frame.stack.splice(
             frame.stack.length - scargc,
             scargc,
@@ -980,7 +980,7 @@ function* run(
           frame.stack.push(frame.homeObject);
           break;
         case 63: {
-          const f63 = r.readU32();
+          const f63 = r.readU16();
           let home63 = pop(frame.stack);
           if (home63 === rt.__byteveilDynamicHome) {
             home63 = function (thisArg: Value) {
@@ -1006,7 +1006,7 @@ function* run(
           break;
         }
         case 66: {
-          const p66 = r.readU32();
+          const p66 = r.readU16();
           const rec66 = pop(frame.stack);
           const sl66 = rt.privMap(p66).get(rec66);
           if (sl66 === undefined || !(p66 in sl66)) {
@@ -1039,7 +1039,7 @@ function* run(
           break;
         }
         case 67: {
-          const p67 = r.readU32();
+          const p67 = r.readU16();
           const v67 = pop(frame.stack);
           const rec67 = pop(frame.stack);
           const m67 = rt.privMap(p67);
@@ -1074,17 +1074,17 @@ function* run(
           break;
         }
         case 68: {
-          const p68 = r.readU32();
+          const p68 = r.readU16();
           frame.stack.push(rt.privStatic[p68]);
           break;
         }
         case 69: {
-          const p69 = r.readU32();
+          const p69 = r.readU16();
           rt.privStatic[p69] = pop(frame.stack);
           break;
         }
         case 86: {
-          const p86 = r.readU32();
+          const p86 = r.readU16();
           const v86 = pop(frame.stack);
           const rec86 = pop(frame.stack);
           const m86 = rt.privMap(p86);
@@ -1097,31 +1097,31 @@ function* run(
           break;
         }
         case 43: {
-          const i43 = r.readU32();
+          const i43 = r.readU16();
           const l43 = pop(frame.stack);
           frame.stack.push(l43 + (module.constants[i43] as number));
           break;
         }
         case 44: {
-          const i44 = r.readU32();
+          const i44 = r.readU16();
           const l44 = pop(frame.stack);
           frame.stack.push(l44 - (module.constants[i44] as number));
           break;
         }
         case 45: {
-          const i45 = r.readU32();
+          const i45 = r.readU16();
           const l45 = pop(frame.stack);
           frame.stack.push(l45 * (module.constants[i45] as number));
           break;
         }
         case 46: {
-          const i46 = r.readU32();
+          const i46 = r.readU16();
           const l46 = pop(frame.stack);
           frame.stack.push(l46 / (module.constants[i46] as number));
           break;
         }
         case 47: {
-          const i47 = r.readU32();
+          const i47 = r.readU16();
           const l47 = pop(frame.stack);
           frame.stack.push(l47 % (module.constants[i47] as number));
           break;
@@ -1184,7 +1184,7 @@ function* run(
           break;
         }
         case 70: {
-          const isAsync70 = r.readU32() === 1;
+          const isAsync70 = r.readU16() === 1;
           const res70 = pop(frame.stack);
           if (res70 === null || res70 === undefined) {
             frame.stack.push(null);
@@ -1203,7 +1203,7 @@ function* run(
           break;
         }
         case 71: {
-          const isAsync71 = r.readU32() === 1;
+          const isAsync71 = r.readU16() === 1;
           const disp71 = pop(frame.stack);
           const rec71 = pop(frame.stack);
           let dres71;

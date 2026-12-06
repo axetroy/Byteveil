@@ -25,22 +25,14 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function readU32(bytes: Uint8Array, pos: number): number {
-  return (
-    (bytes[pos]! |
-      (bytes[pos + 1]! << 8) |
-      (bytes[pos + 2]! << 16) |
-      (bytes[pos + 3]! << 24)) >>>
-    0
-  );
+function readU16(bytes: Uint8Array, pos: number): number {
+  return bytes[pos]! | (bytes[pos + 1]! << 8);
 }
 
-function writeU32(bytes: Uint8Array, pos: number, value: number): void {
-  const v = value >>> 0;
+function writeU16(bytes: Uint8Array, pos: number, value: number): void {
+  const v = value & 0xffff;
   bytes[pos] = v & 0xff;
   bytes[pos + 1] = (v >>> 8) & 0xff;
-  bytes[pos + 2] = (v >>> 16) & 0xff;
-  bytes[pos + 3] = (v >>> 24) & 0xff;
 }
 
 /** 常量池布局扰动：重排常量并回填 PUSH_CONST / LOAD_GLOBAL / 函数名索引。 */
@@ -75,14 +67,14 @@ export function permuteConstantPool(
     const size = instructionSize(op);
     const operand = isOpcode(op) ? OPCODE_INFO[op].operand : undefined;
     if (operand === "const" || operand === "name") {
-      const oldIndex = readU32(code, pos + 1);
+      const oldIndex = readU16(code, pos + 1);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {
         throw new Error(
           `constant pool shuffle error: index out of range: ${oldIndex}`,
         );
       }
-      writeU32(code, pos + 1, newIndex);
+      writeU16(code, pos + 1, newIndex);
     }
     pos += size;
   }

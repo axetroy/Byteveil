@@ -17,7 +17,7 @@ describe("逻辑指令集", () => {
 
   it("指令编码长度正确", () => {
     expect(instructionSize(OP.NOP)).toBe(1);
-    expect(instructionSize(OP.PUSH_CONST)).toBe(5);
+    expect(instructionSize(OP.PUSH_CONST)).toBe(3);
     expect(instructionSize(999)).toBe(-1);
   });
 

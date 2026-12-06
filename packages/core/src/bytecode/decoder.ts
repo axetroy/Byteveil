@@ -182,23 +182,24 @@ export function validateModule(module: BytecodeModule): void {
         throw new BytecodeFormatError(`instruction truncated @ ${pos}`);
       }
       const operand = OPCODE_INFO[op].operand;
-      if (operand !== "none") {
+      if (operand === "target") {
         const value =
           code[pos + 1]! |
           (code[pos + 2]! << 8) |
           (code[pos + 3]! << 16) |
           (code[pos + 4]! << 24);
         const u = value >>> 0;
+        if (u < fn.codeOffset || u > end) {
+          throw new BytecodeFormatError(
+            `跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
+          );
+        }
+      } else if (operand !== "none" && operand !== "depth-index") {
+        const u = code[pos + 1]! | (code[pos + 2]! << 8);
         if (operand === "const" || operand === "name") {
           if (u >= constants.length) {
             throw new BytecodeFormatError(
               `常量索引越界: ${u} >= ${constants.length} @ ${pos}`,
-            );
-          }
-        } else if (operand === "target") {
-          if (u < fn.codeOffset || u > end) {
-            throw new BytecodeFormatError(
-              `跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
             );
           }
         }

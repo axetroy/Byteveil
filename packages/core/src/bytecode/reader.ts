@@ -58,6 +58,14 @@ export class BytecodeReader {
     return this.view.getUint8(this.pos++);
   }
 
+  /** 读取 u16 小端无符号整数。 */
+  readU16(): number {
+    this.ensure(2);
+    const value = this.view.getUint16(this.pos, true);
+    this.pos += 2;
+    return value;
+  }
+
   /** 读取 u32 小端无符号整数。 */
   readU32(): number {
     this.ensure(4);

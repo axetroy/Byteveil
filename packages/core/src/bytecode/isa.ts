@@ -123,7 +123,8 @@ export type OperandKind =
   | "name" // 全局名（常量池中的字符串）索引
   | "target" // 绝对代码偏移（跳转目标）
   | "argc" // 调用参数个数
-  | "depth-index"; // 环境深度 + 单元索引（两个 u32）
+  | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
+  | "depth-index"; // 环境深度 + 单元索引（两个 u16）
 
 export interface OpcodeInfo {
   readonly name: string;
@@ -172,7 +173,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.STORE_UP]: { name: "STORE_UP", operand: "depth-index" },
   [OP.MAKE_CLOSURE]: { name: "MAKE_CLOSURE", operand: "argc" },
   [OP.REST]: { name: "REST", operand: "argc" },
-  [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "argc" },
+  [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "ctor" },
   [OP.CONSTRUCT]: { name: "CONSTRUCT", operand: "argc" },
   [OP.AWAIT]: { name: "AWAIT", operand: "none" },
   [OP.ADD_CONST]: { name: "ADD_CONST", operand: "const" },
@@ -197,7 +198,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.LOAD_HOME]: { name: "LOAD_HOME", operand: "none" },
   [OP.MAKE_METHOD]: { name: "MAKE_METHOD", operand: "argc" },
   [OP.GET_PROTO]: { name: "GET_PROTO", operand: "none" },
-  [OP.MAKE_DERIVED_CLASS]: { name: "MAKE_DERIVED_CLASS", operand: "argc" },
+  [OP.MAKE_DERIVED_CLASS]: { name: "MAKE_DERIVED_CLASS", operand: "ctor" },
   [OP.GET_PRIV]: { name: "GET_PRIV", operand: "slot" },
   [OP.SET_PRIV]: { name: "SET_PRIV", operand: "slot" },
   [OP.GET_PRIV_STATIC]: { name: "GET_PRIV_STATIC", operand: "slot" },
@@ -240,13 +241,20 @@ export function opcodeName(op: number): string {
   return isOpcode(op) ? OPCODE_INFO[op].name : `UNKNOWN_${op}`;
 }
 
-/** 指令编码长度：1 字节 Opcode + 操作数（none=0，depth-index=8，其余=4）。 */
+/**
+ * 指令编码长度：1 字节 Opcode + 操作数。
+ * - none：1
+ * - target（跳转绝对偏移）：5（u32）
+ * - depth-index：5（两个 u16）
+ * - 其余（slot / const / name / argc）：3（u16）
+ */
 export function instructionSize(op: number): number {
   if (!isOpcode(op)) return -1;
   const operand = OPCODE_INFO[op].operand;
   if (operand === "none") return 1;
-  if (operand === "depth-index") return 9;
-  return 5;
+  if (operand === "target" || operand === "ctor") return 5;
+  if (operand === "depth-index") return 5;
+  return 3;
 }
 
 /** 逻辑 Opcode 的总数量（用于生成物理映射）。 */

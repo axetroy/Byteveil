@@ -7,6 +7,10 @@
 import { NO_NAME, type BytecodeModule, type Constant } from "./container.js";
 import { instructionSize, isOpcode, OPCODE_INFO } from "./isa.js";
 
+function readU16(code: Uint8Array, pos: number): number {
+  return code[pos]! | (code[pos + 1]! << 8);
+}
+
 function readU32(code: Uint8Array, pos: number): number {
   return (
     (code[pos]! |
@@ -62,15 +66,15 @@ export function disassemble(module: BytecodeModule): string {
       }
       const info = OPCODE_INFO[op];
       let operand = "";
-      if (info.operand !== "none") {
-        const value = readU32(module.code, pos + 1);
-        if (info.operand === "const") {
-          operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
-        } else if (info.operand === "name") {
-          operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
-        } else {
-          operand = ` ${value}`;
-        }
+      if (info.operand === "target" || info.operand === "ctor") {
+        operand = ` ${readU32(module.code, pos + 1)}`;
+      } else if (info.operand === "depth-index") {
+        operand = ` ${readU16(module.code, pos + 1)} ${readU16(module.code, pos + 3)}`;
+      } else if (info.operand === "const" || info.operand === "name") {
+        const value = readU16(module.code, pos + 1);
+        operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
+      } else if (info.operand !== "none") {
+        operand = ` ${readU16(module.code, pos + 1)}`;
       }
       lines.push(`  ${pos}: ${info.name}${operand}`);
       pos += instructionSize(op);
