@@ -49,6 +49,16 @@ const FOLDABLE = new Set<BinaryOperator>([
 
 const NO_FOLD = Symbol("no-fold");
 
+/** 常量的真值（用于消除常量条件分支）。 */
+function isTruthyConstant(value: Constant): boolean {
+  if (value === undefined || value === null || value === false) return false;
+  if (value === true) return true;
+  if (typeof value === "number") return value !== 0 && !Number.isNaN(value);
+  if (typeof value === "bigint") return value !== 0n;
+  if (typeof value === "string") return value.length > 0;
+  return true; // RegExp 等对象恒为真
+}
+
 /** 在编译期计算 `a op b`；无法安全折叠时返回 NO_FOLD。 */
 function foldBinary(
   operator: BinaryOperator,
@@ -230,6 +240,27 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
   return { ...block, instructions: input };
 }
 
+/** 终止符化简：相同分支目标 → 无条件跳转；常量条件 → 直接跳转。 */
+function simplifyTerminators(blocks: BasicBlock[]): BasicBlock[] {
+  return blocks.map((b) => {
+    const t = b.terminator;
+    if (t.op !== "branch") return b;
+    if (t.then === t.else) {
+      return { ...b, terminator: { op: "jump", target: t.then } };
+    }
+    const last = b.instructions[b.instructions.length - 1];
+    if (last && last.op === "push-const") {
+      const target = isTruthyConstant(last.value) ? t.then : t.else;
+      return {
+        ...b,
+        instructions: b.instructions.slice(0, -1),
+        terminator: { op: "jump", target },
+      };
+    }
+    return b;
+  });
+}
+
 /** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */
 function threadJumps(blocks: BasicBlock[]): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
@@ -293,6 +324,7 @@ function removeUnreachable(ir: FunctionIR): BasicBlock[] {
 /** 对单个函数 IR 做一整套精简与融合。 */
 export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
   let blocks = ir.blocks.map(simplifyBlock);
+  blocks = simplifyTerminators(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);
