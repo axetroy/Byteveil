@@ -7,7 +7,12 @@
  * captured，运行时通过共享 Cell 读写。支持嵌套函数（形成分析树）。
  */
 
-import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
+import {
+  asNode,
+  field,
+  type FunctionLikeNode,
+  type Node,
+} from "../parser/ast-types.js";
 import type { Binding, BindingId, BindingKind, ScopeId } from "./binding.js";
 
 export type ScopeKind = "function" | "block";
@@ -178,17 +183,6 @@ interface FuncContext {
   nextSlot: number;
   analyzed: AnalyzedFunction;
   isArrow: boolean;
-}
-
-function field(node: Node, key: string): unknown {
-  return (node as unknown as Record<string, unknown>)[key];
-}
-
-function asNode(value: unknown): Node | undefined {
-  if (typeof value === "object" && value !== null && "type" in value) {
-    return value as Node;
-  }
-  return undefined;
 }
 
 /**

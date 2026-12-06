@@ -77,3 +77,16 @@ export function isFunctionNode(value: unknown): value is FunctionLikeNode {
     type === "ArrowFunctionExpression"
   );
 }
+
+/** 读取 AST 节点的任意字段（这些最小类型未声明具体形状）。 */
+export function field(node: Node, key: string): unknown {
+  return (node as unknown as Record<string, unknown>)[key];
+}
+
+/** 把 unknown 收窄为 Node（仅当具备 type 字段）。 */
+export function asNode(value: unknown): Node | undefined {
+  if (typeof value === "object" && value !== null && "type" in value) {
+    return value as Node;
+  }
+  return undefined;
+}

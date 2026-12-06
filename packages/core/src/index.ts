@@ -92,12 +92,6 @@ export type {
   ImportFn,
   VMFunctionHandle,
 } from "./runtime/interpreter.js";
-export {
-  callHost,
-  getGlobal,
-  getProperty,
-  setProperty,
-} from "./runtime/host-interop.js";
 
 // —— M2：作用域分析、IR 与编译器 ——
 export { ScopeAnalyzer } from "./analysis/scope.js";

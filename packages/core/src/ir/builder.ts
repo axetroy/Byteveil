@@ -12,7 +12,12 @@ import type {
 } from "../analysis/scope.js";
 import type { Binding, BindingId } from "../analysis/binding.js";
 import { NO_NAME } from "../bytecode/container.js";
-import type { FunctionLikeNode, Node } from "../parser/ast-types.js";
+import {
+  asNode,
+  field,
+  type FunctionLikeNode,
+  type Node,
+} from "../parser/ast-types.js";
 import { walk } from "../ast/visitor.js";
 import type {
   BasicBlock,
@@ -22,17 +27,6 @@ import type {
   IRInstruction,
   Terminator,
 } from "./nodes.js";
-
-function field(node: Node, key: string): unknown {
-  return (node as unknown as Record<string, unknown>)[key];
-}
-
-function asNode(value: unknown): Node | undefined {
-  if (typeof value === "object" && value !== null && "type" in value) {
-    return value as Node;
-  }
-  return undefined;
-}
 
 /** 匿名函数 / 箭头函数 / 类表达式才会获得 NameInference 推导的名字。 */
 function isAnonymousFunctionLike(node: Node | undefined): boolean {

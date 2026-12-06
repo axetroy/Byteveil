@@ -24,11 +24,12 @@ import {
 } from "./bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
-import type {
-  FunctionLikeNode,
-  ParseOptions,
-  ProgramNode,
-  SourceType,
+import {
+  field,
+  type FunctionLikeNode,
+  type ParseOptions,
+  type ProgramNode,
+  type SourceType,
 } from "./parser/ast-types.js";
 
 export interface ObfuscateOptions {
@@ -54,10 +55,6 @@ export interface ObfuscateOptions {
 export interface ObfuscateResult {
   readonly code: string;
   readonly diagnostics: Diagnostic[];
-}
-
-function field(node: FunctionLikeNode, key: string): unknown {
-  return (node as unknown as Record<string, unknown>)[key];
 }
 
 /** 取原始源码中的形参列表文本。 */
