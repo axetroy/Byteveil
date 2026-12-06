@@ -1,10 +1,23 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-this-alias, eqeqeq, prefer-rest-params */
+/* eslint-disable @typescript-eslint/no-this-alias, @typescript-eslint/no-unsafe-function-type, eqeqeq, prefer-rest-params */
 /**
  * 字节码运行时：帧执行、调用、调度与实例创建。
  */
 
 import { decode } from "../../bytecode/decoder.js";
 import { BytecodeReader } from "../../bytecode/reader.js";
+import type { BytecodeModule } from "../../bytecode/container.js";
+import type { EnvironmentRecord } from "../frame.js";
+import type {
+  CreateRuntimeOptions,
+  FunctionHandle,
+  ImportFn,
+  RuntimeHandle,
+  Task,
+  Value,
+  VMFrame,
+} from "./types.js";
+
+export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 import {
   NO_NAME,
   addBrand,
@@ -24,18 +37,18 @@ import {
 import { buildClass } from "./class.js";
 
 function makeGeneratorObject(
-  rt: any,
-  fid: any,
-  env: any,
-  thisArg: any,
-  args: any,
-  brand?: any,
+  rt: Runtime,
+  fid: number,
+  env: EnvironmentRecord | undefined,
+  thisArg: Value,
+  args: Value[],
+  brand?: Value,
 ) {
   const fnEntry = rt.module.functions[fid];
   const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
-  let gen: any;
+  let gen: Generator<unknown, unknown, unknown>;
   if (bodyOffset > 0) {
-    const frames: any[] = [];
+    const frames: VMFrame[] = [];
     pushFrame(
       frames,
       rt.module,
@@ -49,7 +62,7 @@ function makeGeneratorObject(
       undefined,
       brand,
     );
-    frames[0].pauseAt = fnEntry.codeOffset + bodyOffset;
+    frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
     const prologueGen = run(
       rt,
       fid,
@@ -64,7 +77,7 @@ function makeGeneratorObject(
       brand,
     );
     prologueGen.next();
-    frames[0].pauseAt = undefined;
+    frames[0]!.pauseAt = undefined;
     gen = run(
       rt,
       fid,
@@ -94,7 +107,7 @@ function makeGeneratorObject(
     );
   }
   let done = false;
-  function step(type: any, value: any) {
+  function step(type: "next" | "return" | "throw", value: Value) {
     if (done) {
       return { value: undefined, done: true };
     }
@@ -110,15 +123,16 @@ function makeGeneratorObject(
       done = true;
       return { value: res.value, done: true };
     }
-    if (res.value && res.value.type === "yield") {
-      return { value: res.value.value, done: false };
+    const marker = res.value as { type?: string; value?: Value } | undefined;
+    if (marker && marker.type === "yield") {
+      return { value: marker.value, done: false };
     }
     return { value: res.value, done: false };
   }
   // 异步生成器：返回 async 迭代器（next/return/throw 返回 Promise，自身为
   // Symbol.asyncIterator）。支持内层 await：驱动时遇 await 标记则等待 settle 后恢复。
   if (isAsync(rt.module, fid)) {
-    async function asyncStep(type: any, value: any) {
+    async function asyncStep(type: "next" | "return" | "throw", value: Value) {
       if (done) {
         return { value: undefined, done: true };
       }
@@ -130,64 +144,68 @@ function makeGeneratorObject(
       } else {
         res = gen.next(value);
       }
-      while (!res.done && !(res.value && res.value.type === "yield")) {
-        const resolved: any = await res.value;
+      while (
+        !res.done &&
+        !(res.value && (res.value as { type?: string }).type === "yield")
+      ) {
+        const resolved: Value = await res.value;
         res = gen.next(resolved);
       }
       if (res.done) {
         done = true;
         return { value: res.value, done: true };
       }
-      return { value: res.value.value, done: false };
+      return { value: (res.value as { value?: Value }).value, done: false };
     }
     const ait = {
-      next: function (this: any, v: any) {
+      next: function (v: Value) {
         return asyncStep("next", v);
       },
-      return: function (this: any, v: any) {
+      return: function (v: Value) {
         return asyncStep("return", v);
       },
-      throw: function (this: any, v: any) {
+      throw: function (v: Value) {
         return asyncStep("throw", v);
       },
     };
-    (ait as any)[Symbol.asyncIterator] = function (this: any) {
+    const aitIter = ait as unknown as Record<PropertyKey, Value>;
+    aitIter[Symbol.asyncIterator] = function () {
       return ait;
     };
-    (ait as any)[Symbol.iterator] = function (this: any) {
+    aitIter[Symbol.iterator] = function () {
       return ait;
     };
     return ait;
   }
   const it = {
-    next: function (this: any, v: any) {
+    next: function (v: Value) {
       return step("next", v);
     },
-    return: function (this: any, v: any) {
+    return: function (v: Value) {
       return step("return", v);
     },
-    throw: function (this: any, v: any) {
+    throw: function (v: Value) {
       return step("throw", v);
     },
   };
-  (it as any)[Symbol.iterator] = function (this: any) {
+  (it as unknown as Record<PropertyKey, Value>)[Symbol.iterator] = function () {
     return it;
   };
   return it;
 }
 
 function pushFrame(
-  frames: any,
-  module: any,
-  fid: any,
-  thisArg: any,
-  argv: any,
-  captured: any,
-  home: any,
-  newTarget: any,
-  startOverride: any,
-  endOverride: any,
-  brand: any,
+  frames: VMFrame[],
+  module: BytecodeModule,
+  fid: number,
+  thisArg: Value,
+  argv: Value[],
+  captured: EnvironmentRecord | undefined,
+  home: object | undefined,
+  newTarget: Value,
+  startOverride: number | undefined,
+  endOverride: number | undefined,
+  brand: Value,
 ) {
   const fn = module.functions[fid];
   if (!fn) {
@@ -201,9 +219,10 @@ function pushFrame(
     cells[j].value = argv[j];
     cells[j].initialized = true;
   }
+  const dynamicHome = home as { __byteveilDynamicHome?: unknown } | undefined;
   const actualHome =
-    typeof home === "function" && home.__byteveilDynamicHome === true
-      ? home(thisArg)
+    typeof home === "function" && dynamicHome?.__byteveilDynamicHome === true
+      ? (home as unknown as (thisArg: Value) => Value)(thisArg)
       : home;
   frames.push({
     reader: new BytecodeReader(
@@ -227,20 +246,20 @@ function pushFrame(
 }
 
 function* run(
-  rt: any,
-  functionId: any,
-  args: any,
-  thisValue: any,
-  captured?: any,
-  home?: any,
-  newTarget?: any,
-  startOverride?: any,
-  endOverride?: any,
-  existingFrames?: any,
-  brand?: any,
-): Generator<any, any, any> {
+  rt: Runtime,
+  functionId: number,
+  args: Value[],
+  thisValue: Value,
+  captured?: EnvironmentRecord | undefined,
+  home?: object | undefined,
+  newTarget?: Value,
+  startOverride?: number | undefined,
+  endOverride?: number | undefined,
+  existingFrames?: VMFrame[] | undefined,
+  brand?: Value,
+): Generator<unknown, unknown, unknown> {
   const module = rt.module;
-  const frames: any[] = existingFrames || [];
+  const frames: VMFrame[] = existingFrames || [];
   if (!existingFrames) {
     pushFrame(
       frames,
@@ -257,7 +276,7 @@ function* run(
     );
   }
   while (frames.length > 0) {
-    const frame = frames[frames.length - 1];
+    const frame = frames[frames.length - 1]!;
     const r = frame.reader;
     // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
     // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
@@ -270,7 +289,7 @@ function* run(
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
-        frames[frames.length - 1].stack.push(ev);
+        frames[frames.length - 1]!.stack.push(ev);
       } else {
         return ev;
       }
@@ -316,11 +335,8 @@ function* run(
           if (typeof gname !== "string") {
             throw new Error("invalid global name index");
           }
-          if (
-            rt.nameToFunc &&
-            Object.prototype.hasOwnProperty.call(rt.nameToFunc, gname)
-          ) {
-            frame.stack.push(rt.makeFunction(rt.nameToFunc[gname]));
+          if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, gname)) {
+            frame.stack.push(rt.makeFunction(rt.nameToFunc[gname]!));
           } else {
             if (!(gname in rt.globals)) {
               throw new ReferenceError(gname + " is not defined");
@@ -331,10 +347,7 @@ function* run(
         }
         case 77: {
           const tn = pop(frame.stack);
-          if (
-            rt.nameToFunc &&
-            Object.prototype.hasOwnProperty.call(rt.nameToFunc, tn)
-          ) {
+          if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, tn)) {
             frame.stack.push("function");
           } else {
             frame.stack.push(
@@ -360,7 +373,7 @@ function* run(
           const fn79 = r.readU32();
           let h79 = pop(frame.stack);
           if (h79 === rt.__byteveilDynamicHome) {
-            h79 = function (this: any, thisArg: any) {
+            h79 = function (thisArg: Value) {
               return Object.getPrototypeOf(thisArg);
             };
             h79.__byteveilDynamicHome = true;
@@ -627,7 +640,7 @@ function* run(
             const isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false;
             if (
               isStrict20 &&
-              callee === rt.globals.eval &&
+              callee === (rt.globals as Record<string, unknown>).eval &&
               typeof argv[0] === "string"
             ) {
               checkStrictEval(argv[0]);
@@ -665,7 +678,7 @@ function* run(
           }
           frames.pop();
           if (frames.length > 0) {
-            frames[frames.length - 1].stack.push(rv);
+            frames[frames.length - 1]!.stack.push(rv);
           } else {
             return rv;
           }
@@ -763,7 +776,7 @@ function* run(
         }
         case 38: {
           const f38 = r.readU32();
-          const isArrow38 = (module.functions[f38].flags & 8) !== 0;
+          const isArrow38 = (module.functions[f38]!.flags & 8) !== 0;
           frame.stack.push(
             rt.makeFunction(
               f38,
@@ -804,7 +817,6 @@ function* run(
                     ccallee.ctorEnv,
                     home,
                     ccallee,
-                    undefined,
                     ccallee.prototype,
                   ),
                 );
@@ -822,8 +834,8 @@ function* run(
                   undefined,
                   ccallee.prototype,
                 );
-                frames[frames.length - 1].constructResult =
-                  (module.functions[ccallee.ctor].flags & 16) !== 0
+                frames[frames.length - 1]!.constructResult =
+                  (module.functions[ccallee.ctor]!.flags & 16) !== 0
                     ? undefined
                     : inst;
               }
@@ -848,7 +860,11 @@ function* run(
                 addBrand(sresObj, ccallee.prototype);
                 frame.stack.push(sresObj);
               } else {
-                const nativeRes = Reflect.construct(sp, cargs, ccallee);
+                const nativeRes = Reflect.construct(
+                  sp as Function,
+                  cargs,
+                  ccallee as unknown as Function,
+                );
                 addBrand(nativeRes, ccallee.prototype);
                 frame.stack.push(nativeRes);
               }
@@ -907,8 +923,8 @@ function* run(
               undefined,
               sccallee.prototype,
             );
-            frames[frames.length - 1].constructResult =
-              (scmeta.flags & 16) !== 0 ? undefined : scthis;
+            frames[frames.length - 1]!.constructResult =
+              (scmeta!.flags & 16) !== 0 ? undefined : scthis;
           } else if (typeof sccallee === "function") {
             const scres = Reflect.construct(
               sccallee,
@@ -949,9 +965,9 @@ function* run(
           if (typeof ydn !== "function") {
             throw new TypeError("Byteveil VM: iterator has no next method");
           }
-          let yds: any = undefined;
+          let yds: Value = undefined;
           for (;;) {
-            const ydr: any = Reflect.apply(ydn, ydit, [yds]);
+            const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
             if (ydr.done) {
               frame.stack.push(ydr.value);
               break;
@@ -967,7 +983,7 @@ function* run(
           const f63 = r.readU32();
           let home63 = pop(frame.stack);
           if (home63 === rt.__byteveilDynamicHome) {
-            home63 = function (this: any, thisArg: any) {
+            home63 = function (thisArg: Value) {
               return Object.getPrototypeOf(thisArg);
             };
             home63.__byteveilDynamicHome = true;
@@ -1083,31 +1099,31 @@ function* run(
         case 43: {
           const i43 = r.readU32();
           const l43 = pop(frame.stack);
-          frame.stack.push(l43 + module.constants[i43]);
+          frame.stack.push(l43 + (module.constants[i43] as number));
           break;
         }
         case 44: {
           const i44 = r.readU32();
           const l44 = pop(frame.stack);
-          frame.stack.push(l44 - module.constants[i44]);
+          frame.stack.push(l44 - (module.constants[i44] as number));
           break;
         }
         case 45: {
           const i45 = r.readU32();
           const l45 = pop(frame.stack);
-          frame.stack.push(l45 * module.constants[i45]);
+          frame.stack.push(l45 * (module.constants[i45] as number));
           break;
         }
         case 46: {
           const i46 = r.readU32();
           const l46 = pop(frame.stack);
-          frame.stack.push(l46 / module.constants[i46]);
+          frame.stack.push(l46 / (module.constants[i46] as number));
           break;
         }
         case 47: {
           const i47 = r.readU32();
           const l47 = pop(frame.stack);
-          frame.stack.push(l47 % module.constants[i47]);
+          frame.stack.push(l47 % (module.constants[i47] as number));
           break;
         }
         case 48: {
@@ -1210,10 +1226,10 @@ function* run(
         }
         case 58: {
           let ai = frames.length - 1;
-          while (ai > 0 && frames[ai].isArrow) {
+          while (ai > 0 && frames[ai]!.isArrow) {
             ai--;
           }
-          const af = frames[ai];
+          const af = frames[ai]!;
           if (!af.argumentsObject) af.argumentsObject = copyArgs(af.args);
           frame.stack.push(af.argumentsObject);
           break;
@@ -1224,7 +1240,7 @@ function* run(
     } catch (err) {
       let handled = false;
       while (frames.length > 0) {
-        const fr = frames[frames.length - 1];
+        const fr = frames[frames.length - 1]!;
         const entry = findHandler(module, fr.functionId, fr.reader.pos - 1);
         if (entry) {
           fr.stack.push(err);
@@ -1244,23 +1260,28 @@ function* run(
 }
 
 class Runtime {
-  module: any;
-  globals: any;
-  importMeta: any;
-  importFn: any;
-  tasks: any[] = [];
+  module: BytecodeModule;
+  globals: object;
+  importMeta: object;
+  importFn: ImportFn;
+  tasks: Task[] = [];
   nameToFunc: Record<string, number> = {};
-  privMaps: any[] = [];
-  privStatic: any[] = [];
+  privMaps: WeakMap<object, Record<number, Value>>[] = [];
+  privStatic: Value[] = [];
   readonly __byteveilDynamicHome: symbol;
-  constructor(module: any, globals: any, importMeta: any, importFn: any) {
+  constructor(
+    module: BytecodeModule,
+    globals: object,
+    importMeta: object,
+    importFn?: ImportFn,
+  ) {
     this.module = module;
     this.globals =
       globals || (typeof globalThis !== "undefined" ? globalThis : {});
     this.importMeta = importMeta || {};
     this.importFn =
       importFn ||
-      function (this: any) {
+      function () {
         throw new Error("Byteveil VM: dynamic import is not configured");
       };
     this.tasks = [];
@@ -1270,7 +1291,7 @@ class Runtime {
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     for (let i = 0; i < module.functions.length; i++) {
-      const fn = module.functions[i];
+      const fn = module.functions[i]!;
       if (fn.nameIndex !== NO_NAME) {
         const nm = module.constants[fn.nameIndex];
         if (typeof nm === "string" && !(nm in this.nameToFunc)) {
@@ -1279,7 +1300,7 @@ class Runtime {
       }
     }
   }
-  privMap(pid: any) {
+  privMap(pid: number) {
     let m = this.privMaps[pid];
     if (!m) {
       m = new WeakMap();
@@ -1288,24 +1309,25 @@ class Runtime {
     return m;
   }
   spawn(
-    fid: any,
-    argv: any,
-    thisArg: any,
-    captured?: any,
-    home?: any,
-    newTarget?: any,
-    brand?: any,
-  ): any {
-    let resolve: any, reject: any;
-    const promise = new Promise(function (this: any, res: any, rej: any) {
+    fid: number,
+    argv: Value[],
+    thisArg: Value,
+    captured?: EnvironmentRecord | undefined,
+    home?: object | undefined,
+    newTarget?: Value,
+    brand?: Value,
+  ): Promise<Value> {
+    let resolve!: (value: Value) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<Value>((res, rej) => {
       resolve = res;
       reject = rej;
     });
     const fnEntry = this.module.functions[fid];
     const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
-    let gen: any;
+    let gen: Generator<unknown, unknown, unknown>;
     if (bodyOffset > 0) {
-      const frames: any[] = [];
+      const frames: VMFrame[] = [];
       pushFrame(
         frames,
         this.module,
@@ -1319,7 +1341,7 @@ class Runtime {
         undefined,
         brand,
       );
-      frames[0].pauseAt = fnEntry.codeOffset + bodyOffset;
+      frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
       const prologueGen = run(
         this,
         fid,
@@ -1334,7 +1356,7 @@ class Runtime {
         brand,
       );
       prologueGen.next();
-      frames[0].pauseAt = undefined;
+      frames[0]!.pauseAt = undefined;
       gen = run(
         this,
         fid,
@@ -1376,38 +1398,48 @@ class Runtime {
     });
     return promise;
   }
-  makeMethod(fid: any, env: any, home: any, brand: any) {
+  makeMethod(
+    fid: number,
+    env?: EnvironmentRecord,
+    home?: object,
+    brand?: Value,
+  ): FunctionHandle {
     // 方法句柄复用真实函数包装：保证 typeof / length / name 与原生一致，
     // 同时保留 home 供 super 解析；内部调用仍按 metadata 走帧。
-    const fn: any = this.makeFunction(fid, env, home, brand);
+    const fn: FunctionHandle = this.makeFunction(fid, env, home, brand);
     fn.__byteveilMethod = true;
     return fn;
   }
-  makeFunction(fid: any, env: any, home?: any, brand?: any): any {
+  makeFunction(
+    fid: number,
+    env?: EnvironmentRecord,
+    home?: object,
+    brand?: Value,
+  ): FunctionHandle {
     const rt = this;
     const meta = this.module.functions[fid];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     // 严格函数句柄本身也由严格包装器创建（函数体内 use strict）：这样
     // caller / arguments 走 Function.prototype 的毒化访问器，既没有自有属性，
     // 直接访问时也能抛 TypeError。非严格函数保留 sloppy 包装器以归一 this。
-    let fn: any;
+    let fn!: FunctionHandle;
     if (strict) {
-      fn = function (this: any) {
+      fn = function (this: Value) {
         "use strict";
         return rt.callSync(
           fid,
           env,
           this,
-          arguments,
+          copyArgs(arguments as unknown as ArrayLike<Value>),
           home,
           new.target,
           fn.brand !== undefined ? fn.brand : brand,
         );
-      };
+      } as unknown as FunctionHandle;
     } else {
       // 运行时是 ESM（严格）模块，包装器本身也严格；这里显式模拟 sloppy
       // this 绑定：null/undefined → 全局对象，原始值 → 装箱对象。
-      fn = function (this: any) {
+      fn = function (this: Value) {
         let t = this;
         if (t === undefined || t === null) {
           t = rt.globals;
@@ -1418,12 +1450,12 @@ class Runtime {
           fid,
           env,
           t,
-          arguments,
+          copyArgs(arguments as unknown as ArrayLike<Value>),
           home,
           new.target,
           fn.brand !== undefined ? fn.brand : brand,
         );
-      };
+      } as unknown as FunctionHandle;
     }
     const nm =
       meta && meta.nameIndex !== NO_NAME
@@ -1445,14 +1477,14 @@ class Runtime {
     return fn;
   }
   callSync(
-    fid: any,
-    env: any,
-    thisArg: any,
-    args: any,
-    home?: any,
-    newTarget?: any,
-    brand?: any,
-  ): any {
+    fid: number,
+    env: EnvironmentRecord | undefined,
+    thisArg: Value,
+    args: Value[],
+    home?: object | undefined,
+    newTarget?: Value,
+    brand?: Value,
+  ): Value {
     const meta = this.module.functions[fid];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     if (strict && (thisArg === globalThis || thisArg === this.globals)) {
@@ -1505,7 +1537,7 @@ class Runtime {
       for (let i = 0; i < this.tasks.length; i++) {
         // 用 let 捕获每个任务：Promise 回调必须绑定到自己的 task，
         // 否则多个挂起任务会互相覆写状态（嵌套 async 会死锁）。
-        const task = this.tasks[i];
+        const task = this.tasks[i]!;
         if (task.done || task.waiting) {
           continue;
         }
@@ -1531,13 +1563,13 @@ class Runtime {
         }
         task.waiting = true;
         Promise.resolve(step.value).then(
-          function (this: any, value: any) {
+          function (value: Value) {
             task.waiting = false;
             task.resumeIsError = false;
             task.resumeValue = value;
             task.hasResume = true;
           },
-          function (this: any, err: any) {
+          function (err: unknown) {
             task.waiting = false;
             task.resumeIsError = true;
             task.resumeError = err;
@@ -1547,7 +1579,7 @@ class Runtime {
       }
       let allDone = true;
       for (let k = 0; k < this.tasks.length; k++) {
-        if (!this.tasks[k].done) {
+        if (!this.tasks[k]!.done) {
           allDone = false;
           break;
         }
@@ -1555,7 +1587,7 @@ class Runtime {
       if (allDone) {
         return;
       }
-      await new Promise(function (this: any, r: any) {
+      await new Promise<void>((r) => {
         setTimeout(r, 0);
       });
     }
@@ -1563,12 +1595,17 @@ class Runtime {
 }
 
 const ByteveilRuntime = {
-  create: function (input: any, globals: any, importMeta: any, importFn: any) {
+  create: function (
+    input: Uint8Array,
+    globals: object,
+    importMeta: object,
+    importFn?: ImportFn,
+  ) {
     // 输入为字节码容器 Uint8Array。
     const m = decode(input);
     const rt = new Runtime(m, globals, importMeta, importFn);
     return {
-      call: function (this: any, fid: any, argv: any, thisArg: any) {
+      call: function (fid: number, argv: Value[], thisArg: Value) {
         const args = argv || [];
         if (isGenerator(m, fid)) {
           return makeGeneratorObject(rt, fid, undefined, thisArg, args);
@@ -1590,28 +1627,6 @@ const ByteveilRuntime = {
     };
   },
 };
-
-/** 运行时实例：按函数编号调用字节码函数。 */
-
-export interface RuntimeHandle {
-  call(functionId: number, argv?: unknown[], thisArg?: unknown): unknown;
-}
-
-/** 宿主动态 import 实现。 */
-
-export type ImportFn = (
-  specifier: unknown,
-  options?: unknown,
-) => Promise<unknown>;
-
-export interface CreateRuntimeOptions {
-  /** 宿主全局对象（缺省当前 realm 的 globalThis）。 */
-  globals?: object;
-  /** 宿主提供的 import.meta 对象。 */
-  importMeta?: object;
-  /** 宿主提供的动态 import 实现。 */
-  importFn?: ImportFn;
-}
 
 /** 用字节码容器创建一个运行时实例。 */
 

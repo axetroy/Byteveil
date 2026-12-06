@@ -1,0 +1,107 @@
+/**
+ * 运行时内部类型定义。
+ *
+ * VM 操作数本质是动态值，统一用 `Value` 表示（已隔离为单一别名）；帧、环境、
+ * 类句柄、函数句柄、任务等结构都使用具体接口。
+ */
+
+import type { BytecodeReader } from "../../bytecode/reader.js";
+import type { Cell, EnvironmentRecord } from "../frame.js";
+
+/** VM 动态值：栈 / 局部 / this / 参数等。解释器本质是动态类型。 */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Value = any;
+
+/** 内部函数句柄：`__byteveilVM` 标记，运行时可直接分发。 */
+export interface FunctionHandle {
+  __byteveilVM: true;
+  __byteveilMethod?: boolean;
+  functionId: number;
+  environment?: EnvironmentRecord;
+  /** 方法定义处的 home（父原型 / 父构造），供 super 解析。 */
+  home?: object;
+  /** 私有品牌。 */
+  brand?: Value;
+  __functionId: number;
+  __environment?: EnvironmentRecord;
+  length: number;
+  name: string;
+}
+
+/** 类句柄：`__byteveilClass` 标记，可被构造。 */
+export interface ClassHandle {
+  readonly __byteveilClass: true;
+  readonly prototype: object;
+  readonly ctor: number;
+  readonly ctorEnv?: EnvironmentRecord;
+  readonly superCtor?: Value;
+}
+
+/** VM 帧。 */
+export interface VMFrame {
+  functionId: number;
+  reader: BytecodeReader;
+  environment: EnvironmentRecord;
+  stack: Value[];
+  thisValue: Value;
+  homeObject?: Value;
+  args: Value[];
+  constructResult?: Value;
+  newTarget?: Value;
+  isArrow: boolean;
+  derived: boolean;
+  strict: boolean;
+  brand?: Value;
+  argumentsObject?: Value[];
+  /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */
+  pauseAt?: number;
+}
+
+/** 调度任务（async 驱动）。 */
+export interface Task {
+  gen: Generator<unknown, unknown, unknown>;
+  done: boolean;
+  waiting: boolean;
+  hasResume: boolean;
+  resumeIsError: boolean;
+  resumeValue: unknown;
+  resumeError: unknown;
+  readonly resolve: (value: Value) => void;
+  readonly reject: (reason: unknown) => void;
+}
+
+/** buildClass 需要的运行时能力（避免与 Runtime 类循环依赖）。 */
+export interface RuntimeLike {
+  callSync(
+    functionId: number,
+    environment: EnvironmentRecord | undefined,
+    thisArg: Value,
+    args: Value[],
+    home?: object,
+    newTarget?: Value,
+    brand?: Value,
+  ): Value;
+}
+
+/** 运行时实例：按函数编号调用字节码函数。 */
+export interface RuntimeHandle {
+  call(functionId: number, argv?: Value[], thisArg?: Value): Value;
+}
+
+/** 宿主动态 import 实现。 */
+export type ImportFn = (
+  specifier: unknown,
+  options?: unknown,
+) => Promise<unknown>;
+
+export interface CreateRuntimeOptions {
+  /** 宿主全局对象（缺省当前 realm 的 globalThis）。 */
+  globals?: object;
+  /** 宿主提供的 import.meta 对象。 */
+  importMeta?: object;
+  /** 宿主提供的动态 import 实现。 */
+  importFn?: ImportFn;
+}
+
+/** 供 Cell 复用的类型（环境单元）。 */
+export type { Cell };

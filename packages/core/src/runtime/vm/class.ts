@@ -1,19 +1,21 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, prefer-rest-params */
+/* eslint-disable prefer-rest-params, @typescript-eslint/no-unsafe-function-type */
 /**
  * 类构造器句柄：把类定义求值成运行时可构造的函数。
  */
 
+import type { EnvironmentRecord } from "../frame.js";
 import { NO_NAME, addBrand, copyArgs } from "./helpers.js";
+import type { ClassHandle, RuntimeLike, Value } from "./types.js";
 
 export function buildClass(
-  rt: any,
-  proto: any,
-  ctor: any,
-  superCtor: any,
-  ctorEnv: any,
-  brand: any,
-) {
-  const C = function (this: any) {
+  rt: RuntimeLike,
+  proto: object,
+  ctor: number,
+  superCtor: Value,
+  ctorEnv: EnvironmentRecord | undefined,
+  brand: Value,
+): ClassHandle {
+  const C = function (this: Value) {
     // 类构造器禁止作为普通函数调用（不带 new），与原生 class 行为一致。
     if (new.target === undefined) {
       throw new TypeError("Class constructor cannot be invoked without 'new'");
@@ -26,7 +28,7 @@ export function buildClass(
         ctor,
         ctorEnv,
         instance,
-        copyArgs(arguments),
+        copyArgs(arguments as unknown as ArrayLike<Value>),
         Object.getPrototypeOf(proto),
         newTarget,
         brand,
@@ -38,8 +40,8 @@ export function buildClass(
     }
     if (superCtor !== undefined) {
       const result = Reflect.construct(
-        superCtor,
-        copyArgs(arguments),
+        superCtor as Function,
+        copyArgs(arguments as unknown as ArrayLike<Value>),
         newTarget,
       );
       addBrand(result, brand);
@@ -65,10 +67,10 @@ export function buildClass(
   Object.defineProperty(C, "ctor", { value: ctor });
   Object.defineProperty(C, "ctorEnv", { value: ctorEnv });
   if (superCtor !== undefined && superCtor !== null) {
-    Object.setPrototypeOf(C, superCtor);
+    Object.setPrototypeOf(C, superCtor as object);
   }
   Object.defineProperty(C, "superCtor", { value: superCtor });
   // 静态私有方法品牌：类句柄以自身为品牌。
   addBrand(C, C);
-  return C;
+  return C as unknown as ClassHandle;
 }
