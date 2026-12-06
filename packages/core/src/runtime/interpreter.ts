@@ -889,6 +889,18 @@ function* runGenerator(
             );
           }
           const value = slot[privId];
+          // 品牌检查：接收者必须带有该声明类品牌（跨多次求值区分）。
+          if (frame.brand !== undefined) {
+            const expected =
+              typeof frame.brand === "function"
+                ? frame.brand.prototype
+                : frame.brand;
+            if (!hasBrand(receiver, expected)) {
+              throw new TypeError(
+                `Byteveil VM: cannot read private field without an instance from the declaring class`,
+              );
+            }
+          }
           // 如果是访问器，value 是 { get, set } 对象，调用 getter
           if (
             value &&
@@ -915,6 +927,18 @@ function* runGenerator(
             );
           }
           const current = slot[privId];
+          // 品牌检查：接收者必须带有该声明类品牌（跨多次求值区分）。
+          if (frame.brand !== undefined) {
+            const expected =
+              typeof frame.brand === "function"
+                ? frame.brand.prototype
+                : frame.brand;
+            if (!hasBrand(receiver, expected)) {
+              throw new TypeError(
+                `Byteveil VM: cannot write private field without an instance from the declaring class`,
+              );
+            }
+          }
           // 如果是访问器，调用 setter
           if (
             current &&
@@ -1727,7 +1751,6 @@ function* runGenerator(
               // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
               (frame.newTarget ?? callee) as Function,
             );
-            addBrand(result as object, frame.brand);
             frame.thisValue = result;
             frame.constructResult = result;
             frame.stack.push(result);
@@ -1749,7 +1772,12 @@ function* runGenerator(
           }
           break;
         case OP.SET_CONSTRUCT_RESULT: {
-          frame.constructResult = popStack(frame);
+          const value = popStack(frame);
+          frame.constructResult = value;
+          // 派生构造器 super() 返回后：为新实例安装派生类品牌（InitializeInstanceElements）。
+          if (frame.derived && frame.brand !== undefined) {
+            addBrand(value, frame.brand);
+          }
           break;
         }
         case OP.CONSTRUCT_SPREAD: {
