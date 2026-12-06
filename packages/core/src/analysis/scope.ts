@@ -257,6 +257,7 @@ export class ScopeAnalyzer {
       functionId: ctx.id,
       slot: ctx.nextSlot++,
       captured: false,
+      referenced: false,
     };
     this.bindings.set(id, binding);
     target.bindings.set(name, id);
@@ -289,6 +290,19 @@ export class ScopeAnalyzer {
       scope = current.definingScope;
       current = current.parent;
       depth++;
+    }
+  }
+
+  /** 记录一次“读取”引用：登记到 references，并把目标绑定标记为已引用。 */
+  private recordRead(
+    node: Node,
+    ctx: FuncContext,
+    resolved: ResolvedRef | null,
+  ): void {
+    ctx.analyzed.references.set(node, resolved);
+    if (resolved) {
+      const binding = this.bindings.get(resolved.binding);
+      if (binding) binding.referenced = true;
     }
   }
 
@@ -373,6 +387,7 @@ export class ScopeAnalyzer {
         functionId: id,
         slot: ctx.nextSlot++,
         captured: false,
+        referenced: false,
       };
       this.bindings.set(temp, binding);
       analyzed.bindings.set(temp, binding);
@@ -1362,10 +1377,10 @@ export class ScopeAnalyzer {
         const name = String(field(node, "name"));
         // arguments：优先本地绑定，否则词法 @arguments（箭头函数经 up-scope 捕获）。
         if (name === "arguments" && !this.resolve(ctx, "arguments")) {
-          ctx.analyzed.references.set(node, this.resolve(ctx, "@arguments"));
+          this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
           return;
         }
-        ctx.analyzed.references.set(node, this.resolve(ctx, name));
+        this.recordRead(node, ctx, this.resolve(ctx, name));
         return;
       }
 
@@ -1419,7 +1434,7 @@ export class ScopeAnalyzer {
 
       case "ThisExpression":
         // 词法 this：非箭头函数 @this（depth 0），箭头函数经 up-scope 取外层 @this。
-        ctx.analyzed.references.set(node, this.resolve(ctx, "@this"));
+        this.recordRead(node, ctx, this.resolve(ctx, "@this"));
         return;
 
       case "MetaProperty":
@@ -1428,7 +1443,7 @@ export class ScopeAnalyzer {
           String(field(asNode(field(node, "meta"))!, "name")) === "new" &&
           String(field(asNode(field(node, "property"))!, "name")) === "target"
         ) {
-          ctx.analyzed.references.set(node, this.resolve(ctx, "@newTarget"));
+          this.recordRead(node, ctx, this.resolve(ctx, "@newTarget"));
         }
         return;
 
@@ -1609,7 +1624,7 @@ export class ScopeAnalyzer {
   private visitUpdateTarget(node: Node | undefined, ctx: FuncContext): void {
     if (node && node.type === "Identifier") {
       const name = String(field(node, "name"));
-      ctx.analyzed.references.set(node, this.resolve(ctx, name));
+      this.recordRead(node, ctx, this.resolve(ctx, name));
     } else if (node && node.type === "MemberExpression") {
       this.visitExpression(asNode(field(node, "object")), ctx);
       if (field(node, "computed") === true) {

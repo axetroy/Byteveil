@@ -22,4 +22,6 @@ export interface Binding {
   readonly slot: number;
   /** 是否被嵌套函数捕获（共享 Cell）。 */
   captured: boolean;
+  /** 是否被读取（用于省略 @this/@arguments/@newTarget 等无引用时的初始化）。 */
+  referenced: boolean;
 }

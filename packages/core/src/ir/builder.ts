@@ -181,25 +181,36 @@ export class IRBuilder {
     // 供本函数及嵌套箭头函数经 up-scope 读取（跨 callSync 边界也正确）。
     // 派生类构造器在 super() 之前不写 @this：绑定保持未初始化，使任何 this
     // 读取（含嵌套箭头）都触发 TDZ ReferenceError，super() 之后才由调用点写入。
+    // 未被引用的 @this/@arguments/@newTarget 不必初始化，直接省去 prologue 指令。
     if (this.analyzed.thisBinding !== undefined) {
+      const referenced = (binding: BindingId | undefined): boolean =>
+        binding !== undefined &&
+        this.analyzed.bindings.get(binding)?.referenced === true;
+
       if (!this.analyzed.isDerivedConstructor) {
-        this.emit({ op: "load-this" });
-        this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+        if (referenced(this.analyzed.thisBinding)) {
+          this.emit({ op: "load-this" });
+          this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+        }
         // 基类构造器：初始化实例品牌（私有成员访问凭此区分多次求值）。
         if (this.analyzed.classInfo?.ctor === this.analyzed.id) {
           this.emit({ op: "init-brand" });
         }
       }
-      this.emit({ op: "load-arguments" });
-      this.emit({
-        op: "store-local",
-        binding: this.analyzed.argumentsBinding!,
-      });
-      this.emit({ op: "load-new-target" });
-      this.emit({
-        op: "store-local",
-        binding: this.analyzed.newTargetBinding!,
-      });
+      if (referenced(this.analyzed.argumentsBinding)) {
+        this.emit({ op: "load-arguments" });
+        this.emit({
+          op: "store-local",
+          binding: this.analyzed.argumentsBinding!,
+        });
+      }
+      if (referenced(this.analyzed.newTargetBinding)) {
+        this.emit({ op: "load-new-target" });
+        this.emit({
+          op: "store-local",
+          binding: this.analyzed.newTargetBinding!,
+        });
+      }
     }
   }
 
@@ -627,6 +638,7 @@ export class IRBuilder {
       functionId: this.analyzed.id,
       slot: this.nextSlot++,
       captured: false,
+      referenced: false,
     });
     return id;
   }
