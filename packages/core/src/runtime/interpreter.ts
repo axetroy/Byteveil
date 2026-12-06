@@ -490,14 +490,11 @@ function makeAsyncGeneratorObject(
     }
     return { value: (res.value as { value?: unknown }).value, done: false };
   };
-  const asyncIterator: AsyncIterator<unknown, unknown, unknown> = {
+  const asyncIterator: AsyncGenerator<unknown, unknown, unknown> = {
     next: (value?: unknown) => step("next", value),
     return: (value?: unknown) => step("return", value),
     throw: (value?: unknown) => step("throw", value),
     [Symbol.asyncIterator]() {
-      return asyncIterator;
-    },
-    [Symbol.iterator]() {
       return asyncIterator;
     },
   };
