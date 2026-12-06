@@ -13,6 +13,7 @@ import {
   type TargetWidth,
 } from "./container.js";
 import { instructionSize } from "./isa.js";
+import { compressLZ } from "./compress.js";
 import { createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";
 
@@ -126,18 +127,18 @@ function encodeCode(
   return Uint8Array.from(out);
 }
 
-/** 将模块序列化为字节数组。Opcode 随机化由 `module.seed` 决定（0 为不随机化）。 */
-export function serialize(module: BytecodeModule): Uint8Array {
-  const writer = new ByteWriter();
-  const map: OpcodeMap | undefined =
-    module.seed !== 0 ? createOpcodeMap(module.seed) : undefined;
+/** 序列化选项。 */
+export interface SerializeOptions {
+  /** 是否对载荷使用 LZSS 压缩（仅在确实变小时采用，否则原样）。 */
+  compression?: boolean;
+}
 
-  for (const byte of MAGIC) writer.u8(byte);
-  writer.u32(module.version);
-  writer.u32(module.featureFlags);
-  writer.u8(module.targetWidth);
-  writer.u32(module.seed >>> 0);
-
+/** 写入载荷（常量池、函数表、异常表、代码段）。 */
+function writePayload(
+  writer: ByteWriter,
+  module: BytecodeModule,
+  map: OpcodeMap | undefined,
+): void {
   writer.u32(module.constants.length);
   for (const constant of module.constants) writeConstant(writer, constant);
 
@@ -162,6 +163,39 @@ export function serialize(module: BytecodeModule): Uint8Array {
   }
 
   writer.bytes(encodeCode(module.code, module.targetWidth, map));
+}
+
+/** 将模块序列化为字节数组。Opcode 随机化由 `module.seed` 决定（0 为不随机化）。 */
+export function serialize(
+  module: BytecodeModule,
+  options: SerializeOptions = {},
+): Uint8Array {
+  const writer = new ByteWriter();
+  const map: OpcodeMap | undefined =
+    module.seed !== 0 ? createOpcodeMap(module.seed) : undefined;
+
+  for (const byte of MAGIC) writer.u8(byte);
+  writer.u32(module.version);
+  writer.u32(module.featureFlags);
+  writer.u8(module.targetWidth);
+  writer.u32(module.seed >>> 0);
+
+  const payloadWriter = new ByteWriter();
+  writePayload(payloadWriter, module, map);
+  const payload = payloadWriter.toUint8Array();
+
+  // compression: 0 = 原始载荷，1 = LZSS（随后跟 u32 原始长度）。
+  if (options.compression === true && payload.length > 0) {
+    const compressed = compressLZ(payload);
+    if (compressed.length < payload.length) {
+      writer.u8(1);
+      writer.u32(payload.length);
+      writer.bytes(compressed);
+      return writer.toUint8Array();
+    }
+  }
+  writer.u8(0);
+  writer.bytes(payload);
   return writer.toUint8Array();
 }
 

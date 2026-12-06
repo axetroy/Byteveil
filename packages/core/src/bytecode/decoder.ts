@@ -16,12 +16,16 @@ import {
   type TargetWidth,
 } from "./container.js";
 import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
+import { decompressLZ } from "./compress.js";
 import { createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";
 import { BytecodeFormatError, BytecodeReader } from "./reader.js";
 
 /** 单个容器允许的条目数量上限，防止输入炸弹。 */
 const MAX_ENTRIES = 1_000_000;
+
+/** 解压后载荷的长度上限（防止小压缩块声明超大长度导致内存膨胀）。 */
+const MAX_PAYLOAD = 1 << 28;
 
 function readConstant(reader: BytecodeReader): Constant {
   const tag = reader.readU8();
@@ -106,6 +110,53 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   const map: OpcodeMap | undefined =
     seed !== 0 ? createOpcodeMap(seed) : undefined;
 
+  // 载荷可能被 LZSS 压缩：0 = 原始，1 = 压缩（随后 u32 原始长度）。
+  const compression = reader.readU8();
+  let payload: Uint8Array;
+  if (compression === 1) {
+    const payloadLength = reader.readU32();
+    if (payloadLength > MAX_PAYLOAD) {
+      throw new BytecodeFormatError(
+        `payload too large: ${payloadLength} > ${MAX_PAYLOAD}`,
+      );
+    }
+    payload = decompressLZ(reader.readBytes(reader.remaining()), payloadLength);
+  } else if (compression === 0) {
+    payload = reader.readBytes(reader.remaining());
+  } else {
+    throw new BytecodeFormatError(`unknown compression: ${compression}`);
+  }
+
+  const payloadReader = new BytecodeReader(payload, 0, payload.length);
+  const { constants, functions, exceptions, code } = decodePayload(
+    payloadReader,
+    targetWidth,
+    map,
+  );
+
+  return {
+    version,
+    featureFlags,
+    targetWidth,
+    seed,
+    constants,
+    functions,
+    exceptions,
+    code,
+  };
+}
+
+/** 从（已解压的）载荷读取常量池、函数表、异常表与代码段。 */
+function decodePayload(
+  reader: BytecodeReader,
+  targetWidth: TargetWidth,
+  map: OpcodeMap | undefined,
+): {
+  constants: Constant[];
+  functions: FunctionEntry[];
+  exceptions: ExceptionEntry[];
+  code: Uint8Array;
+} {
   const constantCount = reader.readU32();
   if (constantCount > MAX_ENTRIES) {
     throw new BytecodeFormatError(`constant pool too large: ${constantCount}`);
@@ -161,16 +212,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     map,
   );
 
-  return {
-    version,
-    featureFlags,
-    targetWidth,
-    seed,
-    constants,
-    functions,
-    exceptions,
-    code,
-  };
+  return { constants, functions, exceptions, code };
 }
 
 /**

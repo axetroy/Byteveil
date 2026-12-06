@@ -743,7 +743,37 @@ MVP 可以先使用紧凑的 `Uint8Array`，多字节整数采用明确约定的
 - 格式有版本号。
 - 对输入长度和容器长度设置上限，避免意外内存消耗。
 
-### 10.3 反汇编器
+### 10.3 已实现容器布局
+
+当前实现（`FORMAT_VERSION = 9`）的实际布局：
+
+```text
+Magic "BVBC"            (4 字节)
+formatVersion           u32
+featureFlags            u32
+targetWidth             u8   (2 或 4，跳转目标操作数位宽)
+seed                    u32  (Opcode 随机化种子)
+compression             u8   (0 = 原始载荷；1 = LZSS 压缩)
+  ├─ 0：载荷原样（其后即下方 payload）
+  └─ 1：payloadLength u32 + LZSS 压缩后的载荷字节
+payload =
+    constantCount u32 + 常量池条目
+    functionCount u32 + 函数表（nameIndex/paramCount/length/localCount u16，
+                                     codeOffset/codeLength/bodyOffset u32，flags u16）
+    exceptionCount u32 + 异常表（functionId u16，start/end/handler u32）
+    code 字节（剩余）
+```
+
+操作数编码：无操作数 1 字节；`slot`/`const`/`name`/`argc` 为 `u16`（3 字节）；跳转为
+绝对偏移，`targetWidth` 为 2 或 4；构造器编号（含 `NO_NAME` 哨兵）与非跳转的
+`depth-index` 为 5 字节。
+
+`compression = 1` 时载荷使用自研 LZSS（控制字节 + 最多 8 个“字面 / 距离-长度”
+条目），仅在压缩后确实更小时采用，否则回退原始载荷；解码端按 `payloadLength`
+驱动解压并校验越界引用。压缩为**可选**（`obfuscate({ compression: true })`），
+因为对已开启 gzip 的链路可能反而增大（去除冗余会削弱外层字典）。
+
+### 10.4 反汇编器
 
 CLI 应提供开发者可用的反汇编输出：
 
@@ -1088,6 +1118,7 @@ byteveil/
 │   │       │   ├── compiler.ts
 │   │       │   ├── optimizer.ts
 │   │       │   ├── transform.ts
+│   │       │   ├── compress.ts          # LZSS 压缩 / 解压（P4）
 │   │       │   ├── serializer.ts
 │   │       │   └── disassembler.ts
 │   │       ├── execute.ts              # 编译产物 → 运行时的执行桥接

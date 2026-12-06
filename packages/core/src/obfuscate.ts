@@ -55,6 +55,8 @@ export interface ObfuscateOptions {
   bytecode?: Uint8Array;
   /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
   functionId?: number;
+  /** 是否对容器载荷使用 LZSS 压缩（默认关闭；仅在确实变小时采用）。 */
+  compression?: boolean;
   obfuscation?: {
     constantPoolShuffle?: boolean;
   };
@@ -148,7 +150,7 @@ function buildWithTarget(
     }
     // Opcode 随机化种子随容器一起下发，运行时据此还原物理→逻辑映射。
     module = { ...module, seed: options.seed ?? 0 };
-    bytes = serialize(module);
+    bytes = serialize(module, { compression: options.compression === true });
   }
 
   const runtimeFeatures = collectRuntimeFeatures(module);

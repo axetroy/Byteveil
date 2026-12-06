@@ -59,6 +59,7 @@ function toObfuscateOptions(options: ByteveilPluginOptions): ObfuscateOptions {
     seed: options.seed,
     functionName: options.functionName,
     fallback: options.fallback,
+    compression: options.compression,
     obfuscation: options.obfuscation,
   };
 }
