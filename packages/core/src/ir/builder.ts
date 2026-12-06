@@ -17,8 +17,8 @@ import {
   field,
   type FunctionLikeNode,
   type Node,
-} from "../parser/ast-types.js";
-import { walk } from "../ast/visitor.js";
+} from "../frontend/parser/ast-types.js";
+import { walk } from "../frontend/ast/visitor.js";
 import type {
   BasicBlock,
   BinaryOperator,

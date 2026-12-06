@@ -1,4 +1,4 @@
-import type { FunctionLikeNode } from "../parser/ast-types.js";
+import type { FunctionLikeNode } from "../frontend/parser/ast-types.js";
 
 export interface EligibilityResult {
   readonly eligible: boolean;

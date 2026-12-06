@@ -6,8 +6,8 @@
  * 其余保持原生（源码不变）。默认 `fallback: "error"` 保持严格行为。
  */
 
-import { resolveDirective } from "./ast/directives.js";
-import { collectFunctions } from "./ast/visitor.js";
+import { resolveDirective } from "./frontend/ast/directives.js";
+import { collectFunctions } from "./frontend/ast/visitor.js";
 import type { Diagnostic } from "./diagnostics/diagnostic.js";
 import { info, warning } from "./diagnostics/diagnostic.js";
 import { applyEdits } from "./output/source-patcher.js";
@@ -19,14 +19,14 @@ import {
 import { serialize } from "./bytecode/serializer.js";
 import { permuteConstantPool } from "./bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
-import { AcornParserAdapter } from "./parser/acorn-adapter.js";
+import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
   field,
   type FunctionLikeNode,
   type ParseOptions,
   type ProgramNode,
   type SourceType,
-} from "./parser/ast-types.js";
+} from "./frontend/parser/ast-types.js";
 
 export interface ObfuscateOptions {
   sourceType?: SourceType;

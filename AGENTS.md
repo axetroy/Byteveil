@@ -13,12 +13,14 @@ Byteveil/
 ├── packages/
 │   ├── core/            # @byteveil/core：编译器流水线与公共 API
 │   │   └── src/
-│   │       ├── parser/      # Parser 适配器与 AST 类型
-│   │       ├── ast/         # 遍历、规范化、指令注释
+│   │       ├── frontend/    # 前端：Parser 适配器与 AST
+│   │       │   ├── parser/  #   Parser 适配器与 AST 类型
+│   │       │   └── ast/     #   遍历、指令注释
 │   │       ├── analysis/    # 作用域 / 绑定 / 资格分析
 │   │       ├── ir/          # 中间表示（M2+）
 │   │       ├── bytecode/    # 指令集、序列化、反汇编（M1）
-│   │       ├── runtime/     # 单一自包含运行时、帧、宿主互操作（M1）
+│   │       ├── execute.ts   # 编译产物 → 运行时执行桥接
+│   │       ├── runtime/     # 运行时（vm/：解释器、帧、类、辅助）
 │   │       ├── output/      # 源码补丁与打包（M3）
 │   │       └── diagnostics/ # 诊断与格式化
 │   └── cli/             # byteveil：CLI 与公共 API 再导出

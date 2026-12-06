@@ -1,15 +1,15 @@
-import { resolveDirective } from "./ast/directives.js";
-import type { DirectiveKind } from "./ast/directives.js";
-import { collectFunctions } from "./ast/visitor.js";
+import { resolveDirective } from "./frontend/ast/directives.js";
+import type { DirectiveKind } from "./frontend/ast/directives.js";
+import { collectFunctions } from "./frontend/ast/visitor.js";
 import { checkEligibility } from "./analysis/eligibility.js";
 import { warning, type Diagnostic } from "./diagnostics/diagnostic.js";
-import { AcornParserAdapter } from "./parser/acorn-adapter.js";
+import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import type {
   CommentNode,
   FunctionLikeNode,
   ParseOptions,
   SourceType,
-} from "./parser/ast-types.js";
+} from "./frontend/parser/ast-types.js";
 
 export interface FunctionCandidate {
   readonly name: string | null;

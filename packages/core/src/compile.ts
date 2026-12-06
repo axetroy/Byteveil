@@ -7,19 +7,19 @@
 
 import { ScopeAnalyzer } from "./analysis/scope.js";
 import type { BindingId } from "./analysis/binding.js";
-import { collectFunctions } from "./ast/visitor.js";
+import { collectFunctions } from "./frontend/ast/visitor.js";
 import { compileFunctionIRs } from "./bytecode/compiler.js";
 import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
 import type { FunctionIR } from "./ir/nodes.js";
 import { verifyFunctionIR } from "./ir/verifier.js";
-import { AcornParserAdapter } from "./parser/acorn-adapter.js";
+import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import type {
   FunctionLikeNode,
   ParseOptions,
   SourceType,
-} from "./parser/ast-types.js";
+} from "./frontend/parser/ast-types.js";
 
 export interface CompileOptions {
   sourceType?: SourceType;

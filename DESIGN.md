@@ -1043,14 +1043,14 @@ byteveil/
 ├── packages/
 │   ├── core/
 │   │   └── src/
-│   │       ├── parser/
-│   │       │   ├── parser-adapter.ts
-│   │       │   ├── acorn-adapter.ts
-│   │       │   └── ast-types.ts
-│   │       ├── ast/
-│   │       │   ├── visitor.ts
-│   │       │   ├── normalize.ts
-│   │       │   └── directives.ts
+│   │       ├── frontend/              # 源码 → AST（前端）
+│   │       │   ├── parser/
+│   │       │   │   ├── parser-adapter.ts
+│   │       │   │   ├── acorn-adapter.ts
+│   │       │   │   └── ast-types.ts
+│   │       │   └── ast/
+│   │       │       ├── visitor.ts
+│   │       │       └── directives.ts
 │   │       ├── analysis/
 │   │       │   ├── scope.ts
 │   │       │   ├── binding.ts

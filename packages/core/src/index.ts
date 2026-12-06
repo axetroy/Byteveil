@@ -7,8 +7,8 @@
 
 export const version = "0.1.0";
 
-export { AcornParserAdapter } from "./parser/acorn-adapter.js";
-export type { ParserAdapter } from "./parser/parser-adapter.js";
+export { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
+export type { ParserAdapter } from "./frontend/parser/parser-adapter.js";
 export type {
   CommentNode,
   FunctionLikeNode,
@@ -17,13 +17,13 @@ export type {
   ParsedProgram,
   ProgramNode,
   SourceType,
-} from "./parser/ast-types.js";
-export { isFunctionNode, isNode } from "./parser/ast-types.js";
+} from "./frontend/parser/ast-types.js";
+export { isFunctionNode, isNode } from "./frontend/parser/ast-types.js";
 
-export { collectFunctions, walk } from "./ast/visitor.js";
-export type { VisitCallback } from "./ast/visitor.js";
-export { resolveDirective } from "./ast/directives.js";
-export type { DirectiveKind } from "./ast/directives.js";
+export { collectFunctions, walk } from "./frontend/ast/visitor.js";
+export type { VisitCallback } from "./frontend/ast/visitor.js";
+export { resolveDirective } from "./frontend/ast/directives.js";
+export type { DirectiveKind } from "./frontend/ast/directives.js";
 
 export { checkEligibility } from "./analysis/eligibility.js";
 export type { EligibilityResult } from "./analysis/eligibility.js";

@@ -12,7 +12,7 @@ import {
   field,
   type FunctionLikeNode,
   type Node,
-} from "../parser/ast-types.js";
+} from "../frontend/parser/ast-types.js";
 import type { Binding, BindingId, BindingKind, ScopeId } from "./binding.js";
 
 export type ScopeKind = "function" | "block";
