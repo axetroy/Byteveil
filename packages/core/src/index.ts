@@ -78,7 +78,9 @@ export type { OpcodeMap } from "./bytecode/opcode-map.js";
 export {
   permuteConstantPool,
   collectUsedOpcodes,
+  collectRuntimeFeatures,
 } from "./bytecode/transform.js";
+export type { RuntimeFeatureSet } from "./bytecode/transform.js";
 
 export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
@@ -123,6 +125,7 @@ export { assembleOutput, toUint8ArrayLiteral } from "./output/bundle.js";
 export type { OutputFormat } from "./output/bundle.js";
 export {
   createRuntime,
+  createCoreRuntime,
   type RuntimeHandle,
   type CreateRuntimeOptions,
 } from "./runtime/loader.js";

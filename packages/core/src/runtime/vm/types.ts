@@ -6,6 +6,7 @@
  */
 
 import type { BytecodeReader } from "../../bytecode/reader.js";
+import type { BytecodeModule } from "../../bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 
 /** VM 动态值：栈 / 局部 / this / 参数等。解释器本质是动态类型。 */
@@ -83,6 +84,26 @@ export interface RuntimeLike {
   ): Value;
 }
 
+/** 可选特性处理器可见的运行时能力（类 / 私有成员等）。 */
+export interface RuntimeApi extends RuntimeLike {
+  /** 每个私有字段编号对应一张“实例 → 槽”弱映射。 */
+  privMap(pid: number): WeakMap<object, Record<number, Value>>;
+  /** 静态私有字段槽。 */
+  privStatic: Value[];
+}
+
+/** 解释器执行上下文：供未内联在核心 switch 中的特性处理器使用。 */
+export interface OpcodeContext {
+  rt: RuntimeApi;
+  frame: VMFrame;
+  reader: BytecodeReader;
+  module: BytecodeModule;
+  frames: VMFrame[];
+}
+
+/** 单个 Opcode 的特性处理器。 */
+export type OpcodeHandler = (ctx: OpcodeContext) => void;
+
 /** 运行时实例：按函数编号调用字节码函数。 */
 export interface RuntimeHandle {
   call(functionId: number, argv?: Value[], thisArg?: Value): Value;
@@ -101,6 +122,8 @@ export interface CreateRuntimeOptions {
   importMeta?: object;
   /** 宿主提供的动态 import 实现。 */
   importFn?: ImportFn;
+  /** 可选特性处理器（按逻辑 Opcode 索引），用于按需组合运行时能力。 */
+  featureHandlers?: Record<number, OpcodeHandler>;
 }
 
 /** 供 Cell 复用的类型（环境单元）。 */

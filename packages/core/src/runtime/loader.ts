@@ -1,13 +1,34 @@
 /**
  * 运行时入口的再导出层。
  *
- * 实现位于 ./runtime-source.ts（普通可导入模块）。保留本模块以稳定 `createRuntime`
- * 的导入路径。
+ * 默认入口 `byteveil/runtime` 组合“核心解释器 + 类特性处理器”，保持向后兼容；
+ * 未使用类的产物可改用 `byteveil/runtime/core`（仅核心），由打包器摇树剔除类特性。
  */
 
-export {
-  createRuntime,
-  type RuntimeHandle,
-  type CreateRuntimeOptions,
-  type ImportFn,
-} from "./vm/runtime.js";
+import { createCoreRuntime } from "./vm/runtime.js";
+import { classFeatureHandlers } from "./vm/features/class.js";
+import type {
+  CreateRuntimeOptions,
+  ImportFn,
+  RuntimeHandle,
+} from "./vm/types.js";
+
+export { createCoreRuntime };
+export type { CreateRuntimeOptions, ImportFn, RuntimeHandle };
+
+/**
+ * 完整运行时：核心 + 类特性。
+ * 携带自定义 `featureHandlers` 时与之合并（自定义优先）。
+ */
+export function createRuntime(
+  bytes: Uint8Array,
+  options: CreateRuntimeOptions = {},
+): RuntimeHandle {
+  return createCoreRuntime(bytes, {
+    ...options,
+    featureHandlers: {
+      ...classFeatureHandlers,
+      ...options.featureHandlers,
+    },
+  });
+}

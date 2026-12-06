@@ -11,6 +11,7 @@ import type {
   CreateRuntimeOptions,
   FunctionHandle,
   ImportFn,
+  OpcodeHandler,
   RuntimeHandle,
   Task,
   Value,
@@ -25,7 +26,6 @@ import {
   checkStrictEval,
   copyArgs,
   findHandler,
-  hasBrand,
   isAsync,
   isClassHandle,
   isGenerator,
@@ -34,7 +34,6 @@ import {
   resolveCell,
   toPropertyKey,
 } from "./helpers.js";
-import { buildClass } from "./class.js";
 
 function makeGeneratorObject(
   rt: Runtime,
@@ -450,16 +449,6 @@ function* run(
           });
           break;
         }
-        case 90: {
-          const b91 = pop(frame.stack);
-          const h91 = frame.stack[frame.stack.length - 1];
-          h91.brand = b91;
-          break;
-        }
-        case 91: {
-          addBrand(frame.thisValue, frame.brand);
-          break;
-        }
         case 93: {
           // COPY_LOCAL：target = source（保持 load 时 TDZ 检查语义）。
           const src = r.readU16();
@@ -499,27 +488,6 @@ function* run(
             );
           }
           frame.stack.push(ca95.value, cb95.value);
-          break;
-        }
-        case 92: {
-          const st93 = r.readU16() === 1;
-          const r93 = pop(frame.stack);
-          const bd93 = frame.brand;
-          if (bd93 !== undefined) {
-            const ex93 =
-              typeof bd93 === "function"
-                ? st93
-                  ? bd93
-                  : bd93.prototype
-                : st93
-                  ? bd93.constructor
-                  : bd93;
-            if (!hasBrand(r93, ex93)) {
-              throw new TypeError(
-                "Byteveil VM: cannot access private member on non-instance",
-              );
-            }
-          }
           break;
         }
         case 84: {
@@ -833,14 +801,6 @@ function* run(
           frame.stack.push(frame.args.slice(rs));
           break;
         }
-        case 40: {
-          const mc = r.readU32();
-          const proto = pop(frame.stack);
-          frame.stack.push(
-            buildClass(rt, proto, mc, undefined, frame.environment, proto),
-          );
-          break;
-        }
         case 41: {
           const cc = r.readU16();
           const cargs = frame.stack.splice(frame.stack.length - cc, cc);
@@ -1037,106 +997,6 @@ function* run(
           frame.stack.push(Object.getPrototypeOf(Object(o64)));
           break;
         }
-        case 65: {
-          const c65 = r.readU32();
-          const sc65 = pop(frame.stack);
-          const pr65 = pop(frame.stack);
-          frame.stack.push(
-            buildClass(rt, pr65, c65, sc65, frame.environment, pr65),
-          );
-          break;
-        }
-        case 66: {
-          const p66 = r.readU16();
-          const rec66 = pop(frame.stack);
-          const sl66 = rt.privMap(p66).get(rec66);
-          if (sl66 === undefined || !(p66 in sl66)) {
-            throw new TypeError(
-              "Byteveil VM: cannot read private field without an instance from the declaring class",
-            );
-          }
-          const val66 = sl66[p66];
-          if (frame.brand !== undefined) {
-            const ex66 =
-              typeof frame.brand === "function"
-                ? frame.brand.prototype
-                : frame.brand;
-            if (!hasBrand(rec66, ex66)) {
-              throw new TypeError(
-                "Byteveil VM: cannot read private field without an instance from the declaring class",
-              );
-            }
-          }
-          if (
-            val66 &&
-            typeof val66 === "object" &&
-            "get" in val66 &&
-            typeof val66.get === "function"
-          ) {
-            frame.stack.push(val66.get.call(rec66));
-          } else {
-            frame.stack.push(val66);
-          }
-          break;
-        }
-        case 67: {
-          const p67 = r.readU16();
-          const v67 = pop(frame.stack);
-          const rec67 = pop(frame.stack);
-          const m67 = rt.privMap(p67);
-          const sl67 = m67.get(rec67);
-          if (sl67 === undefined || !(p67 in sl67)) {
-            throw new TypeError(
-              "Byteveil VM: cannot set private field without an instance from the declaring class",
-            );
-          }
-          if (frame.brand !== undefined) {
-            const ex67 =
-              typeof frame.brand === "function"
-                ? frame.brand.prototype
-                : frame.brand;
-            if (!hasBrand(rec67, ex67)) {
-              throw new TypeError(
-                "Byteveil VM: cannot set private field without an instance from the declaring class",
-              );
-            }
-          }
-          const cur67 = sl67[p67];
-          if (
-            cur67 &&
-            typeof cur67 === "object" &&
-            "set" in cur67 &&
-            typeof cur67.set === "function"
-          ) {
-            cur67.set.call(rec67, v67);
-          } else {
-            sl67[p67] = v67;
-          }
-          break;
-        }
-        case 68: {
-          const p68 = r.readU16();
-          frame.stack.push(rt.privStatic[p68]);
-          break;
-        }
-        case 69: {
-          const p69 = r.readU16();
-          rt.privStatic[p69] = pop(frame.stack);
-          break;
-        }
-        case 86: {
-          const p86 = r.readU16();
-          const v86 = pop(frame.stack);
-          const rec86 = pop(frame.stack);
-          const m86 = rt.privMap(p86);
-          let sl86 = m86.get(rec86);
-          if (sl86 === undefined) {
-            sl86 = {};
-            m86.set(rec86, sl86);
-          }
-          sl86[p86] = v86;
-          break;
-        }
         case 43: {
           const i43 = r.readU16();
           const l43 = pop(frame.stack);
@@ -1275,8 +1135,15 @@ function* run(
           frame.stack.push(af.argumentsObject);
           break;
         }
-        default:
+        default: {
+          // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
+          const fh = rt.featureHandlers?.[op];
+          if (fh !== undefined) {
+            fh({ rt, frame, reader: r, module, frames });
+            break;
+          }
           throw new Error("invalid opcode: " + op);
+        }
       }
     } catch (err) {
       let handled = false;
@@ -1309,12 +1176,14 @@ class Runtime {
   nameToFunc: Record<string, number> = {};
   privMaps: WeakMap<object, Record<number, Value>>[] = [];
   privStatic: Value[] = [];
+  featureHandlers?: Record<number, OpcodeHandler>;
   readonly __byteveilDynamicHome: symbol;
   constructor(
     module: BytecodeModule,
     globals: object,
     importMeta: object,
     importFn?: ImportFn,
+    featureHandlers?: Record<number, OpcodeHandler>,
   ) {
     this.module = module;
     this.globals =
@@ -1329,6 +1198,7 @@ class Runtime {
     this.nameToFunc = {};
     this.privMaps = [];
     this.privStatic = [];
+    this.featureHandlers = featureHandlers;
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     for (let i = 0; i < module.functions.length; i++) {
@@ -1641,10 +1511,11 @@ const ByteveilRuntime = {
     globals: object,
     importMeta: object,
     importFn?: ImportFn,
+    featureHandlers?: Record<number, OpcodeHandler>,
   ) {
     // 输入为字节码容器 Uint8Array。
     const m = decode(input);
-    const rt = new Runtime(m, globals, importMeta, importFn);
+    const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
         const args = argv || [];
@@ -1669,9 +1540,8 @@ const ByteveilRuntime = {
   },
 };
 
-/** 用字节码容器创建一个运行时实例。 */
-
-export function createRuntime(
+/** 创建“核心”运行时实例：仅内联核心 Opcode，特性 Opcode 需通过 `featureHandlers` 注入。 */
+export function createCoreRuntime(
   bytes: Uint8Array,
   options: CreateRuntimeOptions = {},
 ): RuntimeHandle {
@@ -1680,5 +1550,6 @@ export function createRuntime(
     options.globals ?? (globalThis as object),
     options.importMeta ?? {},
     options.importFn,
+    options.featureHandlers,
   );
 }

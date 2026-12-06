@@ -931,21 +931,30 @@ Build B:
 
 ### 12.4 Runtime 裁剪
 
-通过字节码扫描收集所需 Runtime Feature：
+运行时按“核心解释器 + 可选特性处理器”组合：
 
-```ts
-interface RuntimeFeatures {
-  arithmetic: boolean;
-  propertyAccess: boolean;
-  hostCalls: boolean;
-  vmCalls: boolean;
-  exceptions: boolean;
-  closures: boolean;
-  async: boolean;
-}
-```
+- 核心解释器的 switch 只内联“几乎所有产物都会用到”的 Opcode；
+- 仅在特定语法出现时才会发射的 Opcode（如定义 `class` 后的
+  `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / 私有成员 / 品牌相关指令）交给可选
+  **特性处理器**：核心 switch 的 `default` 分支查表 `featureHandlers[opcode]`，
+  命中则由处理器执行，未命中才报“invalid opcode”。
 
-首版可按功能开关生成 Runtime；后续再根据实际 Opcode 集做细粒度裁剪。不要为了节省几个字节过早引入难以维护的代码生成逻辑。
+`obfuscate` 会依据实际使用的 Opcode 计算出
+[`RuntimeFeatureSet`](packages/core/src/bytecode/transform.ts) 并随结果返回
+（`result.runtimeFeatures`）。构建插件据此在产物顶部插入合适的运行时入口：
+
+| 产物特性 | 插入的 import |
+| --- | --- |
+| 未定义 `class` | `import { createRuntime } from "byteveil/runtime/core"` |
+| 定义了 `class` | `import { createRuntime } from "byteveil/runtime"` |
+
+`byteveil/runtime/core` 仅打包核心解释器，`byteveil/runtime` 额外导入类特性处理器；
+由于包声明 `sideEffects: false`，打包器可对未使用的特性处理器摇树。样例中
+未使用类的产物运行时可从 ~31KB 降到 ~28KB（min 后）。
+
+后续特性（iterator / using / async 辅助等）沿用同一模式：把手写 Opcode 分支
+从核心 switch 移入独立特性模块，并扩展 `RuntimeFeatureSet` 与插件选择逻辑。
+
 
 ## 13. 公共 API 与 CLI
 

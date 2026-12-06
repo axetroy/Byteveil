@@ -15,6 +15,10 @@
     "./runtime": {
       "types": "./dist/runtime-entry.d.ts",
       "import": "./dist/runtime-entry.js"
+    },
+    "./runtime/core": {
+      "types": "./dist/runtime-core-entry.d.ts",
+      "import": "./dist/runtime-core-entry.js"
     }
   },
   "files": [

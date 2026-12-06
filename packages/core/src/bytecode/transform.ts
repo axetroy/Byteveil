@@ -11,7 +11,7 @@ import {
   type Constant,
   type FunctionEntry,
 } from "./container.js";
-import { instructionSize, isOpcode, OPCODE_INFO } from "./isa.js";
+import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
 
 /** 确定性 PRNG（与 opcode-map 相同的 mulberry32）。 */
 function mulberry32(seed: number): () => number {
@@ -105,4 +105,34 @@ export function collectUsedOpcodes(module: BytecodeModule): Set<number> {
     pos += instructionSize(op, module.targetWidth);
   }
   return used;
+}
+
+/** 可由 Runtime 特性处理器按需裁剪的特性集合。 */
+export interface RuntimeFeatureSet {
+  /** 定义 class / 使用私有成员：需要类特性处理器（`byteveil/runtime`）。 */
+  classes: boolean;
+}
+
+/** 仅在定义 class / 私有成员时才发射的 Opcode。 */
+const CLASS_ONLY_OPCODES: readonly number[] = [
+  OP.MAKE_CLASS,
+  OP.MAKE_DERIVED_CLASS,
+  OP.GET_PRIV,
+  OP.SET_PRIV,
+  OP.GET_PRIV_STATIC,
+  OP.SET_PRIV_STATIC,
+  OP.INIT_PRIV,
+  OP.SET_HANDLE_BRAND,
+  OP.INIT_BRAND,
+  OP.BRAND_CHECK,
+];
+
+/** 按实际使用的 Opcode 推断所需 Runtime 特性（用于选择精简运行时）。 */
+export function collectRuntimeFeatures(
+  module: BytecodeModule,
+): RuntimeFeatureSet {
+  const used = collectUsedOpcodes(module);
+  return {
+    classes: CLASS_ONLY_OPCODES.some((op) => used.has(op)),
+  };
 }

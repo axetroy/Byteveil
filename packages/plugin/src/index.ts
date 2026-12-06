@@ -48,10 +48,13 @@ function toObfuscateOptions(options: ByteveilPluginOptions): ObfuscateOptions {
 function injectRuntimeImport(
   code: string,
   options: ByteveilPluginOptions,
+  runtimeFeatures: { classes: boolean },
 ): string {
   if (!/\bcreateRuntime\s*\(/.test(code)) return code;
   if (/\bimport\b[^\n]*\bcreateRuntime\b/.test(code)) return code;
-  const specifier = options.runtimeSpecifier ?? "byteveil/runtime";
+  const specifier =
+    options.runtimeSpecifier ??
+    (runtimeFeatures.classes ? "byteveil/runtime" : "byteveil/runtime/core");
   return `import { createRuntime } from ${JSON.stringify(specifier)};\n${code}`;
 }
 
@@ -65,7 +68,10 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
     transform(code: string, id: string): { code: string; map: null } | null {
       if (!matches(id)) return null;
       const result = obfuscate(code, obfuscateOptions);
-      return { code: injectRuntimeImport(result.code, options), map: null };
+      return {
+        code: injectRuntimeImport(result.code, options, result.runtimeFeatures),
+        map: null,
+      };
     },
   };
 }
@@ -90,7 +96,11 @@ export class ByteveilWebpackPlugin {
               const asset = assets[name];
               const source = asset.source().toString();
               const result = obfuscate(source, obfuscateOptions);
-              const injected = injectRuntimeImport(result.code, this.options);
+              const injected = injectRuntimeImport(
+                result.code,
+                this.options,
+                result.runtimeFeatures,
+              );
               assets[name] = {
                 source: () => injected,
                 size: () => injected.length,

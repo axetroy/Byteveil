@@ -17,7 +17,13 @@ import {
   type OutputFormat,
 } from "./output/bundle.js";
 import { serialize } from "./bytecode/serializer.js";
-import { permuteConstantPool } from "./bytecode/transform.js";
+import { decode } from "./bytecode/decoder.js";
+import type { BytecodeModule } from "./bytecode/container.js";
+import {
+  collectRuntimeFeatures,
+  permuteConstantPool,
+  type RuntimeFeatureSet,
+} from "./bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
@@ -57,6 +63,8 @@ export interface ObfuscateOptions {
 export interface ObfuscateResult {
   readonly code: string;
   readonly diagnostics: Diagnostic[];
+  /** 产物实际需要的运行时特性（供插件选择精简运行时入口）。 */
+  readonly runtimeFeatures: RuntimeFeatureSet;
 }
 
 /** 取原始源码中的形参列表文本。 */
@@ -124,12 +132,14 @@ function buildWithTarget(
 ): ObfuscateResult {
   const name = functionName(target);
   let bytes: Uint8Array;
+  let module: BytecodeModule;
 
   if (options.bytecode) {
     // 外部字节码（插件 / 编程式）：直接使用，不再编译。
     bytes = options.bytecode;
+    module = decode(bytes);
   } else {
-    let { module } = compileFunctionNode(target, 0);
+    module = compileFunctionNode(target, 0).module;
     if (
       options.obfuscation?.constantPoolShuffle &&
       options.seed !== undefined
@@ -141,6 +151,8 @@ function buildWithTarget(
     bytes = serialize(module);
   }
 
+  const runtimeFeatures = collectRuntimeFeatures(module);
+
   const format = options.format ?? "iife";
   if (options.emitRuntimeImport === true && format !== "module") {
     throw new Error(
@@ -151,7 +163,10 @@ function buildWithTarget(
   const importLine =
     options.emitRuntimeImport === true
       ? `import { createRuntime } from ${JSON.stringify(
-          options.runtimeSpecifier ?? "byteveil/runtime",
+          options.runtimeSpecifier ??
+            (runtimeFeatures.classes
+              ? "byteveil/runtime"
+              : "byteveil/runtime/core"),
         )};\n`
       : "";
   const runtimeSource =
@@ -168,6 +183,7 @@ function buildWithTarget(
   return {
     code,
     diagnostics: [info("BYV100", `已虚拟化函数: ${name} (${format})`)],
+    runtimeFeatures,
   };
 }
 
@@ -213,6 +229,7 @@ export function obfuscate(
     return {
       code: source,
       diagnostics: [warning("BYV102", "没有可虚拟化的函数，已回退为原生代码")],
+      runtimeFeatures: { classes: false },
     };
   }
 
