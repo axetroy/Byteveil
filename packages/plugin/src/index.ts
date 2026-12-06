@@ -10,6 +10,7 @@
 
 import {
   obfuscate,
+  RUNTIME_FEATURES,
   type ObfuscateOptions,
   type RuntimeFeatureSet,
 } from "byteveil";
@@ -23,28 +24,16 @@ export interface ByteveilPluginOptions extends ObfuscateOptions {
   test?: (id: string) => boolean;
 }
 
-/** 可选运行时特性 → 处理器模块与导出名。 */
+/** 可选运行时特性 → 处理器模块与导出名（派生自单一契约）。 */
 const FEATURE_MODULES: readonly {
   readonly key: keyof RuntimeFeatureSet;
   readonly exportName: string;
   readonly path: string;
-}[] = [
-  {
-    key: "classes",
-    exportName: "classFeatureHandlers",
-    path: "features/class",
-  },
-  {
-    key: "iterators",
-    exportName: "iteratorFeatureHandlers",
-    path: "features/iterator",
-  },
-  {
-    key: "methods",
-    exportName: "methodsFeatureHandlers",
-    path: "features/methods",
-  },
-];
+}[] = RUNTIME_FEATURES.map((f) => ({
+  key: f.key,
+  exportName: f.handlerExport,
+  path: f.modulePath,
+}));
 
 function createMatcher(
   options: ByteveilPluginOptions,

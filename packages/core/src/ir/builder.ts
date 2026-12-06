@@ -265,6 +265,13 @@ export class IRBuilder {
         this.emit({ op: "pop" });
         return;
 
+      case "const-write":
+        this.emit({ op: "pop" });
+        this.emitThrowExpression(
+          `Assignment to constant variable '${pattern.name}'`,
+        );
+        return;
+
       case "member": {
         const prepared = this.preparedMemberRefs.get(pattern);
         if (prepared) {
@@ -1267,7 +1274,7 @@ export class IRBuilder {
       }
       throw new Error("IR build error: loop variable missing binding");
     }
-    this.emit({ op: "store-local", binding: ref.binding });
+    this.storeBinding(ref.binding, ref.depth);
   }
 
   private compileForIn(node: Node): void {

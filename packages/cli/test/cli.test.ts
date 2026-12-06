@@ -79,12 +79,14 @@ describe("byteveil CLI", () => {
 
     const code = await readFile(out, "utf8");
     expect(code).toContain("createRuntime");
-    // 引用运行时的产物需要外部提供 createRuntime：这里补上导入后运行。
+    expect(code).toContain('import { createRuntime } from "byteveil/runtime');
+    // 把包内运行时标识符替换为仓库内的实际入口后即可执行。
     const runnable = join(dir, "out.mjs");
-    await writeFile(
-      runnable,
-      `import { createRuntime } from ${JSON.stringify(runtimeEntry)};\nglobalThis.createRuntime = createRuntime;\n${code}`,
+    const runnableCode = code.replace(
+      /from "byteveil\/runtime[^"]*"/,
+      `from ${JSON.stringify(runtimeEntry)}`,
     );
+    await writeFile(runnable, runnableCode);
     const stdout = execFileSync(process.execPath, [runnable], {
       encoding: "utf8",
     });

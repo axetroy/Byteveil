@@ -44,7 +44,11 @@ export function createProgram(): Command {
     .command("build")
     .argument("<file>", "JavaScript 源文件")
     .option("-o, --out <file>", "输出文件", "byteveil.js")
-    .option("--format <format>", "输出格式：iife 或 module", "iife")
+    .option(
+      "--format <format>",
+      "输出格式：module（默认，含运行时 import）或 iife",
+      "module",
+    )
     .option("--function <name>", "指定要虚拟化的函数名")
     .option("--seed <n>", "随机种子（相同种子产生可复现的物理 Opcode 映射）")
     .description("将受限函数编译为自包含的虚拟化 JS 文件")
@@ -59,12 +63,23 @@ export function createProgram(): Command {
         },
       ) => {
         const source = await readFile(file, "utf8");
-        const { code } = obfuscate(source, {
-          format: opts.format === "module" ? "module" : "iife",
+        const format = opts.format === "iife" ? "iife" : "module";
+        const result = obfuscate(source, {
+          format,
           functionName: opts.function,
           seed: opts.seed !== undefined ? Number(opts.seed) : undefined,
+          // 运行时不再内嵌：module 产物自带 import，交给使用方打包器解析。
+          emitRuntimeImport: format === "module",
         });
-        await writeFile(opts.out, code);
+        if (format === "iife") {
+          process.stderr.write(
+            "警告：iife 产物未内嵌运行时，需在使用方全局提供 createRuntime。\n",
+          );
+        }
+        for (const d of result.diagnostics) {
+          if (d.severity === "warning") process.stderr.write(`${d.message}\n`);
+        }
+        await writeFile(opts.out, result.code);
         process.stdout.write(`已写入 ${opts.out}\n`);
       },
     );

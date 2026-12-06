@@ -10,7 +10,10 @@ import { resolveDirective } from "./frontend/ast/directives.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
 import type { Diagnostic } from "./diagnostics/diagnostic.js";
 import { info, warning } from "./diagnostics/diagnostic.js";
-import { applyEdits } from "./backend/output/source-patcher.js";
+import {
+  applyEdits,
+  type SourceEdit,
+} from "./backend/output/source-patcher.js";
 import {
   assembleOutput,
   toUint8ArrayLiteral,
@@ -19,11 +22,9 @@ import {
 import { serialize } from "./backend/bytecode/serializer.js";
 import { decode } from "./backend/bytecode/decoder.js";
 import type { BytecodeModule } from "./backend/bytecode/container.js";
-import {
-  collectRuntimeFeatures,
-  permuteConstantPool,
-  type RuntimeFeatureSet,
-} from "./backend/bytecode/transform.js";
+import { permuteConstantPool } from "./backend/bytecode/transform.js";
+import { collectRuntimeFeatures, emptyRuntimeFeatures } from "./features.js";
+import type { RuntimeFeatureSet } from "./features.js";
 import { compileFunctionNode, functionName } from "./compile.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
@@ -83,9 +84,10 @@ function makeWrapper(
   fn: FunctionLikeNode,
   functionId: number,
   source: string,
+  runtimeVar = "__byteveil",
 ): string {
   const params = paramListText(fn, source);
-  const call = `__byteveil.call(${functionId}, Array.prototype.slice.call(arguments), this)`;
+  const call = `${runtimeVar}.call(${functionId}, Array.prototype.slice.call(arguments), this)`;
   const id = field(fn, "id") as { name?: unknown } | null;
   const name = id && typeof id.name === "string" ? id.name : "";
 
@@ -125,13 +127,22 @@ function buildGlobalsInit(ast: { readonly body: readonly unknown[] }): string {
   return `var __bv_globals = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
-/** 用给定目标构建产物（不内嵌运行时，引用 createRuntime）。 */
-function buildWithTarget(
+/** 单个目标函数的构建结果（尚未拼装成最终产物）。 */
+interface TargetBuild {
+  readonly name: string;
+  readonly edit: SourceEdit;
+  readonly runtimeLine: string;
+  readonly features: RuntimeFeatureSet;
+}
+
+/** 为目标函数编译字节码并生成包装器 + 运行时初始化行。 */
+function buildTarget(
   source: string,
   target: FunctionLikeNode,
   options: ObfuscateOptions,
   ast: ProgramNode,
-): ObfuscateResult {
+  index: number,
+): TargetBuild {
   const name = functionName(target);
   let bytes: Uint8Array;
   let module: BytecodeModule;
@@ -153,40 +164,37 @@ function buildWithTarget(
     bytes = serialize(module, { compression: options.compression === true });
   }
 
-  const runtimeFeatures = collectRuntimeFeatures(module);
-
-  const format = options.format ?? "iife";
-  if (options.emitRuntimeImport === true && format !== "module") {
-    throw new Error(
-      "byteveil: emitRuntimeImport requires format=module (imports are not valid in iife/script)",
-    );
-  }
-
-  const importLine =
-    options.emitRuntimeImport === true
-      ? `import { createRuntime } from ${JSON.stringify(
-          options.runtimeSpecifier ??
-            (runtimeFeatures.classes
-              ? "byteveil/runtime"
-              : "byteveil/runtime/core"),
-        )};\n`
-      : "";
-  const runtimeSource =
-    importLine +
-    buildGlobalsInit(ast) +
-    `var __byteveil=createRuntime(${toUint8ArrayLiteral(bytes)}, { globals: typeof __bv_globals!=="undefined"?__bv_globals:undefined, importMeta: typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined, importFn: typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined });\n`;
-
-  const wrapper = makeWrapper(target, options.functionId ?? 0, source);
-  const patched = applyEdits(source, [
-    { start: target.start, end: target.end, replacement: wrapper },
-  ]);
-  const code = assembleOutput(runtimeSource, patched, format);
+  const features = collectRuntimeFeatures(module);
+  const runtimeVar = index === 0 ? "__byteveil" : `__byteveil${index}`;
+  const wrapper = makeWrapper(
+    target,
+    options.functionId ?? 0,
+    source,
+    runtimeVar,
+  );
+  const runtimeLine =
+    `var ${runtimeVar}=createRuntime(${toUint8ArrayLiteral(bytes)}, ` +
+    `{ globals: typeof __bv_globals!=="undefined"?__bv_globals:undefined, ` +
+    `importMeta: typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined, ` +
+    `importFn: typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined });\n`;
 
   return {
-    code,
-    diagnostics: [info("BYV100", `已虚拟化函数: ${name} (${format})`)],
-    runtimeFeatures,
+    name,
+    edit: { start: target.start, end: target.end, replacement: wrapper },
+    runtimeLine,
+    features,
   };
+}
+
+/** 合并多个目标的特性集合（任一目标需要即视为需要）。 */
+function unionFeatures(builds: readonly TargetBuild[]): RuntimeFeatureSet {
+  const result = emptyRuntimeFeatures();
+  for (const build of builds) {
+    for (const key of Object.keys(result) as (keyof RuntimeFeatureSet)[]) {
+      if (build.features[key]) result[key] = true;
+    }
+  }
+  return result;
 }
 
 /** 混淆入口。 */
@@ -209,31 +217,78 @@ export function obfuscate(
     (fn) => resolveDirective(fn, comments, source) === "virtualize",
   );
 
-  const candidates = options.functionName
+  let candidates = options.functionName
     ? functions.filter((fn) => functionName(fn) === options.functionName)
     : annotated.length > 0
       ? annotated
       : functions;
+  // 外部字节码只有一份，不能给多个函数复用。
+  if (options.bytecode) candidates = candidates.slice(0, 1);
 
   const fallback = options.fallback ?? "error";
-  const errors: unknown[] = [];
+  const diagnostics: Diagnostic[] = [];
+  const builds: TargetBuild[] = [];
 
   for (const target of candidates) {
+    // 嵌套函数会随外层函数一并编译，不能重复替换重叠的源码范围。
+    if (
+      builds.some((b) => target.start < b.edit.end && b.edit.start < target.end)
+    ) {
+      continue;
+    }
     try {
-      return buildWithTarget(source, target, options, ast);
+      builds.push(buildTarget(source, target, options, ast, builds.length));
     } catch (err) {
-      errors.push(err);
+      diagnostics.push(
+        warning(
+          "BYV101",
+          `函数 "${functionName(target)}" 无法虚拟化，已保留原生: ${String(err)}`,
+          { start: target.start, end: target.end },
+        ),
+      );
       if (fallback === "error") throw err;
     }
   }
 
-  if (fallback === "native") {
+  if (builds.length === 0) {
+    diagnostics.push(warning("BYV102", "没有可虚拟化的函数，已回退为原生代码"));
     return {
       code: source,
-      diagnostics: [warning("BYV102", "没有可虚拟化的函数，已回退为原生代码")],
-      runtimeFeatures: { classes: false, iterators: false, methods: false },
+      diagnostics,
+      runtimeFeatures: emptyRuntimeFeatures(),
     };
   }
 
-  throw errors[0] ?? new Error("没有可编译的函数");
+  const runtimeFeatures = unionFeatures(builds);
+  const format = options.format ?? "iife";
+  if (options.emitRuntimeImport === true && format !== "module") {
+    throw new Error(
+      "byteveil: emitRuntimeImport requires format=module (imports are not valid in iife/script)",
+    );
+  }
+
+  const needsFullRuntime = (
+    Object.keys(runtimeFeatures) as (keyof RuntimeFeatureSet)[]
+  ).some((key) => runtimeFeatures[key]);
+  const importLine =
+    options.emitRuntimeImport === true
+      ? `import { createRuntime } from ${JSON.stringify(
+          options.runtimeSpecifier ??
+            (needsFullRuntime ? "byteveil/runtime" : "byteveil/runtime/core"),
+        )};\n`
+      : "";
+  const runtimeSource =
+    importLine +
+    buildGlobalsInit(ast) +
+    builds.map((b) => b.runtimeLine).join("");
+  const patched = applyEdits(
+    source,
+    builds.map((b) => b.edit),
+  );
+  const code = assembleOutput(runtimeSource, patched, format);
+
+  diagnostics.unshift(
+    info("BYV100", `已虚拟化 ${builds.length} 个函数 (${format})`),
+  );
+  return { code, diagnostics, runtimeFeatures };
 }

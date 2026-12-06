@@ -990,6 +990,16 @@ Build B:
 
 （`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。普通对象字面量方法/访问器由闭包 + 属性写入实现，不需要 `methods` 特性。）
 
+特性表本身是**机器可读的单一真源**（`packages/core/src/features.ts` 的
+`RUNTIME_FEATURES`）：每项的 Opcode 集合、处理器导出名与子路径由它统一描述，
+`collectRuntimeFeatures` 与构建插件的导入组合都从这里派生。弃用陈旧的
+`analysis/eligibility.ts` 作为编译门禁；能力判定以能否成功降级到 IR/字节码为准。
+
+`obfuscate` 以**函数粒度**工作：所有候选函数逐个尝试，成功者各自生成包装器与
+运行时实例（不重叠的源码范围一次性打补丁），失败者在 `fallback: "native"` 下
+保留原生并给出 `BYV101` 诊断；`BYV100` 汇总成功数量。默认 CLI `build` 输出
+`format=module` 并写入运行时 import，产物可被打包器直接消费。
+
 `obfuscate` 依据实际使用的 Opcode 计算出
 [`RuntimeFeatureSet`](packages/core/src/backend/bytecode/transform.ts) 并随结果返回
 （`result.runtimeFeatures`）。运行时可从以下入口组合：

@@ -102,6 +102,7 @@ export type ParamPattern =
       readonly kind: "global";
       readonly name: string;
     }
+  | { readonly kind: "const-write"; readonly name: string }
   | {
       readonly kind: "default";
       readonly left: ParamPattern;
@@ -617,7 +618,10 @@ export class ScopeAnalyzer {
           // 未绑定标识符：隐式全局赋值。
           return { kind: "global", name };
         }
-        this.assertWritable(ref, node);
+        // 解构赋值写入 const 是运行时 TypeError（简单赋值才是早期错误）。
+        if (this.bindings.get(ref.binding)?.kind === "const") {
+          return { kind: "const-write", name };
+        }
         ctx.analyzed.references.set(node, {
           binding: ref.binding,
           depth: ref.depth,

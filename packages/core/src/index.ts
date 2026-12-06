@@ -57,9 +57,17 @@ export {
   isOpcode,
   opcodeName,
 } from "./backend/bytecode/isa.js";
-export type { Opcode, OpcodeInfo, OperandKind } from "./backend/bytecode/isa.js";
+export type {
+  Opcode,
+  OpcodeInfo,
+  OperandKind,
+} from "./backend/bytecode/isa.js";
 
-export { FORMAT_VERSION, MAGIC, NO_NAME } from "./backend/bytecode/container.js";
+export {
+  FORMAT_VERSION,
+  MAGIC,
+  NO_NAME,
+} from "./backend/bytecode/container.js";
 export type {
   BytecodeModule,
   Constant,
@@ -67,7 +75,10 @@ export type {
   RuntimeFeatures,
 } from "./backend/bytecode/container.js";
 
-export { BytecodeReader, BytecodeFormatError } from "./backend/bytecode/reader.js";
+export {
+  BytecodeReader,
+  BytecodeFormatError,
+} from "./backend/bytecode/reader.js";
 export { serialize } from "./backend/bytecode/serializer.js";
 export { decode, validateModule } from "./backend/bytecode/decoder.js";
 export { BytecodeBuilder } from "./backend/bytecode/builder.js";
@@ -78,9 +89,18 @@ export type { OpcodeMap } from "./backend/bytecode/opcode-map.js";
 export {
   permuteConstantPool,
   collectUsedOpcodes,
-  collectRuntimeFeatures,
 } from "./backend/bytecode/transform.js";
-export type { RuntimeFeatureSet } from "./backend/bytecode/transform.js";
+
+export {
+  RUNTIME_FEATURES,
+  collectRuntimeFeatures,
+  emptyRuntimeFeatures,
+} from "./features.js";
+export type {
+  RuntimeFeatureDef,
+  RuntimeFeatureKey,
+  RuntimeFeatureSet,
+} from "./features.js";
 
 export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
@@ -89,7 +109,11 @@ export {
   isVMFunctionHandle,
   makeVMFunction,
 } from "./backend/execute.js";
-export type { ExecuteOptions, ImportFn, VMFunctionHandle } from "./backend/execute.js";
+export type {
+  ExecuteOptions,
+  ImportFn,
+  VMFunctionHandle,
+} from "./backend/execute.js";
 
 // —— M2：作用域分析、IR 与编译器 ——
 export { ScopeAnalyzer } from "./analysis/scope.js";
@@ -121,7 +145,10 @@ export type { CompileOptions, CompileResult } from "./compile.js";
 // —— M3：源码替换与自包含输出 ——
 export { applyEdits } from "./backend/output/source-patcher.js";
 export type { SourceEdit } from "./backend/output/source-patcher.js";
-export { assembleOutput, toUint8ArrayLiteral } from "./backend/output/bundle.js";
+export {
+  assembleOutput,
+  toUint8ArrayLiteral,
+} from "./backend/output/bundle.js";
 export type { OutputFormat } from "./backend/output/bundle.js";
 export {
   createRuntime,

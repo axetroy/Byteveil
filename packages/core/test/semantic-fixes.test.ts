@@ -38,7 +38,6 @@ describe("P0 语义修复", () => {
   it("const 赋值在编译期被拒绝", () => {
     for (const source of [
       "function f(){ const x=1; x=2; }",
-      "function f(){ const x=1; ({x}={x:2}); }",
       "function f(){ const x=1; x++; }",
     ]) {
       expect(() =>
@@ -47,13 +46,12 @@ describe("P0 语义修复", () => {
     }
   });
 
-  it("解构赋值中的 const 写入同样被拒绝", () => {
-    expect(() =>
-      compile("function f(){ const x=1; ({a:{x}}={a:{x:2}}); }", {
-        functionName: "f",
-        sourceType: "script",
-      }),
-    ).toThrow(/Assignment to constant variable/);
+  it("解构赋值中的 const 写入在运行时抛 TypeError", () => {
+    expectVMThrows(
+      `function f(){ const x=1; ({a:{x}}={a:{x:2}}); }`,
+      "f",
+      "TypeError",
+    );
   });
 
   it("super 属性赋值（含计算键与复合）与原生一致", () => {
