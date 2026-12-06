@@ -40,6 +40,7 @@ describe("IR 构建与验证", () => {
     const ir: FunctionIR = {
       id: 0,
       params: [],
+      length: 0,
       locals: [1],
       blocks: [
         {
@@ -53,6 +54,7 @@ describe("IR 构建与验证", () => {
       async: false,
       strict: false,
       generator: false,
+      prologueInstructionCount: 0,
     };
     expect(() => verifyFunctionIR(ir)).toThrow(/underflow/);
   });
@@ -61,6 +63,7 @@ describe("IR 构建与验证", () => {
     const ir: FunctionIR = {
       id: 0,
       params: [],
+      length: 0,
       locals: [],
       blocks: [
         {
@@ -74,6 +77,7 @@ describe("IR 构建与验证", () => {
       async: false,
       strict: false,
       generator: false,
+      prologueInstructionCount: 0,
     };
     expect(() => verifyFunctionIR(ir)).toThrow(/unknown binding/);
   });
@@ -82,6 +86,7 @@ describe("IR 构建与验证", () => {
     const ir: FunctionIR = {
       id: 0,
       params: [],
+      length: 0,
       locals: [],
       blocks: [
         { id: 0, instructions: [], terminator: { op: "jump", target: 5 } },
@@ -91,6 +96,7 @@ describe("IR 构建与验证", () => {
       async: false,
       strict: false,
       generator: false,
+      prologueInstructionCount: 0,
     };
     expect(() => verifyFunctionIR(ir)).toThrow(/target block 5 does not exist/);
   });
