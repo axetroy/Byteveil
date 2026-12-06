@@ -396,10 +396,21 @@ export class ScopeAnalyzer {
     }
 
     // 第二遍：声明模式中的具名绑定并生成初始化描述。
+    // 普通标识符形参直接复用实参临时槽（结合名字并登记到函数作用域），
+    // 省去 prologue 的“实参 → 具名绑定”拷贝，也不额外占用槽位。
     paramNodes.forEach((p, i) => {
-      const pattern = this.declarePattern(p, ctx, functionScope);
+      const temp = temps[i];
+      let pattern: ParamPattern;
+      if (p.type === "Identifier" && temp !== undefined) {
+        const name = String(field(p, "name"));
+        functionScope.bindings.set(name, temp);
+        ctx.analyzed.references.set(p, { binding: temp, depth: 0 });
+        pattern = { kind: "identifier", binding: temp, name };
+      } else {
+        pattern = this.declarePattern(p, ctx, functionScope);
+      }
       analyzed.paramPatterns.push(pattern);
-      analyzed.paramTemps.push(temps[i]);
+      analyzed.paramTemps.push(temp);
     });
     analyzed.fixedParamCount = analyzed.paramPatterns.filter(
       (pattern) => pattern.kind !== "rest",

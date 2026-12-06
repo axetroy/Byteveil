@@ -31,10 +31,11 @@ describe("作用域分析器", () => {
   });
 
   it("局部绑定包含 let / var / 内层 let", () => {
-    // 具名参数 a,b + x,y,内层 x + 隐藏 @this / @arguments / @newTarget 共 8 个局部绑定
-    expect(analyzed.locals.length).toBe(8);
-    // 另有 2 个隐藏参数临时槽 + 隐藏 @this / @arguments / @newTarget
-    expect(analyzed.bindings.size).toBe(10);
+    // 普通标识符形参复用实参临时槽（计入 params，不再进入 locals），
+    // 故 locals 为 x,y,内层 x + 隐藏 @this / @arguments / @newTarget 共 6 个。
+    expect(analyzed.locals.length).toBe(6);
+    // 2 个实参临时槽（同时承载具名参数）+ 上述 6 个局部绑定。
+    expect(analyzed.bindings.size).toBe(8);
   });
 
   it("未解析标识符记为全局（null）", () => {

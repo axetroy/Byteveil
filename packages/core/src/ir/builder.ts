@@ -172,6 +172,10 @@ export class IRBuilder {
         if (temp === undefined) {
           throw new Error("IR build error: fixed parameter missing temp slot");
         }
+        // 普通标识符形参已与实参临时槽合并：无需拷贝。
+        if (pattern.kind === "identifier" && pattern.binding === temp) {
+          continue;
+        }
         this.emit({ op: "load-local", binding: temp });
         this.initPattern(pattern);
       }
