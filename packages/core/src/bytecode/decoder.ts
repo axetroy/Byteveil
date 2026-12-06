@@ -272,6 +272,14 @@ export function validateModule(module: BytecodeModule): void {
             `跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
           );
         }
+      } else if (operand === "target-short") {
+        const rel = (code[pos + 1]! << 24) >> 24;
+        const u = pos + 2 + rel;
+        if (u < fn.codeOffset || u > end) {
+          throw new BytecodeFormatError(
+            `短跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
+          );
+        }
       } else if (operand !== "none" && operand !== "depth-index") {
         const u =
           module.operandWidth === 1

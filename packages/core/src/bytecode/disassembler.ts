@@ -75,6 +75,9 @@ export function disassemble(module: BytecodeModule): string {
           module.targetWidth === 2
             ? ` ${readU16(module.code, pos + 1)}`
             : ` ${readU32(module.code, pos + 1)}`;
+      } else if (info.operand === "target-short") {
+        const rel = (module.code[pos + 1]! << 24) >> 24;
+        operand = ` ${pos + 2 + rel} (rel ${rel})`;
       } else if (info.operand === "ctor") {
         operand = ` ${readU32(module.code, pos + 1)}`;
       } else if (info.operand === "depth-index") {

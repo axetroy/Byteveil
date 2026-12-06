@@ -766,8 +766,15 @@ payload =
 ```
 
 操作数编码：无操作数 1 字节；`slot`/`const`/`name`/`argc` 为 `operandWidth`
-字节（1 或 2）；跳转为绝对偏移，`targetWidth` 为 2 或 4；构造器编号（含
-`NO_NAME` 哨兵）与非跳转的 `depth-index` 各分量按其自身宽度。
+字节（1 或 2）；构造器编号（含 `NO_NAME` 哨兵）与非跳转的 `depth-index` 各分量
+按其自身宽度。跳转有两种编码：
+
+- `JUMP` / `JUMP_IF_FALSE`：绝对目标，宽度 `targetWidth`（3 或 5 字节）；
+- `JUMP_SHORT` / `JUMP_IF_FALSE_SHORT`：i8 相对偏移（相对操作数结束位置，2 字节）。
+
+编译器默认发短跳转，`build()` 做**跳转松弛**：凡是相对偏移超出 i8 的，逐级升格为
+绝对长跳转，并同步平移标签、其余 fixup、异常表区间与 `bodyOffset`（机制同经典
+分支松弛）。典型函数的所有跳转都落在 ±127 内，故几乎全部使用 2 字节短跳转。
 
 编码位宽由编译器两趟确定：优先 `targetWidth=2`、`operandWidth=1`；若任一操作数
 超出 u8、或跳转目标超出 u16，则逐级放宽并重建（`(2,1) → (2,2) → (4,1) → (4,2)`）。

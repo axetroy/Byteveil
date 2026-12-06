@@ -544,6 +544,19 @@ function* run(
           }
           break;
         }
+        case 96: {
+          // JUMP_SHORT：i8 相对操作数结束位置。
+          const rel96 = (r.readU8() << 24) >> 24;
+          r.pos = r.pos + rel96;
+          break;
+        }
+        case 97: {
+          const rel97 = (r.readU8() << 24) >> 24;
+          if (!pop(frame.stack)) {
+            r.pos = r.pos + rel97;
+          }
+          break;
+        }
         case 20: {
           const argc = r.readOperand();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);

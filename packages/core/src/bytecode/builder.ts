@@ -36,6 +36,10 @@ interface Fixup {
   /** 跳转目标操作数在函数代码中的起始下标。 */
   pos: number;
   label: string;
+  /** 是否以短跳转（i8 相对）编码；越界时升格为长跳转。 */
+  short?: boolean;
+  /** 短跳转升格时使用的长跳转 Opcode。 */
+  longOp?: Opcode;
 }
 
 interface FunctionState {
@@ -177,6 +181,14 @@ export class BytecodeBuilder {
     const fn = this.fn();
     fn.fixups.push({ pos: fn.code.length, label });
     this.emitTarget(0); // 先占位，build() 时回填绝对偏移
+  }
+
+  /** 短跳转：i8 相对偏移占位；越界时由 build() 的松弛升格为长跳转。 */
+  private emitJumpShort(op: Opcode, longOp: Opcode, label: string): void {
+    this.emit(op);
+    const fn = this.fn();
+    fn.fixups.push({ pos: fn.code.length, label, short: true, longOp });
+    fn.code.push(0); // 占位 1 字节，build() 时回填相对偏移
   }
 
   // —— 指令发射方法 ——
@@ -584,6 +596,15 @@ export class BytecodeBuilder {
     this.emitJump(OP.JUMP_IF_FALSE, label);
     return this;
   }
+  /** 短跳转（i8 相对）；越界时自动升格为绝对长跳转。 */
+  jumpShort(label: string): this {
+    this.emitJumpShort(OP.JUMP_SHORT, OP.JUMP, label);
+    return this;
+  }
+  jumpIfFalseShort(label: string): this {
+    this.emitJumpShort(OP.JUMP_IF_FALSE_SHORT, OP.JUMP_IF_FALSE, label);
+    return this;
+  }
   call(argc: number): this {
     this.emit(OP.CALL);
     this.emitOperand(argc);
@@ -610,12 +631,64 @@ export class BytecodeBuilder {
     return this;
   }
 
-  /** 生成最终模块；会解析所有跳转标签为绝对代码偏移。 */
+  /**
+   * 短跳转松弛：把越界的短跳转逐级升格为绝对长跳转，直到全部落在 i8 范围。
+   * 标签、其余 fixup、异常表区间与 bodyOffset 均按位移同步调整。
+   */
+  private relaxShortJumps(): void {
+    for (const fn of this.functions) {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const fix of fn.fixups) {
+          if (!fix.short) continue;
+          const labelPos = fn.labels.get(fix.label);
+          if (labelPos === undefined)
+            throw new Error(`undefined label: ${fix.label}`);
+          const rel = labelPos - (fix.pos + 1);
+          if (rel < -128 || rel > 127) {
+            this.widenShortJump(fn, fix);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  /** 把单个短跳转升格为长跳转，并平移后续位置。 */
+  private widenShortJump(fn: FunctionState, fix: Fixup): void {
+    const opcodePos = fix.pos - 1;
+    if (fix.longOp === undefined)
+      throw new Error("IR build error: short jump missing long opcode");
+    fn.code[opcodePos] = fix.longOp;
+    // 用 targetWidth 个占位字节替换原 1 字节操作数。
+    const placeholder = new Array<number>(this.targetWidth).fill(0);
+    fn.code.splice(fix.pos, 1, ...placeholder);
+    const delta = this.targetWidth - 1;
+
+    for (const [name, pos] of fn.labels) {
+      if (pos > fix.pos) fn.labels.set(name, pos + delta);
+    }
+    for (const other of fn.fixups) {
+      if (other !== fix && other.pos > fix.pos) other.pos += delta;
+    }
+    for (const entry of fn.exceptions) {
+      if (entry.start > fix.pos) entry.start += delta;
+      if (entry.end > fix.pos) entry.end += delta;
+      if (entry.handler > fix.pos) entry.handler += delta;
+    }
+    if (fn.bodyOffset > fix.pos) fn.bodyOffset += delta;
+    fix.short = false;
+  }
+
+  /** 生成最终模块；会解析所有跳转标签（短跳转按 i8 相对，长跳转按绝对偏移）。 */
   build(): BytecodeModule {
     if (this.current)
       throw new Error(
         "there is an unfinished function (missing endFunction())",
       );
+
+    this.relaxShortJumps();
 
     const functions: FunctionEntry[] = [];
     const exceptions: {
@@ -632,6 +705,14 @@ export class BytecodeBuilder {
         const labelPos = fn.labels.get(fix.label);
         if (labelPos === undefined)
           throw new Error(`undefined label: ${fix.label}`);
+        if (fix.short) {
+          // 短跳转：i8 相对操作数结束位置（函数内相对，同一函数内）。
+          const rel = labelPos - (fix.pos + 1);
+          if (rel < -128 || rel > 127)
+            throw new Error(`jump offset ${rel} does not fit in i8`);
+          fn.code[fix.pos] = rel & 0xff;
+          continue;
+        }
         const absolute = (base + labelPos) >>> 0;
         if (this.targetWidth === 2) {
           if (absolute > 0xffff) throw new JumpTargetOverflowError(absolute);

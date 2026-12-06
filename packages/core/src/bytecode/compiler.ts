@@ -353,13 +353,13 @@ function emitTerminator(
 ): void {
   switch (term.op) {
     case "jump":
-      builder.jump(blockLabel(term.target));
+      builder.jumpShort(blockLabel(term.target));
       return;
     case "branch":
-      builder.jumpIfFalse(blockLabel(term.else));
+      builder.jumpIfFalseShort(blockLabel(term.else));
       // 若 then 块紧邻其后，条件为真时可直接落下，省去无条件跳转。
       if (term.then !== nextBlockId) {
-        builder.jump(blockLabel(term.then));
+        builder.jumpShort(blockLabel(term.then));
       }
       return;
     case "return":

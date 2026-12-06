@@ -119,6 +119,10 @@ export const OP = {
   GET_PROP_CONST: 94,
   /** 连续读取两个局部槽位（两个 u16），一次分发压入两值。 */
   LOAD_LOCAL2: 95,
+  /** 短跳转：操作数为 i8 相对偏移（相对操作数结束位置）。 */
+  JUMP_SHORT: 96,
+  /** 短条件跳转：弹出条件为假时按 i8 相对偏移跳转。 */
+  JUMP_IF_FALSE_SHORT: 97,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -130,6 +134,7 @@ export type OperandKind =
   | "slot" // 局部槽位索引
   | "name" // 全局名（常量池中的字符串）索引
   | "target" // 绝对代码偏移（跳转目标）
+  | "target-short" // i8 相对跳转偏移（相对操作数结束位置）
   | "argc" // 调用参数个数
   | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
   | "depth-index"; // 环境深度 + 单元索引（两个 u16）
@@ -161,6 +166,11 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.NEG]: { name: "NEG", operand: "none" },
   [OP.JUMP]: { name: "JUMP", operand: "target" },
   [OP.JUMP_IF_FALSE]: { name: "JUMP_IF_FALSE", operand: "target" },
+  [OP.JUMP_SHORT]: { name: "JUMP_SHORT", operand: "target-short" },
+  [OP.JUMP_IF_FALSE_SHORT]: {
+    name: "JUMP_IF_FALSE_SHORT",
+    operand: "target-short",
+  },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },
@@ -273,6 +283,7 @@ export function instructionSize(
   if (operand === "none") return 1;
   if (operand === "ctor") return 5;
   if (operand === "target") return 1 + targetWidth;
+  if (operand === "target-short") return 2;
   if (operand === "depth-index") return 1 + 2 * operandWidth;
   return 1 + operandWidth;
 }
