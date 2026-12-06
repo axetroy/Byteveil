@@ -56,7 +56,13 @@ export function compileFunctionIRs(
       });
 
       const offsets = new Map<BlockId, { start: number; end: number }>();
-      for (const block of ir.blocks) {
+      // 异常处理器的入口块不能被正常流程“落入”，fall-through 优化需避开它们。
+      const handlerIds = new Set<BlockId>();
+      for (const b of ir.blocks) {
+        if (b.handler !== undefined) handlerIds.add(b.handler);
+      }
+      for (let bi = 0; bi < ir.blocks.length; bi++) {
+        const block = ir.blocks[bi]!;
         const start = builder.currentFunctionLength;
         builder.label(blockLabel(block.id));
         for (const instruction of block.instructions) {
@@ -69,7 +75,17 @@ export function compileFunctionIRs(
           }
           emitInstruction(builder, instruction, slotOf);
         }
-        emitTerminator(builder, block.terminator);
+        // 无条件跳转到紧邻的下一个块时可直接落下（fall-through），省去跳转指令。
+        const next = ir.blocks[bi + 1];
+        const nextId = next?.id;
+        const fallThrough =
+          block.terminator.op === "jump" &&
+          next !== undefined &&
+          block.terminator.target === next.id &&
+          !handlerIds.has(next.id);
+        if (!fallThrough) {
+          emitTerminator(builder, block.terminator, nextId);
+        }
         offsets.set(block.id, { start, end: builder.currentFunctionLength });
       }
 
@@ -306,14 +322,21 @@ function emitInstruction(
   }
 }
 
-function emitTerminator(builder: BytecodeBuilder, term: Terminator): void {
+function emitTerminator(
+  builder: BytecodeBuilder,
+  term: Terminator,
+  nextBlockId?: number,
+): void {
   switch (term.op) {
     case "jump":
       builder.jump(blockLabel(term.target));
       return;
     case "branch":
       builder.jumpIfFalse(blockLabel(term.else));
-      builder.jump(blockLabel(term.then));
+      // 若 then 块紧邻其后，条件为真时可直接落下，省去无条件跳转。
+      if (term.then !== nextBlockId) {
+        builder.jump(blockLabel(term.then));
+      }
       return;
     case "return":
       builder.return_();
