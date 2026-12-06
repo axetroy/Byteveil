@@ -18,7 +18,7 @@ Byteveil/
 │   │       ├── analysis/    # 作用域 / 绑定 / 资格分析
 │   │       ├── ir/          # 中间表示（M2+）
 │   │       ├── bytecode/    # 指令集、序列化、反汇编（M1）
-│   │       ├── runtime/     # VM 帧、解释器、宿主互操作（M1）
+│   │       ├── runtime/     # 单一自包含运行时、帧、宿主互操作（M1）
 │   │       ├── output/      # 源码补丁与打包（M3）
 │   │       └── diagnostics/ # 诊断与格式化
 │   └── cli/             # byteveil：CLI 与公共 API 再导出
