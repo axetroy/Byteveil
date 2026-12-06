@@ -1,18 +1,17 @@
 /**
- * VM 执行入口。
+ * 执行桥接：把编译产物（BytecodeModule）序列化后交给运行时执行。
  *
- * 运行时是普通可导入模块（`runtime/runtime-source.ts`，经 `createRuntime` 暴露），
- * 不再内嵌进产物。本模块保留句柄类型与执行入口；字节码统一以 `Uint8Array` 传入。
+ * 这是编译侧与运行时的衔接层，不属于运行时本身；`runtime/` 只负责执行 `Uint8Array`。
  */
 
-import { ByteveilError } from "../diagnostics/diagnostic.js";
-import type { BytecodeModule } from "../bytecode/container.js";
-import { serialize } from "../bytecode/serializer.js";
-import { createRuntime } from "./loader.js";
-import type { ImportFn } from "./loader.js";
-import type { EnvironmentRecord } from "./frame.js";
+import { ByteveilError } from "./diagnostics/diagnostic.js";
+import type { BytecodeModule } from "./bytecode/container.js";
+import { serialize } from "./bytecode/serializer.js";
+import { createRuntime } from "./runtime/loader.js";
+import type { ImportFn } from "./runtime/loader.js";
+import type { EnvironmentRecord } from "./runtime/frame.js";
 
-export type { ImportFn } from "./loader.js";
+export type { ImportFn } from "./runtime/loader.js";
 
 /** 内部 VM 函数句柄：运行时（`__byteveilVM`）可识别的结构化对象。 */
 export interface VMFunctionHandle {

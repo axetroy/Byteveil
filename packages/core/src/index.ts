@@ -86,12 +86,8 @@ export {
   executeFunction,
   isVMFunctionHandle,
   makeVMFunction,
-} from "./runtime/interpreter.js";
-export type {
-  ExecuteOptions,
-  ImportFn,
-  VMFunctionHandle,
-} from "./runtime/interpreter.js";
+} from "./execute.js";
+export type { ExecuteOptions, ImportFn, VMFunctionHandle } from "./execute.js";
 
 // —— M2：作用域分析、IR 与编译器 ——
 export { ScopeAnalyzer } from "./analysis/scope.js";
