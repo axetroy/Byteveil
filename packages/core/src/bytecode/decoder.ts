@@ -107,16 +107,16 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
   const functions: FunctionEntry[] = [];
   for (let i = 0; i < functionCount; i++) {
-    const nameIndex = reader.readU32();
-    const paramCount = reader.readU32();
-    const length = reader.readU32();
-    const localCount = reader.readU32();
+    const nameIndex = reader.readU16();
+    const paramCount = reader.readU16();
+    const length = reader.readU16();
+    const localCount = reader.readU16();
     const codeOffset = reader.readU32();
     const codeLength = reader.readU32();
-    const flags = reader.readU32();
+    const flags = reader.readU16();
     const bodyOffset = reader.readU32();
     functions.push({
-      nameIndex: nameIndex === NO_NAME ? NO_NAME : nameIndex,
+      nameIndex: nameIndex === 0xffff ? NO_NAME : nameIndex,
       paramCount,
       length,
       localCount,
@@ -135,7 +135,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
   const exceptions: ExceptionEntry[] = [];
   for (let e = 0; e < exceptionCount; e++) {
-    const functionId = reader.readU32();
+    const functionId = reader.readU16();
     const start = reader.readU32();
     const end = reader.readU32();
     const handler = reader.readU32();

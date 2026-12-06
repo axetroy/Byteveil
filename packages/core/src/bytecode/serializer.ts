@@ -35,6 +35,11 @@ class ByteWriter {
     this.buf.push(value & 0xff);
   }
 
+  u16(value: number): void {
+    const v = value & 0xffff;
+    this.buf.push(v & 0xff, (v >>> 8) & 0xff);
+  }
+
   u32(value: number): void {
     const v = value >>> 0;
     this.buf.push(
@@ -132,19 +137,19 @@ export function serialize(module: BytecodeModule): Uint8Array {
 
   writer.u32(module.functions.length);
   for (const fn of module.functions) {
-    writer.u32(fn.nameIndex === NO_NAME ? NO_NAME : fn.nameIndex);
-    writer.u32(fn.paramCount);
-    writer.u32(fn.length);
-    writer.u32(fn.localCount);
+    writer.u16(fn.nameIndex === NO_NAME ? 0xffff : fn.nameIndex);
+    writer.u16(fn.paramCount);
+    writer.u16(fn.length);
+    writer.u16(fn.localCount);
     writer.u32(fn.codeOffset);
     writer.u32(fn.codeLength);
-    writer.u32(fn.flags);
+    writer.u16(fn.flags);
     writer.u32(fn.bodyOffset);
   }
 
   writer.u32(module.exceptions.length);
   for (const entry of module.exceptions) {
-    writer.u32(entry.functionId);
+    writer.u16(entry.functionId);
     writer.u32(entry.start);
     writer.u32(entry.end);
     writer.u32(entry.handler);
