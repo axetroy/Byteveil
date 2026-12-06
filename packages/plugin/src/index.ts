@@ -36,7 +36,7 @@ function toObfuscateOptions(options: ByteveilPluginOptions): ObfuscateOptions {
     format: options.format ?? "iife",
     seed: options.seed,
     functionName: options.functionName,
-    runtimeEncoding: options.runtimeEncoding,
+    minify: options.minify,
     fallback: options.fallback,
     obfuscation: options.obfuscation,
   };

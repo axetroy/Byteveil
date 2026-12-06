@@ -46,13 +46,22 @@ describe("Uint8Array 运行时", () => {
     expect(runInNode(code)).toBe("42");
   });
 
-  it("runtimeEncoding=base64 保持旧格式兼容", () => {
+  it("minify:false 时内嵌运行时保留可读源码", () => {
     const { code } = obfuscate(
       `/* @virtualize */ function run(){ return 1 + 2; }\nconsole.log(run());`,
-      { runtimeEncoding: "base64" },
+      { minify: false },
     );
-    expect(code).not.toContain("new Uint8Array([");
+    expect(code).toContain("function byteveilRuntimeFactory");
     expect(runInNode(code)).toBe("3");
+  });
+
+  it("默认压缩内嵌运行时", () => {
+    const src = `/* @virtualize */ function run(){ return 1 + 2; }\nconsole.log(run());`;
+    const minified = obfuscate(src, { minify: true }).code;
+    const readable = obfuscate(src, { minify: false }).code;
+    expect(minified.length).toBeLessThan(readable.length);
+    expect(minified).not.toContain("function byteveilRuntimeFactory");
+    expect(runInNode(minified)).toBe("3");
   });
 
   it("createRuntime 直接用字节码执行", () => {

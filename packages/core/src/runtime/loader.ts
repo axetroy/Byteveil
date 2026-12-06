@@ -3,7 +3,7 @@
  *
  * 解释器只维护一份（{@link RUNTIME_SOURCE}），既被 `obfuscate()` 嵌入产物，
  * 也在这里被求值后直接调用，因此开发期与发布期共用同一实现。
- * 输入统一为 `Uint8Array`（兼容 base64 字符串）。
+ * 输入统一为 `Uint8Array` 字节码容器。
  */
 
 import { RUNTIME_SOURCE } from "./generator.js";
@@ -22,7 +22,7 @@ export interface RuntimeHandle {
 /** 运行时工厂（`RUNTIME_SOURCE` 求值后的产物）。 */
 interface RuntimeFactory {
   create(
-    bytecode: Uint8Array | string,
+    bytecode: Uint8Array,
     globals?: object,
     importMeta?: object,
     importFn?: ImportFn,
@@ -54,7 +54,7 @@ function getFactory(): RuntimeFactory {
 
 /** 用字节码创建一个运行时实例（编程式 / 插件入口）。 */
 export function createRuntime(
-  bytecode: Uint8Array | string,
+  bytecode: Uint8Array,
   options: CreateRuntimeOptions = {},
 ): RuntimeHandle {
   return getFactory().create(

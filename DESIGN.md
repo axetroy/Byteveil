@@ -773,13 +773,14 @@ Runtime
 
 ### 11.1.1 单一运行时与字节输入
 
-自包含运行时只维护一份源码（`runtime/generator.ts` 的 `RUNTIME_SOURCE`）：
+自包含运行时只维护一份源码（`runtime/runtime-source.ts`，以真实函数编写并经
+`Function.prototype.toString()` 物化；`runtime/generator.ts` 负责生成产物）：
 
 - 它同时用于发布产物（`obfuscate()` 内联）与开发/编程式执行（`createRuntime()`），
   因此不存在“开发解释器 + 生成解释器”两套实现需要同步。
-- 运行时输入统一为 `Uint8Array`（字节码容器），也兼容 base64 字符串。
+- 运行时输入统一为 `Uint8Array`（字节码容器），不再依赖 base64 / `atob`。
 - `obfuscate()` 默认把字节码嵌入为 `new Uint8Array([...])` 字面量，便于构建插件
-  直接插入原始字节；如需旧格式可用 `runtimeEncoding: "base64"`。
+  直接插入原始字节；内嵌运行时默认经 esbuild 压缩（`minify: false` 可关闭）。
 - `ir/builder.ts` 产出的 `BytecodeModule.code` 与 `serialize()` 输出均为 `Uint8Array`，
   可与 `createRuntime(bytes)` 直接对接。
 

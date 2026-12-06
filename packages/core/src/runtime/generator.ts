@@ -2,8 +2,10 @@
  * VM Runtime 生成器。
  *
  * 唯一的自包含运行时源码位于 ./runtime-source.ts（真实函数 + toString 物化）。
- * 本模块负责按需生成“运行时 + 实例”源码：Opcode 随机化改写与 Runtime 裁剪。
+ * 本模块负责按需生成“运行时 + 实例”源码：Opcode 随机化改写、Runtime 裁剪与压缩。
  */
+
+import { transformSync } from "esbuild";
 
 import type { OpcodeMap } from "../bytecode/opcode-map.js";
 import { RUNTIME_SOURCE } from "./runtime-source.js";
@@ -71,24 +73,28 @@ export function toUint8ArrayLiteral(bytes: Uint8Array): string {
   return `new Uint8Array([${parts.join(",")}])`;
 }
 
-/** 生成“运行时 + 实例”源码：字节码以 Uint8Array 字面量或 base64 嵌入。 */
+/** 生成“运行时 + 实例”源码：字节码以 Uint8Array 字面量嵌入并按需压缩。 */
 export function generateRuntime(
-  bytecode: Uint8Array | string,
+  bytecode: Uint8Array,
   globalsInit = "",
   map?: OpcodeMap,
   usedOpcodes?: Set<number>,
+  minify = true,
 ): string {
   let source = RUNTIME_SOURCE;
   if (usedOpcodes) source = trimRuntimeCases(source, usedOpcodes);
   if (map) source = applyOpcodeMap(source, map);
+  if (minify) source = minifySource(source);
 
-  let prelude = "";
-  let instance = "";
-  if (typeof bytecode === "string") {
-    instance = JSON.stringify(bytecode);
-  } else {
-    prelude = `var __bv_bytes = ${toUint8ArrayLiteral(bytecode)};\n`;
-    instance = "__bv_bytes";
-  }
-  return `${source}\n${globalsInit}\n${prelude}var __byteveil = ByteveilRuntime.create(${instance}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined, typeof __bv_import_meta !== "undefined" ? __bv_import_meta : undefined, typeof __bv_import_fn !== "undefined" ? __bv_import_fn : undefined);\n`;
+  const prelude = `var __bv_bytes=${toUint8ArrayLiteral(bytecode)};`;
+  return `${source}\n${globalsInit}\n${prelude}\nvar __byteveil=ByteveilRuntime.create(__bv_bytes,typeof __bv_globals!=="undefined"?__bv_globals:undefined,typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined,typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined);\n`;
+}
+
+/** 用 esbuild 压缩运行时源码（仅去空白 / 混淆局部名，不改变语义）。 */
+function minifySource(source: string): string {
+  return transformSync(source, {
+    minify: true,
+    target: "es2022",
+    legalComments: "none",
+  }).code;
 }

@@ -13,7 +13,6 @@ import { applyEdits } from "./output/source-patcher.js";
 import {
   assembleOutput,
   buildRuntime,
-  toBase64,
   type OutputFormat,
 } from "./output/bundle.js";
 import { serialize } from "./bytecode/serializer.js";
@@ -40,8 +39,8 @@ export interface ObfuscateOptions {
   seed?: number;
   /** 回退策略：native=保留原生；error=报错（默认）。 */
   fallback?: "native" | "error";
-  /** 字节码嵌入形式：bytes=Uint8Array 字面量（默认）；base64=兼容旧格式。 */
-  runtimeEncoding?: "bytes" | "base64";
+  /** 是否压缩内嵌运行时（默认 true）。 */
+  minify?: boolean;
   /** 直接提供已序列化字节码（插件 / 编程式），跳过源码编译。 */
   bytecode?: Uint8Array;
   /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
@@ -144,12 +143,13 @@ function buildWithTarget(
     bytes = serialize(module, map);
   }
 
-  // 默认嵌入 Uint8Array 字面量（编程式 / 插件友好）；base64 仅作兼容。
+  // 内嵌 Uint8Array 字节码 + 压缩后的运行时（自包含产物）。
   const runtimeSource = buildRuntime(
-    options.runtimeEncoding === "base64" ? toBase64(bytes) : bytes,
+    bytes,
     buildGlobalsInit(ast),
     map,
     used,
+    options.minify !== false,
   );
 
   const wrapper = makeWrapper(target, options.functionId ?? 0, source);

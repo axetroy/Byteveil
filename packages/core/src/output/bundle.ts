@@ -11,24 +11,15 @@ import type { OpcodeMap } from "../bytecode/opcode-map.js";
 
 export type OutputFormat = "iife" | "module";
 
-/** 把字节数组编码为 base64（分块避免大数组展开溢出）。 */
-export function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-/** 生成“运行时 + 实例”源码（可注入全局对象初始化、物理映射与裁剪集合）。 */
+/** 生成“运行时 + 实例”源码（内嵌压缩运行时、全局初始化、物理映射与裁剪集合）。 */
 export function buildRuntime(
-  bytecode: Uint8Array | string,
+  bytecode: Uint8Array,
   globalsInit = "",
   map?: OpcodeMap,
   usedOpcodes?: Set<number>,
+  minify = true,
 ): string {
-  return generateRuntime(bytecode, globalsInit, map, usedOpcodes);
+  return generateRuntime(bytecode, globalsInit, map, usedOpcodes, minify);
 }
 
 /** 拆分可选的 hashbang（#!...）与正文。 */

@@ -139,15 +139,6 @@ function byteveilRuntimeFactory() {
       };
     }
 
-    function decodeBase64(b64) {
-      var bin = atob(b64);
-      var bytes = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) {
-        bytes[i] = bin.charCodeAt(i);
-      }
-      return decode(bytes);
-    }
-
     function pop(stack) {
       if (stack.length === 0) {
         throw new Error("Byteveil VM: operand stack underflow");
@@ -1860,8 +1851,8 @@ function byteveilRuntimeFactory() {
 
     return {
       create: function (input, globals, importMeta, importFn) {
-        // 输入既可以是 Uint8Array（推荐，编程式 / 插件），也可以是 base64 字符串（兼容）。
-        var m = typeof input === "string" ? decodeBase64(input) : decode(input);
+        // 输入为字节码容器 Uint8Array。
+        var m = decode(input);
         var rt = new Runtime(m, globals, importMeta, importFn);
         return {
           call: function (fid, argv, thisArg) {
