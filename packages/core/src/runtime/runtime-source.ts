@@ -8,141 +8,12 @@
  * 类型检查整体跳过（@ts-nocheck），保持实现紧凑。
  */
 
-import { createOpcodeMap } from "../bytecode/opcode-map.js";
+import { decode } from "../bytecode/decoder.js";
+import { BytecodeReader } from "../bytecode/reader.js";
+
+var NO_NAME = 4294967295;
 
 var ByteveilRuntime = (function () {
-  var MAGIC = [66, 86, 66, 67];
-  var FORMAT_VERSION = 5;
-  var NO_NAME = 4294967295;
-
-  function Reader(bytes, start, end) {
-    this.bytes = bytes;
-    this.start = start;
-    this.end = end;
-    this.pos = start;
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-  Reader.prototype.remaining = function () {
-    return this.end - this.pos;
-  };
-  Reader.prototype.ensure = function (n) {
-    if (n < 0 || this.pos + n > this.end) {
-      throw new Error("bytecode truncated");
-    }
-  };
-  Reader.prototype.u8 = function () {
-    this.ensure(1);
-    return this.view.getUint8(this.pos++);
-  };
-  Reader.prototype.u32 = function () {
-    this.ensure(4);
-    var v = this.view.getUint32(this.pos, true);
-    this.pos += 4;
-    return v;
-  };
-  Reader.prototype.f64 = function () {
-    this.ensure(8);
-    var v = this.view.getFloat64(this.pos, true);
-    this.pos += 8;
-    return v;
-  };
-  Reader.prototype.raw = function (n) {
-    this.ensure(n);
-    var out = this.bytes.subarray(this.pos, this.pos + n);
-    this.pos += n;
-    return out;
-  };
-  Reader.prototype.str = function () {
-    var n = this.u32();
-    this.ensure(n * 2);
-    var out = "";
-    for (var i = 0; i < n; i++) {
-      out += String.fromCharCode(
-        this.bytes[this.pos] | (this.bytes[this.pos + 1] << 8),
-      );
-      this.pos += 2;
-    }
-    return out;
-  };
-
-  function readConstant(r) {
-    var t = r.u8();
-    if (t === 0) return undefined;
-    if (t === 1) return null;
-    if (t === 2) return true;
-    if (t === 3) return false;
-    if (t === 4) return r.f64();
-    if (t === 5) return r.str();
-    if (t === 6) {
-      var reSrc = r.str();
-      var reFlags = r.str();
-      return new RegExp(reSrc, reFlags);
-    }
-    if (t === 7) {
-      return BigInt(r.str());
-    }
-    throw new Error("unknown constant tag: " + t);
-  }
-
-  function decode(bytes) {
-    var r = new Reader(bytes, 0, bytes.length);
-    var magic = r.raw(4);
-    for (var i = 0; i < 4; i++) {
-      if (magic[i] !== MAGIC[i]) {
-        throw new Error("magic mismatch");
-      }
-    }
-    var version = r.u32();
-    if (version !== FORMAT_VERSION) {
-      throw new Error("unsupported bytecode version: " + version);
-    }
-    var featureFlags = r.u32();
-    var seed = r.u32();
-    // Opcode 随机化：种子非 0 时据物理→逻辑映射翻译派发。
-    var physToLogical =
-      seed !== 0 ? createOpcodeMap(seed).physicalToLogical : null;
-    var cc = r.u32();
-    var constants = [];
-    for (var c = 0; c < cc; c++) {
-      constants.push(readConstant(r));
-    }
-    var fc = r.u32();
-    var functions = [];
-    for (var f = 0; f < fc; f++) {
-      functions.push({
-        nameIndex: r.u32(),
-        paramCount: r.u32(),
-        length: r.u32(),
-        localCount: r.u32(),
-        codeOffset: r.u32(),
-        codeLength: r.u32(),
-        flags: r.u32(),
-        bodyOffset: r.u32(),
-      });
-    }
-    var ec = r.u32();
-    var exceptions = [];
-    for (var e = 0; e < ec; e++) {
-      exceptions.push({
-        functionId: r.u32(),
-        start: r.u32(),
-        end: r.u32(),
-        handler: r.u32(),
-      });
-    }
-    var code = r.raw(r.remaining());
-    return {
-      version: version,
-      featureFlags: featureFlags,
-      seed: seed,
-      physToLogical: physToLogical,
-      constants: constants,
-      functions: functions,
-      exceptions: exceptions,
-      code: code,
-    };
-  }
-
   function pop(stack) {
     if (stack.length === 0) {
       throw new Error("Byteveil VM: operand stack underflow");
@@ -507,7 +378,7 @@ var ByteveilRuntime = (function () {
         ? home(thisArg)
         : home;
     frames.push({
-      reader: new Reader(
+      reader: new BytecodeReader(
         module.code,
         fn.codeOffset + (startOverride || 0),
         fn.codeOffset + (endOverride || fn.codeLength),
@@ -579,17 +450,13 @@ var ByteveilRuntime = (function () {
         }
         continue;
       }
-      var opByte = r.u8();
-      var op = module.physToLogical ? module.physToLogical[opByte] : opByte;
-      if (op === undefined || op < 0) {
-        throw new Error("invalid opcode: " + opByte);
-      }
+      var op = r.readU8();
       try {
         switch (op) {
           case 0:
             break;
           case 1: {
-            var idx = r.u32();
+            var idx = r.readU32();
             if (idx >= module.constants.length) {
               throw new Error("constant index out of range");
             }
@@ -600,7 +467,7 @@ var ByteveilRuntime = (function () {
             frame.stack.push(undefined);
             break;
           case 3: {
-            var s3 = r.u32();
+            var s3 = r.readU32();
             var c3 = resolveCell(frame, 0, s3);
             if (!c3.initialized) {
               throw new ReferenceError(
@@ -611,14 +478,14 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 4: {
-            var s4 = r.u32();
+            var s4 = r.readU32();
             var c4 = resolveCell(frame, 0, s4);
             c4.value = pop(frame.stack);
             c4.initialized = true;
             break;
           }
           case 5: {
-            var ni = r.u32();
+            var ni = r.readU32();
             var gname = module.constants[ni];
             if (typeof gname !== "string") {
               throw new Error("invalid global name index");
@@ -664,7 +531,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 79: {
-            var fn79 = r.u32();
+            var fn79 = r.readU32();
             var h79 = pop(frame.stack);
             if (h79 === rt.__byteveilDynamicHome) {
               h79 = function (thisArg) {
@@ -753,7 +620,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 92: {
-            var st93 = r.u32() === 1;
+            var st93 = r.readU32() === 1;
             var r93 = pop(frame.stack);
             var bd93 = frame.brand;
             if (bd93 !== undefined) {
@@ -864,19 +731,19 @@ var ByteveilRuntime = (function () {
             frame.stack.push(-pop(frame.stack));
             break;
           case 18: {
-            var t18 = r.u32();
+            var t18 = r.readU32();
             r.pos = t18;
             break;
           }
           case 19: {
-            var t19 = r.u32();
+            var t19 = r.readU32();
             if (!pop(frame.stack)) {
               r.pos = t19;
             }
             break;
           }
           case 20: {
-            var argc = r.u32();
+            var argc = r.readU32();
             var argv = frame.stack.splice(frame.stack.length - argc, argc);
             var callee = pop(frame.stack);
             var thisArg = pop(frame.stack);
@@ -1035,7 +902,7 @@ var ByteveilRuntime = (function () {
             frame.stack.push({});
             break;
           case 33: {
-            var alen = r.u32();
+            var alen = r.readU32();
             frame.stack.push(new Array(alen));
             break;
           }
@@ -1047,8 +914,8 @@ var ByteveilRuntime = (function () {
             frame.stack.push(undefined);
             break;
           case 36: {
-            var d36 = r.u32();
-            var s36 = r.u32();
+            var d36 = r.readU32();
+            var s36 = r.readU32();
             var c36 = resolveCell(frame, d36, s36);
             if (!c36.initialized) {
               throw new ReferenceError(
@@ -1059,15 +926,15 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 37: {
-            var d37 = r.u32();
-            var s37 = r.u32();
+            var d37 = r.readU32();
+            var s37 = r.readU32();
             var c37 = resolveCell(frame, d37, s37);
             c37.value = pop(frame.stack);
             c37.initialized = true;
             break;
           }
           case 38: {
-            var f38 = r.u32();
+            var f38 = r.readU32();
             var isArrow38 = (module.functions[f38].flags & 8) !== 0;
             frame.stack.push(
               rt.makeFunction(
@@ -1080,12 +947,12 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 39: {
-            var rs = r.u32();
+            var rs = r.readU32();
             frame.stack.push(frame.args.slice(rs));
             break;
           }
           case 40: {
-            var mc = r.u32();
+            var mc = r.readU32();
             var proto = pop(frame.stack);
             frame.stack.push(
               buildClass(rt, proto, mc, undefined, frame.environment, proto),
@@ -1093,7 +960,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 41: {
-            var cc = r.u32();
+            var cc = r.readU32();
             var cargs = frame.stack.splice(frame.stack.length - cc, cc);
             var ccallee = pop(frame.stack);
             if (isClassHandle(ccallee)) {
@@ -1183,13 +1050,13 @@ var ByteveilRuntime = (function () {
             frame.stack.push(rt.importMeta);
             break;
           case 76: {
-            var a76 = r.u32();
+            var a76 = r.readU32();
             var v76 = frame.stack.splice(frame.stack.length - a76, a76);
             frame.stack.push(rt.importFn(v76[0], v76[1]));
             break;
           }
           case 73: {
-            var scargc = r.u32();
+            var scargc = r.readU32();
             var scargv = frame.stack.splice(
               frame.stack.length - scargc,
               scargc,
@@ -1269,7 +1136,7 @@ var ByteveilRuntime = (function () {
             frame.stack.push(frame.homeObject);
             break;
           case 63: {
-            var f63 = r.u32();
+            var f63 = r.readU32();
             var home63 = pop(frame.stack);
             if (home63 === rt.__byteveilDynamicHome) {
               home63 = function (thisArg) {
@@ -1286,7 +1153,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 65: {
-            var c65 = r.u32();
+            var c65 = r.readU32();
             var sc65 = pop(frame.stack);
             var pr65 = pop(frame.stack);
             frame.stack.push(
@@ -1295,7 +1162,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 66: {
-            var p66 = r.u32();
+            var p66 = r.readU32();
             var rec66 = pop(frame.stack);
             var sl66 = rt.privMap(p66).get(rec66);
             if (sl66 === undefined || !(p66 in sl66)) {
@@ -1328,7 +1195,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 67: {
-            var p67 = r.u32();
+            var p67 = r.readU32();
             var v67 = pop(frame.stack);
             var rec67 = pop(frame.stack);
             var m67 = rt.privMap(p67);
@@ -1363,17 +1230,17 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 68: {
-            var p68 = r.u32();
+            var p68 = r.readU32();
             frame.stack.push(rt.privStatic[p68]);
             break;
           }
           case 69: {
-            var p69 = r.u32();
+            var p69 = r.readU32();
             rt.privStatic[p69] = pop(frame.stack);
             break;
           }
           case 86: {
-            var p86 = r.u32();
+            var p86 = r.readU32();
             var v86 = pop(frame.stack);
             var rec86 = pop(frame.stack);
             var m86 = rt.privMap(p86);
@@ -1386,31 +1253,31 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 43: {
-            var i43 = r.u32();
+            var i43 = r.readU32();
             var l43 = pop(frame.stack);
             frame.stack.push(l43 + module.constants[i43]);
             break;
           }
           case 44: {
-            var i44 = r.u32();
+            var i44 = r.readU32();
             var l44 = pop(frame.stack);
             frame.stack.push(l44 - module.constants[i44]);
             break;
           }
           case 45: {
-            var i45 = r.u32();
+            var i45 = r.readU32();
             var l45 = pop(frame.stack);
             frame.stack.push(l45 * module.constants[i45]);
             break;
           }
           case 46: {
-            var i46 = r.u32();
+            var i46 = r.readU32();
             var l46 = pop(frame.stack);
             frame.stack.push(l46 / module.constants[i46]);
             break;
           }
           case 47: {
-            var i47 = r.u32();
+            var i47 = r.readU32();
             var l47 = pop(frame.stack);
             frame.stack.push(l47 % module.constants[i47]);
             break;
@@ -1473,7 +1340,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 70: {
-            var isAsync70 = r.u32() === 1;
+            var isAsync70 = r.readU32() === 1;
             var res70 = pop(frame.stack);
             if (res70 === null || res70 === undefined) {
               frame.stack.push(null);
@@ -1492,7 +1359,7 @@ var ByteveilRuntime = (function () {
             break;
           }
           case 71: {
-            var isAsync71 = r.u32() === 1;
+            var isAsync71 = r.readU32() === 1;
             var disp71 = pop(frame.stack);
             var rec71 = pop(frame.stack);
             var dres71;
