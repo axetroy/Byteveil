@@ -4,14 +4,14 @@
  * 这是编译侧与运行时的衔接层，不属于运行时本身；`runtime/` 只负责执行 `Uint8Array`。
  */
 
-import { ByteveilError } from "./diagnostics/diagnostic.js";
+import { ByteveilError } from "../diagnostics/diagnostic.js";
 import type { BytecodeModule } from "./bytecode/container.js";
 import { serialize } from "./bytecode/serializer.js";
-import { createRuntime } from "./runtime/loader.js";
-import type { ImportFn } from "./runtime/loader.js";
-import type { EnvironmentRecord } from "./runtime/frame.js";
+import { createRuntime } from "../runtime/loader.js";
+import type { ImportFn } from "../runtime/loader.js";
+import type { EnvironmentRecord } from "../runtime/frame.js";
 
-export type { ImportFn } from "./runtime/loader.js";
+export type { ImportFn } from "../runtime/loader.js";
 
 /** 内部 VM 函数句柄：运行时（`__byteveilVM`）可识别的结构化对象。 */
 export interface VMFunctionHandle {

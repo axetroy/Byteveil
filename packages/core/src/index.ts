@@ -56,31 +56,31 @@ export {
   instructionSize,
   isOpcode,
   opcodeName,
-} from "./bytecode/isa.js";
-export type { Opcode, OpcodeInfo, OperandKind } from "./bytecode/isa.js";
+} from "./backend/bytecode/isa.js";
+export type { Opcode, OpcodeInfo, OperandKind } from "./backend/bytecode/isa.js";
 
-export { FORMAT_VERSION, MAGIC, NO_NAME } from "./bytecode/container.js";
+export { FORMAT_VERSION, MAGIC, NO_NAME } from "./backend/bytecode/container.js";
 export type {
   BytecodeModule,
   Constant,
   FunctionEntry,
   RuntimeFeatures,
-} from "./bytecode/container.js";
+} from "./backend/bytecode/container.js";
 
-export { BytecodeReader, BytecodeFormatError } from "./bytecode/reader.js";
-export { serialize } from "./bytecode/serializer.js";
-export { decode, validateModule } from "./bytecode/decoder.js";
-export { BytecodeBuilder } from "./bytecode/builder.js";
-export type { BeginFunctionOptions } from "./bytecode/builder.js";
-export { disassemble } from "./bytecode/disassembler.js";
-export { createOpcodeMap } from "./bytecode/opcode-map.js";
-export type { OpcodeMap } from "./bytecode/opcode-map.js";
+export { BytecodeReader, BytecodeFormatError } from "./backend/bytecode/reader.js";
+export { serialize } from "./backend/bytecode/serializer.js";
+export { decode, validateModule } from "./backend/bytecode/decoder.js";
+export { BytecodeBuilder } from "./backend/bytecode/builder.js";
+export type { BeginFunctionOptions } from "./backend/bytecode/builder.js";
+export { disassemble } from "./backend/bytecode/disassembler.js";
+export { createOpcodeMap } from "./backend/bytecode/opcode-map.js";
+export type { OpcodeMap } from "./backend/bytecode/opcode-map.js";
 export {
   permuteConstantPool,
   collectUsedOpcodes,
   collectRuntimeFeatures,
-} from "./bytecode/transform.js";
-export type { RuntimeFeatureSet } from "./bytecode/transform.js";
+} from "./backend/bytecode/transform.js";
+export type { RuntimeFeatureSet } from "./backend/bytecode/transform.js";
 
 export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
@@ -88,8 +88,8 @@ export {
   executeFunction,
   isVMFunctionHandle,
   makeVMFunction,
-} from "./execute.js";
-export type { ExecuteOptions, ImportFn, VMFunctionHandle } from "./execute.js";
+} from "./backend/execute.js";
+export type { ExecuteOptions, ImportFn, VMFunctionHandle } from "./backend/execute.js";
 
 // —— M2：作用域分析、IR 与编译器 ——
 export { ScopeAnalyzer } from "./analysis/scope.js";
@@ -114,15 +114,15 @@ export type {
   UnaryOperator,
 } from "./ir/nodes.js";
 
-export { compileIR, compileFunctionIRs } from "./bytecode/compiler.js";
+export { compileIR, compileFunctionIRs } from "./backend/bytecode/compiler.js";
 export { compile, compileFunctionNode, functionName } from "./compile.js";
 export type { CompileOptions, CompileResult } from "./compile.js";
 
 // —— M3：源码替换与自包含输出 ——
-export { applyEdits } from "./output/source-patcher.js";
-export type { SourceEdit } from "./output/source-patcher.js";
-export { assembleOutput, toUint8ArrayLiteral } from "./output/bundle.js";
-export type { OutputFormat } from "./output/bundle.js";
+export { applyEdits } from "./backend/output/source-patcher.js";
+export type { SourceEdit } from "./backend/output/source-patcher.js";
+export { assembleOutput, toUint8ArrayLiteral } from "./backend/output/bundle.js";
+export type { OutputFormat } from "./backend/output/bundle.js";
 export {
   createRuntime,
   createCoreRuntime,

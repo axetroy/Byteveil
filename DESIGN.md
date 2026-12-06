@@ -991,7 +991,7 @@ Build B:
 （`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。普通对象字面量方法/访问器由闭包 + 属性写入实现，不需要 `methods` 特性。）
 
 `obfuscate` 依据实际使用的 Opcode 计算出
-[`RuntimeFeatureSet`](packages/core/src/bytecode/transform.ts) 并随结果返回
+[`RuntimeFeatureSet`](packages/core/src/backend/bytecode/transform.ts) 并随结果返回
 （`result.runtimeFeatures`）。运行时可从以下入口组合：
 
 - `byteveil/runtime`：核心 + 全部特性（默认，向后兼容）；
@@ -1128,20 +1128,25 @@ byteveil/
 │   │       │   ├── builder.ts
 │   │       │   ├── cfg.ts
 │   │       │   └── verifier.ts
-│   │       ├── bytecode/
-│   │       │   ├── isa.ts
-│   │       │   ├── compiler.ts
-│   │       │   ├── optimizer.ts
-│   │       │   ├── transform.ts
-│   │       │   ├── compress.ts          # LZSS 压缩 / 解压（P4）
-│   │       │   ├── serializer.ts
-│   │       │   └── disassembler.ts
-│   │       ├── execute.ts              # 编译产物 → 运行时的执行桥接
-│   │       ├── runtime-core-entry.ts   # 精简运行时入口（仅核心，无类特性）
-│   │       ├── runtime-entry.ts        # 完整运行时入口（核心 + 类特性）
+│   │       ├── backend/            # 后端：IR → 字节码 → 产物
+│   │       │   ├── bytecode/
+│   │       │   │   ├── isa.ts
+│   │       │   │   ├── compiler.ts
+│   │       │   │   ├── optimizer.ts
+│   │       │   │   ├── transform.ts
+│   │       │   │   ├── compress.ts      # LZSS 压缩 / 解压（P4）
+│   │       │   │   ├── serializer.ts
+│   │       │   │   └── disassembler.ts
+│   │       │   ├── output/
+│   │       │   │   ├── source-patcher.ts
+│   │       │   │   ├── wrapper.ts
+│   │       │   │   └── bundle.ts
+│   │       │   └── execute.ts          # 编译产物 → 运行时的执行桥接
+│   │       ├── runtime-core-entry.ts   # 精简运行时入口（仅核心）
+│   │       ├── runtime-entry.ts        # 完整运行时入口（核心 + 全部特性）
 │   │       ├── runtime/
 │   │       │   ├── frame.ts
-│   │       │   ├── loader.ts           # createRuntime：组合核心 + 类特性
+│   │       │   ├── loader.ts           # createRuntime：组合核心 + 特性
 │   │       │   └── vm/                 # 唯一运行时实现（类 + 子模块）
 │   │       │       ├── runtime.ts      # 核心解释器 + createCoreRuntime
 │   │       │       ├── helpers.ts
@@ -1150,10 +1155,6 @@ byteveil/
 │   │       │           ├── class.ts    # 类 / 私有成员 Opcode 处理器
 │   │       │           ├── iterator.ts # 迭代器 Opcode 处理器
 │   │       │           └── methods.ts  # 方法 / 访问器 / 字段 / super 处理器
-│   │       ├── output/
-│   │       │   ├── source-patcher.ts
-│   │       │   ├── wrapper.ts
-│   │       │   └── bundle.ts
 │   │       ├── diagnostics/
 │   │       │   ├── diagnostic.ts
 │   │       │   └── formatter.ts

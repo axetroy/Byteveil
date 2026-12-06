@@ -11,7 +11,7 @@ import type {
   ParamPattern,
 } from "../analysis/scope.js";
 import type { Binding, BindingId } from "../analysis/binding.js";
-import { NO_NAME } from "../bytecode/container.js";
+import { NO_NAME } from "../backend/bytecode/container.js";
 import {
   asNode,
   field,

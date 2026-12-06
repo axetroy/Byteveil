@@ -10,20 +10,20 @@ import { resolveDirective } from "./frontend/ast/directives.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
 import type { Diagnostic } from "./diagnostics/diagnostic.js";
 import { info, warning } from "./diagnostics/diagnostic.js";
-import { applyEdits } from "./output/source-patcher.js";
+import { applyEdits } from "./backend/output/source-patcher.js";
 import {
   assembleOutput,
   toUint8ArrayLiteral,
   type OutputFormat,
-} from "./output/bundle.js";
-import { serialize } from "./bytecode/serializer.js";
-import { decode } from "./bytecode/decoder.js";
-import type { BytecodeModule } from "./bytecode/container.js";
+} from "./backend/output/bundle.js";
+import { serialize } from "./backend/bytecode/serializer.js";
+import { decode } from "./backend/bytecode/decoder.js";
+import type { BytecodeModule } from "./backend/bytecode/container.js";
 import {
   collectRuntimeFeatures,
   permuteConstantPool,
   type RuntimeFeatureSet,
-} from "./bytecode/transform.js";
+} from "./backend/bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {

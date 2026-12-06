@@ -3,7 +3,7 @@
  * 运行时内部辅助：栈操作、类型判断、私有品牌、宿主调用与查找。
  */
 
-import type { BytecodeModule } from "../../bytecode/container.js";
+import type { BytecodeModule } from "../../backend/bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
 

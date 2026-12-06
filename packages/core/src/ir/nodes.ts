@@ -7,7 +7,7 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
-import type { Constant } from "../bytecode/container.js";
+import type { Constant } from "../backend/bytecode/container.js";
 
 export type BlockId = number;
 

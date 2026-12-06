@@ -8,8 +8,8 @@
 import { ScopeAnalyzer } from "./analysis/scope.js";
 import type { BindingId } from "./analysis/binding.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
-import { compileFunctionIRs } from "./bytecode/compiler.js";
-import type { BytecodeModule } from "./bytecode/container.js";
+import { compileFunctionIRs } from "./backend/bytecode/compiler.js";
+import type { BytecodeModule } from "./backend/bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
 import type { FunctionIR } from "./ir/nodes.js";

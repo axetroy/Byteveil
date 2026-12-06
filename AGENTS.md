@@ -18,12 +18,13 @@ Byteveil/
 │   │       │   └── ast/     #   遍历、指令注释
 │   │       ├── analysis/    # 作用域 / 绑定 / 资格分析
 │   │       ├── ir/          # 中间表示（M2+）
-│   │       ├── bytecode/    # 指令集、序列化、反汇编（M1）
-│   │       ├── execute.ts   # 编译产物 → 运行时执行桥接
+│   │       ├── backend/     # 后端：IR → 字节码 → 产物
+│   │       │   ├── bytecode/#   指令集、序列化、反汇编（M1）
+│   │       │   ├── output/  #   源码补丁与打包（M3）
+│   │       │   └── execute.ts #  编译产物 → 运行时执行桥接
 │   │       ├── runtime/     # 运行时（vm/：解释器核心 + vm/features/ 可选特性处理器）
-│   │       ├── runtime-entry.ts      # 完整运行时入口（核心 + 类特性）
+│   │       ├── runtime-entry.ts      # 完整运行时入口（核心 + 全部特性）
 │   │       ├── runtime-core-entry.ts # 精简运行时入口（仅核心）
-│   │       ├── output/      # 源码补丁与打包（M3）
 │   │       └── diagnostics/ # 诊断与格式化
 │   └── cli/             # byteveil：CLI 与公共 API 再导出
 ├── tests/               # 跨包集成 / 差分 / fixtures

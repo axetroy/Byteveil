@@ -3,9 +3,9 @@
  * 字节码运行时：帧执行、调用、调度与实例创建。
  */
 
-import { decode } from "../../bytecode/decoder.js";
-import { BytecodeReader } from "../../bytecode/reader.js";
-import type { BytecodeModule } from "../../bytecode/container.js";
+import { decode } from "../../backend/bytecode/decoder.js";
+import { BytecodeReader } from "../../backend/bytecode/reader.js";
+import type { BytecodeModule } from "../../backend/bytecode/container.js";
 import type { EnvironmentRecord } from "../frame.js";
 import type {
   CreateRuntimeOptions,

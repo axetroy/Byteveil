@@ -11,7 +11,7 @@
  * 折叠仅在能安全复现 JS 语义时进行（对象比较、抛错情况一律跳过）。
  */
 
-import type { Constant } from "../bytecode/container.js";
+import type { Constant } from "../backend/bytecode/container.js";
 import type {
   BasicBlock,
   BinaryOperator,

@@ -5,8 +5,8 @@
  * 类句柄、函数句柄、任务等结构都使用具体接口。
  */
 
-import type { BytecodeReader } from "../../bytecode/reader.js";
-import type { BytecodeModule } from "../../bytecode/container.js";
+import type { BytecodeReader } from "../../backend/bytecode/reader.js";
+import type { BytecodeModule } from "../../backend/bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 
 /** VM 动态值：栈 / 局部 / this / 参数等。解释器本质是动态类型。 */

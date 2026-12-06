@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile, createRuntime, decode, serialize } from "@byteveil/core";
 
-import { compressLZ, decompressLZ } from "../src/bytecode/compress.js";
+import { compressLZ, decompressLZ } from "../src/backend/bytecode/compress.js";
 
 function bytesOf(data: number[]): Uint8Array {
   return Uint8Array.from(data);
