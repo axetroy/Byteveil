@@ -11,7 +11,7 @@ import { collectFunctions } from "./ast/visitor.js";
 import { compileFunctionIRs } from "./bytecode/compiler.js";
 import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
-import { fuseConstantBinary } from "./ir/optimizer.js";
+import { optimizeFunctionIR } from "./ir/optimizer.js";
 import type { FunctionIR } from "./ir/nodes.js";
 import { verifyFunctionIR } from "./ir/verifier.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
@@ -52,8 +52,8 @@ export function compileFunctionNode(
     return builder.build();
   });
 
-  // 指令融合（IR 层，保持语义）。
-  const irs = rawIrs.map(fuseConstantBinary);
+  // 指令融合与精简（IR 层，保持语义）。
+  const irs = rawIrs.map(optimizeFunctionIR);
   for (const ir of irs) verifyFunctionIR(ir);
 
   // 全局 绑定 → 槽位 映射：既包含真实绑定（含祖先），也包含 IR 临时绑定。
