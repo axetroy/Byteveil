@@ -10,4 +10,4 @@ export {
   type RuntimeHandle,
   type CreateRuntimeOptions,
   type ImportFn,
-} from "./runtime-source.js";
+} from "./vm/runtime.js";

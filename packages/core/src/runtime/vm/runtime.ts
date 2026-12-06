@@ -1,207 +1,27 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-this-alias, eqeqeq, prefer-rest-params */
 /**
- * 唯一的字节码运行时（可导入模块）。
- *
- * 运行时是普通 ESM 模块，由使用方 `import { createRuntime } from "byteveil/runtime"`；
- * 不再内嵌进产物。输入为 `Uint8Array` 字节码容器（自描述：含 Opcode 随机化种子）。
+ * 字节码运行时：帧执行、调用、调度与实例创建。
  */
 
-import { decode } from "../bytecode/decoder.js";
-import { BytecodeReader } from "../bytecode/reader.js";
-
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-this-alias, eqeqeq, prefer-rest-params */
-
-const NO_NAME = 4294967295;
-
-function pop(stack: any) {
-  if (stack.length === 0) {
-    throw new Error("Byteveil VM: operand stack underflow");
-  }
-  return stack.pop();
-}
-// 内部复制实参：不能用 Array.from —— 它会读取元素的 Symbol.iterator，
-// 用户覆盖 Array.prototype[Symbol.iterator] 时会把 VM 自身拖入递归。
-function copyArgs(source: any) {
-  const out = [];
-  if (source != null) {
-    const n = source.length >>> 0;
-    for (let i = 0; i < n; i++) {
-      out.push(source[i]);
-    }
-  }
-  return out;
-}
-// 按 ToPropertyKey 转换：Symbol 保留，其余交给宿主 defineProperty 做
-// ToPrimitive(hint string) 与字符串化，完整保留规范抛错语义。
-function toPropertyKey(value: any) {
-  if (typeof value === "symbol") {
-    return value;
-  }
-  return Reflect.ownKeys(Object.defineProperty({}, value, { value: 0 }))[0];
-}
-function isHandle(v: any) {
-  return (
-    v != null &&
-    (typeof v === "function" || typeof v === "object") &&
-    v.__byteveilVM === true
-  );
-}
-// 私有品牌映射：对象（实例 / 类句柄）→ 品牌列表。
-const brands = new WeakMap();
-function hasBrand(target: any, brand: any) {
-  if (
-    target === null ||
-    (typeof target !== "object" && typeof target !== "function")
-  ) {
-    return false;
-  }
-  if (brand === undefined) {
-    return true;
-  }
-  const list = brands.get(target);
-  return !!list && list.indexOf(brand) !== -1;
-}
-function addBrand(target: any, brand: any) {
-  if (
-    target === null ||
-    brand === undefined ||
-    (typeof target !== "object" && typeof target !== "function")
-  ) {
-    return;
-  }
-  const list = brands.get(target);
-  if (!list) {
-    brands.set(target, [brand]);
-  } else if (list.indexOf(brand) === -1) {
-    list.push(brand);
-  } else {
-    throw new TypeError(
-      "Byteveil VM: private method or accessor already installed",
-    );
-  }
-}
-function isClassHandle(v: any) {
-  return (
-    (typeof v === "function" || typeof v === "object") &&
-    v !== null &&
-    v.__byteveilClass === true
-  );
-}
-const STRICT_RESERVED_RE =
-  /\b(?:implements|interface|let|package|private|protected|public|static|yield)\b/;
-const STRICT_EVAL_ARGS_RE = /\b(?:eval|arguments)\s*=/;
-function checkStrictEval(code: any) {
-  if (typeof code !== "string") {
-    return;
-  }
-  if (STRICT_RESERVED_RE.test(code) || STRICT_EVAL_ARGS_RE.test(code)) {
-    throw new SyntaxError("Invalid or unexpected token");
-  }
-}
-function buildClass(
-  rt: any,
-  proto: any,
-  ctor: any,
-  superCtor: any,
-  ctorEnv: any,
-  brand: any,
-) {
-  const C = function (this: any) {
-    // 类构造器禁止作为普通函数调用（不带 new），与原生 class 行为一致。
-    if (new.target === undefined) {
-      throw new TypeError("Class constructor cannot be invoked without 'new'");
-    }
-    // 以 new.target 构造实例：派生类 super() 时保持原型链与 new.target 传播。
-    const newTarget = new.target || C;
-    if (ctor !== NO_NAME) {
-      const instance = this instanceof C ? this : Object.create(proto);
-      const result = rt.callSync(
-        ctor,
-        ctorEnv,
-        instance,
-        copyArgs(arguments),
-        Object.getPrototypeOf(proto),
-        newTarget,
-        brand,
-      );
-      return (typeof result === "object" && result !== null) ||
-        typeof result === "function"
-        ? result
-        : instance;
-    }
-    if (superCtor !== undefined) {
-      const result = Reflect.construct(
-        superCtor,
-        copyArgs(arguments),
-        newTarget,
-      );
-      addBrand(result, brand);
-      return result;
-    }
-    const instance = this instanceof C ? this : Object.create(proto);
-    addBrand(instance, brand);
-    return instance;
-  };
-  Object.defineProperty(C, "prototype", { value: proto, writable: false });
-  // 当原型上没有自有 constructor 属性，或只有预置的 undefined 占位时才设置
-  // proto.constructor = C。这匹配原生行为，且属性顺序保持 constructor 在首位。
-  const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");
-  if (ctorDesc === undefined || ctorDesc.value === undefined) {
-    Object.defineProperty(proto, "constructor", {
-      value: C,
-      writable: true,
-      configurable: true,
-      enumerable: false,
-    });
-  }
-  Object.defineProperty(C, "__byteveilClass", { value: true });
-  Object.defineProperty(C, "ctor", { value: ctor });
-  Object.defineProperty(C, "ctorEnv", { value: ctorEnv });
-  if (superCtor !== undefined && superCtor !== null) {
-    Object.setPrototypeOf(C, superCtor);
-  }
-  Object.defineProperty(C, "superCtor", { value: superCtor });
-  // 静态私有方法品牌：类句柄以自身为品牌。
-  addBrand(C, C);
-  return C;
-}
-function callHost(fn: any, thisArg: any, args: any) {
-  if (typeof fn !== "function") {
-    throw new TypeError("Byteveil VM: attempt to call a non-function value");
-  }
-  return Reflect.apply(fn, thisArg, args);
-}
-function resolveCell(frame: any, depth: any, index: any) {
-  let env = frame.environment;
-  for (let d = 0; d < depth; d++) {
-    env = env ? env.parent : undefined;
-    if (!env) {
-      throw new Error("Byteveil VM: environment depth out of range: " + depth);
-    }
-  }
-  const cell = env.cells[index];
-  if (!cell) {
-    throw new Error("Byteveil VM: cell index out of range: " + index);
-  }
-  return cell;
-}
-function findHandler(module: any, functionId: any, ip: any) {
-  for (let i = 0; i < module.exceptions.length; i++) {
-    const e = module.exceptions[i];
-    if (e.functionId === functionId && ip >= e.start && ip < e.end) {
-      return e;
-    }
-  }
-  return undefined;
-}
-function isAsync(module: any, fid: any) {
-  const fn = module.functions[fid];
-  return !!fn && (fn.flags & 1) !== 0;
-}
-
-function isGenerator(module: any, fid: any) {
-  const fn = module.functions[fid];
-  return !!fn && (fn.flags & 4) !== 0;
-}
+import { decode } from "../../bytecode/decoder.js";
+import { BytecodeReader } from "../../bytecode/reader.js";
+import {
+  NO_NAME,
+  addBrand,
+  callHost,
+  checkStrictEval,
+  copyArgs,
+  findHandler,
+  hasBrand,
+  isAsync,
+  isClassHandle,
+  isGenerator,
+  isHandle,
+  pop,
+  resolveCell,
+  toPropertyKey,
+} from "./helpers.js";
+import { buildClass } from "./class.js";
 
 function makeGeneratorObject(
   rt: any,
@@ -1772,11 +1592,13 @@ const ByteveilRuntime = {
 };
 
 /** 运行时实例：按函数编号调用字节码函数。 */
+
 export interface RuntimeHandle {
   call(functionId: number, argv?: unknown[], thisArg?: unknown): unknown;
 }
 
 /** 宿主动态 import 实现。 */
+
 export type ImportFn = (
   specifier: unknown,
   options?: unknown,
@@ -1792,6 +1614,7 @@ export interface CreateRuntimeOptions {
 }
 
 /** 用字节码容器创建一个运行时实例。 */
+
 export function createRuntime(
   bytes: Uint8Array,
   options: CreateRuntimeOptions = {},
