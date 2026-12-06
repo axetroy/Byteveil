@@ -1078,13 +1078,17 @@ byteveil/
 │   │       │   ├── serializer.ts
 │   │       │   └── disassembler.ts
 │   │       ├── execute.ts              # 编译产物 → 运行时的执行桥接
+│   │       ├── runtime-core-entry.ts   # 精简运行时入口（仅核心，无类特性）
+│   │       ├── runtime-entry.ts        # 完整运行时入口（核心 + 类特性）
 │   │       ├── runtime/
 │   │       │   ├── frame.ts
-│   │       │   ├── loader.ts           # createRuntime：字节码 → 运行时实例
+│   │       │   ├── loader.ts           # createRuntime：组合核心 + 类特性
 │   │       │   └── vm/                 # 唯一运行时实现（类 + 子模块）
-│   │       │       ├── runtime.ts
+│   │       │       ├── runtime.ts      # 核心解释器 + createCoreRuntime
 │   │       │       ├── helpers.ts
-│   │       │       └── class.ts
+│   │       │       ├── class.ts        # buildClass（仅被类特性引用）
+│   │       │       └── features/
+│   │       │           └── class.ts    # 类 / 私有成员 Opcode 处理器
 │   │       ├── output/
 │   │       │   ├── source-patcher.ts
 │   │       │   ├── wrapper.ts
