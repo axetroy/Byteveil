@@ -115,6 +115,8 @@ export const OP = {
   COPY_LOCAL: 93,
   /** 以常量键取属性：弹出对象，压入 o[key]（u16 常量索引）。 */
   GET_PROP_CONST: 94,
+  /** 连续读取两个局部槽位（两个 u16），一次分发压入两值。 */
+  LOAD_LOCAL2: 95,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -235,6 +237,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.BRAND_CHECK]: { name: "BRAND_CHECK", operand: "argc" },
   [OP.COPY_LOCAL]: { name: "COPY_LOCAL", operand: "depth-index" },
   [OP.GET_PROP_CONST]: { name: "GET_PROP_CONST", operand: "const" },
+  [OP.LOAD_LOCAL2]: { name: "LOAD_LOCAL2", operand: "depth-index" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

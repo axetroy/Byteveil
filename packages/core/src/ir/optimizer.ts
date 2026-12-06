@@ -258,6 +258,23 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
         continue;
       }
 
+      // `load-local a; load-local b` → `load-local2 a b`
+      if (
+        current.op === "load-local" &&
+        next?.op === "load-local" &&
+        current.binding !== undefined &&
+        next.binding !== undefined
+      ) {
+        output.push({
+          op: "load-local2",
+          first: current.binding,
+          second: next.binding,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       output.push(current);
     }
     input = output;

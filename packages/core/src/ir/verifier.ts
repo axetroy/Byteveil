@@ -31,6 +31,8 @@ function stackEffect(instruction: IRInstruction): number {
     case "dup":
     case "load-home":
       return 1;
+    case "load-local2":
+      return 2;
     case "make-class":
       return 0;
     case "make-method":
@@ -162,6 +164,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       if (instruction.op === "copy-local") {
         assertBinding(instruction.source, `块 ${block.id}`);
         assertBinding(instruction.target, `块 ${block.id}`);
+      }
+      if (instruction.op === "load-local2") {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        assertBinding(instruction.second, `块 ${block.id}`);
       }
     }
     if (block.handler !== undefined) {

@@ -487,6 +487,20 @@ function* run(
           );
           break;
         }
+        case 95: {
+          // LOAD_LOCAL2：一次读取两个槽位压栈。
+          const a95 = r.readU16();
+          const b95 = r.readU16();
+          const ca95 = resolveCell(frame, 0, a95);
+          const cb95 = resolveCell(frame, 0, b95);
+          if (!ca95.initialized || !cb95.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          frame.stack.push(ca95.value, cb95.value);
+          break;
+        }
         case 92: {
           const st93 = r.readU16() === 1;
           const r93 = pop(frame.stack);

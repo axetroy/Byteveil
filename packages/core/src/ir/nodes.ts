@@ -41,6 +41,11 @@ export type IRInstruction =
   | { readonly op: "push-const"; readonly value: Constant }
   | { readonly op: "push-undefined" }
   | { readonly op: "load-local"; readonly binding: BindingId }
+  | {
+      readonly op: "load-local2";
+      readonly first: BindingId;
+      readonly second: BindingId;
+    }
   | { readonly op: "store-local"; readonly binding: BindingId }
   | {
       readonly op: "load-up";

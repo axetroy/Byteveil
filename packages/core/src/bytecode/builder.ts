@@ -178,6 +178,12 @@ export class BytecodeBuilder {
     this.emitU16(target);
     return this;
   }
+  loadLocal2(first: number, second: number): this {
+    this.emit(OP.LOAD_LOCAL2);
+    this.emitU16(first);
+    this.emitU16(second);
+    return this;
+  }
   setProp(): this {
     this.emit(OP.SET_PROP);
     return this;
