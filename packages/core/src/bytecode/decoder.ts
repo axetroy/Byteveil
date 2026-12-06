@@ -15,6 +15,7 @@ import {
   type FunctionEntry,
 } from "./container.js";
 import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
+import { createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";
 import { BytecodeFormatError, BytecodeReader } from "./reader.js";
 
@@ -71,7 +72,7 @@ function decodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
 }
 
 /** 将字节数组解码为模块。魔数 / 版本 / 长度非法时抛错。 */
-export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
+export function decode(bytes: Uint8Array): BytecodeModule {
   const reader = new BytecodeReader(bytes, 0, bytes.length);
 
   const magic = reader.readBytes(MAGIC.length);
@@ -89,6 +90,9 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
   }
 
   const featureFlags = reader.readU32();
+  const seed = reader.readU32();
+  const map: OpcodeMap | undefined =
+    seed !== 0 ? createOpcodeMap(seed) : undefined;
 
   const constantCount = reader.readU32();
   if (constantCount > MAX_ENTRIES) {
@@ -144,6 +148,7 @@ export function decode(bytes: Uint8Array, map?: OpcodeMap): BytecodeModule {
   return {
     version,
     featureFlags,
+    seed,
     constants,
     functions,
     exceptions,

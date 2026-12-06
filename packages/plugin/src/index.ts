@@ -36,10 +36,23 @@ function toObfuscateOptions(options: ByteveilPluginOptions): ObfuscateOptions {
     format: options.format ?? "iife",
     seed: options.seed,
     functionName: options.functionName,
-    minify: options.minify,
     fallback: options.fallback,
     obfuscation: options.obfuscation,
   };
+}
+
+/**
+ * 插件负责自动插入运行时 import：obfuscate 产物只引用 `createRuntime`，
+ * 这里在模块顶部补上 `import { createRuntime } from "byteveil/runtime"`。
+ */
+function injectRuntimeImport(
+  code: string,
+  options: ByteveilPluginOptions,
+): string {
+  if (!/\bcreateRuntime\s*\(/.test(code)) return code;
+  if (/\bimport\b[^\n]*\bcreateRuntime\b/.test(code)) return code;
+  const specifier = options.runtimeSpecifier ?? "byteveil/runtime";
+  return `import { createRuntime } from ${JSON.stringify(specifier)};\n${code}`;
 }
 
 /** Vite / Rollup 插件。 */
@@ -52,7 +65,7 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
     transform(code: string, id: string): { code: string; map: null } | null {
       if (!matches(id)) return null;
       const result = obfuscate(code, obfuscateOptions);
-      return { code: result.code, map: null };
+      return { code: injectRuntimeImport(result.code, options), map: null };
     },
   };
 }
@@ -77,9 +90,10 @@ export class ByteveilWebpackPlugin {
               const asset = assets[name];
               const source = asset.source().toString();
               const result = obfuscate(source, obfuscateOptions);
+              const injected = injectRuntimeImport(result.code, this.options);
               assets[name] = {
-                source: () => result.code,
-                size: () => result.code.length,
+                source: () => injected,
+                size: () => injected.length,
                 map: asset.map,
               };
             }

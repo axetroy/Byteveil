@@ -12,6 +12,7 @@ import {
   type Constant,
 } from "./container.js";
 import { instructionSize } from "./isa.js";
+import { createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";
 
 /** 常量池条目的类型标签。 */
@@ -115,13 +116,16 @@ function encodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
   return Uint8Array.from(out);
 }
 
-/** 将模块序列化为字节数组。可传入物理 Opcode 映射以启用随机化。 */
-export function serialize(module: BytecodeModule, map?: OpcodeMap): Uint8Array {
+/** 将模块序列化为字节数组。Opcode 随机化由 `module.seed` 决定（0 为不随机化）。 */
+export function serialize(module: BytecodeModule): Uint8Array {
   const writer = new ByteWriter();
+  const map: OpcodeMap | undefined =
+    module.seed !== 0 ? createOpcodeMap(module.seed) : undefined;
 
   for (const byte of MAGIC) writer.u8(byte);
   writer.u32(module.version);
   writer.u32(module.featureFlags);
+  writer.u32(module.seed >>> 0);
 
   writer.u32(module.constants.length);
   for (const constant of module.constants) writeConstant(writer, constant);

@@ -44,8 +44,7 @@ describe("M5：Opcode 随机化", () => {
 
   it("带映射的序列化 / 反序列化往返可逆", () => {
     const mod = sample();
-    const map = createOpcodeMap(7);
-    const decoded = decode(serialize(mod, map), map);
+    const decoded = decode(serialize({ ...mod, seed: 7 }));
     expect(Array.from(decoded.code)).toEqual(Array.from(mod.code));
     expect(execute(decoded, { args: [2, 3] })).toBe(5);
   });

@@ -123,9 +123,8 @@ export type { CompileOptions, CompileResult } from "./compile.js";
 // —— M3：源码替换与自包含输出 ——
 export { applyEdits } from "./output/source-patcher.js";
 export type { SourceEdit } from "./output/source-patcher.js";
-export { assembleOutput, buildRuntime } from "./output/bundle.js";
+export { assembleOutput, toUint8ArrayLiteral } from "./output/bundle.js";
 export type { OutputFormat } from "./output/bundle.js";
-export { generateRuntime, toUint8ArrayLiteral } from "./runtime/generator.js";
 export {
   createRuntime,
   type RuntimeHandle,

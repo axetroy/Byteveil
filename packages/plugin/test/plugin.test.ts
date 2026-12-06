@@ -9,7 +9,8 @@ describe("@byteveil/plugin", () => {
       `/* @virtualize */ function add(a, b) { return a + b; }`,
       "foo.js",
     );
-    expect(result?.code).toContain("ByteveilRuntime");
+    expect(result?.code).toContain("createRuntime");
+    expect(result?.code).toMatch(/import\s*\{\s*createRuntime\s*\}/);
   });
 
   it("跳过不匹配文件", () => {

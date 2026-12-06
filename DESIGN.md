@@ -771,18 +771,16 @@ Runtime
  └── Optional Debug Hooks
 ```
 
-### 11.1.1 单一运行时与字节输入
+### 11.1.1 可导入运行时与字节输入
 
-自包含运行时只维护一份源码（`runtime/runtime-source.ts`，以真实函数编写并经
-`Function.prototype.toString()` 物化；`runtime/generator.ts` 负责生成产物）：
+运行时只维护一份实现（`runtime/runtime-source.ts`），是普通可导入 ESM 模块：
 
-- 它同时用于发布产物（`obfuscate()` 内联）与开发/编程式执行（`createRuntime()`），
-  因此不存在“开发解释器 + 生成解释器”两套实现需要同步。
-- 运行时输入统一为 `Uint8Array`（字节码容器），不再依赖 base64 / `atob`。
-- `obfuscate()` 默认把字节码嵌入为 `new Uint8Array([...])` 字面量，便于构建插件
-  直接插入原始字节；内嵌运行时默认经 esbuild 压缩（`minify: false` 可关闭）。
-- 产物可自包含（默认）或 `output: "runtimeImport"`：后者只 `import { createRuntime }`
-  （`byteveil/runtime` 或 `@byteveil/core/runtime`）并内联字节码，产物最小（需 `format: "module"`）。
+- 使用方（或其构建插件）`import { createRuntime } from "byteveil/runtime"`；
+  `obfuscate()` 产物**不内嵌运行时**，只引用 `createRuntime`。
+- Vite / Rollup / Webpack 插件会自动在模块顶部插入该 import；也可用
+  `emitRuntimeImport: true` 让 `obfuscate()` 直接写入 import（需 `format: "module"`）。
+- 运行时输入统一为 `Uint8Array` 字节码容器，不再依赖 base64 / `atob`。
+- Opcode 随机化种子写入容器头部，`createRuntime(bytes)` 自描述、无需额外参数。
 - `ir/builder.ts` 产出的 `BytecodeModule.code` 与 `serialize()` 输出均为 `Uint8Array`，
   可与 `createRuntime(bytes)` 直接对接。
 
@@ -1075,7 +1073,7 @@ byteveil/
 │   │       │   ├── interpreter.ts      # 句柄类型与执行入口（单一运行时）
 │   │       │   ├── loader.ts           # createRuntime：字节码 → 运行时实例
 │   │       │   ├── decoder.ts
-│   │       │   └── generator.ts        # RUNTIME_SOURCE：唯一自包含运行时
+│   │       │   └── runtime-source.ts   # 唯一运行时实现（可导入模块）
 │   │       ├── output/
 │   │       │   ├── source-patcher.ts
 │   │       │   ├── wrapper.ts

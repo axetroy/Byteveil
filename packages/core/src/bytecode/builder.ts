@@ -597,6 +597,7 @@ export class BytecodeBuilder {
     return {
       version: FORMAT_VERSION,
       featureFlags: 0,
+      seed: 0,
       constants: this.constants,
       functions,
       exceptions,

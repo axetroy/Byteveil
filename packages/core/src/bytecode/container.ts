@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 4;
+export const FORMAT_VERSION = 5;
 
 /** 常量池可存储的值类型。 */
 export type Constant =
@@ -50,6 +50,8 @@ export interface ExceptionEntry {
 export interface BytecodeModule {
   readonly version: number;
   readonly featureFlags: number;
+  /** Opcode 随机化种子：0 表示逻辑编号未随机化，非 0 时运行时会据此还原映射。 */
+  readonly seed: number;
   readonly constants: readonly Constant[];
   readonly functions: readonly FunctionEntry[];
   readonly exceptions: readonly ExceptionEntry[];

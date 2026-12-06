@@ -2,10 +2,23 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { obfuscate } from "@byteveil/core";
+
+const runtimeEntry = pathToFileURL(
+  join(
+    import.meta.dirname,
+    "..",
+    "..",
+    "packages",
+    "core",
+    "dist",
+    "runtime-entry.js",
+  ),
+).href;
 
 let dir: string;
 
@@ -32,6 +45,8 @@ console.log(f(5));`;
     const { code } = obfuscate(main, {
       sourceType: "module",
       format: "module",
+      emitRuntimeImport: true,
+      runtimeSpecifier: runtimeEntry,
     });
     const out = join(dir, "out.mjs");
     await writeFile(out, code);

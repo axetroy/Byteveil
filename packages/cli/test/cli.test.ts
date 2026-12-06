@@ -2,10 +2,15 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createProgram, reportError } from "../src/app.js";
+
+const runtimeEntry = pathToFileURL(
+  join(import.meta.dirname, "..", "..", "core", "dist", "runtime-entry.js"),
+).href;
 
 let dir: string;
 
@@ -62,7 +67,7 @@ describe("byteveil CLI", () => {
     expect(stdout).toBe("a\nb\n");
   });
 
-  it("build 生成可运行的自包含文件", async () => {
+  it("build 生成引用运行时的产物文件", async () => {
     const input = join(dir, "input.js");
     const out = join(dir, "out.js");
     await writeFile(
@@ -73,8 +78,16 @@ describe("byteveil CLI", () => {
     await runCli(["build", input, "--out", out]);
 
     const code = await readFile(out, "utf8");
-    expect(code).toContain("ByteveilRuntime");
-    const stdout = execFileSync(process.execPath, [out], { encoding: "utf8" });
+    expect(code).toContain("createRuntime");
+    // 引用运行时的产物需要外部提供 createRuntime：这里补上导入后运行。
+    const runnable = join(dir, "out.mjs");
+    await writeFile(
+      runnable,
+      `import { createRuntime } from ${JSON.stringify(runtimeEntry)};\nglobalThis.createRuntime = createRuntime;\n${code}`,
+    );
+    const stdout = execFileSync(process.execPath, [runnable], {
+      encoding: "utf8",
+    });
     expect(stdout.trim()).toBe("5");
   });
 

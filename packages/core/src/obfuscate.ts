@@ -1,6 +1,7 @@
 /**
- * M3/M4 混淆入口：受限 JS → 字节码 → 自包含 .js。
+ * 混淆入口：受限 JS → 字节码 → 依赖导入运行时的产物。
  *
+ * 产物不内嵌运行时，而是引用 `createRuntime`（由使用方 import，或由构建插件自动插入）。
  * 支持 `fallback: "native"` 选择模式：在候选函数中挑选可成功编译者进行虚拟化，
  * 其余保持原生（源码不变）。默认 `fallback: "error"` 保持严格行为。
  */
@@ -12,17 +13,12 @@ import { info, warning } from "./diagnostics/diagnostic.js";
 import { applyEdits } from "./output/source-patcher.js";
 import {
   assembleOutput,
-  buildRuntime,
+  toUint8ArrayLiteral,
   type OutputFormat,
 } from "./output/bundle.js";
 import { serialize } from "./bytecode/serializer.js";
-import { createOpcodeMap } from "./bytecode/opcode-map.js";
-import {
-  collectUsedOpcodes,
-  permuteConstantPool,
-} from "./bytecode/transform.js";
+import { permuteConstantPool } from "./bytecode/transform.js";
 import { compileFunctionNode, functionName } from "./compile.js";
-import { toUint8ArrayLiteral } from "./runtime/generator.js";
 import { AcornParserAdapter } from "./parser/acorn-adapter.js";
 import {
   field,
@@ -40,19 +36,21 @@ export interface ObfuscateOptions {
   seed?: number;
   /** 回退策略：native=保留原生；error=报错（默认）。 */
   fallback?: "native" | "error";
-  /** 是否压缩内嵌运行时（默认 true）。 */
-  minify?: boolean;
-  /** 产物形态：selfContained=内嵌运行时（默认）；runtimeImport=导入运行时。 */
-  output?: "selfContained" | "runtimeImport";
-  /** runtimeImport 时的模块标识符（默认 "byteveil/runtime"）。 */
+  /**
+   * 运行时模块标识符（默认 "byteveil/runtime"）。
+   * 仅用于 `output: "runtimeImport"` 或在插件中自动插入 import 时。
+   */
   runtimeSpecifier?: string;
+  /**
+   * 是否在产物中写入运行时 import（默认 false：由使用方 import 或插件自动插入）。
+   */
+  emitRuntimeImport?: boolean;
   /** 直接提供已序列化字节码（插件 / 编程式），跳过源码编译。 */
   bytecode?: Uint8Array;
   /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
   functionId?: number;
   obfuscation?: {
     constantPoolShuffle?: boolean;
-    trimRuntime?: boolean;
   };
 }
 
@@ -117,7 +115,7 @@ function buildGlobalsInit(ast: { readonly body: readonly unknown[] }): string {
   return `var __bv_globals = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
-/** 用给定目标构建自包含输出。 */
+/** 用给定目标构建产物（不内嵌运行时，引用 createRuntime）。 */
 function buildWithTarget(
   source: string,
   target: FunctionLikeNode,
@@ -126,11 +124,9 @@ function buildWithTarget(
 ): ObfuscateResult {
   const name = functionName(target);
   let bytes: Uint8Array;
-  let map: ReturnType<typeof createOpcodeMap> | undefined;
-  let used: ReturnType<typeof collectUsedOpcodes> | undefined;
 
   if (options.bytecode) {
-    // 外部字节码（插件 / 编程式）：不再编译，运行时不重编号 / 不裁剪。
+    // 外部字节码（插件 / 编程式）：直接使用，不再编译。
     bytes = options.bytecode;
   } else {
     let { module } = compileFunctionNode(target, 0);
@@ -140,38 +136,28 @@ function buildWithTarget(
     ) {
       module = permuteConstantPool(module, options.seed);
     }
-    used = options.obfuscation?.trimRuntime
-      ? collectUsedOpcodes(module)
-      : undefined;
-    map =
-      options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
-    bytes = serialize(module, map);
+    // Opcode 随机化种子随容器一起下发，运行时据此还原物理→逻辑映射。
+    module = { ...module, seed: options.seed ?? 0 };
+    bytes = serialize(module);
   }
 
   const format = options.format ?? "iife";
-
-  let runtimeSource: string;
-  if (options.output === "runtimeImport") {
-    if (format !== "module") {
-      throw new Error(
-        "byteveil: output=runtimeImport requires format=module (imports are not valid in iife/script)",
-      );
-    }
-    const specifier = options.runtimeSpecifier ?? "byteveil/runtime";
-    runtimeSource =
-      `import { createRuntime } from ${JSON.stringify(specifier)};\n` +
-      `${buildGlobalsInit(ast)}var __bv_bytes=${toUint8ArrayLiteral(bytes)};\n` +
-      `var __byteveil=createRuntime(__bv_bytes, typeof __bv_globals!=="undefined"?__bv_globals:undefined, typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined, typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined);\n`;
-  } else {
-    // 内嵌 Uint8Array 字节码 + 压缩后的运行时（自包含产物）。
-    runtimeSource = buildRuntime(
-      bytes,
-      buildGlobalsInit(ast),
-      map,
-      used,
-      options.minify !== false,
+  if (options.emitRuntimeImport === true && format !== "module") {
+    throw new Error(
+      "byteveil: emitRuntimeImport requires format=module (imports are not valid in iife/script)",
     );
   }
+
+  const importLine =
+    options.emitRuntimeImport === true
+      ? `import { createRuntime } from ${JSON.stringify(
+          options.runtimeSpecifier ?? "byteveil/runtime",
+        )};\n`
+      : "";
+  const runtimeSource =
+    importLine +
+    buildGlobalsInit(ast) +
+    `var __byteveil=createRuntime(${toUint8ArrayLiteral(bytes)}, { globals: typeof __bv_globals!=="undefined"?__bv_globals:undefined, importMeta: typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined, importFn: typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined });\n`;
 
   const wrapper = makeWrapper(target, options.functionId ?? 0, source);
   const patched = applyEdits(source, [

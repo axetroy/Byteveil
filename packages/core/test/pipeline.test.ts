@@ -49,11 +49,11 @@ describe("findVirtualizationCandidates", () => {
 });
 
 describe("obfuscate (M3)", () => {
-  it("生成自包含输出", () => {
+  it("产物引用运行时并绑定 __byteveil", () => {
     const { code } = obfuscate(
       `/* @virtualize */ function add(a, b) { return a + b; }`,
     );
-    expect(code).toContain("ByteveilRuntime");
+    expect(code).toContain("createRuntime");
     expect(code).toContain("__byteveil");
   });
 });

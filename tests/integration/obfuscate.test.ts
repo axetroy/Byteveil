@@ -2,10 +2,24 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { obfuscate } from "@byteveil/core";
+
+/** 指向本包 dist 的运行时入口：产物引用 createRuntime，测试里补上导入。 */
+const runtimeEntry = pathToFileURL(
+  join(
+    import.meta.dirname,
+    "..",
+    "..",
+    "packages",
+    "core",
+    "dist",
+    "runtime-entry.js",
+  ),
+).href;
 
 let dir: string;
 
@@ -18,8 +32,11 @@ afterEach(async () => {
 });
 
 async function runNode(code: string): Promise<string> {
-  const file = join(dir, "out.js");
-  await writeFile(file, code);
+  const file = join(dir, "out.mjs");
+  await writeFile(
+    file,
+    `import { createRuntime } from ${JSON.stringify(runtimeEntry)};\nglobalThis.createRuntime = createRuntime;\n${code}`,
+  );
   return execFileSync(process.execPath, [file], { encoding: "utf8" });
 }
 
@@ -131,11 +148,11 @@ console.log(add(2, 3));`;
     expect((await runNode(a)).trim()).toBe("5");
   });
 
-  it("常量池扰动 + Runtime 裁剪输出可运行", async () => {
+  it("常量池扰动 + Opcode 随机化输出可运行", async () => {
     const src = `/* @virtualize */ function f(a) { return a + 1; }\nconsole.log(f(41));`;
     const { code } = obfuscate(src, {
       seed: 1,
-      obfuscation: { constantPoolShuffle: true, trimRuntime: true },
+      obfuscation: { constantPoolShuffle: true },
     });
     expect((await runNode(code)).trim()).toBe("42");
   });

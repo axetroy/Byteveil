@@ -11,7 +11,7 @@ import {
   collectFunctions,
   compileFunctionNode,
   createRuntime,
-  generateRuntime,
+  decode,
   obfuscate,
   serialize,
 } from "@byteveil/core";
@@ -32,55 +32,41 @@ function compileToBytes(source: string, name: string): Uint8Array {
 
 /** 在全新 Node 进程中执行产物，返回 stdout。 */
 function runInNode(code: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "byteveil-bytes-"));
+  const dir = mkdtempSync(join(tmpdir(), "byteveil-runtime-"));
   const file = join(dir, "out.mjs");
   writeFileSync(file, code);
   return execFileSync(process.execPath, [file], { encoding: "utf8" }).trim();
 }
 
-describe("Uint8Array 运行时", () => {
-  it("obfuscate 默认把字节码嵌入为 Uint8Array 字面量", () => {
+/** 指向本包 dist 的运行时入口（供 emitRuntimeImport 测试解析）。 */
+const runtimeEntry = pathToFileURL(
+  join(import.meta.dirname, "..", "dist", "runtime-entry.js"),
+).href;
+
+describe("可导入运行时", () => {
+  it("obfuscate 默认不内嵌运行时，产物引用 createRuntime", () => {
     const { code } = obfuscate(
       `/* @virtualize */ function run(){ return 6 * 7; }\nconsole.log(run());`,
     );
+    expect(code).toContain("createRuntime(");
     expect(code).toContain("new Uint8Array([");
-    expect(runInNode(code)).toBe("42");
+    expect(code).not.toContain("function byteveilRuntimeFactory");
+    // 未注入 import：需要由使用方 / 插件提供 createRuntime。
+    expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
   });
 
-  it("minify:false 时内嵌运行时保留可读源码", () => {
+  it("emitRuntimeImport 写入 import 并可运行", () => {
     const { code } = obfuscate(
-      `/* @virtualize */ function run(){ return 1 + 2; }\nconsole.log(run());`,
-      { minify: false },
-    );
-    expect(code).toContain("function byteveilRuntimeFactory");
-    expect(runInNode(code)).toBe("3");
-  });
-
-  it("默认压缩内嵌运行时", () => {
-    const src = `/* @virtualize */ function run(){ return 1 + 2; }\nconsole.log(run());`;
-    const minified = obfuscate(src, { minify: true }).code;
-    const readable = obfuscate(src, { minify: false }).code;
-    expect(minified.length).toBeLessThan(readable.length);
-    expect(minified).not.toContain("function byteveilRuntimeFactory");
-    expect(runInNode(minified)).toBe("3");
-  });
-
-  it("output=runtimeImport 只 import 运行时（module）", () => {
-    const runtimeEntry = pathToFileURL(
-      join(import.meta.dirname, "..", "dist", "runtime-entry.js"),
-    ).href;
-    const { code } = obfuscate(
-      `/* @virtualize */ function run(){ return 8; }\nexport const v = run();\nconsole.log(v);`,
+      `/* @virtualize */ function run(){ return 3 * 3; }\nexport const v = run();\nconsole.log(v);`,
       {
         format: "module",
         sourceType: "module",
-        output: "runtimeImport",
+        emitRuntimeImport: true,
         runtimeSpecifier: runtimeEntry,
       },
     );
-    expect(code).toContain("import { createRuntime }");
-    expect(code).not.toContain("function byteveilRuntimeFactory");
-    expect(runInNode(code)).toBe("8");
+    expect(code).toMatch(/import\s*\{\s*createRuntime\s*\}/);
+    expect(runInNode(code)).toBe("9");
   });
 
   it("createRuntime 直接用字节码执行", () => {
@@ -90,11 +76,16 @@ describe("Uint8Array 运行时", () => {
     expect(rt.call(0, [41], undefined)).toBe(42);
   });
 
-  it("generateRuntime 接受字节码并生成可运行代码", () => {
-    const bytes = compileToBytes("function run(){ return 5; }", "run");
-    const source = generateRuntime(bytes);
-    const code = `(function () {\n${source}\nconsole.log(__byteveil.call(0, [], undefined));\n})();`;
-    expect(runInNode(code)).toBe("5");
+  it("Opcode 随机化种子写入容器并可往返执行", () => {
+    const withSeed = {
+      ...compileModule("function run(){ return 11; }"),
+      seed: 987654,
+    };
+    const bytes = serialize(withSeed);
+    const decoded = decode(bytes);
+    expect(decoded.seed).toBe(987654);
+    const rt = createRuntime(bytes);
+    expect(rt.call(0, [], undefined)).toBe(11);
   });
 
   it("obfuscate 可用外部字节码（functionId 指定入口）", () => {
@@ -103,7 +94,17 @@ describe("Uint8Array 运行时", () => {
       `function run(){ return 9; }\nconsole.log(run());`,
       { bytecode: bytes, functionId: 0 },
     );
+    expect(code).toContain("createRuntime(");
     expect(code).toContain("new Uint8Array([");
-    expect(runInNode(code)).toBe("9");
   });
 });
+
+/** 编译源码为模块（用于手动设置种子）。 */
+function compileModule(source: string) {
+  const { ast } = new AcornParserAdapter().parse(source, {
+    sourceType: "script",
+    ecmaVersion: "latest",
+  });
+  const fn = collectFunctions(ast)[0]!;
+  return compileFunctionNode(fn, 0).module;
+}

@@ -6,12 +6,27 @@ import { parentPort } from "node:worker_threads";
 import vm from "node:vm";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { build } from "esbuild";
 
 const repo = join(import.meta.dirname, "..", "..");
 
 const { obfuscate } = await import(
   pathToFileURL(join(repo, "packages/core/dist/index.js")).href
 );
+
+// 运行时不再内嵌：把运行时入口打成 IIFE，注入每个 sandbox realm，
+// 保证运行时与用户代码同 realm（异常 instanceof 语义一致）。
+const runtimeBundle = await build({
+  entryPoints: [join(repo, "packages", "core", "dist", "runtime-entry.js")],
+  bundle: true,
+  format: "iife",
+  globalName: "__bv_runtime",
+  platform: "browser",
+  target: "es2022",
+  write: false,
+  logLevel: "silent",
+});
+const runtimeScript = `${runtimeBundle.outputFiles[0].text}\nthis.createRuntime = __bv_runtime.createRuntime;\n`;
 
 const hostStub =
   'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
@@ -42,6 +57,10 @@ function createContext() {
 function runInFreshRealm(prelude, source) {
   const context = createContext();
   try {
+    vm.runInContext(runtimeScript, context, {
+      timeout: 3000,
+      filename: "runtime.js",
+    });
     vm.runInContext(prelude, context, { timeout: 3000, filename: "harness.js" });
     vm.runInContext(source, context, { timeout: 3000, filename: "test262.js" });
     return { ok: true, error: "" };

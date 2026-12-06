@@ -1,11 +1,8 @@
 /**
- * VM 执行入口（单一运行时）。
+ * VM 执行入口。
  *
- * 自包含运行时只维护一份：`runtime/generator.ts` 的 {@link RUNTIME_SOURCE}。
- * 它既被 `obfuscate()` 内联进发布产物，也由 {@link createRuntime} 在开发期 /
- * 编程式场景直接执行，因此开发与发布共用同一实现，不再有第二套解释器。
- *
- * 本模块只保留句柄类型与执行入口；字节码统一以 `Uint8Array` 传入运行时。
+ * 运行时是普通可导入模块（`runtime/runtime-source.ts`，经 `createRuntime` 暴露），
+ * 不再内嵌进产物。本模块保留句柄类型与执行入口；字节码统一以 `Uint8Array` 传入。
  */
 
 import { ByteveilError } from "../diagnostics/diagnostic.js";
