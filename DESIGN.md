@@ -934,26 +934,39 @@ Build B:
 运行时按“核心解释器 + 可选特性处理器”组合：
 
 - 核心解释器的 switch 只内联“几乎所有产物都会用到”的 Opcode；
-- 仅在特定语法出现时才会发射的 Opcode（如定义 `class` 后的
-  `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / 私有成员 / 品牌相关指令）交给可选
-  **特性处理器**：核心 switch 的 `default` 分支查表 `featureHandlers[opcode]`，
-  命中则由处理器执行，未命中才报“invalid opcode”。
+- 仅在特定语法出现时才会发射的 Opcode 交给可选 **特性处理器**：核心 switch
+  的 `default` 分支查表 `featureHandlers[opcode]`，命中则由处理器执行，未命中
+  才报“invalid opcode”。核心 Opcode 不产生额外查表开销。
 
-`obfuscate` 会依据实际使用的 Opcode 计算出
+当前拆分的可选特性：
+
+| 特性 | Opcode | 触发语法 |
+| --- | --- | --- |
+| `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIV*` / `INIT_PRIV` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
+| `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径 |
+
+`obfuscate` 依据实际使用的 Opcode 计算出
 [`RuntimeFeatureSet`](packages/core/src/bytecode/transform.ts) 并随结果返回
-（`result.runtimeFeatures`）。构建插件据此在产物顶部插入合适的运行时入口：
+（`result.runtimeFeatures`）。运行时可从以下入口组合：
 
-| 产物特性 | 插入的 import |
+- `byteveil/runtime`：核心 + 全部特性（默认，向后兼容）；
+- `byteveil/runtime/core`：仅核心；
+- `byteveil/runtime/features/<name>`：单个特性处理器模块。
+
+构建插件据此选择与组合（避免 2^N 个预组合入口）：
+
+| 产物特性 | 插件插入 |
 | --- | --- |
-| 未定义 `class` | `import { createRuntime } from "byteveil/runtime/core"` |
-| 定义了 `class` | `import { createRuntime } from "byteveil/runtime"` |
+| 无可选特性 | `import { createRuntime } from "byteveil/runtime/core"` |
+| 全部可选特性 | `import { createRuntime } from "byteveil/runtime"` |
+| 部分特性 | 导入 `runtime/core` 与用到的 `runtime/features/*`，并就地定义 `createRuntime` 组合 `featureHandlers` |
 
-`byteveil/runtime/core` 仅打包核心解释器，`byteveil/runtime` 额外导入类特性处理器；
-由于包声明 `sideEffects: false`，打包器可对未使用的特性处理器摇树。样例中
-未使用类的产物运行时可从 ~31KB 降到 ~28KB（min 后）。
+由于包声明 `sideEffects: false`，未被导入的特性处理器会被打包器摇树。样例
+（min 后）：完整运行时 ~31.1KB，仅核心 ~27.2KB（≈ −12%）。
 
-后续特性（iterator / using / async 辅助等）沿用同一模式：把手写 Opcode 分支
-从核心 switch 移入独立特性模块，并扩展 `RuntimeFeatureSet` 与插件选择逻辑。
+`AWAIT` / `YIELD` / `YIELD_DELEGATE` / `DISPOSE` 依赖 `run` 生成器的 `yield`，
+无法移出核心解释器，暂不拆分（需“双解释器”才能彻底剔除 async/generator）。
+
 
 
 ## 13. 公共 API 与 CLI
@@ -1088,7 +1101,8 @@ byteveil/
 │   │       │       ├── helpers.ts
 │   │       │       ├── class.ts        # buildClass（仅被类特性引用）
 │   │       │       └── features/
-│   │       │           └── class.ts    # 类 / 私有成员 Opcode 处理器
+│   │       │           ├── class.ts    # 类 / 私有成员 Opcode 处理器
+│   │       │           └── iterator.ts # 迭代器 Opcode 处理器
 │   │       ├── output/
 │   │       │   ├── source-patcher.ts
 │   │       │   ├── wrapper.ts

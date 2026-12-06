@@ -19,6 +19,10 @@
     "./runtime/core": {
       "types": "./dist/runtime-core.d.ts",
       "import": "./dist/runtime-core.js"
+    },
+    "./runtime/features/*": {
+      "types": "./dist/runtime-features/*.d.ts",
+      "import": "./dist/runtime-features/*.js"
     }
   },
   "bin": {

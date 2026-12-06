@@ -109,8 +109,10 @@ export function collectUsedOpcodes(module: BytecodeModule): Set<number> {
 
 /** 可由 Runtime 特性处理器按需裁剪的特性集合。 */
 export interface RuntimeFeatureSet {
-  /** 定义 class / 使用私有成员：需要类特性处理器（`byteveil/runtime`）。 */
+  /** 定义 class / 使用私有成员：需要类特性处理器。 */
   classes: boolean;
+  /** 使用迭代协议（for-of / for-await / 展开 / 解构）：需要迭代器特性处理器。 */
+  iterators: boolean;
 }
 
 /** 仅在定义 class / 私有成员时才发射的 Opcode。 */
@@ -127,6 +129,14 @@ const CLASS_ONLY_OPCODES: readonly number[] = [
   OP.BRAND_CHECK,
 ];
 
+/** 仅在需要迭代协议时才发射的 Opcode。 */
+const ITERATOR_OPCODES: readonly number[] = [
+  OP.GET_ITERATOR,
+  OP.ITERATOR_STEP,
+  OP.ITERATOR_CLOSE,
+  OP.ITERATOR_CLOSE_THROW,
+];
+
 /** 按实际使用的 Opcode 推断所需 Runtime 特性（用于选择精简运行时）。 */
 export function collectRuntimeFeatures(
   module: BytecodeModule,
@@ -134,5 +144,6 @@ export function collectRuntimeFeatures(
   const used = collectUsedOpcodes(module);
   return {
     classes: CLASS_ONLY_OPCODES.some((op) => used.has(op)),
+    iterators: ITERATOR_OPCODES.some((op) => used.has(op)),
   };
 }

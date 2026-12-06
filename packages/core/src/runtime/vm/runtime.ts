@@ -384,56 +384,6 @@ function* run(
           frame.stack.push(rt.__byteveilDynamicHome);
           break;
         }
-        case 81: {
-          const v81 = pop(frame.stack);
-          const m81 = Reflect.get(Object(v81), Symbol.iterator);
-          frame.stack.push(Reflect.apply(m81, v81, []));
-          break;
-        }
-        case 82: {
-          const it82 = pop(frame.stack);
-          const nm82 = Reflect.get(Object(it82), "next");
-          frame.stack.push(Reflect.apply(nm82, it82, []));
-          break;
-        }
-        case 83: {
-          const it83 = pop(frame.stack);
-          const rm83 = Reflect.get(Object(it83), "return");
-          if (rm83 === undefined || rm83 === null) {
-            break;
-          }
-          if (typeof rm83 !== "function") {
-            throw new TypeError(
-              "Byteveil VM: iterator return method is not callable",
-            );
-          }
-          const rr83 = Reflect.apply(rm83, it83, []);
-          if (
-            rr83 === null ||
-            (typeof rr83 !== "object" && typeof rr83 !== "function")
-          ) {
-            throw new TypeError(
-              "Byteveil VM: iterator return method did not return an object",
-            );
-          }
-          break;
-        }
-        case 87: {
-          const it87 = pop(frame.stack);
-          try {
-            const rm87 = Reflect.get(Object(it87), "return");
-            if (
-              rm87 !== undefined &&
-              rm87 !== null &&
-              typeof rm87 === "function"
-            ) {
-              Reflect.apply(rm87, it87, []);
-            }
-          } catch {
-            // body 的 throw 优先，关闭过程中的错误被吞掉
-          }
-          break;
-        }
         case 88:
           frame.stack.push(toPropertyKey(pop(frame.stack)));
           break;

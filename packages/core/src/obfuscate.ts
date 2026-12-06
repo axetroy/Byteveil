@@ -229,7 +229,7 @@ export function obfuscate(
     return {
       code: source,
       diagnostics: [warning("BYV102", "没有可虚拟化的函数，已回退为原生代码")],
-      runtimeFeatures: { classes: false },
+      runtimeFeatures: { classes: false, iterators: false },
     };
   }
 
