@@ -1068,11 +1068,10 @@ byteveil/
 │   │       │   ├── transform.ts
 │   │       │   ├── serializer.ts
 │   │       │   └── disassembler.ts
+│   │       ├── execute.ts              # 编译产物 → 运行时的执行桥接
 │   │       ├── runtime/
 │   │       │   ├── frame.ts
-│   │       │   ├── interpreter.ts      # 句柄类型与执行入口（单一运行时）
 │   │       │   ├── loader.ts           # createRuntime：字节码 → 运行时实例
-│   │       │   ├── decoder.ts
 │   │       │   └── vm/                 # 唯一运行时实现（类 + 子模块）
 │   │       │       ├── runtime.ts
 │   │       │       ├── helpers.ts
