@@ -773,7 +773,7 @@ Runtime
 
 ### 11.1.1 可导入运行时与字节输入
 
-运行时只维护一份实现（`runtime/runtime-source.ts`），是普通可导入 ESM 模块：
+运行时只维护一份实现（`runtime/vm/`，现代语法 + 类型检查 + 类化）：
 
 - 使用方（或其构建插件）`import { createRuntime } from "byteveil/runtime"`；
   `obfuscate()` 产物**不内嵌运行时**，只引用 `createRuntime`。
@@ -1073,7 +1073,10 @@ byteveil/
 │   │       │   ├── interpreter.ts      # 句柄类型与执行入口（单一运行时）
 │   │       │   ├── loader.ts           # createRuntime：字节码 → 运行时实例
 │   │       │   ├── decoder.ts
-│   │       │   └── runtime-source.ts   # 唯一运行时实现（可导入模块）
+│   │       │   └── vm/                 # 唯一运行时实现（类 + 子模块）
+│   │       │       ├── runtime.ts
+│   │       │       ├── helpers.ts
+│   │       │       └── class.ts
 │   │       ├── output/
 │   │       │   ├── source-patcher.ts
 │   │       │   ├── wrapper.ts
