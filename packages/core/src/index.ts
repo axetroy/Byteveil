@@ -131,6 +131,11 @@ export { applyEdits } from "./output/source-patcher.js";
 export type { SourceEdit } from "./output/source-patcher.js";
 export { assembleOutput, buildRuntime, toBase64 } from "./output/bundle.js";
 export type { OutputFormat } from "./output/bundle.js";
-export { generateRuntime } from "./runtime/generator.js";
+export { generateRuntime, toUint8ArrayLiteral } from "./runtime/generator.js";
+export {
+  createRuntime,
+  type RuntimeHandle,
+  type CreateRuntimeOptions,
+} from "./runtime/loader.js";
 export { obfuscate } from "./obfuscate.js";
 export type { ObfuscateOptions, ObfuscateResult } from "./obfuscate.js";

@@ -39,6 +39,12 @@ export interface ObfuscateOptions {
   seed?: number;
   /** 回退策略：native=保留原生；error=报错（默认）。 */
   fallback?: "native" | "error";
+  /** 字节码嵌入形式：bytes=Uint8Array 字面量（默认）；base64=兼容旧格式。 */
+  runtimeEncoding?: "bytes" | "base64";
+  /** 直接提供已序列化字节码（插件 / 编程式），跳过源码编译。 */
+  bytecode?: Uint8Array;
+  /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
+  functionId?: number;
   obfuscation?: {
     constantPoolShuffle?: boolean;
     trimRuntime?: boolean;
@@ -118,20 +124,38 @@ function buildWithTarget(
   ast: ProgramNode,
 ): ObfuscateResult {
   const name = functionName(target);
-  let { module } = compileFunctionNode(target, 0);
+  let bytes: Uint8Array;
+  let map: ReturnType<typeof createOpcodeMap> | undefined;
+  let used: ReturnType<typeof collectUsedOpcodes> | undefined;
 
-  if (options.obfuscation?.constantPoolShuffle && options.seed !== undefined) {
-    module = permuteConstantPool(module, options.seed);
+  if (options.bytecode) {
+    // 外部字节码（插件 / 编程式）：不再编译，运行时不重编号 / 不裁剪。
+    bytes = options.bytecode;
+  } else {
+    let { module } = compileFunctionNode(target, 0);
+    if (
+      options.obfuscation?.constantPoolShuffle &&
+      options.seed !== undefined
+    ) {
+      module = permuteConstantPool(module, options.seed);
+    }
+    used = options.obfuscation?.trimRuntime
+      ? collectUsedOpcodes(module)
+      : undefined;
+    map =
+      options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
+    bytes = serialize(module, map);
   }
-  const used = options.obfuscation?.trimRuntime
-    ? collectUsedOpcodes(module)
-    : undefined;
-  const map =
-    options.seed !== undefined ? createOpcodeMap(options.seed) : undefined;
-  const base64 = toBase64(serialize(module, map));
-  const runtimeSource = buildRuntime(base64, buildGlobalsInit(ast), map, used);
 
-  const wrapper = makeWrapper(target, 0, source);
+  // 默认嵌入 Uint8Array 字面量（编程式 / 插件友好）；base64 仅作兼容。
+  const runtimeSource = buildRuntime(
+    options.runtimeEncoding === "base64" ? toBase64(bytes) : bytes,
+    buildGlobalsInit(ast),
+    map,
+    used,
+  );
+
+  const wrapper = makeWrapper(target, options.functionId ?? 0, source);
   const patched = applyEdits(source, [
     { start: target.start, end: target.end, replacement: wrapper },
   ]);

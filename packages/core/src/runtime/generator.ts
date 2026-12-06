@@ -8,7 +8,7 @@
 
 import type { OpcodeMap } from "../bytecode/opcode-map.js";
 
-const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
+export const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   var MAGIC = [66, 86, 66, 67];
   var FORMAT_VERSION = 4;
   var NO_NAME = 4294967295;
@@ -479,7 +479,9 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   Runtime.prototype.drive = async function () {
     for (;;) {
       for (var i = 0; i < this.tasks.length; i++) {
-        var task = this.tasks[i];
+        // 用 let 捕获每个任务：Promise 回调必须绑定到自己的 task，
+        // 否则多个挂起任务会互相覆写状态（嵌套 async 会死锁）。
+        let task = this.tasks[i];
         if (task.done || task.waiting) { continue; }
         var step;
         try {
@@ -506,8 +508,9 @@ const RUNTIME_SOURCE = `var ByteveilRuntime = (function () {
   };
 
   return {
-    create: function (b64, globals, importMeta, importFn) {
-      var m = decodeBase64(b64);
+    create: function (input, globals, importMeta, importFn) {
+      // 输入既可以是 Uint8Array（推荐，编程式 / 插件），也可以是 base64 字符串（兼容）。
+      var m = typeof input === "string" ? decodeBase64(input) : decode(input);
       var rt = new Runtime(m, globals, importMeta, importFn);
       return {
         call: function (fid, argv, thisArg) {
@@ -581,9 +584,19 @@ function trimRuntimeCases(source: string, used: Set<number>): string {
   return source.slice(0, regionStart) + out + source.slice(regionEnd);
 }
 
-/** 生成“运行时 + 实例”源码，实例绑定到给定字节码（base64）与可选配置。 */
+/** 把字节数组编码为 `new Uint8Array([...])` 字面量（分块避免超大行）。 */
+export function toUint8ArrayLiteral(bytes: Uint8Array): string {
+  const chunk = 0x1000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunk) {
+    parts.push(bytes.subarray(i, i + chunk).join(","));
+  }
+  return `new Uint8Array([${parts.join(",")}])`;
+}
+
+/** 生成“运行时 + 实例”源码：字节码以 Uint8Array 字面量或 base64 嵌入。 */
 export function generateRuntime(
-  base64: string,
+  bytecode: Uint8Array | string,
   globalsInit = "",
   map?: OpcodeMap,
   usedOpcodes?: Set<number>,
@@ -591,5 +604,14 @@ export function generateRuntime(
   let source = RUNTIME_SOURCE;
   if (usedOpcodes) source = trimRuntimeCases(source, usedOpcodes);
   if (map) source = applyOpcodeMap(source, map);
-  return `${source}\n${globalsInit}\nvar __byteveil = ByteveilRuntime.create(${JSON.stringify(base64)}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined, typeof __bv_import_meta !== "undefined" ? __bv_import_meta : undefined, typeof __bv_import_fn !== "undefined" ? __bv_import_fn : undefined);\n`;
+
+  let prelude = "";
+  let instance = "";
+  if (typeof bytecode === "string") {
+    instance = JSON.stringify(bytecode);
+  } else {
+    prelude = `var __bv_bytes = ${toUint8ArrayLiteral(bytecode)};\n`;
+    instance = "__bv_bytes";
+  }
+  return `${source}\n${globalsInit}\n${prelude}var __byteveil = ByteveilRuntime.create(${instance}, typeof __bv_globals !== "undefined" ? __bv_globals : undefined, typeof __bv_import_meta !== "undefined" ? __bv_import_meta : undefined, typeof __bv_import_fn !== "undefined" ? __bv_import_fn : undefined);\n`;
 }

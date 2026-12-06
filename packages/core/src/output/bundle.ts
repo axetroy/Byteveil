@@ -23,12 +23,12 @@ export function toBase64(bytes: Uint8Array): string {
 
 /** 生成“运行时 + 实例”源码（可注入全局对象初始化、物理映射与裁剪集合）。 */
 export function buildRuntime(
-  base64: string,
+  bytecode: Uint8Array | string,
   globalsInit = "",
   map?: OpcodeMap,
   usedOpcodes?: Set<number>,
 ): string {
-  return generateRuntime(base64, globalsInit, map, usedOpcodes);
+  return generateRuntime(bytecode, globalsInit, map, usedOpcodes);
 }
 
 /** 拆分可选的 hashbang（#!...）与正文。 */
