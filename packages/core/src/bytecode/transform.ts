@@ -64,7 +64,7 @@ export function permuteConstantPool(
   let pos = 0;
   while (pos < code.length) {
     const op = code[pos]!;
-    const size = instructionSize(op);
+    const size = instructionSize(op, module.targetWidth);
     const operand = isOpcode(op) ? OPCODE_INFO[op].operand : undefined;
     if (operand === "const" || operand === "name") {
       const oldIndex = readU16(code, pos + 1);
@@ -102,7 +102,7 @@ export function collectUsedOpcodes(module: BytecodeModule): Set<number> {
   while (pos < code.length) {
     const op = code[pos]!;
     used.add(op);
-    pos += instructionSize(op);
+    pos += instructionSize(op, module.targetWidth);
   }
   return used;
 }

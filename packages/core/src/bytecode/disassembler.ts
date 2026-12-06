@@ -66,7 +66,12 @@ export function disassemble(module: BytecodeModule): string {
       }
       const info = OPCODE_INFO[op];
       let operand = "";
-      if (info.operand === "target" || info.operand === "ctor") {
+      if (info.operand === "target") {
+        operand =
+          module.targetWidth === 2
+            ? ` ${readU16(module.code, pos + 1)}`
+            : ` ${readU32(module.code, pos + 1)}`;
+      } else if (info.operand === "ctor") {
         operand = ` ${readU32(module.code, pos + 1)}`;
       } else if (info.operand === "depth-index") {
         operand = ` ${readU16(module.code, pos + 1)} ${readU16(module.code, pos + 3)}`;
@@ -77,7 +82,7 @@ export function disassemble(module: BytecodeModule): string {
         operand = ` ${readU16(module.code, pos + 1)}`;
       }
       lines.push(`  ${pos}: ${info.name}${operand}`);
-      pos += instructionSize(op);
+      pos += instructionSize(op, module.targetWidth);
     }
   });
 

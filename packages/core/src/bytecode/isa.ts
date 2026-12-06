@@ -7,6 +7,8 @@
  * 后续可替换为变长整数编码以压缩体积。
  */
 
+import type { TargetWidth } from "./container.js";
+
 /** 逻辑 Opcode 编号表。新增指令只在末尾追加，避免破坏既有编号。 */
 export const OP = {
   NOP: 0,
@@ -257,11 +259,16 @@ export function opcodeName(op: number): string {
  * - depth-index：5（两个 u16）
  * - 其余（slot / const / name / argc）：3（u16）
  */
-export function instructionSize(op: number): number {
+/** 逻辑 Opcode 编码后的字节长度。`targetWidth` 决定跳转目标的位宽（默认 4）。 */
+export function instructionSize(
+  op: number,
+  targetWidth: TargetWidth = 4,
+): number {
   if (!isOpcode(op)) return -1;
   const operand = OPCODE_INFO[op].operand;
   if (operand === "none") return 1;
-  if (operand === "target" || operand === "ctor") return 5;
+  if (operand === "ctor") return 5;
+  if (operand === "target") return 1 + targetWidth;
   if (operand === "depth-index") return 5;
   return 3;
 }

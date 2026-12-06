@@ -15,8 +15,8 @@ import type {
   Terminator,
   UnaryOperator,
 } from "../ir/nodes.js";
-import { BytecodeBuilder } from "./builder.js";
-import type { BytecodeModule } from "./container.js";
+import { BytecodeBuilder, JumpTargetOverflowError } from "./builder.js";
+import type { BytecodeModule, TargetWidth } from "./container.js";
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
@@ -35,57 +35,67 @@ export function compileFunctionIRs(
   irs: FunctionIR[],
   slotMap?: Map<BindingId, number>,
 ): BytecodeModule {
-  const builder = new BytecodeBuilder();
+  const emitModule = (targetWidth: TargetWidth): BytecodeModule => {
+    const builder = new BytecodeBuilder(targetWidth);
 
-  for (const ir of irs) {
-    // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
-    const slotOf = slotMap ?? buildSlotOf(ir);
+    for (const ir of irs) {
+      // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
+      const slotOf = slotMap ?? buildSlotOf(ir);
 
-    builder.beginFunction({
-      name: ir.name,
-      paramCount: ir.params.length,
-      length: ir.length,
-      localCount: ir.params.length + ir.locals.length,
-      flags:
-        (ir.async ? 1 : 0) |
-        (ir.strict ? 2 : 0) |
-        (ir.generator ? 4 : 0) |
-        (ir.arrow ? 8 : 0) |
-        (ir.derived ? 16 : 0),
-    });
+      builder.beginFunction({
+        name: ir.name,
+        paramCount: ir.params.length,
+        length: ir.length,
+        localCount: ir.params.length + ir.locals.length,
+        flags:
+          (ir.async ? 1 : 0) |
+          (ir.strict ? 2 : 0) |
+          (ir.generator ? 4 : 0) |
+          (ir.arrow ? 8 : 0) |
+          (ir.derived ? 16 : 0),
+      });
 
-    const offsets = new Map<BlockId, { start: number; end: number }>();
-    for (const block of ir.blocks) {
-      const start = builder.currentFunctionLength;
-      builder.label(blockLabel(block.id));
-      for (const instruction of block.instructions) {
-        // prologue-end：生成器函数标记，记录 bodyOffset，不发射字节码。
-        if (instruction.op === "prologue-end") {
-          if (ir.generator) {
-            builder.setBodyOffset(builder.currentFunctionLength);
+      const offsets = new Map<BlockId, { start: number; end: number }>();
+      for (const block of ir.blocks) {
+        const start = builder.currentFunctionLength;
+        builder.label(blockLabel(block.id));
+        for (const instruction of block.instructions) {
+          // prologue-end：生成器函数标记，记录 bodyOffset，不发射字节码。
+          if (instruction.op === "prologue-end") {
+            if (ir.generator) {
+              builder.setBodyOffset(builder.currentFunctionLength);
+            }
+            continue;
           }
-          continue;
+          emitInstruction(builder, instruction, slotOf);
         }
-        emitInstruction(builder, instruction, slotOf);
+        emitTerminator(builder, block.terminator);
+        offsets.set(block.id, { start, end: builder.currentFunctionLength });
       }
-      emitTerminator(builder, block.terminator);
-      offsets.set(block.id, { start, end: builder.currentFunctionLength });
+
+      // 为带处理器的块生成异常表项。
+      for (const block of ir.blocks) {
+        if (block.handler === undefined) continue;
+        const region = offsets.get(block.id);
+        const handler = offsets.get(block.handler);
+        if (region && handler) {
+          builder.addException(region.start, region.end, handler.start);
+        }
+      }
+
+      builder.endFunction();
     }
 
-    // 为带处理器的块生成异常表项。
-    for (const block of ir.blocks) {
-      if (block.handler === undefined) continue;
-      const region = offsets.get(block.id);
-      const handler = offsets.get(block.handler);
-      if (region && handler) {
-        builder.addException(region.start, region.end, handler.start);
-      }
-    }
+    return builder.build();
+  };
 
-    builder.endFunction();
+  // 优先使用 u16 绝对跳转（更小）；代码段超出 u16 可寻址范围时回退 u32。
+  try {
+    return emitModule(2);
+  } catch (error) {
+    if (error instanceof JumpTargetOverflowError) return emitModule(4);
+    throw error;
   }
-
-  return builder.build();
 }
 
 /** 编译单个函数 IR（保留旧接口）。 */

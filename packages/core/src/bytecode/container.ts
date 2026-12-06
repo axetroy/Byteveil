@@ -9,7 +9,10 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 7;
+export const FORMAT_VERSION = 8;
+
+/** 跳转目标操作数的位宽：代码段可容纳 u16 绝对偏移时用 2，否则回退 4。 */
+export type TargetWidth = 2 | 4;
 
 /** 常量池可存储的值类型。 */
 export type Constant =
@@ -50,6 +53,8 @@ export interface ExceptionEntry {
 export interface BytecodeModule {
   readonly version: number;
   readonly featureFlags: number;
+  /** 跳转目标操作数位宽（2 或 4 字节）。 */
+  readonly targetWidth: TargetWidth;
   /** Opcode 随机化种子：0 表示逻辑编号未随机化，非 0 时运行时会据此还原映射。 */
   readonly seed: number;
   readonly constants: readonly Constant[];

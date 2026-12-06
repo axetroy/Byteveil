@@ -13,6 +13,7 @@ import {
   type Constant,
   type ExceptionEntry,
   type FunctionEntry,
+  type TargetWidth,
 } from "./container.js";
 import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
 import { createOpcodeMap } from "./opcode-map.js";
@@ -51,7 +52,11 @@ function readConstant(reader: BytecodeReader): Constant {
 }
 
 /** 将物理代码翻译回逻辑代码（仅翻译 Opcode 字节）。 */
-function decodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
+function decodeCode(
+  code: Uint8Array,
+  targetWidth: TargetWidth,
+  map?: OpcodeMap,
+): Uint8Array {
   if (!map) return code;
   const out: number[] = [];
   let pos = 0;
@@ -63,7 +68,7 @@ function decodeCode(code: Uint8Array, map?: OpcodeMap): Uint8Array {
         `invalid physical opcode ${physical} @ ${pos}`,
       );
     }
-    const size = instructionSize(logical);
+    const size = instructionSize(logical, targetWidth);
     out.push(logical);
     for (let i = 1; i < size; i++) out.push(code[pos + i]!);
     pos += size;
@@ -90,6 +95,13 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
 
   const featureFlags = reader.readU32();
+  const targetWidthRaw = reader.readU8();
+  if (targetWidthRaw !== 2 && targetWidthRaw !== 4) {
+    throw new BytecodeFormatError(
+      `unsupported target width: ${targetWidthRaw} (expected 2 or 4)`,
+    );
+  }
+  const targetWidth: TargetWidth = targetWidthRaw;
   const seed = reader.readU32();
   const map: OpcodeMap | undefined =
     seed !== 0 ? createOpcodeMap(seed) : undefined;
@@ -143,11 +155,16 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
 
   // 剩余字节即代码段（按映射翻译为逻辑代码）。
-  const code = decodeCode(reader.readBytes(reader.remaining()), map);
+  const code = decodeCode(
+    reader.readBytes(reader.remaining()),
+    targetWidth,
+    map,
+  );
 
   return {
     version,
     featureFlags,
+    targetWidth,
     seed,
     constants,
     functions,
@@ -177,18 +194,23 @@ export function validateModule(module: BytecodeModule): void {
       if (!isOpcode(op)) {
         throw new BytecodeFormatError(`invalid opcode ${op} @ ${pos}`);
       }
-      const size = instructionSize(op);
+      const size = instructionSize(op, module.targetWidth);
       if (size < 0 || pos + size > end) {
         throw new BytecodeFormatError(`instruction truncated @ ${pos}`);
       }
       const operand = OPCODE_INFO[op].operand;
       if (operand === "target") {
-        const value =
-          code[pos + 1]! |
-          (code[pos + 2]! << 8) |
-          (code[pos + 3]! << 16) |
-          (code[pos + 4]! << 24);
-        const u = value >>> 0;
+        let u: number;
+        if (module.targetWidth === 2) {
+          u = code[pos + 1]! | (code[pos + 2]! << 8);
+        } else {
+          const value =
+            code[pos + 1]! |
+            (code[pos + 2]! << 8) |
+            (code[pos + 3]! << 16) |
+            (code[pos + 4]! << 24);
+          u = value >>> 0;
+        }
         if (u < fn.codeOffset || u > end) {
           throw new BytecodeFormatError(
             `跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,

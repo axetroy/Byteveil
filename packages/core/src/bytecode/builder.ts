@@ -14,9 +14,18 @@ import {
   type FunctionEntry,
 } from "./container.js";
 import { OP, type Opcode } from "./isa.js";
+import type { TargetWidth } from "./container.js";
+
+/** 跳转目标超出所选位宽时抛出，用于触发宽编码重建。 */
+export class JumpTargetOverflowError extends Error {
+  constructor(target: number) {
+    super(`jump target ${target} does not fit in configured width`);
+    this.name = "JumpTargetOverflowError";
+  }
+}
 
 interface Fixup {
-  /** u32 操作数在函数代码中的起始下标。 */
+  /** 跳转目标操作数在函数代码中的起始下标。 */
   pos: number;
   label: string;
 }
@@ -48,6 +57,8 @@ export class BytecodeBuilder {
   private readonly constantKeys = new Map<string, number>();
   private readonly functions: FunctionState[] = [];
   private current: FunctionState | null = null;
+
+  constructor(private readonly targetWidth: TargetWidth = 4) {}
 
   /** 加入常量池（按值去重），返回常量索引。 */
   addConstant(value: Constant): number {
@@ -116,8 +127,24 @@ export class BytecodeBuilder {
     this.fn().code.push(v & 0xff, (v >>> 8) & 0xff);
   }
 
-  /** 跳转目标为绝对偏移，保持 4 字节。 */
+  /** 跳转目标为绝对偏移；宽度由 `targetWidth` 决定（u16 或 u32）。 */
   private emitTarget(value: number): void {
+    const fn = this.fn();
+    if (this.targetWidth === 2) {
+      fn.code.push(value & 0xff, (value >>> 8) & 0xff);
+    } else {
+      const v = value >>> 0;
+      fn.code.push(
+        v & 0xff,
+        (v >>> 8) & 0xff,
+        (v >>> 16) & 0xff,
+        (v >>> 24) & 0xff,
+      );
+    }
+  }
+
+  /** 构造器函数编号固定 4 字节（NO_NAME 哨兵需要 32 位）。 */
+  private emitCtor(value: number): void {
     const v = value >>> 0;
     this.fn().code.push(
       v & 0xff,
@@ -322,12 +349,12 @@ export class BytecodeBuilder {
   }
   makeClass(ctor: number): this {
     this.emit(OP.MAKE_CLASS);
-    this.emitTarget(ctor);
+    this.emitCtor(ctor);
     return this;
   }
   makeDerivedClass(ctor: number): this {
     this.emit(OP.MAKE_DERIVED_CLASS);
-    this.emitTarget(ctor);
+    this.emitCtor(ctor);
     return this;
   }
   makeMethod(functionId: number): this {
@@ -588,10 +615,16 @@ export class BytecodeBuilder {
         if (labelPos === undefined)
           throw new Error(`undefined label: ${fix.label}`);
         const absolute = (base + labelPos) >>> 0;
-        fn.code[fix.pos] = absolute & 0xff;
-        fn.code[fix.pos + 1] = (absolute >>> 8) & 0xff;
-        fn.code[fix.pos + 2] = (absolute >>> 16) & 0xff;
-        fn.code[fix.pos + 3] = (absolute >>> 24) & 0xff;
+        if (this.targetWidth === 2) {
+          if (absolute > 0xffff) throw new JumpTargetOverflowError(absolute);
+          fn.code[fix.pos] = absolute & 0xff;
+          fn.code[fix.pos + 1] = (absolute >>> 8) & 0xff;
+        } else {
+          fn.code[fix.pos] = absolute & 0xff;
+          fn.code[fix.pos + 1] = (absolute >>> 8) & 0xff;
+          fn.code[fix.pos + 2] = (absolute >>> 16) & 0xff;
+          fn.code[fix.pos + 3] = (absolute >>> 24) & 0xff;
+        }
       }
       functions.push({
         nameIndex: fn.nameIndex,
@@ -620,6 +653,7 @@ export class BytecodeBuilder {
     return {
       version: FORMAT_VERSION,
       featureFlags: 0,
+      targetWidth: this.targetWidth,
       seed: 0,
       constants: this.constants,
       functions,

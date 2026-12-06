@@ -613,12 +613,12 @@ function* run(
           frame.stack.push(-pop(frame.stack));
           break;
         case 18: {
-          const t18 = r.readU32();
+          const t18 = module.targetWidth === 2 ? r.readU16() : r.readU32();
           r.pos = t18;
           break;
         }
         case 19: {
-          const t19 = r.readU32();
+          const t19 = module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!pop(frame.stack)) {
             r.pos = t19;
           }
