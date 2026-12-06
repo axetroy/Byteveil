@@ -95,6 +95,8 @@ export type ParamPattern =
       readonly kind: "identifier";
       readonly binding: BindingId;
       readonly name?: string;
+      /** 相对当前函数的环境深度；赋值目标可写到外层绑定。 */
+      readonly depth?: number;
     }
   | {
       readonly kind: "global";
@@ -303,6 +305,15 @@ export class ScopeAnalyzer {
     if (resolved) {
       const binding = this.bindings.get(resolved.binding);
       if (binding) binding.referenced = true;
+    }
+  }
+
+  /** 写入既有绑定时拒绝 const（早期错误，与原生 JS 一致）。 */
+  private assertWritable(ref: ResolvedRef | null, node: Node): void {
+    if (!ref) return; // 隐式全局不是 const 绑定
+    if (this.bindings.get(ref.binding)?.kind === "const") {
+      const name = String(field(node, "name"));
+      throw new SyntaxError(`Assignment to constant variable '${name}'`);
     }
   }
 
@@ -606,11 +617,17 @@ export class ScopeAnalyzer {
           // 未绑定标识符：隐式全局赋值。
           return { kind: "global", name };
         }
+        this.assertWritable(ref, node);
         ctx.analyzed.references.set(node, {
           binding: ref.binding,
           depth: ref.depth,
         });
-        return { kind: "identifier", binding: ref.binding, name };
+        return {
+          kind: "identifier",
+          binding: ref.binding,
+          name,
+          depth: ref.depth,
+        };
       }
       case "AssignmentPattern": {
         const left = this.resolvePattern(asNode(field(node, "left"))!, ctx);
@@ -648,10 +665,16 @@ export class ScopeAnalyzer {
           computed: boolean;
           value: ParamPattern;
         }[] = [];
+        let rest: ParamPattern | undefined;
         if (Array.isArray(props)) {
           for (const prop of props) {
             const p = asNode(prop);
-            if (!p || p.type !== "Property") {
+            if (!p) continue;
+            if (p.type === "RestElement") {
+              rest = this.resolvePattern(asNode(field(p, "argument"))!, ctx);
+              continue;
+            }
+            if (p.type !== "Property") {
               throw new Error("M4: unsupported object property type");
             }
             const computed = field(p, "computed") === true;
@@ -662,7 +685,7 @@ export class ScopeAnalyzer {
             properties.push({ key: asNode(field(p, "key"))!, computed, value });
           }
         }
-        return { kind: "object", properties };
+        return { kind: "object", properties, rest };
       }
       case "ArrayPattern": {
         const elems = field(node, "elements");
@@ -1604,7 +1627,9 @@ export class ScopeAnalyzer {
     if (!node) return;
     if (node.type === "Identifier") {
       const name = String(field(node, "name"));
-      ctx.analyzed.references.set(node, this.resolve(ctx, name));
+      const ref = this.resolve(ctx, name);
+      this.assertWritable(ref, node);
+      ctx.analyzed.references.set(node, ref);
     } else if (node.type === "MemberExpression") {
       // 成员目标（obj.k / obj[k]）：成员表达式不是绑定，直接注册为
       // member 模式，IR 端用 set-property 写回。
@@ -1635,7 +1660,9 @@ export class ScopeAnalyzer {
   private visitUpdateTarget(node: Node | undefined, ctx: FuncContext): void {
     if (node && node.type === "Identifier") {
       const name = String(field(node, "name"));
-      this.recordRead(node, ctx, this.resolve(ctx, name));
+      const ref = this.resolve(ctx, name);
+      this.assertWritable(ref, node);
+      this.recordRead(node, ctx, ref);
     } else if (node && node.type === "MemberExpression") {
       this.visitExpression(asNode(field(node, "object")), ctx);
       if (field(node, "computed") === true) {

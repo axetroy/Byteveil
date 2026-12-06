@@ -255,7 +255,7 @@ export class IRBuilder {
   private initPattern(pattern: ParamPattern): void {
     switch (pattern.kind) {
       case "identifier":
-        this.emit({ op: "store-local", binding: pattern.binding });
+        this.storeBinding(pattern.binding, pattern.depth ?? 0);
         return;
 
       case "global":

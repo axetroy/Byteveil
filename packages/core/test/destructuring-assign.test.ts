@@ -93,8 +93,10 @@ describe("解构赋值目标（对象 / 数组 / 成员 / 循环）", () => {
     expectVM(src, "f", 4);
   });
 
-  // 对象 rest 赋值暂不支持（M4 限制：declarationPatterns 中 RestElement
-  // 在对象属性的 value 位置尚未被 declarePattern 处理），待后续补充。
+  it("对象剩余模式解构赋值", () => {
+    const src = `function f() { var a, rest; ({ a, ...rest } = { a: 1, b: 2 }); return a + rest.b; }`;
+    expectVM(src, "f", 3);
+  });
 
   it("连续解构赋值", () => {
     const src = `function f() { var a, b; ([a, b] = [1, 2]); ({ a, b } = { a: 10, b: 20 }); return a + b; }`;
