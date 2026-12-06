@@ -275,6 +275,55 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
         continue;
       }
 
+      // `dup; store-local b; pop` → `store-local b`（丢弃的表达式语句 / 复合赋值）
+      if (
+        current.op === "dup" &&
+        next?.op === "store-local" &&
+        third?.op === "pop"
+      ) {
+        output.push(next);
+        i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `dup; store-up d b; pop` → `store-up d b`
+      if (
+        current.op === "dup" &&
+        next?.op === "store-up" &&
+        third?.op === "pop"
+      ) {
+        output.push(next);
+        i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `store-local b; load-local b` → `dup; store-local b`
+      if (
+        current.op === "store-local" &&
+        next?.op === "load-local" &&
+        current.binding === next.binding
+      ) {
+        output.push({ op: "dup" }, current);
+        i += 1;
+        changed = true;
+        continue;
+      }
+
+      // `store-up d b; load-up d b` → `dup; store-up d b`
+      if (
+        current.op === "store-up" &&
+        next?.op === "load-up" &&
+        current.depth === next.depth &&
+        current.binding === next.binding
+      ) {
+        output.push({ op: "dup" }, current);
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       output.push(current);
     }
     input = output;
