@@ -17,6 +17,7 @@ describe("byteveil 插件：按特性选择运行时入口", () => {
   it("无可选特性时插入精简运行时", () => {
     const result = byteveilPlugin().transform(PLAIN, "/src/a.js");
     expect(result?.code).toContain('from "byteveil/runtime/core"');
+    expect(result?.code).toContain("createCoreRuntime as createRuntime");
   });
 
   it("仅迭代器特性时组合核心 + 迭代器模块", () => {

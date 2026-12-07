@@ -140,7 +140,8 @@ function injectRuntimeImport(
   const active = FEATURE_MODULES.filter((m) => runtimeFeatures[m.key]);
 
   if (active.length === 0) {
-    return `import { createRuntime } from ${JSON.stringify(
+    // 精简入口导出的是 createCoreRuntime；用别名保持产物统一的 createRuntime 调用。
+    return `import { createCoreRuntime as createRuntime } from ${JSON.stringify(
       `${base}/core`,
     )};\n${code}`;
   }
