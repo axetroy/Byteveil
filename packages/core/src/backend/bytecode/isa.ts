@@ -131,6 +131,10 @@ export const OP = {
   HAS_PRIV: 100,
   /** 为循环变量的绑定换一个新 Cell：实现 let/const 每轮迭代的独立绑定。 */
   REFRESH_BINDING: 103,
+  /** 把绑定标记为 let/const/class（TDZ）：初始化前读写抛 ReferenceError。 */
+  MARK_TDZ: 104,
+  /** 声明初始化：写入绑定并清除 TDZ；不触发“赋值到未初始化绑定”检查。 */
+  INIT_BINDING: 105,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -183,6 +187,8 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
   [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot" },
   [OP.REFRESH_BINDING]: { name: "REFRESH_BINDING", operand: "slot" },
+  [OP.MARK_TDZ]: { name: "MARK_TDZ", operand: "slot" },
+  [OP.INIT_BINDING]: { name: "INIT_BINDING", operand: "slot" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

@@ -296,7 +296,13 @@ function emitInstruction(
       builder.hasPriv(instruction.priv);
       return;
     case "refresh-binding":
-      builder.refreshBinding(instruction.binding);
+      builder.refreshBinding(requireSlot(slotOf, instruction.binding));
+      return;
+    case "mark-tdz":
+      builder.markTdz(requireSlot(slotOf, instruction.binding));
+      return;
+    case "init-binding":
+      builder.initBinding(requireSlot(slotOf, instruction.binding));
       return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);

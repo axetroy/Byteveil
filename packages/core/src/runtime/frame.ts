@@ -10,6 +10,8 @@ export interface Cell {
   initialized: boolean;
   /** 不可变绑定（如类名内部绑定）：再次写入抛 TypeError。 */
   constant?: boolean;
+  /** let/const/class 绑定：初始化前读写都抛 ReferenceError（TDZ）。 */
+  tdz?: boolean;
 }
 
 export interface EnvironmentRecord {

@@ -369,6 +369,12 @@ function* run(
           if (c4.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
+          // TDZ：对 let/const/class 绑定赋值时，若尚未初始化则抛 ReferenceError。
+          if (c4.tdz === true && !c4.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
           c4.value = pop(frame.stack);
           c4.initialized = true;
           break;
@@ -583,8 +589,21 @@ function* run(
             value: oldCell ? oldCell.value : undefined,
             initialized: oldCell ? oldCell.initialized : false,
             constant: oldCell?.constant,
+            tdz: oldCell?.tdz,
           };
           frame.environment = { parent: oldEnv.parent, cells: newCells };
+          break;
+        }
+        case 104: {
+          // MARK_TDZ：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
+          resolveCell(frame, 0, r.readOperand()).tdz = true;
+          break;
+        }
+        case 105: {
+          // INIT_BINDING：声明初始化，写入并清除 TDZ。
+          const c105 = resolveCell(frame, 0, r.readOperand());
+          c105.value = pop(frame.stack);
+          c105.initialized = true;
           break;
         }
         case 20: {
@@ -776,6 +795,11 @@ function* run(
           const c37 = resolveCell(frame, d37, s37);
           if (c37.constant === true) {
             throw new TypeError("Assignment to constant variable");
+          }
+          if (c37.tdz === true && !c37.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
           }
           c37.value = pop(frame.stack);
           c37.initialized = true;

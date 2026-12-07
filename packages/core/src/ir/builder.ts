@@ -137,6 +137,19 @@ export class IRBuilder {
   }
 
   compileBody(): void {
+    // let/const/class 绑定在函数入口处于 TDZ：先标记，随后读写都受运行时
+    // 检查约束，直到对应的声明初始化（init-binding）写入值。
+    for (const binding of this.analyzed.bindings.values()) {
+      if (
+        binding.functionId === this.analyzed.id &&
+        (binding.kind === "let" || binding.kind === "const") &&
+        // 隐藏绑定（@this / @arguments / @newTarget）由 prologue 直接写入，
+        // 其 TDZ 语义依赖 initialized 标志，不走用户 let/const 的写检查。
+        !binding.name.startsWith("@")
+      ) {
+        this.emit({ op: "mark-tdz", binding: binding.id });
+      }
+    }
     this.compilePrologue();
     // 生成器函数：发射 prologue-end 标记，供编译器记录 bodyOffset。
     if (this.analyzed.generator) {
@@ -170,7 +183,7 @@ export class IRBuilder {
       if (pattern.kind === "rest") {
         // rest：从固定参数之后收集实参为数组。
         this.emit({ op: "rest", start: fixed });
-        this.initPattern(pattern.argument);
+        this.initPattern(pattern.argument, true);
       } else {
         const temp = temps[i];
         if (temp === undefined) {
@@ -181,7 +194,7 @@ export class IRBuilder {
           continue;
         }
         this.emit({ op: "load-local", binding: temp });
-        this.initPattern(pattern);
+        this.initPattern(pattern, true);
       }
     }
 
@@ -256,10 +269,10 @@ export class IRBuilder {
     this.preparedMemberRefs.set(target, { objTemp, keyTemp, valueTemp });
   }
 
-  private initPattern(pattern: ParamPattern): void {
+  private initPattern(pattern: ParamPattern, isDeclaration = false): void {
     switch (pattern.kind) {
       case "identifier":
-        this.storeBinding(pattern.binding, pattern.depth ?? 0);
+        this.storeBinding(pattern.binding, pattern.depth ?? 0, isDeclaration);
         return;
 
       case "global":
@@ -366,13 +379,13 @@ export class IRBuilder {
         }
         this.terminate({ op: "jump", target: endBlock.id });
         this.start(endBlock.id);
-        this.initPattern(pattern.left);
+        this.initPattern(pattern.left, isDeclaration);
         return;
       }
 
       case "rest":
         // rest 只能出现在末尾，其 argument 为标识符或模式
-        this.initPattern(pattern.argument);
+        this.initPattern(pattern.argument, isDeclaration);
         return;
 
       case "object": {
@@ -411,7 +424,7 @@ export class IRBuilder {
             this.emit({ op: "push-const", value: name });
           }
           this.emit({ op: "get-property" });
-          this.initPattern(prop.value);
+          this.initPattern(prop.value, isDeclaration);
         }
         // 对象 rest：复制所有自有可枚举属性，再删除已消费键。
         if (pattern.rest) {
@@ -444,7 +457,7 @@ export class IRBuilder {
             this.emit({ op: "pop" });
           }
           this.emit({ op: "load-local", binding: restTemp });
-          this.initPattern(pattern.rest);
+          this.initPattern(pattern.rest, isDeclaration);
         }
         return;
       }
@@ -512,7 +525,7 @@ export class IRBuilder {
             this.terminate({ op: "jump", target: loopBlock.id });
             this.start(endLoopBlock.id);
             this.emit({ op: "load-local", binding: restArrTemp });
-            this.initPattern(element.argument);
+            this.initPattern(element.argument, isDeclaration);
             lastResultTemp = resultTemp;
             return;
           }
@@ -537,7 +550,7 @@ export class IRBuilder {
           this.emit({ op: "get-property" });
           this.terminate({ op: "jump", target: assignBlock.id });
           this.start(assignBlock.id);
-          if (element) this.initPattern(element);
+          if (element) this.initPattern(element, isDeclaration);
           else this.emit({ op: "pop" });
           lastResultTemp = resultTemp;
         });
@@ -690,7 +703,16 @@ export class IRBuilder {
     else this.emit({ op: "load-up", depth, binding });
   }
 
-  private storeBinding(binding: BindingId, depth: number): void {
+  private storeBinding(
+    binding: BindingId,
+    depth: number,
+    isDeclaration = false,
+  ): void {
+    if (isDeclaration && depth === 0) {
+      // 声明初始化：清除 TDZ，即使绑定处于未初始化状态也允许写入。
+      this.emit({ op: "init-binding", binding });
+      return;
+    }
     if (depth === 0) this.emit({ op: "store-local", binding });
     else this.emit({ op: "store-up", depth, binding });
   }
@@ -801,7 +823,7 @@ export class IRBuilder {
     if (!ref)
       throw new Error("IR build error: function declaration missing binding");
     this.emit({ op: "make-closure", function: child.id });
-    this.storeBinding(ref.binding, ref.depth);
+    this.storeBinding(ref.binding, ref.depth, true);
   }
 
   /** 编译函数表达式（FunctionExpression / ArrowFunctionExpression），返回函数 ID。 */
@@ -853,7 +875,7 @@ export class IRBuilder {
             const ref = this.analyzed.references.get(idNode);
             if (ref) {
               this.emit({ op: "load-local", binding: resourceTemp });
-              this.storeBinding(ref.binding, ref.depth);
+              this.storeBinding(ref.binding, ref.depth, true);
             }
             const scope = this.usingScopeStack[this.usingScopeStack.length - 1];
             scope?.push({
@@ -878,14 +900,14 @@ export class IRBuilder {
 
           const pattern = this.analyzed.declarationPatterns.get(idNode);
           if (pattern) {
-            this.initPattern(pattern);
+            this.initPattern(pattern, true);
             continue;
           }
 
           const ref = this.analyzed.references.get(idNode);
           if (!ref)
             throw new Error("IR build error: declaration missing binding");
-          this.storeBinding(ref.binding, 0);
+          this.storeBinding(ref.binding, 0, true);
         }
         return;
       }
@@ -901,7 +923,7 @@ export class IRBuilder {
           throw new Error("IR build error: class declaration missing binding");
         // 先写入类绑定，使静态字段初始化器能引用类名。
         this.compileClass(node, ref.binding, ref.depth);
-        this.storeBinding(ref.binding, ref.depth);
+        this.storeBinding(ref.binding, ref.depth, true);
         return;
       }
 
@@ -1101,10 +1123,10 @@ export class IRBuilder {
       if (pattern) {
         // catch (模式)：用入口异常值执行模式初始化，初始化本身抛错时由
         // rethrow 处理器（catchBlock.handler）接管，符合规范。
-        this.initPattern(pattern);
+        this.initPattern(pattern, true);
       } else {
         const ref = param ? this.analyzed.references.get(param) : undefined;
-        if (ref) this.storeBinding(ref.binding, ref.depth);
+        if (ref) this.storeBinding(ref.binding, ref.depth, true);
         else this.emit({ op: "pop" });
       }
       const body = asNode(field(handlerNode, "body"));
@@ -1359,7 +1381,7 @@ export class IRBuilder {
   }
 
   /** 把栈顶值赋给 for-in/of 的循环变量。 */
-  private assignLoopTarget(left: Node): void {
+  private assignLoopTarget(left: Node, isDeclaration = false): void {
     let idNode: Node | undefined;
     if (left.type === "VariableDeclaration") {
       const declarations = field(left, "declarations");
@@ -1382,7 +1404,7 @@ export class IRBuilder {
       : undefined;
     if (pattern) {
       // 模式会消费迭代值；循环目标不产生表达式结果。
-      this.initPattern(pattern);
+      this.initPattern(pattern, isDeclaration);
       return;
     }
 
@@ -1396,7 +1418,7 @@ export class IRBuilder {
       }
       throw new Error("IR build error: loop variable missing binding");
     }
-    this.storeBinding(ref.binding, ref.depth);
+    this.storeBinding(ref.binding, ref.depth, isDeclaration);
   }
 
   private compileForIn(node: Node): void {
@@ -1440,7 +1462,7 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: keysTemp });
     this.emit({ op: "load-local", binding: iTemp });
     this.emit({ op: "get-property" });
-    this.assignLoopTarget(left);
+    this.assignLoopTarget(left, left.type === "VariableDeclaration");
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
     this.compileStatement(body);
@@ -1573,7 +1595,7 @@ export class IRBuilder {
     // for-of 的 let/const 声明每轮迭代使用独立绑定，闭包捕获各自的值。
     this.emitLoopFreshBindings(left);
     this.emit({ op: "load-local", binding: valueTemp });
-    this.assignLoopTarget(left);
+    this.assignLoopTarget(left, left.type === "VariableDeclaration");
 
     // break / return 退出循环体时关闭迭代器；continue 不关闭（仅在 finally 深度规则下跳过）。
     const closeThunk = () => {
@@ -3043,7 +3065,7 @@ export class IRBuilder {
       // 求值阶段完成），保证 @@toPrimitive 抛错不会被推迟到实例化时。
       this.compileExpression(computed.key);
       this.emit({ op: "to-property-key" });
-      this.storeBinding(computed.binding, 0);
+      this.storeBinding(computed.binding, 0, true);
     }
 
     // 2. 创建原型对象：派生类用 Object.create(父.prototype)，基类用字面量对象。
@@ -3204,14 +3226,14 @@ export class IRBuilder {
     // 并标记为不可变（类体内再次赋值抛 TypeError）。
     if (info.classNameBinding !== undefined) {
       this.emit({ op: "load-local", binding: classTemp });
-      this.storeBinding(info.classNameBinding, 0);
+      this.storeBinding(info.classNameBinding, 0, true);
       this.emit({ op: "mark-const", binding: info.classNameBinding });
     }
 
     // 类声明：把类句柄写入外部绑定，供类名在类外引用。
     if (binding !== undefined) {
       this.emit({ op: "load-local", binding: classTemp });
-      this.storeBinding(binding, depth);
+      this.storeBinding(binding, depth, true);
     }
 
     // 6. 静态方法：home = 类句柄的上级（静态 super 目标）。

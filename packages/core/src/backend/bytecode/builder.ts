@@ -515,6 +515,16 @@ export class BytecodeBuilder {
     this.emitOperand(binding);
     return this;
   }
+  markTdz(binding: number): this {
+    this.emit(OP.MARK_TDZ);
+    this.emitOperand(binding);
+    return this;
+  }
+  initBinding(binding: number): this {
+    this.emit(OP.INIT_BINDING);
+    this.emitOperand(binding);
+    return this;
+  }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
     this.emitOperand(fn);

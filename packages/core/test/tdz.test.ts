@@ -63,4 +63,37 @@ describe("let / const / class TDZ（提前访问抛 ReferenceError）", () => {
     const src = `function f() { let x = 1; const y = 2; class C {} return [x, y, typeof C]; }`;
     expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
   });
+
+  it("对声明前的 let 赋值也抛 ReferenceError", () => {
+    const src = `function f() { x = 1; let x; return x; }`;
+    expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
+    expect(outcome(src, "f").error).toBe("ReferenceError");
+  });
+
+  it("复合赋值 / 自增读取声明前的绑定抛 ReferenceError", () => {
+    for (const src of [
+      `function f() { x += 1; let x = 0; return x; }`,
+      `function f() { x++; let x = 0; return x; }`,
+    ]) {
+      expect(outcome(src, "f").error).toBe("ReferenceError");
+    }
+  });
+
+  it("解构赋值写入声明前的绑定抛 ReferenceError", () => {
+    const arr = `function f() { [x] = [1]; let x; return x; }`;
+    expect(outcome(arr, "f").error).toBe("ReferenceError");
+    const obj = `function f() { ({ a: x } = { a: 1 }); let x; return x; }`;
+    expect(outcome(obj, "f").error).toBe("ReferenceError");
+  });
+
+  it("循环头部的 let 每轮独立绑定，RHS 闭包读到 TDZ", () => {
+    const src = `function f() {
+      var probe;
+      for (let x of [probe = function () { return x; }]) {}
+      try { probe(); return "no-throw"; }
+      catch (e) { return e.constructor.name; }
+    }`;
+    expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
+    expect(outcome(src, "f").value).toBe("ReferenceError");
+  });
 });

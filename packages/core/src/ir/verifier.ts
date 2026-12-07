@@ -46,7 +46,10 @@ export function stackEffect(instruction: IRInstruction): number {
     case "has-priv":
       return 0; // 弹出对象，压入布尔
     case "refresh-binding":
+    case "mark-tdz":
       return 0;
+    case "init-binding":
+      return -1;
     case "set-priv":
       return -2;
     case "init-priv":
@@ -344,6 +347,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             current.add(ins.target);
             break;
           case "store-local":
+          case "init-binding":
           case "mark-const":
             current.add(ins.binding);
             break;
