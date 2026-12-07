@@ -117,6 +117,7 @@ export type IRInstruction =
   | { readonly op: "mark-tdz"; readonly binding: BindingId }
   | { readonly op: "init-binding"; readonly binding: BindingId }
   | { readonly op: "check-constructor" }
+  | { readonly op: "for-in-keys" }
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }

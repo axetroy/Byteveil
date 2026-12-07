@@ -361,6 +361,10 @@ export class BytecodeBuilder {
     this.emit(OP.TYPEOF);
     return this;
   }
+  forInKeys(): this {
+    this.emit(OP.FOR_IN_KEYS);
+    return this;
+  }
   void_(): this {
     this.emit(OP.VOID);
     return this;

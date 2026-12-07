@@ -137,6 +137,8 @@ export const OP = {
   INIT_BINDING: 105,
   /** 类继承检查：弹出父类值，非构造器（且非 null）抛 TypeError。 */
   CHECK_CONSTRUCTOR: 106,
+  /** for-in 键快照：按规范枚举自身与原型链的可枚举字符串键（null/undefined 视为空）。 */
+  FOR_IN_KEYS: 107,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -192,6 +194,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MARK_TDZ]: { name: "MARK_TDZ", operand: "slot" },
   [OP.INIT_BINDING]: { name: "INIT_BINDING", operand: "slot" },
   [OP.CHECK_CONSTRUCTOR]: { name: "CHECK_CONSTRUCTOR", operand: "none" },
+  [OP.FOR_IN_KEYS]: { name: "FOR_IN_KEYS", operand: "none" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

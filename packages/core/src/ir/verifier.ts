@@ -52,6 +52,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1;
     case "check-constructor":
       return -1;
+    case "for-in-keys":
+      return 0; // 弹出对象，压入键数组
     case "set-priv":
       return -2;
     case "init-priv":

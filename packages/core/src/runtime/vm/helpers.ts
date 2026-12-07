@@ -55,6 +55,27 @@ Object.defineProperty(argumentsCalleePlaceholder, "caller", {
  * Object.prototype，索引属性必须用 DefineOwnProperty 安装，否则会触发
  * Object.prototype 上的同名 setter；strict 下 callee 还是抛错的访问器。
  */
+/**
+ * for-in 的键快照：先自身、再逐级原型，跳过已出现的同名键（即使被遮蔽的
+ * 属性不可枚举也不会在原型链上重现）。null / undefined 按规范不抛错地跳过。
+ */
+export function forInKeys(value: Value): string[] {
+  if (value === null || value === undefined) return [];
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  let current: object | null = Object(value);
+  while (current !== null) {
+    for (const key of Object.getOwnPropertyNames(current)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const desc = Object.getOwnPropertyDescriptor(current, key);
+      if (desc && desc.enumerable === true) keys.push(key);
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  return keys;
+}
+
 export function makeArgumentsObject(args: Value[], strict: boolean): Value {
   const object: Record<PropertyKey, unknown> = {};
   for (let i = 0; i < args.length; i++) {

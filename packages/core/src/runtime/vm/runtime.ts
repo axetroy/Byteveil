@@ -37,6 +37,7 @@ import {
   isClassHandle,
   isGenerator,
   isHandle,
+  forInKeys,
   makeArgumentsObject,
   pop,
   resolveCell,
@@ -1295,6 +1296,11 @@ function* run(
             af.argumentsObject = makeArgumentsObject(af.args, af.strict);
           }
           frame.stack.push(af.argumentsObject);
+          break;
+        }
+        case 107: {
+          // for-in 键快照：自身 + 原型链的可枚举字符串键，null/undefined 为空。
+          frame.stack.push(forInKeys(pop(frame.stack)));
           break;
         }
         default: {

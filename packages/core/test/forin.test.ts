@@ -10,6 +10,41 @@ describe("for...in / for...of", () => {
     );
   });
 
+  it("for...in 枚举原型链属性并保持自身在前", () => {
+    const src = `function f(){
+      var proto = { p4: 4 };
+      var o = { p1: 1, p2: 2, p3: 3 };
+      Object.setPrototypeOf(o, proto);
+      var keys = [];
+      for (var k in o) keys.push(k);
+      return keys.join(",");
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("for...in 对 null / undefined 不抛错", () => {
+    const src = `function f(){
+      var n = 0;
+      for (var k in null) n += 1;
+      for (var j in undefined) n += 1;
+      return n;
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("for...in 跳过枚举期间已删除的键", () => {
+    const src = `function f(){
+      var o = { aa: 1, ba: 2, ca: 3 };
+      var out = "";
+      for (var k in o) {
+        delete o.ba;
+        out += k + String(o[k]);
+      }
+      return out;
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
   it("for...of 遍历数组", () => {
     const src = `function f(a) { var s = 0; for (var x of a) { s += x; } return s; }`;
     expect(runVM(src, "f", [[1, 2, 3]])).toBe(native(src, "f", [[1, 2, 3]]));

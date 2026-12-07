@@ -307,6 +307,9 @@ function emitInstruction(
     case "check-constructor":
       builder.checkConstructor();
       return;
+    case "for-in-keys":
+      builder.forInKeys();
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;

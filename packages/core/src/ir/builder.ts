@@ -1480,16 +1480,13 @@ export class IRBuilder {
     const objTemp = this.newTemp();
     const keysTemp = this.newTemp();
     const iTemp = this.newTemp();
+    const keyTemp = this.newTemp();
 
-    // obj = right; keys = Object.keys(obj); i = 0
+    // obj = right; keys = for-in 快照（自身 + 原型链，null/undefined 为空）
     this.compileExpression(right);
     this.emit({ op: "store-local", binding: objTemp });
-    this.emit({ op: "load-global", name: "Object" });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: "keys" });
-    this.emit({ op: "get-property" });
     this.emit({ op: "load-local", binding: objTemp });
-    this.emit({ op: "call", argc: 1 });
+    this.emit({ op: "for-in-keys" });
     this.emit({ op: "store-local", binding: keysTemp });
     this.emit({ op: "push-const", value: 0 });
     this.emit({ op: "store-local", binding: iTemp });
@@ -1509,11 +1506,26 @@ export class IRBuilder {
     this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
 
     this.start(bodyBlock.id);
-    // for-in 的 let/const 声明同样每轮迭代使用独立绑定。
-    this.emitLoopFreshBindings(left);
     this.emit({ op: "load-local", binding: keysTemp });
     this.emit({ op: "load-local", binding: iTemp });
     this.emit({ op: "get-property" });
+    this.emit({ op: "store-local", binding: keyTemp });
+    // 枚举期间被删除的键不再访问；快照只决定顺序与候选集合。
+    this.emit({ op: "load-local", binding: keyTemp });
+    this.emit({ op: "load-local", binding: objTemp });
+    this.emit({ op: "binary", operator: "in" });
+    const assignBlock = this.newBlock();
+    const skipBlock = this.newBlock();
+    this.terminate({
+      op: "branch",
+      then: assignBlock.id,
+      else: skipBlock.id,
+    });
+
+    this.start(assignBlock.id);
+    // for-in 的 let/const 声明同样每轮迭代使用独立绑定。
+    this.emitLoopFreshBindings(left);
+    this.emit({ op: "load-local", binding: keyTemp });
     this.assignLoopTarget(left, left.type === "VariableDeclaration");
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
@@ -1530,6 +1542,8 @@ export class IRBuilder {
     this.emit({ op: "store-local", binding: iTemp });
     this.terminate({ op: "jump", target: testBlock.id });
 
+    this.start(skipBlock.id);
+    this.terminate({ op: "jump", target: updateBlock.id });
     this.start(exitBlock.id);
   }
 
