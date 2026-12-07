@@ -8,3 +8,5 @@ DESIGN.md
 test262
 docs/.vitepress/dist
 docs/.vitepress/cache
+.kilo/
+.kilo2/
