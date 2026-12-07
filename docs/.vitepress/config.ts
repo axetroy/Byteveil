@@ -1,4 +1,5 @@
 import { defineConfig } from "vitepress";
+import type { DefaultTheme } from "vitepress";
 
 /**
  * 文档部署在 GitHub Pages 的项目路径下。CI 会通过 configure-pages 注入
@@ -115,7 +116,7 @@ const englishThemeConfig = {
     message: "Released under the MIT License",
     copyright: "Copyright © 2026 axetroy",
   },
-};
+} satisfies DefaultTheme.Config;
 
 export default defineConfig({
   lang: "zh-CN",
@@ -124,9 +125,6 @@ export default defineConfig({
   base,
   appearance: true,
   srcExclude: ["README.md"],
-  rewrites: {
-    "supported-syntax.md": "guide/supported-syntax.md",
-  },
   head: [
     [
       "link",

@@ -7,13 +7,15 @@
   "scripts": {
     "dev": "vitepress dev",
     "build:site": "vitepress build",
-    "preview": "vitepress preview"
+    "preview": "vitepress preview",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "byteveil": "workspace:*"
   },
   "devDependencies": {
     "vitepress": "^1.6.4",
-    "vue": "^3.5.47"
+    "vue": "^3.5.47",
+    "vue-tsc": "^3.4.1"
   }
 }

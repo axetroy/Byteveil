@@ -6,3 +6,11 @@ packages:
 # (esbuild needs its postinstall to place the platform binary used by Vitest.)
 allowBuilds:
   esbuild: true
+
+minimumReleaseAgeExclude:
+  - "@volar/language-core@2.4.33"
+  - "@volar/language-service@2.4.33"
+  - "@volar/source-map@2.4.33"
+  - "@volar/typescript@2.4.33"
+  - "@vue/language-core@3.4.1"
+  - vue-tsc@3.4.1

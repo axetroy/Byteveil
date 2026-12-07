@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "vitepress/client"],
+    "jsx": "preserve",
+    "baseUrl": "..",
+    "paths": {
+      "byteveil": ["./packages/cli/src/index.ts"],
+      "byteveil/runtime": ["./packages/core/src/runtime-entry.ts"],
+      "byteveil/runtime/core": ["./packages/core/src/runtime-core-entry.ts"],
+      "@byteveil/core": ["./packages/core/src/index.ts"],
+      "@byteveil/core/runtime": ["./packages/core/src/runtime-entry.ts"],
+      "@byteveil/core/runtime/core": [
+        "./packages/core/src/runtime-core-entry.ts"
+      ]
+    }
+  },
+  "include": [".vitepress/**/*.ts", ".vitepress/**/*.vue", "env.d.ts"],
+  "exclude": ["node_modules", ".vitepress/cache", ".vitepress/dist"]
+}

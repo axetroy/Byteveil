@@ -67,7 +67,7 @@ byteveil list src.js --quiet
 ## 语法支持
 
 按 ECMAScript 版本（ES5 / ES2015 / ES2016 …）分类的语法支持矩阵见
-[`docs/supported-syntax.md`](./docs/supported-syntax.md)。
+[`docs/guide/supported-syntax.md`](./docs/guide/supported-syntax.md)。
 
 ## License
 

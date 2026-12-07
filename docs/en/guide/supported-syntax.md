@@ -175,12 +175,6 @@ These gaps are architectural trade-offs under the "runtime may only grow slightl
 - **Direct eval**: full eval requires a mutable runtime environment record that previously created closures can observe. The compiler uses a flat Cell array with static binding resolution, so this is not expressible.
 - **Mapped arguments**: requires a true arguments exotic object. Plain-object and Proxy emulation break array semantics and increase runtime size.
 
-Generators are fully implemented: `.return()` / `.throw()` completion signals propagate through the exception table via internal markers, and `finally` / iterator-close handlers perform cleanup. `yield*` delegates completion to the inner iterator.
-
-`for...of` / `for...in` `let`/`const` loop bindings get a fresh Cell each iteration (closures capture per-iteration values; `var` stays shared). Labeled `continue` closes the iterator, and destructuring errors follow the standard iterator-close rules.
-
-TDZ for `let` / `const` / `class` is implemented: reads before declaration (including `typeof` and closures) and writes throw `ReferenceError`. The runtime marks these bindings and initializes them through a dedicated `INIT_BINDING` instruction.
-
 ## Notes
 
 - This matrix is updated with the implementation. Adding syntax requires defining semantics, implementing compiler + runtime, adding differential tests, and updating this page.

@@ -1,7 +1,7 @@
 # Byteveil 路线图（ROADMAP）
 
 本文件记录项目的长期方向、质量目标与执行方法。架构细节见 [DESIGN.md](./DESIGN.md)，
-当前能力边界见 [docs/supported-syntax.md](./docs/supported-syntax.md)。
+当前能力边界见 [docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md)。
 
 ## 1. 愿景与定位
 
@@ -27,7 +27,7 @@ Test262 以**只读子模块**固定在 `test262/`（提交 `380d42b`），不�
 
 - 默认运行 `features.yml` 中所有分组，`--feature` 只跑某一分组；未定义的名字按 frontmatter 标签匹配。
 - 只做诊断、不作为门禁：已知语义缺口会产生大量 mismatch，退出码始终为 0。
-- 不设通过率指标、不维护 ignore 清单；明确不支持的语法记录在 `docs/supported-syntax.md`。
+- 不设通过率指标、不维护 ignore 清单；明确不支持的语法记录在 `docs/guide/supported-syntax.md`。
 - 运行器为每个用例创建独立 realm，harness 先于测试执行，测试主体被包装为 `__bv_main` 真正虚拟化，
   避免「harness 被虚拟化、测试逻辑仍跑原生」的虚高。
 
@@ -129,7 +129,7 @@ node tests/test262/runner.mjs --filter <相关目录>
 
 约定：
 
-- 新增语法前先更新 [docs/supported-syntax.md](./docs/supported-syntax.md) 的支持矩阵。
+- 新增语法前先更新 [docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md) 的支持矩阵。
 - 每个修复都要有**差分测试**（原生 vs VM 比对返回值、异常与副作用）。
 - 大范围改动后 `pnpm run test` 必须通过，不允许以跳过用例代替修复；
   Test262 子集按需运行，不进入 CI。
@@ -149,7 +149,7 @@ node tests/test262/runner.mjs --filter <相关目录>
 ## 6. 不支持语法治理
 
 完整套件的 `ignore.txt` 已随套件移除；不再维护忽略清单，也不设通过率分母。
-边界统一记录在 [docs/supported-syntax.md](./docs/supported-syntax.md)：明确不支持的语法
+边界统一记录在 [docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md)：明确不支持的语法
 （`with`、直接 `eval`、顶层 `await`、非标准提案等）在支持矩阵中标为 ❌/🟡 并说明限制。
 
 规则：
