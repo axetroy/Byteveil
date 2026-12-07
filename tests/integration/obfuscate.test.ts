@@ -168,6 +168,23 @@ console.log(untouched());`;
     expect((await runNode(code)).trim()).toBe("keep me");
   });
 
+  it("源码中已有 __byteveil 时，运行时变量名避开冲突", async () => {
+    const src = `/* @virtualize */
+var __byteveil = 999;
+/* @virtualize */
+function f() { return 1; }
+console.log(f(), __byteveil);`;
+    const { code } = obfuscate(src);
+
+    // 运行时变量名不应复用已有的 __byteveil，应使用 __byteveil1
+    expect(code).toMatch(/var __byteveil1=/);
+    // 原变量 __byteveil = 999 不应被覆盖
+    expect(code).toContain("var __byteveil = 999;");
+
+    // 函数 f 应正常返回 1，原变量 __byteveil 仍为 999
+    expect((await runNode(code)).trim()).toBe("1 999");
+  });
+
   it("多个函数被虚拟化时，运行时变量名不重复", async () => {
     const src = `/* @virtualize */
 function f1() { return 1; }

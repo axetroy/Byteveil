@@ -36,8 +36,10 @@ import {
 } from "./compile.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
+  asNode,
   field,
   type FunctionLikeNode,
+  type Node,
   type ParseOptions,
   type ProgramNode,
   type SourceType,
@@ -146,6 +148,184 @@ interface TargetBuild {
   readonly features: RuntimeFeatureSet;
 }
 
+/**
+ * 收集源码顶层声明的标识符，用于避免运行时变量名（__byteveil, __byteveil1...）
+ * 与源码中已有的变量名冲突。
+ *
+ * 收集：
+ * - VariableDeclaration（var/let/const）的标识符与解构模式中的绑定
+ * - FunctionDeclaration 的函数名
+ * - ClassDeclaration 的类名
+ * - ImportDeclaration / ExportNamedDeclaration 的本地绑定名
+ * - ExportDefaultDeclaration 的默认导出名（函数/类）
+ */
+function collectTopLevelBindings(ast: ProgramNode): Set<string> {
+  const names = new Set<string>();
+
+  for (const stmt of ast.body) {
+    const node = asNode(stmt);
+    if (!node) continue;
+
+    switch (node.type) {
+      case "VariableDeclaration": {
+        const declarations = field(node, "declarations");
+        if (Array.isArray(declarations)) {
+          for (const decl of declarations) {
+            const d = asNode(decl);
+            if (!d) continue;
+            const id = asNode(field(d, "id"));
+            if (id) collectBindingNames(id, names);
+          }
+        }
+        break;
+      }
+
+      case "FunctionDeclaration": {
+        const id = asNode(field(node, "id"));
+        if (id && id.type === "Identifier") {
+          names.add(String(field(id, "name")));
+        }
+        break;
+      }
+
+      case "ClassDeclaration": {
+        const id = asNode(field(node, "id"));
+        if (id && id.type === "Identifier") {
+          names.add(String(field(id, "name")));
+        }
+        break;
+      }
+
+      case "ImportDeclaration": {
+        const specifiers = field(node, "specifiers");
+        if (Array.isArray(specifiers)) {
+          for (const spec of specifiers) {
+            const s = asNode(spec);
+            if (s) {
+              const local = asNode(field(s, "local"));
+              if (local && local.type === "Identifier") {
+                names.add(String(field(local, "name")));
+              }
+            }
+          }
+        }
+        break;
+      }
+
+      case "ExportNamedDeclaration": {
+        // export { x } from '...' 或 export { x } ...
+        const specifiers = field(node, "specifiers");
+        if (Array.isArray(specifiers)) {
+          for (const spec of specifiers) {
+            const s = asNode(spec);
+            if (s) {
+              const local = asNode(field(s, "local"));
+              if (local && local.type === "Identifier") {
+                names.add(String(field(local, "name")));
+              }
+            }
+          }
+        }
+        // export { x } from '...' 的声明部分（如果有）
+        const declaration = asNode(field(node, "declaration"));
+        if (declaration) {
+          if (declaration.type === "VariableDeclaration") {
+            const declarations = field(declaration, "declarations");
+            if (Array.isArray(declarations)) {
+              for (const decl of declarations) {
+                const dd = asNode(decl);
+                if (!dd) continue;
+                const id = asNode(field(dd, "id"));
+                if (id) collectBindingNames(id, names);
+              }
+            }
+          } else if (declaration.type === "FunctionDeclaration") {
+            const id = asNode(field(declaration, "id"));
+            if (id && id.type === "Identifier") {
+              names.add(String(field(id, "name")));
+            }
+          } else if (declaration.type === "ClassDeclaration") {
+            const id = asNode(field(declaration, "id"));
+            if (id && id.type === "Identifier") {
+              names.add(String(field(id, "name")));
+            }
+          }
+        }
+        break;
+      }
+
+      case "ExportDefaultDeclaration": {
+        const declaration = asNode(field(node, "declaration"));
+        if (declaration && declaration.type === "FunctionDeclaration") {
+          const id = asNode(field(declaration, "id"));
+          if (id && id.type === "Identifier") {
+            names.add(String(field(id, "name")));
+          }
+        } else if (declaration && declaration.type === "ClassDeclaration") {
+          const id = asNode(field(declaration, "id"));
+          if (id && id.type === "Identifier") {
+            names.add(String(field(id, "name")));
+          }
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  return names;
+}
+
+/**
+ * 递归收集绑定模式中的标识符（支持解构模式）。
+ */
+function collectBindingNames(node: Node, names: Set<string>): void {
+  switch (node.type) {
+    case "Identifier": {
+      names.add(String(field(node, "name")));
+      break;
+    }
+    case "ObjectPattern": {
+      const properties = field(node, "properties");
+      if (Array.isArray(properties)) {
+        for (const prop of properties) {
+          const p = asNode(prop);
+          if (!p) continue;
+          if (p.type === "RestElement") {
+            const arg = asNode(field(p, "argument"));
+            if (arg) collectBindingNames(arg, names);
+          } else {
+            const value = asNode(field(p, "value"));
+            if (value) collectBindingNames(value, names);
+          }
+        }
+      }
+      break;
+    }
+    case "ArrayPattern": {
+      const elements = field(node, "elements");
+      if (Array.isArray(elements)) {
+        for (const el of elements) {
+          if (!el) continue;
+          const e = asNode(el);
+          if (e) collectBindingNames(e, names);
+        }
+      }
+      break;
+    }
+    case "AssignmentPattern": {
+      const left = asNode(field(node, "left"));
+      if (left) collectBindingNames(left, names);
+      break;
+    }
+    // MemberExpression、Literal 等不是绑定目标，忽略
+    default:
+      break;
+  }
+}
+
 /** 为目标函数编译字节码并生成包装器 + 运行时初始化行。 */
 function buildTarget(
   source: string,
@@ -153,6 +333,7 @@ function buildTarget(
   options: ObfuscateOptions,
   ast: ProgramNode,
   index: number,
+  usedNames: Set<string>,
 ): TargetBuild {
   const name = functionName(target);
   let bytes: Uint8Array;
@@ -177,7 +358,13 @@ function buildTarget(
 
   const features = collectRuntimeFeatures(module);
   const used = collectUsedOpcodes(module);
-  const runtimeVar = index === 0 ? "__byteveil" : `__byteveil${index}`;
+  // 生成运行时变量名时避开源码中已有的顶层标识符，防止污染用户代码。
+  let runtimeVar: string;
+  let nextIdx = index;
+  do {
+    runtimeVar = nextIdx === 0 ? "__byteveil" : `__byteveil${nextIdx}`;
+    nextIdx++;
+  } while (usedNames.has(runtimeVar));
   const wrapper = makeWrapper(
     target,
     options.functionId ?? 0,
@@ -223,6 +410,8 @@ export function obfuscate(
     parseOptions,
   );
   const functions = collectFunctions(ast);
+  // 收集源码顶层标识符，避免运行时变量名与用户代码冲突。
+  const usedNames = collectTopLevelBindings(ast);
   const annotated = functions.filter(
     (fn) => resolveDirective(fn, comments, source) === "virtualize",
   );
@@ -247,7 +436,9 @@ export function obfuscate(
       continue;
     }
     try {
-      builds.push(buildTarget(source, target, options, ast, builds.length));
+      builds.push(
+        buildTarget(source, target, options, ast, builds.length, usedNames),
+      );
     } catch (err) {
       diagnostics.push(
         warning(
