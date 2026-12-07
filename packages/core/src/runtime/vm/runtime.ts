@@ -127,6 +127,10 @@ function makeGeneratorObject(
     if (marker && marker.type === "yield") {
       return { value: marker.value, done: false };
     }
+    if (marker && marker.type === "yield-star") {
+      // yield* 的返回值就是内层迭代器的结果对象，原样交还调用方。
+      return marker.value;
+    }
     return { value: res.value, done: false };
   }
   // 异步生成器：返回 async 迭代器（next/return/throw 返回 Promise，自身为
@@ -144,10 +148,11 @@ function makeGeneratorObject(
       } else {
         res = gen.next(value);
       }
-      while (
-        !res.done &&
-        !(res.value && (res.value as { type?: string }).type === "yield")
-      ) {
+      const isSuspend = (v: Value): boolean => {
+        const t = v && (v as { type?: string }).type;
+        return t === "yield" || t === "yield-star";
+      };
+      while (!res.done && !isSuspend(res.value)) {
         const resolved: Value = await res.value;
         res = gen.next(resolved);
       }
@@ -155,7 +160,9 @@ function makeGeneratorObject(
         done = true;
         return { value: res.value, done: true };
       }
-      return { value: (res.value as { value?: Value }).value, done: false };
+      const marker = res.value as { type?: string; value?: Value };
+      if (marker.type === "yield-star") return marker.value;
+      return { value: marker.value, done: false };
     }
     const ait = {
       next: function (v: Value) {
@@ -927,11 +934,20 @@ function* run(
           let yds: Value = undefined;
           for (;;) {
             const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
+            if (
+              ydr === null ||
+              (typeof ydr !== "object" && typeof ydr !== "function")
+            ) {
+              throw new TypeError(
+                "Byteveil VM: iterator next() did not return an object",
+              );
+            }
             if (ydr.done) {
               frame.stack.push(ydr.value);
               break;
             }
-            yds = yield { type: "yield", value: ydr.value };
+            // yield* 原样透传内层结果对象（含 done 字段），不是只透传 value。
+            yds = yield { type: "yield-star", value: ydr };
           }
           break;
         }

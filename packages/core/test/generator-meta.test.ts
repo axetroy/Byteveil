@@ -49,4 +49,21 @@ describe("生成器 / 异步函数的不可构造性与类内部属性", () => {
       true,
     );
   });
+
+  it("yield* 原样透传内层迭代器结果对象", () => {
+    expectVM(
+      `function f(){
+        var n = 0;
+        var vals = [{value:1},{value:8},{value:undefined,done:true}];
+        var iterator = { next: function(){ return vals[n++]; } };
+        iterator[Symbol.iterator] = function(){ return iterator; };
+        function* g(){ yield* iterator; }
+        var it = g();
+        var a = it.next(), b = it.next(), c = it.next();
+        return [a.value, a.done === undefined, b.value, c.done, c.value];
+      }`,
+      "f",
+      [1, true, 8, true, undefined],
+    );
+  });
 });
