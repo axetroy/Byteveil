@@ -5,6 +5,7 @@
 
 import type { BytecodeModule } from "../../backend/bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
+import { CLASS_META } from "./types.js";
 import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
 
 export const NO_NAME = 4294967295;
@@ -91,7 +92,7 @@ export function isClassHandle(v: Value): v is ClassHandle {
   return (
     (typeof v === "function" || typeof v === "object") &&
     v !== null &&
-    (v as { __byteveilClass?: unknown }).__byteveilClass === true
+    (v as Record<symbol, unknown>)[CLASS_META] !== undefined
   );
 }
 

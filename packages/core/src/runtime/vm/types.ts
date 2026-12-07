@@ -29,13 +29,20 @@ export interface FunctionHandle {
   name: string;
 }
 
-/** 类句柄：`__byteveilClass` 标记，可被构造。 */
-export interface ClassHandle {
-  readonly __byteveilClass: true;
-  readonly prototype: object;
+/** 类实现的内部元数据（用 Symbol 存放，不暴露在 getOwnPropertyNames 中）。 */
+export const CLASS_META: unique symbol = Symbol("byteveil.classMeta");
+
+/** 类元数据内容。 */
+export interface ClassMeta {
   readonly ctor: number;
   readonly ctorEnv?: EnvironmentRecord;
   readonly superCtor?: Value;
+}
+
+/** 类句柄：用 Symbol 标记存放元数据，可被构造。 */
+export interface ClassHandle {
+  readonly prototype: object;
+  readonly [CLASS_META]: ClassMeta;
 }
 
 /** VM 帧。 */

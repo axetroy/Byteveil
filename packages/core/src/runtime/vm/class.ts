@@ -5,7 +5,13 @@
 
 import type { EnvironmentRecord } from "../frame.js";
 import { NO_NAME, addBrand, copyArgs } from "./helpers.js";
-import type { ClassHandle, RuntimeLike, Value } from "./types.js";
+import {
+  CLASS_META,
+  type ClassHandle,
+  type ClassMeta,
+  type RuntimeLike,
+  type Value,
+} from "./types.js";
 
 export function buildClass(
   rt: RuntimeLike,
@@ -63,13 +69,12 @@ export function buildClass(
       enumerable: false,
     });
   }
-  Object.defineProperty(C, "__byteveilClass", { value: true });
-  Object.defineProperty(C, "ctor", { value: ctor });
-  Object.defineProperty(C, "ctorEnv", { value: ctorEnv });
+  Object.defineProperty(C, CLASS_META, {
+    value: { ctor, ctorEnv, superCtor } satisfies ClassMeta,
+  });
   if (superCtor !== undefined && superCtor !== null) {
     Object.setPrototypeOf(C, superCtor as object);
   }
-  Object.defineProperty(C, "superCtor", { value: superCtor });
   // 静态私有方法品牌：类句柄以自身为品牌。
   addBrand(C, C);
   return C as unknown as ClassHandle;

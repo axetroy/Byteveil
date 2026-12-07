@@ -17,6 +17,7 @@ import type {
   Value,
   VMFrame,
 } from "./types.js";
+import { CLASS_META } from "./types.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 import {
@@ -747,16 +748,17 @@ function* run(
           const cargs = frame.stack.splice(frame.stack.length - cc, cc);
           const ccallee = pop(frame.stack);
           if (isClassHandle(ccallee)) {
+            const cmeta = ccallee[CLASS_META];
             const inst = Object.create(ccallee.prototype);
             const home = Object.getPrototypeOf(ccallee.prototype);
-            if (ccallee.ctor !== NO_NAME) {
-              if (isAsync(module, ccallee.ctor)) {
+            if (cmeta.ctor !== NO_NAME) {
+              if (isAsync(module, cmeta.ctor)) {
                 frame.stack.push(
                   rt.spawn(
-                    ccallee.ctor,
+                    cmeta.ctor,
                     cargs,
                     inst,
-                    ccallee.ctorEnv,
+                    cmeta.ctorEnv,
                     home,
                     ccallee,
                     ccallee.prototype,
@@ -766,10 +768,10 @@ function* run(
                 pushFrame(
                   frames,
                   module,
-                  ccallee.ctor,
+                  cmeta.ctor,
                   inst,
                   cargs,
-                  ccallee.ctorEnv,
+                  cmeta.ctorEnv,
                   home,
                   ccallee,
                   undefined,
@@ -777,17 +779,18 @@ function* run(
                   ccallee.prototype,
                 );
                 frames[frames.length - 1]!.constructResult =
-                  (module.functions[ccallee.ctor]!.flags & 16) !== 0
+                  (module.functions[cmeta.ctor]!.flags & 16) !== 0
                     ? undefined
                     : inst;
               }
-            } else if (ccallee.superCtor !== undefined) {
-              const sp = ccallee.superCtor;
-              if (isClassHandle(sp) && sp.ctor !== NO_NAME) {
+            } else if (cmeta.superCtor !== undefined) {
+              const sp = cmeta.superCtor;
+              if (isClassHandle(sp) && sp[CLASS_META].ctor !== NO_NAME) {
+                const spmeta = sp[CLASS_META];
                 const sphome = Object.getPrototypeOf(sp.prototype);
                 const sres = rt.callSync(
-                  sp.ctor,
-                  sp.ctorEnv,
+                  spmeta.ctor,
+                  spmeta.ctorEnv,
                   inst,
                   cargs,
                   sphome,
@@ -815,6 +818,14 @@ function* run(
               frame.stack.push(inst);
             }
           } else if (typeof ccallee === "function") {
+            // 生成器 / 异步函数不可作为构造器：new g() 抛 TypeError。
+            if (
+              isHandle(ccallee) &&
+              (isGenerator(module, ccallee.functionId) ||
+                isAsync(module, ccallee.functionId))
+            ) {
+              throw new TypeError("Byteveil VM: function is not a constructor");
+            }
             frame.stack.push(Reflect.construct(ccallee, cargs));
           } else {
             throw new TypeError(
@@ -849,16 +860,20 @@ function* run(
           );
           const sccallee = pop(frame.stack);
           const scthis = pop(frame.stack);
-          if (isClassHandle(sccallee) && sccallee.ctor !== NO_NAME) {
+          if (
+            isClassHandle(sccallee) &&
+            sccallee[CLASS_META].ctor !== NO_NAME
+          ) {
+            const smeta = sccallee[CLASS_META];
             const schome = Object.getPrototypeOf(sccallee.prototype);
-            const scmeta = module.functions[sccallee.ctor];
+            const scmeta = module.functions[smeta.ctor];
             pushFrame(
               frames,
               module,
-              sccallee.ctor,
+              smeta.ctor,
               scthis,
               scargv,
-              sccallee.ctorEnv,
+              smeta.ctorEnv,
               schome,
               frame.newTarget,
               undefined,
