@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   BytecodeBuilder,
+  OP,
   OPCODE_COUNT,
+  compile,
   createOpcodeMap,
   decode,
   execute,
@@ -34,6 +36,24 @@ describe("M5：Opcode 随机化", () => {
       const physical = map.logicalToPhysical[logical]!;
       expect(map.physicalToLogical[physical]).toBe(logical);
     }
+  });
+
+  it("映射覆盖全部已声明 Opcode 编号（含编号空洞）", () => {
+    const map = createOpcodeMap(3);
+    for (const logical of Object.values(OP)) {
+      expect(map.logicalToPhysical[logical]).toBeTypeOf("number");
+      expect(map.physicalToLogical[map.logicalToPhysical[logical]!]).toBe(
+        logical,
+      );
+    }
+  });
+
+  it("带 INIT_BINDING 的种子化字节码往返可执行", () => {
+    const { module } = compile(`function f() { let x = 1; return x; }`, {
+      functionName: "f",
+    });
+    const decoded = decode(serialize({ ...module, seed: 2026 }));
+    expect(execute(decoded)).toBe(1);
   });
 
   it("不同种子产生不同映射", () => {

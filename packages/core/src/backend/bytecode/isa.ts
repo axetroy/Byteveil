@@ -309,5 +309,12 @@ export function instructionSize(
   return 1 + operandWidth;
 }
 
-/** 逻辑 Opcode 的总数量（用于生成物理映射）。 */
-export const OPCODE_COUNT = Object.keys(OPCODE_INFO).length;
+/**
+ * 逻辑 Opcode 的编号空间大小（最大编号 + 1，包含编号空洞）。
+ *
+ * 物理映射以逻辑编号为数组下标，因此必须覆盖到最大编号；
+ * 用 `Object.keys().length` 会在存在空洞或新增编号时漏掉尾部指令。
+ */
+export const OPCODE_COUNT =
+  Object.keys(OPCODE_INFO).reduce((max, id) => Math.max(max, Number(id)), 0) +
+  1;
