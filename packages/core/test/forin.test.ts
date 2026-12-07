@@ -109,6 +109,30 @@ describe("for...in / for...of", () => {
     expectVMMatchesNative(src, "f");
   });
 
+  it("for...of 的 next() 返回非对象时抛 TypeError", () => {
+    const src = `function f(){
+      var iterable = {};
+      iterable[Symbol.iterator] = function () { return { next: function () { return 1; } }; };
+      try { for (var x of iterable) {} return "no"; } catch (e) { return e instanceof TypeError; }
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("rest 嵌套解构抛错且迭代器已耗尽时不关闭", () => {
+    const src = `function f(){
+      var nextCount = 0, returnCount = 0, iterable = {};
+      var iterator = {
+        next: function () { nextCount += 1; return { done: true }; },
+        return: function () { returnCount += 1; }
+      };
+      iterable[Symbol.iterator] = function () { return iterator; };
+      var thrower = function () { throw new Error("boom"); };
+      try { [...[...{}[thrower()]]] = iterable; } catch (e) {}
+      return [nextCount, returnCount];
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
   it("for...of 的 next() 抛错时不关闭迭代器", () => {
     const src = `function f() {
       var closed = 0;

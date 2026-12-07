@@ -269,9 +269,9 @@ export class IRBuilder {
     this.compileExpression(asNode(field(target.object, "object"))!);
     this.emit({ op: "store-local", binding: objTemp });
     if (target.computed) {
+      // 计算属性键只求值一次；ToPropertyKey 延后到 PutValue（set-property），
+      // 这样对象的副作用顺序与规范一致。
       this.compileExpression(target.property);
-      // 计算属性键在引用求值时即做 ToPropertyKey（与 Set 之前求值一致）。
-      this.emit({ op: "to-property-key" });
     } else {
       this.emit({
         op: "push-const",
@@ -459,9 +459,10 @@ export class IRBuilder {
         this.terminate({ op: "throw" });
         this.start(continueBlock.id);
         for (const prop of pattern.properties) {
-          this.emit({ op: "load-local", binding: objTemp });
           if (prop.computed) {
             this.compileExpression(prop.key);
+            // 源键在取值前完成 ToPropertyKey（对象键的 toString 只调用一次）。
+            this.emit({ op: "to-property-key" });
           } else {
             const key = prop.key;
             const name =
@@ -470,6 +471,13 @@ export class IRBuilder {
                 : (field(key, "value") as string);
             this.emit({ op: "push-const", value: name });
           }
+          const keyTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: keyTemp });
+          // 对象解构的赋值目标引用先于取值求值；成员目标的键在 PutValue 时
+          // 才做 ToPropertyKey，与规范求值顺序一致。
+          this.prepareMemberRef(prop.value);
+          this.emit({ op: "load-local", binding: objTemp });
+          this.emit({ op: "load-local", binding: keyTemp });
           this.emit({ op: "get-property" });
           this.initPattern(prop.value, isDeclaration);
         }
@@ -517,6 +525,10 @@ export class IRBuilder {
         this.emit({ op: "load-local", binding: arrTemp });
         this.emit({ op: "get-iterator" });
         this.emit({ op: "store-local", binding: iterTemp });
+        // 迭代器尚未推进时 done 为 false：目标求值抛错仍需 IteratorClose。
+        const doneTemp = this.newTemp();
+        this.emit({ op: "push-const", value: false });
+        this.emit({ op: "store-local", binding: doneTemp });
         // 为 abrupt completion 设置 IteratorClose 处理器。注意受保护区域必须
         // 从成功取得迭代器之后开始：GetIterator 本身抛错时没有可关闭的迭代器。
         const closeHandlerBlock = this.newBlock();
@@ -527,7 +539,8 @@ export class IRBuilder {
         this.terminate({ op: "jump", target: protectedBlock.id });
         this.start(protectedBlock.id);
         this.setHandler(this.current, closeHandlerBlock.id);
-        let lastResultTemp: BindingId | undefined;
+        // done 在 IteratorStep 时读取一次并缓存：闭包检查不能再触发 done getter，
+        // 也保证嵌套解构抛错时能判断迭代器是否已耗尽（已耗尽不调用 return）。
         pattern.elements.forEach((element) => {
           // 先求值元素的成员目标引用（若有），再调用 next()：规范顺序要求
           // DestructuringAssignmentTarget 的求值早于 IteratorStep。
@@ -537,6 +550,10 @@ export class IRBuilder {
           this.emit({ op: "iterator-step" });
           const resultTemp = this.newTemp();
           this.emit({ op: "store-local", binding: resultTemp });
+          this.emit({ op: "load-local", binding: resultTemp });
+          this.emit({ op: "push-const", value: "done" });
+          this.emit({ op: "get-property" });
+          this.emit({ op: "store-local", binding: doneTemp });
           if (element?.kind === "rest") {
             // rest：收集剩余元素到数组
             const restArrTemp = this.newTemp();
@@ -547,9 +564,7 @@ export class IRBuilder {
             const endLoopBlock = this.newBlock();
             this.terminate({ op: "jump", target: loopBlock.id });
             this.start(loopBlock.id);
-            this.emit({ op: "load-local", binding: resultTemp });
-            this.emit({ op: "push-const", value: "done" });
-            this.emit({ op: "get-property" });
+            this.emit({ op: "load-local", binding: doneTemp });
             this.terminate({
               op: "branch",
               then: endLoopBlock.id,
@@ -565,21 +580,22 @@ export class IRBuilder {
             this.emit({ op: "push-const", value: "value" });
             this.emit({ op: "get-property" });
             this.emit({ op: "set-property" });
-            // result = iter.next()
+            // result = iter.next()，并同步缓存 done
             this.emit({ op: "load-local", binding: iterTemp });
             this.emit({ op: "iterator-step" });
             this.emit({ op: "store-local", binding: resultTemp });
+            this.emit({ op: "load-local", binding: resultTemp });
+            this.emit({ op: "push-const", value: "done" });
+            this.emit({ op: "get-property" });
+            this.emit({ op: "store-local", binding: doneTemp });
             this.terminate({ op: "jump", target: loopBlock.id });
             this.start(endLoopBlock.id);
             this.emit({ op: "load-local", binding: restArrTemp });
             this.initPattern(element.argument, isDeclaration);
-            lastResultTemp = resultTemp;
             return;
           }
-          // 非 rest：根据 done 决定值
-          this.emit({ op: "load-local", binding: resultTemp });
-          this.emit({ op: "push-const", value: "done" });
-          this.emit({ op: "get-property" });
+          // 非 rest：根据缓存的 done 决定值
+          this.emit({ op: "load-local", binding: doneTemp });
           const doneBlock = this.newBlock();
           const notDoneBlock = this.newBlock();
           const assignBlock = this.newBlock();
@@ -599,7 +615,6 @@ export class IRBuilder {
           this.start(assignBlock.id);
           if (element) this.initPattern(element, isDeclaration);
           else this.emit({ op: "pop" });
-          lastResultTemp = resultTemp;
         });
         // 受保护区域到此结束：正常完成路径（含 IteratorClose 检查）必须放到
         // 不受 close handler 保护的块，避免 return() 抛错时被再次 close。
@@ -614,10 +629,8 @@ export class IRBuilder {
         }
         this.start(afterProtectedBlock.id);
         // IteratorClose：若未耗尽则调用 iter.return()
-        if (lastResultTemp !== undefined) {
-          this.emit({ op: "load-local", binding: lastResultTemp });
-          this.emit({ op: "push-const", value: "done" });
-          this.emit({ op: "get-property" });
+        {
+          this.emit({ op: "load-local", binding: doneTemp });
           const closeBlock = this.newBlock();
           const endCloseBlock = this.newBlock();
           this.terminate({
@@ -630,10 +643,6 @@ export class IRBuilder {
           this.emit({ op: "iterator-close" });
           this.terminate({ op: "jump", target: endCloseBlock.id });
           this.start(endCloseBlock.id);
-        } else if (pattern.elements.length === 0) {
-          // 空模式 []：迭代器从未推进，done 仍为 false，正常完成也须关闭。
-          this.emit({ op: "load-local", binding: iterTemp });
-          this.emit({ op: "iterator-close" });
         }
         // 正常完成：跳到 end。
         if (!this.isClosed(this.current.id))
@@ -643,9 +652,23 @@ export class IRBuilder {
         // 忽略 GetMethod / Call / 返回值检查过程中的所有错误，保留原始异常。
         this.start(closeHandlerBlock.id);
         this.setHandler(closeHandlerBlock, prevHandler);
-        this.emit({ op: "load-local", binding: iterTemp });
-        this.emit({ op: "iterator-close-throw" });
-        this.terminate({ op: "throw" });
+        // 迭代器已耗尽（含嵌套解构抛错的场景）时不调用 return，直接重抛。
+        {
+          const skipCloseBlock = this.newBlock();
+          const closeThrowBlock = this.newBlock();
+          this.emit({ op: "load-local", binding: doneTemp });
+          this.terminate({
+            op: "branch",
+            then: skipCloseBlock.id,
+            else: closeThrowBlock.id,
+          });
+          this.start(closeThrowBlock.id);
+          this.emit({ op: "load-local", binding: iterTemp });
+          this.emit({ op: "iterator-close-throw" });
+          this.terminate({ op: "throw" });
+          this.start(skipCloseBlock.id);
+          this.terminate({ op: "throw" });
+        }
         // end 块。
         this.start(endBlock.id);
         this.setHandler(endBlock, prevHandler);
@@ -1646,6 +1669,36 @@ export class IRBuilder {
     this.emit({ op: "call", argc: 0 });
     if (isAwait) this.emit({ op: "await" });
     this.emit({ op: "store-local", binding: resultTemp });
+    // IteratorStep 要求 next() 返回对象，否则抛 TypeError（原生属性访问不会）。
+    {
+      const okBlock = this.newBlock();
+      const throwBlock = this.newBlock();
+      // result === null || (typeof result !== "object" && typeof result !== "function")
+      this.emit({ op: "load-local", binding: resultTemp });
+      this.emit({ op: "push-const", value: null });
+      this.emit({ op: "binary", operator: "===" });
+      this.emit({ op: "load-local", binding: resultTemp });
+      this.emit({ op: "unary", operator: "typeof" });
+      this.emit({ op: "push-const", value: "object" });
+      this.emit({ op: "binary", operator: "!==" });
+      this.emit({ op: "load-local", binding: resultTemp });
+      this.emit({ op: "unary", operator: "typeof" });
+      this.emit({ op: "push-const", value: "function" });
+      this.emit({ op: "binary", operator: "!==" });
+      // 布尔值用按位运算组合（IR 的逻辑运算通过分支实现）。
+      this.emit({ op: "binary", operator: "&" });
+      this.emit({ op: "binary", operator: "|" });
+      this.terminate({ op: "branch", then: throwBlock.id, else: okBlock.id });
+      this.start(throwBlock.id);
+      this.emit({ op: "load-global", name: "TypeError" });
+      this.emit({
+        op: "push-const",
+        value: "Iterator result is not an object",
+      });
+      this.emit({ op: "construct", argc: 1 });
+      this.terminate({ op: "throw" });
+      this.start(okBlock.id);
+    }
     // if (result.done) exit
     this.emit({ op: "load-local", binding: resultTemp });
     this.emit({ op: "push-const", value: "done" });

@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 
-import { expectVM, expectVMThrows } from "./helpers.js";
+import { expectVM, expectVMThrows, expectVMMatchesNative } from "./helpers.js";
 
 describe("解构赋值目标（对象 / 数组 / 成员 / 循环）", () => {
   it("对象解构赋值到已有变量", () => {
@@ -96,6 +96,38 @@ describe("解构赋值目标（对象 / 数组 / 成员 / 循环）", () => {
   it("对象剩余模式解构赋值", () => {
     const src = `function f() { var a, rest; ({ a, ...rest } = { a: 1, b: 2 }); return a + rest.b; }`;
     expectVM(src, "f", 3);
+  });
+
+  it("数组解构成员目标的求值先于 IteratorStep，键转换延后到写入", () => {
+    const src = `function f(){
+      var log = [];
+      var source = {};
+      source[Symbol.iterator] = function () {
+        log.push("iterator");
+        return { next: function () {
+          log.push("iterator-step");
+          return { get done() { log.push("iterator-done"); return true; }, value: 1 };
+        } };
+      };
+      function target() { log.push("target"); return { set q(v) { log.push("set"); } }; }
+      function targetKey() { log.push("target-key"); return { toString: function () { log.push("target-key-tostring"); return "q"; } }; }
+      ([target()[targetKey()]] = source);
+      return log.join(",");
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("对象解构成员目标先于取值求值", () => {
+    const src = `function f(){
+      var log = [];
+      var setter = { set q(v) { log.push("set"); } };
+      var source = { get key() { log.push("get"); return 1; } };
+      function target() { log.push("target"); return setter; }
+      function targetKey() { log.push("target-key"); return { toString: function () { log.push("target-key-tostring"); return "q"; } }; }
+      ({ key: target()[targetKey()] } = source);
+      return log.join(",");
+    }`;
+    expectVMMatchesNative(src, "f");
   });
 
   it("严格模式下解构到未声明标识符抛 ReferenceError", () => {
