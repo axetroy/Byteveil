@@ -17,6 +17,8 @@ export type Value = any;
 export interface FunctionHandle {
   __byteveilVM: true;
   __byteveilMethod?: boolean;
+  /** 生成器 / 异步函数不是构造器。 */
+  __byteveilNonConstructor?: boolean;
   functionId: number;
   environment?: EnvironmentRecord;
   /** 方法定义处的 home（父原型 / 父构造），供 super 解析。 */

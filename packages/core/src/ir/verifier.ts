@@ -50,6 +50,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "init-binding":
       return -1;
+    case "check-constructor":
+      return -1;
     case "set-priv":
       return -2;
     case "init-priv":

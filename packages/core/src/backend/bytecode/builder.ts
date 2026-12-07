@@ -525,6 +525,10 @@ export class BytecodeBuilder {
     this.emitOperand(binding);
     return this;
   }
+  checkConstructor(): this {
+    this.emit(OP.CHECK_CONSTRUCTOR);
+    return this;
+  }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
     this.emitOperand(fn);

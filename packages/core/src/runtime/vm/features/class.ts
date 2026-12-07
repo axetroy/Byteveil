@@ -8,7 +8,28 @@
 
 import { buildClass } from "../class.js";
 import { addBrand, hasBrand, pop } from "../helpers.js";
-import type { OpcodeHandler } from "../types.js";
+import type { OpcodeHandler, Value } from "../types.js";
+
+/**
+ * IsConstructor 近似实现：非函数、或带有 VM 非构造器标记（生成器 / 异步函数）
+ * 的一律为 false；其余用 `Reflect.construct` 的 newTarget 校验判定（该步骤在
+ * 访问 `newTarget.prototype` 之前完成，因此不会触发被投毒的 prototype getter）。
+ */
+function isConstructor(v: Value): boolean {
+  if (typeof v !== "function") return false;
+  if (
+    (v as { __byteveilNonConstructor?: boolean }).__byteveilNonConstructor ===
+    true
+  ) {
+    return false;
+  }
+  try {
+    Reflect.construct(function () {}, [], v as Function);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的类相关分支）。 */
 export const classFeatureHandlers: Record<number, OpcodeHandler> = {
@@ -28,6 +49,14 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const sc65 = pop(frame.stack);
     const pr65 = pop(frame.stack);
     frame.stack.push(buildClass(rt, pr65, c65, sc65, frame.environment, pr65));
+  },
+  // CHECK_CONSTRUCTOR：类继承值必须是构造器或 null，否则抛 TypeError。
+  106: (ctx) => {
+    const { frame } = ctx;
+    const v106 = pop(frame.stack);
+    if (v106 !== null && !isConstructor(v106)) {
+      throw new TypeError("Class extends value is not a constructor or null");
+    }
   },
   // GET_PRIV：读取实例私有字段 / 访问器。
   66: (ctx) => {

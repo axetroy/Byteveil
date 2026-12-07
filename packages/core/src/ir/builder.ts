@@ -3056,6 +3056,10 @@ export class IRBuilder {
       this.compileExpression(superNode!);
       superTemp = this.newTemp();
       this.emit({ op: "store-local", binding: superTemp });
+      // IsConstructor 检查必须早于访问 `superclass.prototype`（规范步骤 5.f），
+      // 否则被投毒的 prototype getter 会先于 TypeError 被触发。
+      this.emit({ op: "load-local", binding: superTemp });
+      this.emit({ op: "check-constructor" });
     }
 
     // 1b. 计算成员名（`[k]`）按声明序求值，存入类定义作用域的临时绑定

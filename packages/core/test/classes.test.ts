@@ -283,4 +283,27 @@ describe("继承 extends / super", () => {
       }`;
     expectVMMatchesNative(src, "f");
   });
+
+  it("继承非构造器（生成器 / 异步函数）抛 TypeError", () => {
+    for (const decl of ["function* fn() {}", "async function fn() {}"]) {
+      const src = `function f() {
+        ${decl}
+        try { class A extends fn {} return "no-throw"; }
+        catch (e) { return e.constructor.name; }
+      }`;
+      expectVMMatchesNative(src, "f");
+    }
+  });
+
+  it("继承被投毒 prototype 的非构造器先抛 TypeError", () => {
+    const src = `function f() {
+      var bound = (function* () {}).bind();
+      Object.defineProperty(bound, "prototype", {
+        get: function () { throw new Error("poison"); },
+      });
+      try { class C extends bound {} return "no-throw"; }
+      catch (e) { return e.constructor.name; }
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
 });

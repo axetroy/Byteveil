@@ -1530,6 +1530,10 @@ class Runtime {
     });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
     fn.__byteveilVM = true;
+    // 生成器 / 异步函数不是构造器：`class X extends (function*(){})` 必须抛 TypeError。
+    if (isGenerator(this.module, fid) || isAsync(this.module, fid)) {
+      fn.__byteveilNonConstructor = true;
+    }
     fn.functionId = fid;
     fn.environment = env;
     fn.__functionId = fid;

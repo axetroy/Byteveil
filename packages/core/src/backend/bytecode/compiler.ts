@@ -304,6 +304,9 @@ function emitInstruction(
     case "init-binding":
       builder.initBinding(requireSlot(slotOf, instruction.binding));
       return;
+    case "check-constructor":
+      builder.checkConstructor();
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;
