@@ -6,7 +6,12 @@
     "declarationMap": false,
     "baseUrl": ".",
     "paths": {
-      "@byteveil/core": ["../core/src/index.ts"]
+      "@byteveil/core": ["../core/src/index.ts"],
+      "@byteveil/core/runtime": ["../core/src/runtime-entry.ts"],
+      "@byteveil/core/runtime/core": ["../core/src/runtime-core-entry.ts"],
+      "@byteveil/core/runtime/features/*": [
+        "../core/src/runtime/vm/features/*.ts"
+      ]
     }
   },
   "include": ["src", "test"]
