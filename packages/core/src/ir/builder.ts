@@ -3047,6 +3047,18 @@ export class IRBuilder {
     const classTemp = this.newTemp();
     this.emit({ op: "store-local", binding: classTemp });
 
+    // 类的 name：命名类用类名，匿名类为空串（赋值上下文再由 NamedEvaluation 覆盖）。
+    {
+      const idNode = asNode(field(node, "id"));
+      const className =
+        idNode && typeof field(idNode, "name") === "string"
+          ? String(field(idNode, "name"))
+          : "";
+      this.emit({ op: "load-local", binding: classTemp });
+      this.emitSetFunctionName(className);
+      this.emit({ op: "pop" });
+    }
+
     // 命名类：把类句柄写入类作用域的内部类名绑定（方法 / 静态块读取类名），
     // 并标记为不可变（类体内再次赋值抛 TypeError）。
     if (info.classNameBinding !== undefined) {

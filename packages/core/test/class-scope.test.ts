@@ -80,4 +80,18 @@ describe("类私有名作用域与类名词法绑定", () => {
       "TypeError",
     );
   });
+
+  it("类的 name 属性：命名 / 匿名 / NamedEvaluation", () => {
+    expectVM(
+      `function f(){ return Object.getOwnPropertyDescriptor(class {}, 'name').value; }`,
+      "f",
+      "",
+    );
+    expectVM(
+      `function f(){ return Object.getOwnPropertyDescriptor(class cls {}, 'name').value; }`,
+      "f",
+      "cls",
+    );
+    expectVM(`function f(){ var D = class {}; return D.name; }`, "f", "D");
+  });
 });
