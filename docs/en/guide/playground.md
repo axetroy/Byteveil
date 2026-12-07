@@ -7,12 +7,15 @@ The playground below runs `byteveil` locally in your browser: edit JavaScript, g
 ## Notes
 
 - **Input**: functions annotated with `// @virtualize` are virtualized. Edit the code and run again.
-- **Seed**: controls opcode randomization and constant-pool shuffling; the same seed produces the same output.
-- **Keep native**: when enabled, candidates that cannot compile keep their original implementation instead of failing.
-- **Console output**: the playground uses `format: "iife"` and injects the full `createRuntime` into the execution scope, so results are visible immediately.
+- **Seed**: controls opcode randomization; the same seed produces the same output.
+- **Function name**: when empty, `@virtualize` directives select targets; when set, only the named function is virtualized.
+- **Source type / output format**: `module` / `script` selects the parse mode; `iife` output runs in an isolated function while `module` output runs as a Blob module, so code with `import` / `export` still executes (bare module imports remain subject to browser resolution).
+- **Fallback**: with “Keep native” enabled, candidates that cannot compile keep their original implementation instead of failing.
+- **Compression / constant-pool shuffle**: control bytecode container compression and constant-pool layout, making output size and reproducibility observable.
+- **Size comparison**: the output panel shows the UTF-8 byte size before and after compilation, plus the change relative to the source; the comparison uses the source from the latest compilation.
 
 ::: warning Demo environment
-The playground uses the full runtime and disables compression. For real projects, build through the CLI / API so the bundler can include only the runtime features you need.
+The playground uses the full runtime; compression and constant-pool shuffling are optional. For real projects, build through the CLI / API so the bundler can include only the runtime features you need.
 :::
 
 ## Run locally

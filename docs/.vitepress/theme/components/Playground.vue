@@ -18,6 +18,8 @@ type ObfuscateFn = (
   options?: Record<string, unknown>,
 ) => ObfuscateResultLike;
 
+type OutputFormat = "iife" | "module";
+
 type CreateRuntimeFn = (
   bytes: Uint8Array,
   options?: Record<string, unknown>,
@@ -31,6 +33,15 @@ const labels = computed(() =>
     ? {
         seed: "随机种子",
         fallback: "无法编译时保留原生",
+        functionName: "函数名（可选）",
+        functionNamePlaceholder: "留空则使用注释",
+        sourceType: "源类型",
+        format: "输出格式",
+        compression: "压缩字节码",
+        constantPool: "常量池扰动",
+        sizeBefore: "编译前",
+        sizeAfter: "编译后",
+        sizeDelta: "相对编译前大小",
         run: "混淆并运行",
         running: "运行中…",
         copy: "复制产物",
@@ -47,6 +58,15 @@ const labels = computed(() =>
     : {
         seed: "Seed",
         fallback: "Keep native when a function cannot compile",
+        functionName: "Function name (optional)",
+        functionNamePlaceholder: "empty = use directives",
+        sourceType: "Source type",
+        format: "Output format",
+        compression: "Compress bytecode",
+        constantPool: "Shuffle constant pool",
+        sizeBefore: "Before",
+        sizeAfter: "After",
+        sizeDelta: "relative to source size",
         run: "Obfuscate & Run",
         running: "Running…",
         copy: "Copy output",
@@ -83,6 +103,12 @@ const error = ref("");
 const diagnostics = ref<DiagnosticLike[]>([]);
 const seed = ref(2026);
 const fallbackNative = ref(true);
+const functionName = ref("");
+const sourceType = ref<"module" | "script">("module");
+const outputFormat = ref<OutputFormat>("iife");
+const compression = ref(false);
+const constantPoolShuffle = ref(false);
+const compiledSourceSize = ref(0);
 const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
@@ -90,6 +116,43 @@ const loadError = ref("");
 
 let obfuscateFn: ObfuscateFn | undefined;
 let createRuntimeFn: CreateRuntimeFn | undefined;
+
+const textEncoder = new TextEncoder();
+const sourceSize = computed(() => textEncoder.encode(source.value).length);
+const outputSize = computed(() =>
+  output.value ? textEncoder.encode(output.value).length : 0,
+);
+// 编辑输入后仍用最近一次编译的源码大小，避免拿旧产物与新源码比较。
+const displayedSourceSize = computed(() =>
+  output.value ? compiledSourceSize.value : sourceSize.value,
+);
+const sizeDifference = computed(() =>
+  output.value ? outputSize.value - displayedSourceSize.value : null,
+);
+
+/** 字节数转为易读单位；保留一位小数便于观察体积变化。 */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+const sizeDeltaLabel = computed(() => {
+  const difference = sizeDifference.value;
+  if (difference === null || displayedSourceSize.value === 0) return "";
+  const sign = difference > 0 ? "+" : difference < 0 ? "-" : "";
+  const percent = (Math.abs(difference) / displayedSourceSize.value) * 100;
+  return `${sign}${formatBytes(Math.abs(difference))} (${sign}${percent.toFixed(1)}%)`;
+});
+
+const sizeDeltaClass = computed(() => {
+  const difference = sizeDifference.value;
+  if (difference === null) return "";
+  if (difference > 0) return "is-larger";
+  if (difference < 0) return "is-smaller";
+  return "is-equal";
+});
 
 /** 把运行时值转成可读文本；字符串保持原样，其余尽量 JSON 化。 */
 function formatValue(value: unknown): string {
@@ -106,8 +169,13 @@ function appendLog(prefix: string, args: unknown[]): void {
   logs.value.push(prefix + args.map(formatValue).join(" "));
 }
 
-/** 在隔离的函数作用域里执行产物，并注入完整运行时与 console 收集器。 */
-function execute(code: string): void {
+interface PlaygroundRuntimeGlobals {
+  __byteveilPlaygroundRuntime?: CreateRuntimeFn;
+  __byteveilPlaygroundConsole?: Record<string, (...args: unknown[]) => void>;
+}
+
+/** 在隔离的作用域里执行产物，并注入完整运行时与 console 收集器。 */
+async function execute(code: string, format: OutputFormat): Promise<void> {
   if (!createRuntimeFn) throw new Error(t.value.loadFailed);
   const sandboxConsole = {
     log: (...args: unknown[]) => appendLog("", args),
@@ -116,9 +184,46 @@ function execute(code: string): void {
     warn: (...args: unknown[]) => appendLog("[warn] ", args),
     error: (...args: unknown[]) => appendLog("[error] ", args),
   };
-  // 产物里的 createRuntime 是自由变量，这里作为函数参数注入。
-  const run = new Function("createRuntime", "console", code);
-  run(createRuntimeFn, sandboxConsole);
+
+  if (format === "iife") {
+    // iife 产物里的 createRuntime 是自由变量，这里作为函数参数注入。
+    const run = new Function("createRuntime", "console", code);
+    run(createRuntimeFn, sandboxConsole);
+    return;
+  }
+
+  // module 产物可能含 import/export，不能交给 new Function；
+  // 用 Blob 模块执行，并通过全局变量注入运行时与 console。
+  const scope = globalThis as typeof globalThis & PlaygroundRuntimeGlobals;
+  const previousRuntime = scope.__byteveilPlaygroundRuntime;
+  const previousConsole = scope.__byteveilPlaygroundConsole;
+  scope.__byteveilPlaygroundRuntime = createRuntimeFn;
+  scope.__byteveilPlaygroundConsole = sandboxConsole;
+
+  const blob = new Blob(
+    [
+      "const createRuntime = globalThis.__byteveilPlaygroundRuntime;\n",
+      "const console = globalThis.__byteveilPlaygroundConsole;\n",
+      code,
+    ],
+    { type: "text/javascript" },
+  );
+  const url = URL.createObjectURL(blob);
+  try {
+    await import(/* @vite-ignore */ url);
+  } finally {
+    URL.revokeObjectURL(url);
+    if (previousRuntime === undefined) {
+      delete scope.__byteveilPlaygroundRuntime;
+    } else {
+      scope.__byteveilPlaygroundRuntime = previousRuntime;
+    }
+    if (previousConsole === undefined) {
+      delete scope.__byteveilPlaygroundConsole;
+    } else {
+      scope.__byteveilPlaygroundConsole = previousConsole;
+    }
+  }
 }
 
 async function run(): Promise<void> {
@@ -132,13 +237,18 @@ async function run(): Promise<void> {
   try {
     if (!obfuscateFn) throw new Error(t.value.loadFailed);
     const result = obfuscateFn(source.value, {
-      format: "iife",
+      format: outputFormat.value,
       fallback: fallbackNative.value ? "native" : "error",
       seed: Number(seed.value) || 0,
+      sourceType: sourceType.value,
+      functionName: functionName.value.trim() || undefined,
+      compression: compression.value,
+      obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
     });
+    compiledSourceSize.value = sourceSize.value;
     output.value = result.code;
     diagnostics.value = result.diagnostics;
-    execute(result.code);
+    await execute(result.code, outputFormat.value);
   } catch (err) {
     error.value =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
@@ -163,6 +273,7 @@ async function copyOutput(): Promise<void> {
 function reset(): void {
   source.value = example;
   output.value = "";
+  compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
   error.value = "";
@@ -187,14 +298,46 @@ onMounted(async () => {
 <template>
   <div class="bv-playground">
     <div class="bv-pg-toolbar">
-      <label class="bv-pg-field">
-        <span>{{ t.seed }}</span>
-        <input v-model.number="seed" type="number" min="0" step="1" />
-      </label>
-      <label class="bv-pg-check">
-        <input v-model="fallbackNative" type="checkbox" />
-        <span>{{ t.fallback }}</span>
-      </label>
+      <div class="bv-pg-params">
+        <label class="bv-pg-field">
+          <span>{{ t.seed }}</span>
+          <input v-model.number="seed" type="number" min="0" step="1" />
+        </label>
+        <label class="bv-pg-field">
+          <span>{{ t.functionName }}</span>
+          <input
+            v-model.trim="functionName"
+            type="text"
+            :placeholder="t.functionNamePlaceholder"
+          />
+        </label>
+        <label class="bv-pg-field">
+          <span>{{ t.sourceType }}</span>
+          <select v-model="sourceType">
+            <option value="module">module</option>
+            <option value="script">script</option>
+          </select>
+        </label>
+        <label class="bv-pg-field">
+          <span>{{ t.format }}</span>
+          <select v-model="outputFormat">
+            <option value="iife">iife</option>
+            <option value="module">module</option>
+          </select>
+        </label>
+        <label class="bv-pg-check">
+          <input v-model="fallbackNative" type="checkbox" />
+          <span>{{ t.fallback }}</span>
+        </label>
+        <label class="bv-pg-check">
+          <input v-model="compression" type="checkbox" />
+          <span>{{ t.compression }}</span>
+        </label>
+        <label class="bv-pg-check">
+          <input v-model="constantPoolShuffle" type="checkbox" />
+          <span>{{ t.constantPool }}</span>
+        </label>
+      </div>
       <div class="bv-pg-actions">
         <button
           class="bv-pg-button primary"
@@ -234,7 +377,24 @@ onMounted(async () => {
     </section>
 
     <section class="bv-pg-pane">
-      <header>{{ t.output }}</header>
+      <header class="bv-pg-pane-header">
+        <span>{{ t.output }}</span>
+        <span class="bv-pg-sizes" :title="t.sizeDelta">
+          <span>{{ t.sizeBefore }} {{ formatBytes(displayedSourceSize) }}</span>
+          <span class="bv-pg-size-arrow" aria-hidden="true">→</span>
+          <span>
+            {{ t.sizeAfter }}
+            {{ output ? formatBytes(outputSize) : "—" }}
+          </span>
+          <span
+            v-if="sizeDeltaLabel"
+            class="bv-pg-delta"
+            :class="sizeDeltaClass"
+          >
+            {{ sizeDeltaLabel }}
+          </span>
+        </span>
+      </header>
       <pre
         v-if="output"
         class="bv-pg-code bv-pg-output"
@@ -280,9 +440,17 @@ onMounted(async () => {
 .bv-pg-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px 20px;
   margin-bottom: 16px;
+}
+
+.bv-pg-params {
+  display: flex;
+  flex: 1 1 640px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
 }
 
 .bv-pg-field,
@@ -294,7 +462,8 @@ onMounted(async () => {
   font-size: 13px;
 }
 
-.bv-pg-field input {
+.bv-pg-field input,
+.bv-pg-field select {
   width: 96px;
   padding: 4px 8px;
   border: 1px solid var(--vp-c-divider);
@@ -302,6 +471,15 @@ onMounted(async () => {
   background: var(--vp-c-bg);
   color: var(--vp-c-text-1);
   font-size: 13px;
+}
+
+.bv-pg-field input[type="text"] {
+  width: 140px;
+}
+
+.bv-pg-field select {
+  width: auto;
+  cursor: pointer;
 }
 
 .bv-pg-check input {
@@ -360,6 +538,11 @@ onMounted(async () => {
 }
 
 .bv-pg-pane > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--vp-c-divider);
   background: var(--vp-c-bg-alt);
@@ -367,6 +550,41 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.bv-pg-sizes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--vp-c-text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+
+.bv-pg-size-arrow {
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-delta {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--vp-c-bg-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.bv-pg-delta.is-larger {
+  color: var(--vp-c-warning-1);
+}
+
+.bv-pg-delta.is-smaller {
+  color: var(--vp-c-brand-1);
+}
+
+.bv-pg-delta.is-equal {
+  color: var(--vp-c-text-3);
 }
 
 .bv-pg-code {
