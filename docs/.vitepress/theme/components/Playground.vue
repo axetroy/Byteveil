@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useData } from "vitepress";
+import { compile, disassemble } from "byteveil";
 
 interface DiagnosticLike {
   code?: string;
@@ -55,6 +56,7 @@ const labels = computed(() =>
         reset: "重置示例",
         input: "输入（JavaScript）",
         output: "虚拟化产物",
+        ir: "IR 中间产物",
         context: "完整上下文",
         console: "运行输出",
         emptyOutput: "选择一个示例或输入代码，然后点击“混淆并运行”。",
@@ -94,6 +96,7 @@ const labels = computed(() =>
         reset: "Reset example",
         input: "Input (JavaScript)",
         output: "Virtualized output",
+        ir: "IR (intermediate representation)",
         context: "Full context",
         console: "Console output",
         emptyOutput:
@@ -276,10 +279,11 @@ console.log("fib(10) =", fib(10));`,
 ];
 
 const t = labels;
-const firstExample = examples[0]!;
-const source = ref(firstExample.code);
-const selectedExample = ref(firstExample.name);
+const source = ref(examples[0]!.code);
+const selectedExample = ref(examples[0]!.name);
 const output = ref("");
+const irText = ref("");
+const irError = ref("");
 const context = ref("");
 const logs = ref<string[]>([]);
 const error = ref("");
@@ -296,7 +300,7 @@ const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
-const activeTab = ref("output"); // "output" | "context"
+const activeTab = ref("output"); // "output" | "ir" | "context"
 
 let obfuscateFn: ObfuscateFn | undefined;
 let createRuntimeFn: CreateRuntimeFn | undefined;
@@ -418,6 +422,22 @@ function buildContext(code: string, format: OutputFormat): string {
   return `// Module 格式：通过 import 引入运行时，再执行产物\nimport { createRuntime } from "byteveil/runtime";\n\n${code}`;
 }
 
+/** 编译源码为 IR，并反汇编为可读文本。失败时记录错误但不中断主流程。 */
+async function compileIr(): Promise<void> {
+  irText.value = "";
+  irError.value = "";
+  try {
+    const { module } = compile(source.value, {
+      sourceType: sourceType.value,
+    });
+    const dis = disassemble(module);
+    irText.value = dis;
+  } catch (err) {
+    irError.value =
+      err instanceof Error ? (err.stack ?? err.message) : String(err);
+  }
+}
+
 async function run(): Promise<void> {
   if (!ready.value) return;
   busy.value = true;
@@ -425,6 +445,8 @@ async function run(): Promise<void> {
   logs.value = [];
   diagnostics.value = [];
   copied.value = false;
+  irText.value = "";
+  irError.value = "";
 
   try {
     if (!obfuscateFn) throw new Error(t.value.loadFailed);
@@ -441,6 +463,7 @@ async function run(): Promise<void> {
     output.value = result.code;
     context.value = buildContext(result.code, outputFormat.value);
     diagnostics.value = result.diagnostics;
+    await compileIr();
     await execute(result.code, outputFormat.value);
   } catch (err) {
     error.value =
@@ -451,7 +474,10 @@ async function run(): Promise<void> {
 }
 
 async function copyOutput(): Promise<void> {
-  const text = activeTab.value === "context" ? context.value : output.value;
+  let text: string;
+  if (activeTab.value === "context") text = context.value;
+  else if (activeTab.value === "ir") text = irText.value || irError.value || "";
+  else text = output.value;
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
@@ -468,6 +494,8 @@ function reset(): void {
   const ex = examples.find((e) => e.name === selectedExample.value);
   if (ex) source.value = ex.code;
   output.value = "";
+  irText.value = "";
+  irError.value = "";
   context.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
@@ -482,6 +510,8 @@ function loadExample(name: string): void {
   selectedExample.value = name;
   source.value = ex.code;
   output.value = "";
+  irText.value = "";
+  irError.value = "";
   context.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
@@ -611,6 +641,13 @@ onMounted(async () => {
             </button>
             <button
               class="bv-pg-tab"
+              :class="{ active: activeTab === 'ir' }"
+              @click="activeTab = 'ir'"
+            >
+              {{ t.ir }}
+            </button>
+            <button
+              class="bv-pg-tab"
               :class="{ active: activeTab === 'context' }"
               @click="activeTab = 'context'"
             >
@@ -640,6 +677,14 @@ onMounted(async () => {
             v-if="activeTab === 'output' && output"
             class="bv-pg-code bv-pg-output"
           ><code>{{ output }}</code></pre>
+          <pre
+            v-if="activeTab === 'ir' && irText"
+            class="bv-pg-code bv-pg-output"
+          ><code>{{ irText }}</code></pre>
+          <pre
+            v-if="activeTab === 'ir' && irError"
+            class="bv-pg-code bv-pg-output bv-pg-error"
+          ><code>{{ irError }}</code></pre>
           <pre
             v-if="activeTab === 'context' && context"
             class="bv-pg-code bv-pg-output"
