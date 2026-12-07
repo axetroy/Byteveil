@@ -62,4 +62,22 @@ describe("类私有名作用域与类名词法绑定", () => {
       true,
     );
   });
+
+  it("#x in obj：私有名存在性检查", () => {
+    expectVM(
+      `function f(){ class C { #field; static isIn(v){ return #field in v; } } return [C.isIn({}), C.isIn(new C())]; }`,
+      "f",
+      [false, true],
+    );
+    expectVM(
+      `function f(){ class C { #m(){} static isIn(v){ return #m in v; } } return [C.isIn({}), C.isIn(new C())]; }`,
+      "f",
+      [false, true],
+    );
+    expectVMThrows(
+      `function f(){ class C { #x; static isIn(v){ return #x in v; } } return C.isIn(1); }`,
+      "f",
+      "TypeError",
+    );
+  });
 });

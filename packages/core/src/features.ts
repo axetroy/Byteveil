@@ -43,6 +43,7 @@ export const RUNTIME_FEATURES: readonly RuntimeFeatureDef[] = [
       OP.SET_HANDLE_BRAND,
       OP.INIT_BRAND,
       OP.BRAND_CHECK,
+      OP.HAS_PRIV,
     ],
     handlerExport: "classFeatureHandlers",
     modulePath: "features/class",

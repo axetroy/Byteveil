@@ -1789,7 +1789,18 @@ export class IRBuilder {
   }
 
   private compileBinary(node: Node): void {
-    this.compileExpression(asNode(field(node, "left"))!);
+    const leftNode = asNode(field(node, "left"))!;
+    // `#x in obj`：检查私有字段是否存在（不触发品牌 TypeError）。
+    if (
+      String(field(node, "operator")) === "in" &&
+      leftNode.type === "PrivateIdentifier"
+    ) {
+      const p = this.resolvePriv(String(field(leftNode, "name")));
+      this.compileExpression(asNode(field(node, "right"))!);
+      this.emit({ op: "has-priv", priv: p.privId });
+      return;
+    }
+    this.compileExpression(leftNode);
     this.compileExpression(asNode(field(node, "right"))!);
     this.emit({
       op: "binary",

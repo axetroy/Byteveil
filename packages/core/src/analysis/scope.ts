@@ -1699,6 +1699,10 @@ export class ScopeAnalyzer {
         this.visitArguments(field(node, "arguments"), ctx);
         return;
 
+      // 私有名作为值出现时（如 `#x in obj` 的左侧）不参与求值。
+      case "PrivateIdentifier":
+        return;
+
       default:
         throw new Error(`M4: unsupported expression type: ${node.type}`);
     }

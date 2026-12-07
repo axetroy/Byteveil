@@ -127,6 +127,8 @@ export const OP = {
   SUPER_SET: 98,
   /** 把局部槽标记为不可变绑定（类名内部绑定）。 */
   MAKE_CONST: 99,
+  /** 私有字段存在性检查（`#x in obj`）：弹出对象，压入布尔。 */
+  HAS_PRIV: 100,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -177,6 +179,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   },
   [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none" },
   [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
+  [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

@@ -275,6 +275,9 @@ function emitInstruction(
     case "mark-const":
       builder.markConst(requireSlot(slotOf, instruction.binding));
       return;
+    case "has-priv":
+      builder.hasPriv(instruction.priv);
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;

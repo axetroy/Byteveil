@@ -139,4 +139,26 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
       }
     }
   },
+  // HAS_PRIV：`#x in obj` —— 对象不是对象时抛 TypeError，否则返回存在性布尔。
+  100: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const privId = r.readOperand();
+    const obj = pop(frame.stack);
+    if (
+      obj === null ||
+      (typeof obj !== "object" && typeof obj !== "function")
+    ) {
+      throw new TypeError(
+        "Byteveil VM: cannot use 'in' operator to search for private name in non-object",
+      );
+    }
+    const slot = rt.privMap(privId).get(obj);
+    let present = slot !== undefined && privId in slot;
+    if (!present && frame.brand !== undefined) {
+      const expected =
+        typeof frame.brand === "function" ? frame.brand.prototype : frame.brand;
+      present = hasBrand(obj, expected);
+    }
+    frame.stack.push(present);
+  },
 };

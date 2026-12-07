@@ -43,6 +43,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "get-priv":
       return 0;
+    case "has-priv":
+      return 0; // 弹出对象，压入布尔
     case "set-priv":
       return -2;
     case "init-priv":

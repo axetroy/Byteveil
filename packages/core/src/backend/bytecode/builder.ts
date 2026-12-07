@@ -495,6 +495,11 @@ export class BytecodeBuilder {
     this.emitOperand(slot);
     return this;
   }
+  hasPriv(priv: number): this {
+    this.emit(OP.HAS_PRIV);
+    this.emitOperand(priv);
+    return this;
+  }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
     this.emitOperand(fn);
