@@ -1050,7 +1050,10 @@ export class ScopeAnalyzer {
           .filter((x): x is Node => !!x);
       }
       // 派生类字段初始化须在 super() 之后；找首个顶层 super() 调用，否则退化为体首。
-      const insertAt = isDerived ? this.findFirstSuperCallIndex(original) : 0;
+      const superIndex = isDerived
+        ? this.findFirstSuperCallIndex(original)
+        : -1;
+      const insertAt = superIndex >= 0 ? superIndex + 1 : 0;
       const newBody = synNode("BlockStatement", {
         body: [
           ...original.slice(0, insertAt),
@@ -1090,7 +1093,7 @@ export class ScopeAnalyzer {
     }) as unknown as FunctionLikeNode;
   }
 
-  /** 构造器体首个顶层 super(...) 调用语句下标；找不到返回 0（退化为体首插入）。 */
+  /** 构造器体首个顶层 super(...) 调用语句下标；找不到返回 -1。 */
   private findFirstSuperCallIndex(statements: Node[]): number {
     for (let i = 0; i < statements.length; i++) {
       const stmt = statements[i]!;
@@ -1103,7 +1106,7 @@ export class ScopeAnalyzer {
         return i;
       }
     }
-    return 0;
+    return -1;
   }
 
   /** 生成实例字段初始化语句 `this.name = <init>` / `this[k] = <init>` / `this.#p = <init>`。 */

@@ -261,3 +261,101 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     }
   }
 }
+
+/** 编译期诊断项：读取了一个在当前路径上尚未初始化的局部绑定。 */
+export interface UninitializedRead {
+  readonly block: number;
+  readonly binding: BindingId;
+}
+
+/**
+ * 收集“读取未初始化绑定”的诊断（不做为门禁）。
+ *
+ * let/const/class 的提前读取本身是合法 TDZ 代码（运行时抛 ReferenceError），
+ * 因此不能让验证器拒绝它。该函数把结果交给测试 / 开发诊断，用于定位真正的
+ * 初始化顺序缺陷（例如派生构造器字段注入读到尚未初始化的参数槽）。
+ */
+export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
+  const valid = new Set<BindingId>([...ir.params, ...ir.locals]);
+  const handlers = new Set<number>();
+  for (const b of ir.blocks)
+    if (b.handler !== undefined) handlers.add(b.handler);
+
+  const preds = new Map<number, number[]>();
+  for (const b of ir.blocks) {
+    const add = (t: number): void => {
+      const list = preds.get(t) ?? [];
+      list.push(b.id);
+      preds.set(t, list);
+    };
+    const t = b.terminator;
+    if (t.op === "jump") add(t.target);
+    else if (t.op === "branch") {
+      add(t.then);
+      add(t.else);
+    }
+  }
+
+  const entryInit = new Set<BindingId>(ir.params);
+  const all = new Set<BindingId>(valid);
+  const state = new Map<number, Set<BindingId>>();
+  for (const b of ir.blocks) {
+    state.set(b.id, b.id === ir.entry ? new Set(entryInit) : new Set(all));
+  }
+
+  const issues: UninitializedRead[] = [];
+  let changed = true;
+  let rounds = 0;
+  while (changed && rounds++ < 100) {
+    changed = false;
+    for (const b of ir.blocks) {
+      let incoming: Set<BindingId>;
+      if (b.id === ir.entry) {
+        incoming = new Set(entryInit);
+      } else if (handlers.has(b.id) || (preds.get(b.id) ?? []).length === 0) {
+        incoming = new Set(all);
+      } else {
+        const list = preds.get(b.id)!;
+        incoming = new Set(state.get(list[0]!) ?? []);
+        for (let i = 1; i < list.length; i++) {
+          const s = state.get(list[i]!) ?? new Set<BindingId>();
+          for (const id of [...incoming]) if (!s.has(id)) incoming.delete(id);
+        }
+      }
+      const current = new Set(incoming);
+      for (const ins of b.instructions) {
+        switch (ins.op) {
+          case "load-local":
+            if (!current.has(ins.binding)) {
+              issues.push({ block: b.id, binding: ins.binding });
+            }
+            break;
+          case "load-local2":
+            for (const binding of [ins.first, ins.second]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
+          case "copy-local":
+            if (!current.has(ins.source)) {
+              issues.push({ block: b.id, binding: ins.source });
+            }
+            current.add(ins.target);
+            break;
+          case "store-local":
+          case "mark-const":
+            current.add(ins.binding);
+            break;
+        }
+      }
+      const prev = state.get(b.id)!;
+      if (
+        prev.size !== current.size ||
+        [...current].some((id) => !prev.has(id))
+      ) {
+        state.set(b.id, current);
+        changed = true;
+      }
+    }
+  }
+  return issues;
+}
