@@ -17,10 +17,10 @@ Byteveil/
 │   │       │   ├── parser/  #   Parser 适配器与 AST 类型
 │   │       │   └── ast/     #   遍历、指令注释
 │   │       ├── analysis/    # 作用域 / 绑定 / 资格分析
-│   │       ├── ir/          # 中间表示（M2+）
+│   │       ├── ir/          # 中间表示
 │   │       ├── backend/     # 后端：IR → 字节码 → 产物
-│   │       │   ├── bytecode/#   指令集、序列化、反汇编（M1）
-│   │       │   ├── output/  #   源码补丁与打包（M3）
+│   │       │   ├── bytecode/#   指令集、序列化、反汇编
+│   │       │   ├── output/  #   源码补丁与打包
 │   │       │   └── execute.ts #  编译产物 → 运行时执行桥接
 │   │       ├── runtime/     # 运行时（vm/：解释器核心 + vm/features/ 可选特性处理器）
 │   │       ├── runtime-entry.ts      # 完整运行时入口（核心 + 全部特性）
@@ -28,7 +28,7 @@ Byteveil/
 │   │       └── diagnostics/ # 诊断与格式化
 │   └── cli/             # byteveil：CLI 与公共 API 再导出
 ├── tests/               # 跨包集成 / 差分 / fixtures
-├── benchmarks/          # 性能基准（后续里程碑）
+├── benchmarks/          # 性能基准
 ├── docs/                # 附加文档
 └── DESIGN.md            # 架构设计基线
 ```
@@ -69,16 +69,11 @@ pnpm run release        # 构建并通过 Changesets 发布
 - 新增语法或 VM 能力前，先更新支持矩阵（Supported / Experimental / Unsupported），再实现并补差分测试。
 - 按 ECMAScript 版本的语法支持矩阵见 [docs/guide/supported-syntax.md](docs/guide/supported-syntax.md)。
 
-## 6. 里程碑与当前进度
+## 6. 当前进度
 
-- **M0（已完成）**：项目骨架、Parser 适配器、`@virtualize`/`@native` 识别、函数发现、基础资格分析、诊断、CLI `list`。
-- **M1（已完成）**：最小 VM 执行闭环——逻辑指令集、序列化 / 反序列化、反汇编器、栈式 VM，手写测试字节码并执行；含差分测试。
-- **M2（已完成）**：受限 JS → 作用域分析 → 栈式 IR → 验证 → 字节码编译；支持算术/比较/逻辑、局部变量、if/while/for、返回、成员访问与调用（含递归），并接入差分测试。
-- **M3（已完成）**：源码局部替换（不重叠范围编辑）+ 固定 VM Runtime 生成 + IIFE/ESM 自包含输出；`obfuscate()` 与 `byteveil build` 可用，Node 集成测试通过。
-- **M4（已完成）**：对象 / 数组字面量、`this` 与方法调用、`typeof` / `void`、闭包与共享 Cell、`try/catch/finally`、默认 / rest / 解构参数、类与 `new`、ESM 模块边界、**`async/await`（生成器式挂起/恢复 + 任务调度器）**、`using` / `await using`（显式资源管理，块级隐式释放）。
-- **M5（已完成）**：Opcode 随机化（种子化）、可复现构建（`--seed`）、常量池布局扰动、Runtime Feature 裁剪、指令融合（`*-CONST`）、构建插件（Vite / Rollup / Webpack，`@byteveil/plugin`）、性能基准（`pnpm run bench`）。
-
-> **里程碑 M0–M5 全部完成。** 后续路线与回归策略（含只读 Test262 子模块、按 features.yml 分组的按需语法诊断）见 [ROADMAP.md](./ROADMAP.md)。
+编译流水线、VM Runtime、CLI、构建插件和性能基准均已落地。当前支持范围见
+[docs/guide/supported-syntax.md](docs/guide/supported-syntax.md)，后续方向见
+[ROADMAP.md](./ROADMAP.md)。
 
 ## 7. 关键原则（摘自 DESIGN.md）
 

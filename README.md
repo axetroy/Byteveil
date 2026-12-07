@@ -8,8 +8,9 @@ inside a self-contained `.js` file. The goal is to raise the cost of static
 analysis — not to provide cryptographic secrecy. See
 [`DESIGN.md`](./DESIGN.md) for the full architecture.
 
-> **Status:** M0 (project skeleton & parser). The full
-> `AST → IR → bytecode → VM` pipeline lands across milestones M1–M5.
+> **Status:** the compiler pipeline, VM runtime, CLI and build plugins are
+> implemented. See the [support matrix](./docs/guide/supported-syntax.md) for
+> current syntax coverage and [ROADMAP.md](./ROADMAP.md) for future work.
 
 ## Packages
 

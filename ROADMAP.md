@@ -47,41 +47,17 @@ node tests/test262/runner.mjs --report test262-report.json
 分组与排除规则见 `tests/test262/README.md`。要覆盖新的语法区域时只需在 `features.yml`
 中增加分组（目录前缀 / 标签），无需维护具体用例路径。
 
-## 3. 里程碑
+## 3. 后续里程碑
 
-### 已完成（M0–M5）
-
-M0 骨架与函数发现 → M1 字节码 + 栈式 VM → M2 受限 JS 编译 → M3 源码替换与自包含输出
-→ M4 语言语义扩展 → M5 混淆与工程化（opcode 随机化、可复现构建、常量池扰动、
-Runtime 裁剪、指令融合、构建插件、基准）。
-
-### M6：realm 隔离与宿主互操作（✅ 主体已完成）
-
-**问题**：VM 与测试共享同一 realm 时，测试对内置原型的改写/删除会污染后续用例。
-典型例子：`propertyHelper.verifyProperty` 会**删除属性**来验证 `configurable`，
-于是「先跑 native 再跑 VM」会让 `String.prototype.big.name` 消失，出现大量
-"name should be an own property" 假失败。
-
-**已落地**
-
-- vm 模式**每个用例独立 realm**（`--fresh-realm`，默认开启）：native 与 VM 各自新建
-  `vm.Context`，互不污染。
-- harness 在每个 realm 的**全局作用域**先执行一次，测试通过全局名访问
-  `assert` / `verifyProperty`（与官方 runner 一致）。
-- 撤销了此前因「污染内置原型」而忽略的 built-ins 目录（Array / String / Object /
-  Date / Function / Set / Map / RegExp / DataView 等）。
-
-**效果**：`test/annexB/built-ins` 从 97 pass / 59 mismatch → **156/156 全通过**；
-ES5 整体 pass 8006 → **16011**。
-
-**遗留**：`--shared-realm` 仅保留作快速冒烟；仍需支持 `module` / `async` 用例的执行环境。
+已完成的核心能力不再按里程碑展开；当前支持范围见
+[docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md)。
 
 ### M7：ES5 收口到 90%+
 
 按「一处修复覆盖多例」的原则排序：
 
 1. **内置对象语义**（Array / String / Object.defineProperty / Date / Function.prototype 等）
-   —— 依赖 M6 的隔离能力。
+   —— 可复用现有的独立 realm 测试能力。
 2. **求值顺序细节**：MemberExpression 的 `base` 检查与 `ToPropertyKey` 顺序（compound assignment 系列）。
 3. **getter / setter**：VM 函数已可被宿主调用，可重新实现访问器（此前因句柄不可调用而放弃）。
 4. **`super` 与完整类继承**：`extends` 原型链、home object、父构造调用。
@@ -109,7 +85,7 @@ ES5 整体 pass 8006 → **16011**。
 
 ### M11：工程化与生态
 
-- **按需核验**：Test262 语法层子集由 `tests/test262/runner.mjs` 手动运行，不进入 CI；CI 依赖 Vitest 差分测试。
+- **按需核验**：Test262 语法层子集由 `tests/test262/runner.mjs` 手动运行，不进入 CI；CI 依赖 Vitest 差分测试。运行器仍需覆盖 `module` / `async` 用例，`--shared-realm` 仅作快速冒烟。
 - 报告可视化：每版本 summary + 趋势
 - 性能：VM 执行开销基准与优化（解释器热路径、常量池布局）
 - 生态：Vite/Rollup/Webpack 插件完善、sourcemap 支持、CLI 增量构建
@@ -156,21 +132,12 @@ node tests/test262/runner.mjs --filter <相关目录>
 
 - 新语法实现前先更新支持矩阵，再补差分测试；未列出的语法默认视为不支持。
 - 无法证明语义正确的语法拒绝虚拟化或回退原生，绝不用近似实现换取「通过」。
-- 每个里程碑复审一次边界；能撤销的限制必须撤销。
+- 每次能力扩展复审一次边界；能撤销的限制必须撤销。
 
 ## 7. 风险
 
-| 风险                   | 影响                     | 应对                                           |
-| ---------------------- | ------------------------ | ---------------------------------------------- |
-| realm 隔离成本高（M6） | 阻塞大量内置对象用例     | 先做 worker 级隔离验证，再决定是否下沉到用例级 |
-| `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 明确边界，优先保证间接 eval/`Function` 可用    |
-| 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                     |
-| 语法分组过时           | 新语法缺少外部诊断样本   | 每个里程碑复审 features.yml 的目录与标签       |
-
-## 8. 近期计划（未来 3 个迭代）
-
-1. **迭代 1**：恢复只读 Test262 子模块，建立单一语法子集清单及按需运行器。
-2. **迭代 2**：按筛选口径扩充子集，优先补齐表达式求值顺序与语句控制流目录。
-3. **迭代 3**：评估是否值得以按需方式重跑完整 Test262（不进入 CI）；补齐报告可视化。
-
-> Test262 完整套件不进入 CI；日常回归依赖 Vitest 单测与差分测试，子集按需手动运行。
+| 风险                   | 影响                     | 应对                                        |
+| ---------------------- | ------------------------ | ------------------------------------------- |
+| `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 明确边界，优先保证间接 eval/`Function` 可用 |
+| 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                  |
+| 语法分组过时           | 新语法缺少外部诊断样本   | 每次能力扩展复审 features.yml 的目录与标签  |

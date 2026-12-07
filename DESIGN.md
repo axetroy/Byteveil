@@ -169,13 +169,13 @@ Acorn 不会自动进入用户最终执行的 VM 文件。真正影响浏览器�
 
 ## 3. 范围与版本策略
 
-### 3.1 MVP 目标
+### 3.1 端到端目标
 
-首个可用版本应完成端到端闭环：
+核心闭环已经实现，后续能力扩展仍以同一链路为准：
 
 ```text
 输入 JS
-  → 选择一个满足约束的函数
+  → 选择满足约束的函数
   → 解析和语义检查
   → 编译成字节码
   → 生成 JS VM Runtime
@@ -183,31 +183,17 @@ Acorn 不会自动进入用户最终执行的 VM 文件。真正影响浏览器�
   → 与原生 JS 执行结果做差分验证
 ```
 
-建议初始支持的代码形态：
+当前支持的语法和运行时能力以
+[docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md) 为准。
 
-- 普通 `function` 函数声明和函数表达式。
-- 简单标识符参数（无默认值、无 rest、无解构）。
-- 数字、字符串、布尔值、`null`、`undefined` 常量。
-- 局部变量声明与赋值。
-- 一元和二元运算的首批子集。
-- `if / else`、`while`、基础 `for`。
-- `return`。
-- 对明确允许的宿主全局对象进行读取和函数调用。
+### 3.2 明确不保证的能力
 
-第一版应优先支持**无闭包捕获、无特殊函数语义的普通函数**。闭包不是一个简单的“把变量放入对象”就能完整解决的问题；它涉及捕获变量的共享可变状态、词法作用域、TDZ 和函数生命周期，应在专门阶段实现。
-
-### 3.2 MVP 明确不保证支持的能力
-
-- `eval()`、`Function()` 和 direct eval 语义。
-- `with`。
-- Generator / `yield`。
-- `async` / `await` 的 VM 状态机语义。
-- 动态 `import()` 和自定义模块加载器。
-- `super`、私有字段和复杂类初始化语义。
-- 默认参数、rest 参数、解构参数和复杂参数初始化。
-- 闭包捕获与跨 VM 函数引用（在闭包阶段实现前）。
-- 任意 Proxy / Reflect 组合的完整透明兼容保证。
+- 密码学意义上的机密性，或对运行时 Hook、断点、内存检查的绝对防护。
+- 任意 JavaScript 程序的无损虚拟化；未列入支持矩阵的语法默认不支持。
+- `with`、完整的 direct eval 等动态作用域语义。
+- 任意 `Proxy` / `Reflect` 组合的透明兼容保证。
 - 对依赖 `Function.prototype.toString()`、精确栈轨迹或引擎内部细节的代码作透明兼容承诺。
+- 与原生 V8、SpiderMonkey 或 JavaScriptCore 相当的执行性能。
 
 ### 3.3 兼容性状态
 
@@ -926,9 +912,9 @@ CALL_METHOD   argc=1
 
 ### 11.6 Promise 与异步能力
 
-MVP 可以把 Promise 当作普通宿主对象值传递，但这**不等于**支持 `async / await`。完整的 `await` 语义通常需要 VM 可暂停执行、保存 continuation、在 Promise settle 后恢复，并正确处理异常传播和微任务顺序。
+把 Promise 当作普通宿主对象值传递，**不等于**支持 `async / await`。完整的 `await` 语义需要 VM 可暂停执行、保存 continuation、在 Promise settle 后恢复，并正确处理异常传播和微任务顺序。
 
-因此 `async` / `await` 应作为独立里程碑，不得因“Runtime 能调用 Promise”就标记为支持。
+当前实现通过生成器式挂起/恢复与任务调度器支持 `async / await`；能力判定仍以支持矩阵和差分测试为准，不能因“Runtime 能调用 Promise”就视为支持。
 
 ## 12. 混淆与多态字节码
 
@@ -1234,79 +1220,27 @@ byteveil/
 
 性能目标应基于基准数据制定，而不是在架构阶段写下未经验证的百分比。
 
-## 16. 开发里程碑
+## 16. 当前实现状态
 
-以下时间为单人、已有 TypeScript 和基础编译器知识情况下的粗略规划；实际耗时取决于语义范围和测试质量。
+以下能力已经落地，架构设计不再按阶段计划描述：
 
-### M0：项目骨架与 Parser（约 3～5 天）
+- **前端**：Acorn Parser Adapter、`@virtualize` / `@native` 指令、函数发现与资格分析。
+- **编译**：作用域与绑定、栈式 IR 及验证、逻辑字节码、序列化 / 反序列化 / 反汇编。
+- **运行时**：栈式解释器、闭包环境、异常表、类与方法、迭代器、`async/await`、显式资源管理。
+- **输出**：局部源码替换、IIFE / ESM 自包含输出、按特性裁剪的运行时。
+- **工程化**：种子化 Opcode、常量池扰动、指令融合、可复现构建、CLI、Vite / Rollup / Webpack 插件、性能基准。
+- **验证**：Vitest 单元 / 差分 / 集成测试，Test262 语法层按需诊断。
 
-- 建立 TypeScript Monorepo 或单包项目。
-- 接入 Acorn / acorn-walk。
-- 建立 Parser Adapter 和 AST 范围信息。
-- 支持 `@virtualize` / `@native` 注释识别。
-- 编写 CLI 和诊断格式。
-
-**验收：** 能解析 JS 文件、列出函数节点、输出待虚拟化候选及源码位置。
-
-### M1：最小 VM 执行闭环（约 1～2 周）
-
-- 实现常量、局部槽位、加减乘除、比较、条件跳转和返回。
-- 实现逻辑 Opcode 和简单反汇编器。
-- 实现最小 Stack VM。
-- 手写测试字节码并由 Runtime 执行。
-
-**验收：** 不依赖 AST 编译，手写字节码可以稳定运行并通过单元测试。
-
-### M2：受限 JavaScript 编译（约 2～4 周）
-
-- 实现首批 AST → IR。
-- 实现 Scope Analyzer 的基础版本。
-- 支持简单普通函数和局部变量。
-- 实现 IR Verifier 和 Bytecode Compiler。
-- 接入差分测试。
-
-**验收：** 支持子集内的 JS 函数能自动编译为字节码，并与原生执行结果一致。
-
-### M3：源码替换与自包含输出（约 1～2 周）
-
-- 实现不重叠范围编辑。
-- 生成函数包装器和 VM Runtime。
-- 支持 IIFE / ESM 输出中的一种首发格式。
-- 完成浏览器和 Node.js 集成测试。
-
-**验收：** 用户可通过一个输出 `.js` 文件运行虚拟化代码。
-
-### M4：语言语义扩展（持续迭代）
-
-按优先级逐步加入：
-
-- 闭包与共享 Cell。
-- 对象、数组和属性访问。
-- 宿主函数调用与 `this`。
-- `try/catch/finally`。
-- 默认参数、rest 参数和解构。
-- 类与构造调用。
-- Promise 与 async/await 状态机。
-- ESM 与模块边界支持。
-
-每项功能必须先定义语义，再实现编译和 Runtime，最后添加差分测试并更新支持矩阵。
-
-### M5：混淆增强与工程化
-
-- Opcode 随机化。
-- 操作数变换与常量池布局扰动。
-- 指令融合。
-- Runtime Feature 裁剪。
-- Vite / Rollup / Webpack 插件。
-- 可复现构建和性能报告。
+当前支持范围以 [docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md)
+为准；后续方向见 [ROADMAP.md](./ROADMAP.md)。
 
 ## 17. 主要风险与应对
 
 | 风险 | 影响 | 应对方式 |
 |---|---|---|
-| JS 语义边界过多 | 错误执行、难以定位 | 首版收窄子集；Eligibility Analyzer 明确拒绝 |
+| JS 语义边界过多 | 错误执行、难以定位 | 以支持矩阵收窄范围；Eligibility Analyzer 明确拒绝 |
 | 闭包实现复杂 | 变量共享和生命周期错误 | 独立设计 Environment Record / Cell，并差分测试 |
-| `this` / `arguments` 语义偏差 | 常见业务逻辑不兼容 | 定义调用约定；首版限制函数形态 |
+| `this` / `arguments` 语义偏差 | 常见业务逻辑不兼容 | 定义调用约定；不支持形态由资格分析拒绝 |
 | AST Parser 与语义实现耦合 | 未来换 Parser 成本高 | Parser Adapter + 内部 IR |
 | 全文件 Generator 引入格式变化 | Diff 大、注释丢失或格式改变 | 保留原始源码，只做局部范围替换 |
 | Runtime 体积增长 | 输出体积大 | Feature 收集与按需 Runtime 生成 |
@@ -1314,26 +1248,18 @@ byteveil/
 | 混淆策略增加维护成本 | 变换 Bug 难定位 | Pass 独立、可关闭、有输入输出验证 |
 | 过度承诺保护强度 | 使用者误判安全边界 | 文档明确可逆向性和客户端限制 |
 
-## 18. 首版验收标准
+## 18. 发布验收标准
 
-当以下条件全部满足，才认为 MVP 达到可发布状态：
+发布前至少确认：
 
-- [ ] Acorn Parser Adapter 可以解析明确支持的 JS 输入。
-- [ ] 注释与配置可以准确选择目标函数。
-- [ ] Eligibility Analyzer 能拒绝首版不支持的结构。
-- [ ] Scope Analyzer 能正确区分函数参数和局部变量绑定。
-- [ ] IR Verifier 能拒绝非法 IR。
-- [ ] Bytecode Compiler 可以编译首版支持的函数子集。
-- [ ] Serializer / Decoder 可往返并检查非法字节码。
-- [ ] VM Runtime 能执行首版支持的 Opcode。
-- [ ] Source Patcher 能保留未修改源码文本并替换目标函数。
-- [ ] 输出文件可在目标浏览器和 Node.js 版本中运行。
-- [ ] 差分测试覆盖支持矩阵中的每个语法类别。
-- [ ] README 清楚说明支持范围、回退行为和保护边界。
+- `pnpm run format:check`、`lint`、`typecheck`、`test`、`build` 全部通过。
+- 新增语法已更新支持矩阵，并补充原生 vs VM 的差分测试。
+- 构建插件在 Vite / Rollup / Webpack 的真实构建中通过。
+- README 与文档中的支持范围、回退行为和保护边界与实际一致。
 
-## 19. 最终技术决策
+## 19. 技术决策
 
-**MVP 默认选型：**
+**默认技术选型：**
 
 ```text
 Language:          TypeScript
@@ -1348,7 +1274,7 @@ Source Rewriting:  Source-range patching (no full-file generator)
 Testing:           Unit + differential + integration + fuzz tests
 ```
 
-**不纳入 MVP 的依赖：**
+**不纳入核心依赖：**
 
 - `@babel/core`
 - `@babel/traverse`

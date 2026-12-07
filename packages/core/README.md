@@ -3,9 +3,10 @@
 Core compiler pipeline for [Byteveil](https://github.com/axetroy/Byteveil):
 parser adapter, analysis, IR, bytecode and VM runtime.
 
-> Milestone M0: parser adapter, directive parsing, function discovery and
-> eligibility checks are available. The IR / bytecode / runtime pipeline arrives
-> in later milestones.
+> The parser → scope → IR → bytecode → VM pipeline, source patching and runtime
+> generation are implemented. See the
+> [support matrix](../../docs/guide/supported-syntax.md) for current syntax
+> coverage.
 
 ```ts
 import { findVirtualizationCandidates } from "@byteveil/core";
