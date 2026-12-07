@@ -1,3 +1,8 @@
+---
+sidebar: false
+outline: false
+---
+
 # 在线 Playground
 
 下面的 Playground 在浏览器本地运行 `byteveil`：输入 JavaScript、生成虚拟化产物，并直接执行产物查看 `console` 输出。代码不会上传到任何服务器。

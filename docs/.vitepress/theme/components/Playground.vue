@@ -25,6 +25,12 @@ type CreateRuntimeFn = (
   options?: Record<string, unknown>,
 ) => { call: (id: number, args: unknown[], thisArg?: unknown) => unknown };
 
+interface Example {
+  name: string;
+  desc: string;
+  code: string;
+}
+
 const { lang } = useData();
 const isZh = computed(() => lang.value.toLowerCase().startsWith("zh"));
 
@@ -49,11 +55,25 @@ const labels = computed(() =>
         reset: "重置示例",
         input: "输入（JavaScript）",
         output: "虚拟化产物",
+        context: "完整上下文",
         console: "运行输出",
-        emptyOutput: "点击“混淆并运行”生成虚拟化产物。",
+        emptyOutput: "选择一个示例或输入代码，然后点击“混淆并运行”。",
         emptyConsole: "运行后，这里会显示 console 输出与异常信息。",
         loading: "正在加载编译器与运行时…",
         loadFailed: "加载编译器或运行时失败。",
+        example: "示例",
+        examples: {
+          sum: "求和（基础算术）",
+          factorial: "阶乘（循环）",
+          abs: "绝对值（条件分支）",
+          closure: "闭包计数器",
+          array: "数组与对象操作",
+          cls: "类与方法",
+          async: "异步 async/await",
+          generator: "生成器 yield*",
+          trycatch: "try/catch/finally",
+          recursion: "递归（斐波那契）",
+        },
       }
     : {
         seed: "Seed",
@@ -74,16 +94,35 @@ const labels = computed(() =>
         reset: "Reset example",
         input: "Input (JavaScript)",
         output: "Virtualized output",
+        context: "Full context",
         console: "Console output",
-        emptyOutput: "Click “Obfuscate & Run” to generate output.",
+        emptyOutput:
+          "Select an example or type code, then click “Obfuscate & Run”.",
         emptyConsole:
           "Console output and errors from the generated code appear here.",
         loading: "Loading compiler and runtime…",
         loadFailed: "Failed to load the compiler or runtime.",
+        example: "Example",
+        examples: {
+          sum: "Sum (basic arithmetic)",
+          factorial: "Factorial (loop)",
+          abs: "Absolute value (condition)",
+          closure: "Closure counter",
+          array: "Array & object",
+          cls: "Class & method",
+          async: "Async/await",
+          generator: "Generator yield*",
+          trycatch: "try/catch/finally",
+          recursion: "Recursion (Fibonacci)",
+        },
       },
 );
 
-const example = `// @virtualize
+const examples: Example[] = [
+  {
+    name: "sum",
+    desc: labels.value.examples.sum,
+    code: `// @virtualize
 function sumTo(n) {
   let total = 0;
   for (let i = 1; i <= n; i++) {
@@ -92,12 +131,156 @@ function sumTo(n) {
   return total;
 }
 
-console.log("sumTo(100) =", sumTo(100));
-`;
+console.log("sumTo(100) =", sumTo(100));`,
+  },
+  {
+    name: "factorial",
+    desc: labels.value.examples.factorial,
+    code: `// @virtualize
+function factorial(n) {
+  let result = 1;
+  while (n > 1) {
+    result *= n;
+    n -= 1;
+  }
+  return result;
+}
+
+console.log("factorial(5) =", factorial(5));`,
+  },
+  {
+    name: "abs",
+    desc: labels.value.examples.abs,
+    code: `// @virtualize
+function abs(x) {
+  if (x < 0) {
+    return -x;
+  }
+  return x;
+}
+
+console.log("abs(-7) =", abs(-7));
+console.log("abs(7) =", abs(7));`,
+  },
+  {
+    name: "closure",
+    desc: labels.value.examples.closure,
+    code: `// @virtualize
+function makeCounter() {
+  let count = 0;
+  return function () {
+    count += 1;
+    return count;
+  };
+}
+
+const c = makeCounter();
+console.log("c() =", c());
+console.log("c() =", c());
+console.log("c() =", c());`,
+  },
+  {
+    name: "array",
+    desc: labels.value.examples.array,
+    code: `// @virtualize
+const items = [1, 2, 3, 4, 5];
+let sum = 0;
+for (let i = 0; i < items.length; i++) {
+  sum += items[i];
+}
+const obj = { a: 1, b: 2 };
+obj.c = obj.a + obj.b;
+
+console.log("sum =", sum);
+console.log("obj.c =", obj.c);`,
+  },
+  {
+    name: "cls",
+    desc: labels.value.examples.cls,
+    code: `// @virtualize
+class Point {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+  distance() {
+    return Math.sqrt(this.x * this.x + this.y * this.y);
+  }
+}
+
+const p = new Point(3, 4);
+console.log("p.distance() =", p.distance());`,
+  },
+  {
+    name: "async",
+    desc: labels.value.examples.async,
+    code: `// @virtualize
+async function fetchValue() {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(42), 10);
+  });
+}
+
+async function main() {
+  const v = await fetchValue();
+  console.log("async value =", v);
+}
+
+main();`,
+  },
+  {
+    name: "generator",
+    desc: labels.value.examples.generator,
+    code: `// @virtualize
+function* countUp(limit) {
+  for (let i = 1; i <= limit; i++) {
+    yield i;
+  }
+}
+
+const gen = countUp(3);
+console.log("gen.next() =", gen.next().value);
+console.log("gen.next() =", gen.next().value);
+console.log("gen.next() =", gen.next().value);`,
+  },
+  {
+    name: "trycatch",
+    desc: labels.value.examples.trycatch,
+    code: `// @virtualize
+function safeDivide(a, b) {
+  try {
+    if (b === 0) throw new Error("divide by zero");
+    return a / b;
+  } catch (e) {
+    console.log("caught:", e.message);
+    return NaN;
+  } finally {
+    console.log("finally");
+  }
+}
+
+console.log("safeDivide(10, 2) =", safeDivide(10, 2));
+console.log("safeDivide(10, 0) =", safeDivide(10, 0));`,
+  },
+  {
+    name: "recursion",
+    desc: labels.value.examples.recursion,
+    code: `// @virtualize
+function fib(n) {
+  if (n <= 1) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+console.log("fib(10) =", fib(10));`,
+  },
+];
 
 const t = labels;
-const source = ref(example);
+const firstExample = examples[0]!;
+const source = ref(firstExample.code);
+const selectedExample = ref(firstExample.name);
 const output = ref("");
+const context = ref("");
 const logs = ref<string[]>([]);
 const error = ref("");
 const diagnostics = ref<DiagnosticLike[]>([]);
@@ -113,6 +296,7 @@ const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
+const activeTab = ref("output"); // "output" | "context"
 
 let obfuscateFn: ObfuscateFn | undefined;
 let createRuntimeFn: CreateRuntimeFn | undefined;
@@ -226,6 +410,14 @@ async function execute(code: string, format: OutputFormat): Promise<void> {
   }
 }
 
+/** 构建“完整上下文”预览：展示产物如何嵌入运行时。 */
+function buildContext(code: string, format: OutputFormat): string {
+  if (format === "iife") {
+    return `// IIFE 格式：产物被包装在立即执行函数中，createRuntime 作为参数注入\n(function (createRuntime) {\n${code}\n})(createRuntime);`;
+  }
+  return `// Module 格式：通过 import 引入运行时，再执行产物\nimport { createRuntime } from "byteveil/runtime";\n\n${code}`;
+}
+
 async function run(): Promise<void> {
   if (!ready.value) return;
   busy.value = true;
@@ -247,6 +439,7 @@ async function run(): Promise<void> {
     });
     compiledSourceSize.value = sourceSize.value;
     output.value = result.code;
+    context.value = buildContext(result.code, outputFormat.value);
     diagnostics.value = result.diagnostics;
     await execute(result.code, outputFormat.value);
   } catch (err) {
@@ -258,9 +451,10 @@ async function run(): Promise<void> {
 }
 
 async function copyOutput(): Promise<void> {
-  if (!output.value) return;
+  const text = activeTab.value === "context" ? context.value : output.value;
+  if (!text) return;
   try {
-    await navigator.clipboard.writeText(output.value);
+    await navigator.clipboard.writeText(text);
     copied.value = true;
     window.setTimeout(() => {
       copied.value = false;
@@ -271,8 +465,24 @@ async function copyOutput(): Promise<void> {
 }
 
 function reset(): void {
-  source.value = example;
+  const ex = examples.find((e) => e.name === selectedExample.value);
+  if (ex) source.value = ex.code;
   output.value = "";
+  context.value = "";
+  compiledSourceSize.value = 0;
+  logs.value = [];
+  diagnostics.value = [];
+  error.value = "";
+  copied.value = false;
+}
+
+function loadExample(name: string): void {
+  const ex = examples.find((e) => e.name === name);
+  if (!ex) return;
+  selectedExample.value = name;
+  source.value = ex.code;
+  output.value = "";
+  context.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
@@ -299,6 +509,17 @@ onMounted(async () => {
   <div class="bv-playground">
     <div class="bv-pg-toolbar">
       <div class="bv-pg-params">
+        <label class="bv-pg-field">
+          <span>{{ t.example }}</span>
+          <select
+            v-model="selectedExample"
+            @change="loadExample(selectedExample)"
+          >
+            <option v-for="ex in examples" :key="ex.name" :value="ex.name">
+              {{ ex.desc }}
+            </option>
+          </select>
+        </label>
         <label class="bv-pg-field">
           <span>{{ t.seed }}</span>
           <input v-model.number="seed" type="number" min="0" step="1" />
@@ -365,55 +586,81 @@ onMounted(async () => {
       {{ loadError ? `${t.loadFailed} ${loadError}` : t.loading }}
     </p>
 
-    <section class="bv-pg-pane">
-      <header>{{ t.input }}</header>
-      <textarea
-        v-model="source"
-        class="bv-pg-code"
-        spellcheck="false"
-        rows="12"
-        :aria-label="t.input"
-      />
-    </section>
+    <div class="bv-pg-main">
+      <section class="bv-pg-pane bv-pg-pane-input">
+        <header>{{ t.input }}</header>
+        <textarea
+          v-model="source"
+          class="bv-pg-code bv-pg-input"
+          spellcheck="false"
+          rows="14"
+          :aria-label="t.input"
+        />
+      </section>
 
-    <section class="bv-pg-pane">
-      <header class="bv-pg-pane-header">
-        <span>{{ t.output }}</span>
-        <span class="bv-pg-sizes" :title="t.sizeDelta">
-          <span>{{ t.sizeBefore }} {{ formatBytes(displayedSourceSize) }}</span>
-          <span class="bv-pg-size-arrow" aria-hidden="true">→</span>
-          <span>
-            {{ t.sizeAfter }}
-            {{ output ? formatBytes(outputSize) : "—" }}
+      <section class="bv-pg-pane bv-pg-pane-output">
+        <header class="bv-pg-pane-header">
+          <span>{{ t.output }}</span>
+          <div class="bv-pg-tabs">
+            <button
+              class="bv-pg-tab"
+              :class="{ active: activeTab === 'output' }"
+              @click="activeTab = 'output'"
+            >
+              {{ t.output }}
+            </button>
+            <button
+              class="bv-pg-tab"
+              :class="{ active: activeTab === 'context' }"
+              @click="activeTab = 'context'"
+            >
+              {{ t.context }}
+            </button>
+          </div>
+          <span class="bv-pg-sizes" :title="t.sizeDelta">
+            <span
+              >{{ t.sizeBefore }} {{ formatBytes(displayedSourceSize) }}</span
+            >
+            <span class="bv-pg-size-arrow" aria-hidden="true">→</span>
+            <span>
+              {{ t.sizeAfter }}
+              {{ output ? formatBytes(outputSize) : "—" }}
+            </span>
+            <span
+              v-if="sizeDeltaLabel"
+              class="bv-pg-delta"
+              :class="sizeDeltaClass"
+            >
+              {{ sizeDeltaLabel }}
+            </span>
           </span>
-          <span
-            v-if="sizeDeltaLabel"
-            class="bv-pg-delta"
-            :class="sizeDeltaClass"
-          >
-            {{ sizeDeltaLabel }}
-          </span>
-        </span>
-      </header>
-      <pre
-        v-if="output"
-        class="bv-pg-code bv-pg-output"
-      ><code>{{ output }}</code></pre>
-      <p v-else class="bv-pg-empty">{{ t.emptyOutput }}</p>
-    </section>
+        </header>
+        <div class="bv-pg-code-wrap">
+          <pre
+            v-if="activeTab === 'output' && output"
+            class="bv-pg-code bv-pg-output"
+          ><code>{{ output }}</code></pre>
+          <pre
+            v-if="activeTab === 'context' && context"
+            class="bv-pg-code bv-pg-output"
+          ><code>{{ context }}</code></pre>
+          <p v-else class="bv-pg-empty">{{ t.emptyOutput }}</p>
+        </div>
+      </section>
 
-    <section class="bv-pg-pane">
-      <header>{{ t.console }}</header>
-      <pre
-        v-if="logs.length"
-        class="bv-pg-code bv-pg-output"
-      ><code>{{ logs.join("\n") }}</code></pre>
-      <pre
-        v-else-if="error"
-        class="bv-pg-code bv-pg-output bv-pg-error"
-      ><code>{{ error }}</code></pre>
-      <p v-else class="bv-pg-empty">{{ t.emptyConsole }}</p>
-    </section>
+      <section class="bv-pg-pane bv-pg-pane-console">
+        <header>{{ t.console }}</header>
+        <pre
+          v-if="logs.length"
+          class="bv-pg-code bv-pg-output bv-pg-console"
+        ><code>{{ logs.join("\n") }}</code></pre>
+        <pre
+          v-else-if="error"
+          class="bv-pg-code bv-pg-output bv-pg-error"
+        ><code>{{ error }}</code></pre>
+        <p v-else class="bv-pg-empty">{{ t.emptyConsole }}</p>
+      </section>
+    </div>
 
     <ul v-if="diagnostics.length" class="bv-pg-diagnostics">
       <li
@@ -529,12 +776,37 @@ onMounted(async () => {
   opacity: 0.55;
 }
 
-.bv-pg-pane {
+/* 主布局：左右两栏 */
+.bv-pg-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
   margin-top: 12px;
+}
+
+.bv-pg-pane {
   border: 1px solid var(--vp-c-divider);
   border-radius: 8px;
   background: var(--vp-c-bg);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.bv-pg-pane-input {
+  flex: 1 1 45%;
+  min-width: 300px;
+}
+
+.bv-pg-pane-output {
+  flex: 1 1 55%;
+  min-width: 350px;
+}
+
+.bv-pg-pane-console {
+  flex: 1 1 100%;
+  min-width: 100%;
+  margin-top: 12px;
 }
 
 .bv-pg-pane > header {
@@ -550,6 +822,45 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.bv-pg-pane-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.bv-pg-tabs {
+  display: inline-flex;
+  gap: 0;
+}
+
+.bv-pg-tab {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-right: -1px;
+}
+
+.bv-pg-tab.active {
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-brand-1);
+  border-color: var(--vp-c-divider);
+  border-bottom-color: var(--vp-c-bg-alt);
 }
 
 .bv-pg-sizes {
@@ -606,8 +917,22 @@ textarea.bv-pg-code {
   outline: none;
 }
 
+.bv-pg-code-wrap {
+  flex: 1;
+  min-height: 200px;
+  max-height: 420px;
+  overflow: auto;
+}
+
 .bv-pg-output {
-  max-height: 360px;
+  max-height: none;
+  overflow: auto;
+  resize: none;
+  white-space: pre;
+}
+
+.bv-pg-console {
+  max-height: 260px;
   overflow: auto;
   resize: none;
   white-space: pre;
@@ -651,5 +976,36 @@ textarea.bv-pg-code {
 .bv-pg-diagnostics li.is-error code,
 .bv-pg-diagnostics li.is-error span {
   color: var(--vp-c-danger-1);
+}
+
+/* 响应式：窄屏时上下堆叠 */
+@media (max-width: 900px) {
+  .bv-pg-main {
+    flex-direction: column;
+  }
+  .bv-pg-pane-input,
+  .bv-pg-pane-output,
+  .bv-pg-pane-console {
+    flex: none;
+    width: 100%;
+    min-width: unset;
+  }
+  .bv-pg-pane-console {
+    margin-top: 12px;
+  }
+  .bv-pg-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .bv-pg-params {
+    flex: none;
+    width: 100%;
+    justify-content: center;
+  }
+  .bv-pg-actions {
+    margin-left: 0;
+    justify-content: center;
+    margin-top: 8px;
+  }
 }
 </style>
