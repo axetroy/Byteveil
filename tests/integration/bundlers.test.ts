@@ -138,6 +138,8 @@ describe("构建插件：真实打包器集成", () => {
           mode: "development",
           target: "node",
           devtool: false,
+          // Webpack 5.113 默认读取 tsconfig paths；集成测试需要解析真实发布产物。
+          resolve: { tsconfig: false },
           entry,
           output: { path: outDir, filename: "bundle.cjs", clean: true },
           optimization: { minimize: false },
