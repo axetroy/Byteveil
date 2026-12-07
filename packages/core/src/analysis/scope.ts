@@ -244,8 +244,14 @@ export class ScopeAnalyzer {
   private nextComputedKeyId = 0;
 
   /** 分析入口函数，返回根分析结果；全部函数可通过 .functions 获取。 */
-  analyze(fn: FunctionLikeNode): AnalyzedFunction {
-    return this.analyzeFunction(fn, undefined, undefined);
+  analyze(fn: FunctionLikeNode, strictContext = false): AnalyzedFunction {
+    return this.analyzeFunction(
+      fn,
+      undefined,
+      undefined,
+      undefined,
+      strictContext,
+    );
   }
 
   /** 所有已分析函数（索引即 functionId，根在 0）。 */
@@ -400,6 +406,7 @@ export class ScopeAnalyzer {
     parent: FuncContext | undefined,
     definingScope: Scope | undefined,
     classInfo?: ClassInfo,
+    strictContext = false,
   ): AnalyzedFunction {
     const id = this.functions.length;
     const functionScope = this.createScope("function", undefined, id);
@@ -423,8 +430,9 @@ export class ScopeAnalyzer {
       length: 0,
       classByNode: new Map(),
       async: fn.async,
-      // 严格性沿作用域链继承（父严格则子严格），自身 "use strict" 指令再置真。
-      strict: parent ? parent.analyzed.strict : false,
+      // 严格性沿作用域链继承（父严格则子严格）；根函数还需继承脚本级
+      // "use strict" 指令，否则严格脚本中的函数会被错误地按 sloppy 编译。
+      strict: parent ? parent.analyzed.strict : strictContext,
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
       isDerivedConstructor: false,
@@ -1635,9 +1643,21 @@ export class ScopeAnalyzer {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
-        // arguments：优先本地绑定，否则词法 @arguments（箭头函数经 up-scope 捕获）。
-        if (name === "arguments" && !this.resolve(ctx, "arguments")) {
-          this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
+        // arguments 是当前非箭头函数的隐式绑定；只有本函数自己的参数 / var / let
+        // 才能遮蔽它。外层同名变量不能把内层 arguments 解析成外层变量。
+        if (name === "arguments") {
+          const ref = this.resolve(ctx, "arguments");
+          // 非箭头函数：外层同名绑定不得遮蔽本函数的隐式 arguments。
+          if (!ctx.isArrow && (!ref || ref.depth > 0)) {
+            this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
+            return;
+          }
+          // 箭头函数没有自己的 arguments：优先外层真实绑定，否则捕获外层 @arguments。
+          if (ctx.isArrow && !ref) {
+            this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
+            return;
+          }
+          this.recordRead(node, ctx, ref);
           return;
         }
         this.recordRead(node, ctx, this.resolve(ctx, name));

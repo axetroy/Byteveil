@@ -3781,6 +3781,9 @@ export class IRBuilder {
     const obj = this.newTemp();
     this.emit({ op: "new-object" });
     this.emit({ op: "store-local", binding: obj });
+    // 对象字面量里的访问器会创建自有访问器属性；后续同名数据属性必须用
+    // CreateDataProperty（defineProperty）覆盖，不能走 [[Set]] 触发 setter。
+    const accessorKeys = new Set<string>();
     const properties = field(node, "properties");
     if (Array.isArray(properties)) {
       for (const property of properties) {
@@ -3823,6 +3826,7 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding: key });
 
         if (kind !== "init") {
+          if (staticKeyName !== undefined) accessorKeys.add(staticKeyName);
           // getter / setter：构造访问器描述符后交给 Object.defineProperty。
           // 先创建描述符对象，再编译函数表达式（产生闭包/访问器），再设置描述符属性。
           this.emit({ op: "new-object" });
@@ -3867,7 +3871,11 @@ export class IRBuilder {
         }
         const valueNode = asNode(field(prop, "value"));
         const isMethod = field(prop, "method") === true;
-        if (field(prop, "computed") === true) {
+        const forceDefine =
+          staticKeyName !== undefined &&
+          staticKeyName !== "__proto__" &&
+          accessorKeys.has(staticKeyName);
+        if (field(prop, "computed") === true || forceDefine) {
           // 计算属性：用 Object.defineProperty 创建自有属性，避免触发 __proto__ 设置器等。
           // 先编译值并存入临时槽。
           if (

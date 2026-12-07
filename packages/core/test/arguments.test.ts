@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 
-import { expectVM } from "./helpers.js";
+import { expectVM, expectVMThrows } from "./helpers.js";
 
 describe("arguments 对象", () => {
   it("arguments.length", () => {
@@ -38,5 +38,27 @@ describe("arguments 对象", () => {
   it("箭头函数中 arguments 为词法（取外层函数）", () => {
     const src = `function f() { var g = () => { return arguments[0]; }; return g(); }`;
     expectVM(src, "f", 42, [42]);
+  });
+
+  it("严格模式 arguments.callee 抛 TypeError", () => {
+    const src = `function f() { "use strict"; return arguments.callee; }`;
+    expectVMThrows(src, "f", "TypeError");
+  });
+
+  it("外层同名变量不会遮蔽内层函数的 arguments", () => {
+    const src = `function f() {
+      var arguments = undefined;
+      return (function () { return arguments.length; })();
+    }`;
+    expectVM(src, "f", 0);
+  });
+
+  it("arguments 使用 Object 原型且 callee 是自有函数", () => {
+    const src = `function f() {
+      return Object.getPrototypeOf(arguments) === Object.prototype &&
+        typeof arguments.callee === "function" &&
+        Object.getOwnPropertyDescriptor(arguments, "length").configurable === true;
+    }`;
+    expectVM(src, "f", true);
   });
 });

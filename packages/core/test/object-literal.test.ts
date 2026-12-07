@@ -32,4 +32,14 @@ describe("对象与数组字面量", () => {
     const src = `function f() { return { ...{ a: 1 }, b: 2 }; }`;
     expectVM(src, "f", { a: 1, b: 2 });
   });
+
+  it("访问器后同名数据属性不会触发 setter", () => {
+    const src = `"use strict";
+      function f() {
+        let hit = false;
+        const o = { get x() { hit = true; return 1; }, x: 2 };
+        return o.x === 2 && hit === false;
+      }`;
+    expectVM(src, "f", true);
+  });
 });

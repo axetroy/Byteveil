@@ -15,10 +15,13 @@ import { optimizeFunctionIR } from "./ir/optimizer.js";
 import type { FunctionIR } from "./ir/nodes.js";
 import { verifyFunctionIR } from "./ir/verifier.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
-import type {
-  FunctionLikeNode,
-  ParseOptions,
-  SourceType,
+import {
+  field,
+  type FunctionLikeNode,
+  type Node,
+  type ParseOptions,
+  type ProgramNode,
+  type SourceType,
 } from "./frontend/parser/ast-types.js";
 
 export interface CompileOptions {
@@ -38,13 +41,32 @@ export function functionName(fn: FunctionLikeNode): string {
   return id && typeof id.name === "string" ? id.name : "<anonymous>";
 }
 
+/** 脚本级 "use strict" 指令：模块或函数体内的严格性由分析器另行处理。 */
+export function hasUseStrictDirective(ast: ProgramNode): boolean {
+  for (const stmt of ast.body) {
+    if (stmt.type !== "ExpressionStatement") break;
+    const expr = field(stmt, "expression") as Node | undefined;
+    if (
+      !expr ||
+      expr.type !== "Literal" ||
+      typeof field(expr, "value") !== "string"
+    ) {
+      break;
+    }
+    const raw = field(expr, "raw");
+    if (raw === '"use strict"' || raw === "'use strict'") return true;
+  }
+  return false;
+}
+
 /** 编译一个函数节点及其嵌套闭包（供 compile 与 obfuscate 复用）。 */
 export function compileFunctionNode(
   fn: FunctionLikeNode,
   _functionId = 0,
+  strictContext = false,
 ): CompileResult {
   const analyzer = new ScopeAnalyzer();
-  const root = analyzer.analyze(fn);
+  const root = analyzer.analyze(fn, strictContext);
 
   const rawIrs: FunctionIR[] = analyzer.allFunctions.map((analyzed) => {
     const builder = new IRBuilder(analyzed, analyzed.fn);
@@ -99,5 +121,5 @@ export function compile(
     );
   }
 
-  return compileFunctionNode(target, 0);
+  return compileFunctionNode(target, 0, hasUseStrictDirective(ast));
 }

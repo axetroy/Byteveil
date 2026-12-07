@@ -33,4 +33,9 @@ describe("this 绑定与方法调用", () => {
     const src = `function f() { "use strict"; return (function () { return this; })() === undefined; }`;
     expectVM(src, "f", true);
   });
+
+  it("脚本级 use strict 同样使函数内的 this 为 undefined", () => {
+    const src = `"use strict"; function f() { return (function () { return this; })() === undefined; }`;
+    expectVM(src, "f", true);
+  });
 });

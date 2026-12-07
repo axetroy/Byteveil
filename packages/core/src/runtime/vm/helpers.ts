@@ -25,10 +25,82 @@ export function copyArgs(source: ArrayLike<Value> | null | undefined): Value[] {
   if (source != null) {
     const n = source.length >>> 0;
     for (let i = 0; i < n; i++) {
-      out.push(source[i]);
+      // 不能用 push / 下标赋值：用户可能在 Object.prototype 上安装数字 setter，
+      // push 会沿原型链触发它并造成递归。defineProperty 直接创建自有索引。
+      Object.defineProperty(out, String(i), {
+        value: source[i],
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
+    out.length = n;
   }
   return out;
+}
+
+/** 非严格 arguments 的 callee 占位：真正的 caller 检测由宿主扩展决定。 */
+function argumentsCalleePlaceholder(): void {}
+// 运行时代码是 ES module，函数默认带严格模式的 caller 毒化访问器；
+// Test262 允许实现不支持 caller 时返回 undefined，这里用自有属性覆盖。
+Object.defineProperty(argumentsCalleePlaceholder, "caller", {
+  value: undefined,
+  writable: false,
+  enumerable: false,
+  configurable: true,
+});
+
+/**
+ * 创建符合规范的 arguments 对象。不能用数组代替：arguments 的原型是
+ * Object.prototype，索引属性必须用 DefineOwnProperty 安装，否则会触发
+ * Object.prototype 上的同名 setter；strict 下 callee 还是抛错的访问器。
+ */
+export function makeArgumentsObject(args: Value[], strict: boolean): Value {
+  const object: Record<PropertyKey, unknown> = {};
+  for (let i = 0; i < args.length; i++) {
+    Object.defineProperty(object, String(i), {
+      value: args[i],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(object, "length", {
+    value: args.length,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  Object.defineProperty(object, Symbol.iterator, {
+    value: Array.prototype[Symbol.iterator],
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  if (strict) {
+    Object.defineProperty(object, "callee", {
+      get() {
+        throw new TypeError(
+          "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+        );
+      },
+      set() {
+        throw new TypeError(
+          "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
+        );
+      },
+      enumerable: false,
+      configurable: false,
+    });
+  } else {
+    Object.defineProperty(object, "callee", {
+      value: argumentsCalleePlaceholder,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return object;
 }
 
 // 按 ToPropertyKey 转换：Symbol 保留，其余交给宿主 defineProperty 做
@@ -97,7 +169,7 @@ export function isClassHandle(v: Value): v is ClassHandle {
 }
 
 export const STRICT_RESERVED_RE =
-  /\b(?:implements|interface|let|package|private|protected|public|static|yield)\b/;
+  /\b(?:implements|interface|package|private|protected|public|static|yield)\b|\blet\b(?!\s+[A-Za-z_$[{])/;
 
 export const STRICT_EVAL_ARGS_RE = /\b(?:eval|arguments)\s*=/;
 

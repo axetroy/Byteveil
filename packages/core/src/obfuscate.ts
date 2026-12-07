@@ -29,7 +29,11 @@ import {
 import { OP } from "./backend/bytecode/isa.js";
 import { collectRuntimeFeatures, emptyRuntimeFeatures } from "./features.js";
 import type { RuntimeFeatureSet } from "./features.js";
-import { compileFunctionNode, functionName } from "./compile.js";
+import {
+  compileFunctionNode,
+  functionName,
+  hasUseStrictDirective,
+} from "./compile.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
   field,
@@ -159,7 +163,7 @@ function buildTarget(
     bytes = options.bytecode;
     module = decode(bytes);
   } else {
-    module = compileFunctionNode(target, 0).module;
+    module = compileFunctionNode(target, 0, hasUseStrictDirective(ast)).module;
     if (
       options.obfuscation?.constantPoolShuffle &&
       options.seed !== undefined

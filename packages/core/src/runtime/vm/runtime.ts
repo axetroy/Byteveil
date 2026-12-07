@@ -37,6 +37,7 @@ import {
   isClassHandle,
   isGenerator,
   isHandle,
+  makeArgumentsObject,
   pop,
   resolveCell,
   toPropertyKey,
@@ -1266,7 +1267,9 @@ function* run(
             ai--;
           }
           const af = frames[ai]!;
-          if (!af.argumentsObject) af.argumentsObject = copyArgs(af.args);
+          if (!af.argumentsObject) {
+            af.argumentsObject = makeArgumentsObject(af.args, af.strict);
+          }
           frame.stack.push(af.argumentsObject);
           break;
         }

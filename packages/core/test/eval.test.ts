@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { expectVM, runVM } from "./helpers.js";
+import { expectVM, expectVMThrows, runVM } from "./helpers.js";
 
 // eval 作为宿主函数原样调用（间接 eval，按宿主全局作用域求值）。
 // 其动态生成的代码本身无法被虚拟化，这里只验证宿主 passthrough 语义。
 describe("eval（宿主原样调用）", () => {
+  it("严格 eval 允许 let 词法声明", () => {
+    const src = `function f() { "use strict"; return eval("class C {} let a = 42; a;"); }`;
+    expectVM(src, "f", 42);
+  });
+
+  it("严格 eval 仍拒绝把 let 当作标识符", () => {
+    const src = `function f() { "use strict"; return eval("var let = 1;"); }`;
+    expectVMThrows(src, "f", "SyntaxError");
+  });
+
   it("基本求值", () => {
     const src = `function f() { return eval("1 + 2"); }`;
     expectVM(src, "f", 3);
