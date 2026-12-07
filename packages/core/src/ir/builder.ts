@@ -304,7 +304,7 @@ export class IRBuilder {
               this.emit({ op: "pop" });
               return;
             }
-            this.emitPrivateBrandCheck(p.isStatic);
+            this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
             this.emit({ op: "push-const", value: privKey });
             this.emit({ op: "load-local", binding: privValueTemp });
             this.emit({ op: "set-property" });
@@ -2182,7 +2182,7 @@ export class IRBuilder {
             return;
           }
           this.emit({ op: "load-local", binding: objTemp });
-          this.emitPrivateBrandCheck(p.isStatic);
+          this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
           this.emit({ op: "push-const", value: key });
           this.emit({ op: "load-local", binding: valueTemp });
           this.emit({ op: "set-property" });
@@ -2292,7 +2292,7 @@ export class IRBuilder {
         if (p.kind === "method") {
           const privKey = this.privMethodKey(p.privId);
           this.emit({ op: "load-local", binding: obj });
-          this.emitPrivateBrandCheck(p.isStatic);
+          this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
           this.emit({ op: "push-const", value: privKey });
           this.emit({ op: "get-property" });
         } else if (p.kind === "accessor") {
@@ -2304,7 +2304,7 @@ export class IRBuilder {
           } else {
             const privKey = this.privMethodKey(p.privId);
             this.emit({ op: "load-local", binding: obj });
-            this.emitPrivateBrandCheck(p.isStatic);
+            this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
             this.emit({ op: "push-const", value: privKey });
             this.emit({ op: "get-property" });
           }
@@ -2403,7 +2403,7 @@ export class IRBuilder {
           } else {
             const privKey = this.privMethodKey(p.privId);
             this.emit({ op: "load-local", binding: obj });
-            this.emitPrivateBrandCheck(p.isStatic);
+            this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
             this.emit({ op: "push-const", value: privKey });
             this.emit({ op: "load-local", binding: result });
             this.emit({ op: "set-property" });
@@ -2505,10 +2505,12 @@ export class IRBuilder {
   /** 解析 #name：沿词法类链查找（嵌套函数 / 嵌套类可访问外层私有名）。 */
   private resolvePriv(name: string): ClassInfo["privates"][number] {
     let info = this.analyzed.classInfo;
+    let depth = 0;
     while (info) {
       const p = info.privates.find((pp) => pp.name === name);
-      if (p) return p;
+      if (p) return depth === 0 ? p : { ...p, fromOuter: true };
       info = info.parent;
+      depth++;
     }
     throw new Error(`IR build error: unknown private #${name}`);
   }
@@ -2534,7 +2536,7 @@ export class IRBuilder {
       if (p.kind === "method") {
         this.compileExpression(objectNode);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(p.isStatic);
+        this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         return;
@@ -2554,7 +2556,7 @@ export class IRBuilder {
         // 私有访问器：经 mangled 键在原型/类句柄上查找，宿主属性访问触发 getter。
         this.compileExpression(objectNode);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(p.isStatic);
+        this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
         return;
@@ -2660,7 +2662,7 @@ export class IRBuilder {
       if (p.kind === "method") {
         this.compileExpression(asNode(field(callee, "object"))!);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(p.isStatic);
+        this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
@@ -2685,7 +2687,7 @@ export class IRBuilder {
         // 私有访问器调用 this.#x(...args)：先取 getter 结果，再以 this 为接收者调用。
         this.compileExpression(asNode(field(callee, "object"))!);
         const key = this.privMethodKey(p.privId);
-        this.emitPrivateBrandCheck(p.isStatic);
+        this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
         this.emit({ op: "dup" });
         this.emit({ op: "push-const", value: key });
         this.emit({ op: "get-property" });
@@ -3241,12 +3243,18 @@ export class IRBuilder {
    * `isStatic` 决定期望品牌是类句柄（静态）还是原型（实例）。
    * 栈约定：进入时栈顶为接收者，检查后接收者仍留在栈顶。
    */
-  private emitPrivateBrandCheck(isStatic: boolean | undefined): void {
+  private emitPrivateBrandCheck(
+    isStatic: boolean | undefined,
+    fromOuter = false,
+  ): void {
     const objTemp = this.newTemp();
     this.emit({ op: "store-local", binding: objTemp }); // 暂存接收者
-    this.emit({ op: "load-local", binding: objTemp });
-    // 私有品牌检查：接收者必须已附加正确品牌（实例为原型 / 静态为类句柄）。
-    this.emit({ op: "brand-check", static: isStatic === true });
+    // 外层类的私有名：当前帧品牌属于嵌套类，无法用于校验；改用 mangled 键查找。
+    if (!fromOuter) {
+      this.emit({ op: "load-local", binding: objTemp });
+      // 私有品牌检查：接收者必须已附加正确品牌（实例为原型 / 静态为类句柄）。
+      this.emit({ op: "brand-check", static: isStatic === true });
+    }
     this.emit({ op: "load-local", binding: objTemp }); // 恢复接收者
   }
 
@@ -3917,14 +3925,14 @@ export class IRBuilder {
         const p = this.resolvePriv(String(field(propertyNode, "name")));
         if (p.kind === "method") {
           const key = this.privMethodKey(p.privId);
-          this.emitPrivateBrandCheck(p.isStatic);
+          this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
           this.emit({ op: "push-const", value: key });
           this.emit({ op: "get-property" });
           return;
         }
         if (p.kind === "accessor") {
           const key = this.privMethodKey(p.privId);
-          this.emitPrivateBrandCheck(p.isStatic);
+          this.emitPrivateBrandCheck(p.isStatic, p.fromOuter);
           this.emit({ op: "push-const", value: key });
           this.emit({ op: "get-property" });
           return;

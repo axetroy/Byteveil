@@ -92,6 +92,8 @@ export interface ClassInfo {
     setFnId?: number;
     /** 方法/访问器是否为 static。 */
     readonly isStatic?: boolean;
+    /** 该私有名来自外层类（嵌套类 / 嵌套函数访问）。 */
+    fromOuter?: boolean;
   }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
   superClass?: Node;

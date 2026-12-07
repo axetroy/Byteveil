@@ -94,4 +94,12 @@ describe("类私有名作用域与类名词法绑定", () => {
     );
     expectVM(`function f(){ var D = class {}; return D.name; }`, "f", "D");
   });
+
+  it("嵌套类方法可调用外层类的私有方法", () => {
+    expectVM(
+      `function f(){ var C = class { #m(){ return 7; } B = class { n(o){ return o.#m(); } } }; var c = new C(); return new c.B().n(c); }`,
+      "f",
+      7,
+    );
+  });
 });
