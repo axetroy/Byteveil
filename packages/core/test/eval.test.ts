@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { expectVM, expectVMThrows, runVM } from "./helpers.js";
 
-// eval 作为宿主函数原样调用（间接 eval，按宿主全局作用域求值）。
-// 其动态生成的代码本身无法被虚拟化，这里只验证宿主 passthrough 语义。
-describe("eval（宿主原样调用）", () => {
+// 直接 eval 的字面量代码在编译期内联，与当前函数共享词法环境；
+// 非字面量 / 间接 eval 仍交给宿主 passthrough。
+describe("eval（直接内联与宿主调用）", () => {
   it("严格 eval 允许 let 词法声明", () => {
     const src = `function f() { "use strict"; return eval("class C {} let a = 42; a;"); }`;
     expectVM(src, "f", 42);
@@ -50,9 +50,28 @@ describe("eval（宿主原样调用）", () => {
     expectVM(src, "f", "function");
   });
 
-  it("按宿主全局作用域求值，不读取 VM 局部变量", () => {
-    // 宿主 passthrough 为间接 eval：无法访问 VM 局部绑定，按全局求值抛 ReferenceError。
-    const src = `function f() { var x = 5; try { eval("x"); return "no"; } catch (e) { return e instanceof ReferenceError; } }`;
-    expect(runVM(src, "f")).toBe(true);
+  it("直接 eval 读取当前函数的局部变量", () => {
+    const src = `function f() { var x = 5; return eval("x"); }`;
+    expect(runVM(src, "f")).toBe(5);
+  });
+
+  it("宽松 eval 的 var 泄漏到当前函数作用域", () => {
+    const src = `function f() { eval("var q = 1"); return q; }`;
+    expect(runVM(src, "f")).toBe(1);
+  });
+
+  it("严格 eval 的 var 不泄漏到外层", () => {
+    const src = `function f() { "use strict"; eval("var q = 1"); return typeof q; }`;
+    expectVM(src, "f", "undefined");
+  });
+
+  it("eval 返回最后一个表达式语句的完成值", () => {
+    const src = `function f() { var s = ""; var o = { a: 1, b: 2 }; return eval("for (var k in o) s += k"); }`;
+    expectVM(src, "f", "ab");
+  });
+
+  it("形参默认值中的 eval 声明同名 var 抛 SyntaxError", () => {
+    const src = `function f() { var g = function* (a = eval("var a = 42")) {}; try { g(); return "no"; } catch (e) { return e instanceof SyntaxError; } }`;
+    expectVM(src, "f", true);
   });
 });

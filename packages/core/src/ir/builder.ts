@@ -100,6 +100,8 @@ export class IRBuilder {
   }[] = [];
 
   private prologueInstructionCount = 0;
+  /** 正在内联的 eval 体：表达式语句的完成值写入该槽（eval 返回最后完成值）。 */
+  private evalCompletionTemp?: BindingId;
   /** 数组解构元素提前求值的成员引用：pattern → 已求值的 obj / key / value 槽。 */
   private readonly preparedMemberRefs = new Map<
     ParamPattern,
@@ -158,7 +160,26 @@ export class IRBuilder {
       this.emit({ op: "load-global", name: "SyntaxError" });
       this.emit({ op: "push-const", value: this.analyzed.earlyError.message });
       this.emit({ op: "construct", argc: 1 });
-      this.terminate({ op: "throw" });
+      if (this.analyzed.generator) {
+        // 生成器需要在创建对象时执行参数初始化/早错；bodyOffset 必须大于 0。
+        // 用恒假分支保留一个可达的 prologue-end 块（优化器不会折叠
+        // push-undefined 条件），实际执行时先抛错，断点不会到达。
+        const marker = this.newBlock();
+        const throwBlock = this.newBlock();
+        this.emit({ op: "push-undefined" });
+        this.terminate({
+          op: "branch",
+          then: marker.id,
+          else: throwBlock.id,
+        });
+        this.current = throwBlock;
+        this.terminate({ op: "throw" });
+        this.current = marker;
+        this.emit({ op: "prologue-end" });
+        this.terminate({ op: "return" });
+      } else {
+        this.terminate({ op: "throw" });
+      }
       return;
     }
     // 生成器函数：发射 prologue-end 标记，供编译器记录 bodyOffset。
@@ -750,6 +771,29 @@ export class IRBuilder {
     return this.closed.has(id);
   }
 
+  /** eval 体内 break/continue 等空完成会清除已记录的完成值。 */
+  private resetEvalCompletion(): void {
+    if (this.evalCompletionTemp === undefined) return;
+    this.emit({ op: "push-undefined" });
+    this.emit({ op: "store-local", binding: this.evalCompletionTemp });
+  }
+
+  /** 该语句的完成值是否可能非 empty（empty 声明不覆盖之前的完成值）。 */
+  private statementClearsEvalCompletion(node: Node): boolean {
+    switch (node.type) {
+      case "EmptyStatement":
+      case "BlockStatement":
+      case "VariableDeclaration":
+      case "FunctionDeclaration":
+      case "ClassDeclaration":
+      case "LabeledStatement":
+      case "DebuggerStatement":
+        return false;
+      default:
+        return true;
+    }
+  }
+
   private newTemp(): BindingId {
     // 临时绑定 ID 需跨函数唯一（全局 slot 映射按 BindingId 归并）。
     const id =
@@ -1021,6 +1065,11 @@ export class IRBuilder {
 
       case "ExpressionStatement":
         this.compileExpression(asNode(field(node, "expression"))!);
+        // eval 体：记录每个表达式语句的完成值，最终作为 eval 的返回值。
+        if (this.evalCompletionTemp !== undefined) {
+          this.emit({ op: "dup" });
+          this.emit({ op: "store-local", binding: this.evalCompletionTemp });
+        }
         this.emit({ op: "pop" });
         return;
 
@@ -1143,7 +1192,13 @@ export class IRBuilder {
 
     // finally 体封装为 thunk，便于 finally 栈统一处理（含 using 作用域释放）。
     const finallyThunk = hasFinally
-      ? () => this.compileStatement(finalizer!)
+      ? () => {
+          // finally 正常完成时的值不参与 try 语句的完成值，抑制记录。
+          const savedCompletion = this.evalCompletionTemp;
+          this.evalCompletionTemp = undefined;
+          this.compileStatement(finalizer!);
+          this.evalCompletionTemp = savedCompletion;
+        }
       : undefined;
 
     // 先创建 catch / rethrow / end 块（此时 handler 栈仍为外层，正确继承外层处理器）。
@@ -1311,6 +1366,8 @@ export class IRBuilder {
   }
 
   private compileIf(node: Node): void {
+    // IfStatement 用 UpdateEmpty(..., undefined)：分支的开始清空旧完成值。
+    this.resetEvalCompletion();
     this.compileExpression(asNode(field(node, "test"))!);
     const thenBlock = this.newBlock();
     const elseBlock = this.newBlock();
@@ -1332,6 +1389,7 @@ export class IRBuilder {
   }
 
   private compileWhile(node: Node, label?: string): void {
+    this.resetEvalCompletion();
     const testBlock = this.newBlock();
     const bodyBlock = this.newBlock();
     const exitBlock = this.newBlock();
@@ -1361,6 +1419,7 @@ export class IRBuilder {
   }
 
   private compileDoWhile(node: Node, label?: string): void {
+    this.resetEvalCompletion();
     // do { body } while (test);  —— 先执行一次再判断。
     const bodyBlock = this.newBlock();
     const testBlock = this.newBlock();
@@ -1497,6 +1556,7 @@ export class IRBuilder {
   }
 
   private compileForIn(node: Node): void {
+    this.resetEvalCompletion();
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
     const body = asNode(field(node, "body"))!;
@@ -1571,6 +1631,7 @@ export class IRBuilder {
   }
 
   private compileForOf(node: Node): void {
+    this.resetEvalCompletion();
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
     const body = asNode(field(node, "body"))!;
@@ -1757,6 +1818,7 @@ export class IRBuilder {
   }
 
   private compileFor(node: Node, label?: string): void {
+    this.resetEvalCompletion();
     const init = asNode(field(node, "init"));
     if (init) {
       if (init.type === "VariableDeclaration") this.compileStatement(init);
@@ -1809,6 +1871,7 @@ export class IRBuilder {
   }
 
   private compileSwitch(node: Node): void {
+    this.resetEvalCompletion();
     const discriminant = asNode(field(node, "discriminant"))!;
     const cases = field(node, "cases");
     const caseList: Node[] = Array.isArray(cases)
@@ -2871,14 +2934,46 @@ export class IRBuilder {
     const args = field(node, "arguments");
     const list = Array.isArray(args) ? args : [];
 
-    // 编译期内联的字面量 eval（var 声明）：在当前帧环境中执行。
+    // 编译期内联的字面量直接 eval：在当前帧 / 词法环境中执行，
+    // 返回值取最后一个表达式语句的完成值（无则 undefined）。
     const evalBody = this.analyzed.evalBodies?.get(node);
     if (evalBody) {
+      // eval 的 var 与已存在的词法绑定冲突：执行到 eval 时抛 SyntaxError。
+      if (this.analyzed.evalConflicts?.has(node)) {
+        this.emit({ op: "load-global", name: "SyntaxError" });
+        this.emit({
+          op: "push-const",
+          value: "Identifier has already been declared",
+        });
+        this.emit({ op: "construct", argc: 1 });
+        this.terminate({ op: "throw" });
+        this.start(this.newBlock().id);
+        this.emit({ op: "push-undefined" });
+        return;
+      }
+      const previous = this.evalCompletionTemp;
+      const completion = this.newTemp();
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "store-local", binding: completion });
+      // 严格 eval 的 var 在每次执行 eval 时重新初始化为 undefined。
+      for (const binding of this.analyzed.evalVars?.get(node) ?? []) {
+        this.emit({ op: "push-undefined" });
+        this.emit({ op: "store-local", binding });
+      }
+      this.evalCompletionTemp = completion;
       for (const stmt of evalBody) {
         const s = asNode(stmt);
-        if (s) this.compileStatement(s);
+        if (!s) continue;
+        // 语句列表的完成值取最后一条有值的语句；有值/undefined 完成的语句
+        // 先清空（empty 的声明与空语句不覆盖之前的值）。
+        if (this.statementClearsEvalCompletion(s)) {
+          this.emit({ op: "push-undefined" });
+          this.emit({ op: "store-local", binding: completion });
+        }
+        this.compileStatement(s);
       }
-      this.emit({ op: "push-undefined" });
+      this.evalCompletionTemp = previous;
+      this.emit({ op: "load-local", binding: completion });
       return;
     }
 
