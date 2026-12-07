@@ -731,25 +731,35 @@ MVP 可以先使用紧凑的 `Uint8Array`，多字节整数采用明确约定的
 
 ### 10.3 已实现容器布局
 
-当前实现（`FORMAT_VERSION = 10`）的实际布局：
+当前实现（`FORMAT_VERSION = 12`）的实际布局。计数、索引与偏移都使用无符号
+LEB128 变长整数（下称 `varuint`），小数值只占 1 字节：
 
 ```text
 Magic "BVBC"            (4 字节)
-formatVersion           u32
-featureFlags            u32
-targetWidth             u8   (2 或 4，跳转目标操作数位宽)
-operandWidth            u8   (1 或 2，其余操作数位宽)
+formatVersion           u8
+featureFlags            varuint
+widthFlags              u8   (bit0 = 跳转宽度 2/4；bit1 = 操作数宽度 1/2)
 seed                    u32  (Opcode 随机化种子)
 compression             u8   (0 = 原始载荷；1 = LZSS 压缩)
   ├─ 0：载荷原样（其后即下方 payload）
-  └─ 1：payloadLength u32 + LZSS 压缩后的载荷字节
+  └─ 1：payloadLength varuint + LZSS 压缩后的载荷字节
 payload =
-    constantCount u32 + 常量池条目
-    functionCount u32 + 函数表（nameIndex/paramCount/length/localCount u16，
-                                     codeOffset/codeLength/bodyOffset u32，flags u16）
-    exceptionCount u32 + 异常表（functionId u16，start/end/handler u32）
+    constantCount varuint + 常量池条目
+    functionCount varuint + 函数表（nameIndex/paramCount/length/localCount/
+                                     codeOffset/codeLength/bodyOffset varuint，
+                                     flags u8；nameIndex 0 表示无名称）
+    exceptionCount varuint + 异常表（functionId/start/end/handler varuint，kind u8）
     code 字节（剩余）
 ```
+
+常量池按类型使用 1 字节标签：小整数（i32 范围且非 `-0`）用 zigzag `varuint`，
+其余数字保留 f64；纯 ASCII 字符串按单字节码元存储，非 ASCII 字符串仍使用
+UTF-16 码元以精确保留孤立代理项。
+
+最终产物不写十进制 `new Uint8Array([...])`，而是写入 base64 字符串；
+`createRuntime()` 同时接受 `Uint8Array` 与 base64 字符串，避免在每个函数
+产物里重复内联解码器。改动只涉及容器字段编码与传输层，指令语义不变，
+因此不影响 Test262 覆盖率。
 
 操作数编码：无操作数 1 字节；`slot`/`const`/`name`/`argc` 为 `operandWidth`
 字节（1 或 2）；构造器编号（含 `NO_NAME` 哨兵）与非跳转的 `depth-index` 各分量
@@ -807,10 +817,11 @@ Runtime
   `obfuscate()` 产物**不内嵌运行时**，只引用 `createRuntime`。
 - Vite / Rollup / Webpack 插件会自动在模块顶部插入该 import；也可用
   `emitRuntimeImport: true` 让 `obfuscate()` 直接写入 import（需 `format: "module"`）。
-- 运行时输入统一为 `Uint8Array` 字节码容器，不再依赖 base64 / `atob`。
+- 运行时输入可以是 `Uint8Array` 字节码容器，也可以是产物中的 base64 字符串；
+  base64 只影响传输层，解码后仍走同一容器与指令校验。
 - Opcode 随机化种子写入容器头部，`createRuntime(bytes)` 自描述、无需额外参数。
 - `ir/builder.ts` 产出的 `BytecodeModule.code` 与 `serialize()` 输出均为 `Uint8Array`，
-  可与 `createRuntime(bytes)` 直接对接。
+  可与 `createRuntime(bytes)` 或 `createRuntime(base64)` 直接对接。
 
 ### 11.2 VM Frame
 
