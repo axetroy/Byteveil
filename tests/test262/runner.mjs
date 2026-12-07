@@ -194,6 +194,14 @@ function runBatch(worker, batch) {
   });
 }
 
+// Test262 的严格模式语义：onlyStrict 只跑严格模式，noStrict 只跑非严格模式，
+// 两者都没标时同一份源码要分别以严格和非严格模式各跑一次。
+function strictModes(flags) {
+  if (flags.includes("onlyStrict")) return ["strict"];
+  if (flags.includes("noStrict")) return ["sloppy"];
+  return ["sloppy", "strict"];
+}
+
 // 把用例分批
 const batches = [];
 for (let i = 0; i < selected.length; i += batchSize) {
@@ -202,7 +210,7 @@ for (let i = 0; i < selected.length; i += batchSize) {
       rel,
       body: info.body,
       includes: loadHarness(info.includes),
-      strictPrefix: info.flags.includes("strict") ? '"use strict";\n' : "",
+      modes: strictModes(info.flags),
     })),
   );
 }
@@ -242,6 +250,7 @@ function dispatch(worker) {
         ...r,
         groups: sel?.groups ?? [],
         features: sel?.info.features ?? [],
+        flags: sel?.info.flags ?? [],
       });
       done++;
     }

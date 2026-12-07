@@ -2,8 +2,8 @@
 
 Test262 以**只读 git submodule** 固定在仓库根目录 `test262/`（提交 `380d42b73e4b386bdd4364655ca130b03c3ba735`）。
 本目录不复制、不修改子模块代码，也**不维护任何用例清单**；测试范围的唯一指导是 `features.yml`。
-完整套件有 54k 文件，但 `features.yml` 覆盖的 `test/language` 分组约 9k 文件，单次运行 ~90 秒，
-已纳入 GitHub Actions 的 `test262` job 作为**诊断步骤（非门禁）**：全量 features.yml 分组，
+完整套件有 54k 文件，但 `features.yml` 覆盖的 `test/language` 分组约 9k 文件，
+严格 / 非严格双模式单次运行约 2 分钟，已纳入 GitHub Actions 的 `test262` job 作为**诊断步骤（非门禁）**：全量 features.yml 分组，
 退出码始终 0，报告作为 `test262-report` artifact 上传。日常回归仍由 Vitest 差分测试承担。
 
 ## 组成
@@ -33,6 +33,10 @@ node tests/test262/runner.mjs --feature classes --limit 20
 node tests/test262/runner.mjs --filter statements/try
 node tests/test262/runner.mjs --report test262-report.json
 ```
+
+运行器按 Test262 的严格模式语义执行：`onlyStrict` 只跑严格模式，`noStrict` 只跑
+非严格模式，没有这两个 flag 的用例分别跑两种模式，只有两者都通过才记为 `pass`。
+失败信息带 `[strict]` / `[sloppy]` 前缀，便于定位模式相关差异。
 
 输出按目录/标签跳过的数量、`pass / mismatch / unsupported / native-fail` 计数，
 以及三类失败汇总，便于按类修复：

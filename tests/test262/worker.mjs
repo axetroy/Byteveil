@@ -75,41 +75,62 @@ function runInFreshRealm(prelude, source) {
 
 parentPort.on("message", (batch) => {
   const results = [];
-  for (const { rel, body, includes, strictPrefix } of batch) {
+  for (const { rel, body, includes, modes } of batch) {
     const prelude = hostStub + includes;
-    const native = runInFreshRealm(prelude, strictPrefix + body);
+    // 每个测试可能要在严格 / 非严格两种模式下各执行一次；只有全部模式通过
+    // 才记为 pass，任一模式失败则把该模式的失败信息带回报告。
+    let failed = null;
+    for (const mode of modes) {
+      const strictPrefix = mode === "strict" ? '"use strict";\n' : "";
+      const native = runInFreshRealm(prelude, strictPrefix + body);
 
-    let vmResult = { ok: false, error: "", message: "" };
-    let compileError = "";
-    if (native.ok) {
-      try {
-        const wrapped =
-          strictPrefix + "(function __bv_main(){\n" + body + "\n}).call(globalThis);";
-        const { code } = obfuscate(wrapped, {
-          fallback: "error",
-          format: "iife",
-          sourceType: "script",
-          functionName: "__bv_main",
-        });
-        vmResult = runInFreshRealm(prelude, code);
-      } catch (err) {
-        compileError = String((err && err.message) || err).slice(0, 400);
+      let vmResult = { ok: false, error: "", message: "" };
+      let compileError = "";
+      if (native.ok) {
+        try {
+          const wrapped =
+            strictPrefix +
+            "(function __bv_main(){\n" +
+            body +
+            "\n}).call(globalThis);";
+          const { code } = obfuscate(wrapped, {
+            fallback: "error",
+            format: "iife",
+            sourceType: "script",
+            functionName: "__bv_main",
+          });
+          vmResult = runInFreshRealm(prelude, code);
+        } catch (err) {
+          compileError = String((err && err.message) || err).slice(0, 400);
+        }
+      }
+
+      const status = compileError
+        ? "unsupported"
+        : native.ok && vmResult.ok
+          ? "pass"
+          : native.ok
+            ? "mismatch"
+            : "native-fail";
+      if (status !== "pass") {
+        failed = {
+          mode,
+          status,
+          error: compileError || (native.ok ? vmResult.error : native.error),
+          message:
+            compileError || (native.ok ? vmResult.message : native.message),
+        };
+        // 严格模式失败通常是更具体的语义问题，优先报告它，便于后续归类。
+        if (mode === "strict") break;
       }
     }
 
-    const status = compileError
-      ? "unsupported"
-      : native.ok && vmResult.ok
-        ? "pass"
-        : native.ok
-          ? "mismatch"
-          : "native-fail";
-
     results.push({
       rel,
-      status,
-      error: compileError || (native.ok ? vmResult.error : native.error),
-      message: compileError || (native.ok ? vmResult.message : native.message),
+      status: failed ? failed.status : "pass",
+      error: failed ? failed.error : "",
+      message: failed ? `[${failed.mode}] ${failed.message}` : "",
+      failedMode: failed?.mode,
     });
   }
   parentPort.postMessage({ results });
