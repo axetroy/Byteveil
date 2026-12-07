@@ -72,6 +72,8 @@ export class IRBuilder {
   private readonly closed = new Set<BlockId>();
   private readonly tempBindings: Binding[] = [];
   private readonly handlerStack: (BlockId | undefined)[] = [];
+  /** 处理器块的类型；用于区分 catch 与 finally / 迭代器关闭处理器。 */
+  private readonly handlerKinds = new Map<BlockId, "catch" | "finally">();
   private readonly breakStack: BlockId[] = [];
   private readonly continueStack: BlockId[] = [];
   /** 从内到外的 using 作用域（各块直接 containing 的 using 资源）。 */
@@ -456,12 +458,13 @@ export class IRBuilder {
         // 为 abrupt completion 设置 IteratorClose 处理器。注意受保护区域必须
         // 从成功取得迭代器之后开始：GetIterator 本身抛错时没有可关闭的迭代器。
         const closeHandlerBlock = this.newBlock();
+        this.markFinallyHandler(closeHandlerBlock.id);
         const endBlock = this.newBlock();
         const protectedBlock = this.newBlock();
         const prevHandler = this.current.handler;
         this.terminate({ op: "jump", target: protectedBlock.id });
         this.start(protectedBlock.id);
-        this.current.handler = closeHandlerBlock.id;
+        this.setHandler(this.current, closeHandlerBlock.id);
         let lastResultTemp: BindingId | undefined;
         pattern.elements.forEach((element) => {
           // 先求值元素的成员目标引用（若有），再调用 next()：规范顺序要求
@@ -539,9 +542,11 @@ export class IRBuilder {
         // 受保护区域到此结束：正常完成路径（含 IteratorClose 检查）必须放到
         // 不受 close handler 保护的块，避免 return() 抛错时被再次 close。
         const savedHandler = this.current.handler;
-        this.current.handler = prevHandler;
+        const savedHandlerKind = this.current.handlerKind;
+        this.setHandler(this.current, prevHandler);
         const afterProtectedBlock = this.newBlock();
         this.current.handler = savedHandler;
+        this.current.handlerKind = savedHandlerKind;
         if (!this.isClosed(this.current.id)) {
           this.terminate({ op: "jump", target: afterProtectedBlock.id });
         }
@@ -575,13 +580,13 @@ export class IRBuilder {
         // 必须使用 ITERATOR_CLOSE_THROW：规范要求以 throw 完成关闭迭代器时，
         // 忽略 GetMethod / Call / 返回值检查过程中的所有错误，保留原始异常。
         this.start(closeHandlerBlock.id);
-        closeHandlerBlock.handler = prevHandler;
+        this.setHandler(closeHandlerBlock, prevHandler);
         this.emit({ op: "load-local", binding: iterTemp });
         this.emit({ op: "iterator-close-throw" });
         this.terminate({ op: "throw" });
         // end 块。
         this.start(endBlock.id);
-        endBlock.handler = prevHandler;
+        this.setHandler(endBlock, prevHandler);
         return;
       }
     }
@@ -589,13 +594,20 @@ export class IRBuilder {
 
   // —— 基本块管理 ——
   private newBlock(): BasicBlock {
+    // 继承当前块的处理器：受保护区域（如解构的 IteratorClose）内新建的
+    // 块都应归属同一处理器；未显式设置时沿用异常处理器栈顶。
+    const inherited = this.current
+      ? this.current.handler
+      : this.currentHandler();
     const block: BasicBlock = {
       id: this.blocks.length,
       instructions: [],
       terminator: { op: "unreachable" },
-      // 继承当前块的处理器：受保护区域（如解构的 IteratorClose）内新建的
-      // 块都应归属同一处理器；未显式设置时沿用异常处理器栈顶。
-      handler: this.current ? this.current.handler : this.currentHandler(),
+      handler: inherited,
+      handlerKind:
+        inherited === undefined
+          ? undefined
+          : (this.handlerKinds.get(inherited) ?? "catch"),
     };
     this.blocks.push(block);
     return block;
@@ -603,6 +615,20 @@ export class IRBuilder {
 
   private currentHandler(): BlockId | undefined {
     return this.handlerStack[this.handlerStack.length - 1];
+  }
+
+  /** 把块标记为清理处理器（finally / 迭代器关闭），完成信号也会进入它。 */
+  private markFinallyHandler(id: BlockId): void {
+    this.handlerKinds.set(id, "finally");
+  }
+
+  /** 设置块的异常处理器，并同步记录处理器类型。 */
+  private setHandler(block: BasicBlock, handler: BlockId | undefined): void {
+    block.handler = handler;
+    block.handlerKind =
+      handler === undefined
+        ? undefined
+        : (this.handlerKinds.get(handler) ?? "catch");
   }
 
   private findLabel(
@@ -692,6 +718,7 @@ export class IRBuilder {
   /** 以隐式 try/finally 编译 using 作用域（释放逻辑放在 finally 路径）。 */
   private compileUsingScope(statements: unknown[]): void {
     const rethrowBlock = this.newBlock();
+    this.markFinallyHandler(rethrowBlock.id);
     const endBlock = this.newBlock();
     const resources: UsingResource[] = [];
     this.usingScopeStack.push(resources);
@@ -700,7 +727,7 @@ export class IRBuilder {
     const bodyThunk = () => this.compileStatements(statements);
 
     // try 体：异常处理器指向 rethrow 块（释放后重抛）。
-    this.current.handler = rethrowBlock.id;
+    this.setHandler(this.current, rethrowBlock.id);
     this.handlerStack.push(rethrowBlock.id);
     this.finallyStack.push({
       thunk: disposeThunk,
@@ -1022,11 +1049,16 @@ export class IRBuilder {
     // 先创建 catch / rethrow / end 块（此时 handler 栈仍为外层，正确继承外层处理器）。
     const catchBlock = hasCatch ? this.newBlock() : undefined;
     const rethrowBlock = this.newBlock();
+    this.markFinallyHandler(rethrowBlock.id);
     const endBlock = this.newBlock();
     const handlerId = hasCatch ? catchBlock!.id : rethrowBlock.id;
 
     // try 体：起始块标记为 handler，并在编译期间压栈（嵌套块自动继承）。
-    this.current.handler = handlerId;
+    this.setHandler(this.current, handlerId);
+    if (hasCatch && hasFinally) {
+      // catch 块只接普通异常；完成信号（如生成器 return）需直达 rethrow 清理块。
+      this.current.finallyHandler = rethrowBlock.id;
+    }
     this.handlerStack.push(handlerId);
     if (finallyThunk)
       this.finallyStack.push({
@@ -1048,7 +1080,7 @@ export class IRBuilder {
     // catch 块：入口栈顶为异常值；catch 体内异常也要经过 finally。
     if (catchBlock && handlerNode) {
       this.start(catchBlock.id);
-      catchBlock.handler = rethrowBlock.id;
+      this.setHandler(catchBlock, rethrowBlock.id);
       this.handlerStack.push(rethrowBlock.id);
       if (finallyThunk)
         this.finallyStack.push({
@@ -1407,10 +1439,11 @@ export class IRBuilder {
     const bodyBlock = this.newBlock();
     const exitBlock = this.newBlock();
     const closeHandlerBlock = this.newBlock();
+    this.markFinallyHandler(closeHandlerBlock.id);
     // 循环体 / 解构赋值的 abrupt completion 都要关闭迭代器；next() 调用、以及
     // 从 IteratorResult 取 value 的错误不关闭迭代器（此时尚未进入循环体求值），
     // 故 loopBlock / valueBlock 沿用外层处理器。
-    bodyBlock.handler = closeHandlerBlock.id;
+    this.setHandler(bodyBlock, closeHandlerBlock.id);
     this.terminate({ op: "jump", target: loopBlock.id });
 
     // 受保护区域开始：迭代器已取得，循环体内的异常都要 IteratorClose 后重新抛出。
@@ -1473,13 +1506,13 @@ export class IRBuilder {
     // 异常路径：关闭迭代器后重新抛出。因当前完成类型是 throw，
     // 关闭过程中 return 取值/调用的错误按规范被吞掉，保留原始异常。
     this.start(closeHandlerBlock.id);
-    closeHandlerBlock.handler = prevHandler;
+    this.setHandler(closeHandlerBlock, prevHandler);
     this.emit({ op: "load-local", binding: itTemp });
     this.emit({ op: "iterator-close-throw" });
     this.terminate({ op: "throw" });
 
     this.start(exitBlock.id);
-    exitBlock.handler = prevHandler;
+    this.setHandler(exitBlock, prevHandler);
   }
 
   private compileFor(node: Node, label?: string): void {

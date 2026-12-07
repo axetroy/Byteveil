@@ -36,6 +36,17 @@ import {
   toPropertyKey,
 } from "./helpers.js";
 
+/**
+ * 生成器 `return()` 完成的内部信号。
+ *
+ * 驱动层把它作为宿主 generator 的 resume 值送入；VM 在挂起点识别后将它抛出，
+ * 于是沿现有异常表传播：catch 块跳过它，finally / 迭代器关闭块捕获并执行内联
+ * 的清理代码，最后把信号交还驱动层转成 `{ value, done: true }`。
+ */
+class ReturnSignal {
+  constructor(readonly value: Value) {}
+}
+
 function makeGeneratorObject(
   rt: Runtime,
   fid: number,
@@ -107,17 +118,33 @@ function makeGeneratorObject(
     );
   }
   let done = false;
+  let started = false;
   function step(type: "next" | "return" | "throw", value: Value) {
     if (done) {
       return { value: undefined, done: true };
     }
+    // 首次 next 之前生成器停在 prologue，此时 return 不应执行函数体。
+    if (!started && type === "return") {
+      done = true;
+      return { value, done: true };
+    }
+    started = true;
     let res;
-    if (type === "throw") {
-      res = gen.throw(value);
-    } else if (type === "return") {
-      res = gen.return(value);
-    } else {
-      res = gen.next(value);
+    try {
+      if (type === "throw") {
+        res = gen.throw(value);
+      } else if (type === "return") {
+        // 用普通 resume 送入完成信号，让 VM 的挂起点自己发起 finally 展开。
+        res = gen.next(new ReturnSignal(value));
+      } else {
+        res = gen.next(value);
+      }
+    } catch (err) {
+      if (err instanceof ReturnSignal) {
+        done = true;
+        return { value: err.value, done: true };
+      }
+      throw err;
     }
     if (res.done) {
       done = true;
@@ -140,13 +167,26 @@ function makeGeneratorObject(
       if (done) {
         return { value: undefined, done: true };
       }
+      if (!started && type === "return") {
+        done = true;
+        return { value, done: true };
+      }
+      started = true;
       let res;
-      if (type === "throw") {
-        res = gen.throw(value);
-      } else if (type === "return") {
-        res = gen.return(value);
-      } else {
-        res = gen.next(value);
+      try {
+        if (type === "throw") {
+          res = gen.throw(value);
+        } else if (type === "return") {
+          res = gen.next(new ReturnSignal(value));
+        } else {
+          res = gen.next(value);
+        }
+      } catch (err) {
+        if (err instanceof ReturnSignal) {
+          done = true;
+          return { value: err.value, done: true };
+        }
+        throw err;
       }
       const isSuspend = (v: Value): boolean => {
         const t = v && (v as { type?: string }).type;
@@ -846,6 +886,7 @@ function* run(
         case 42: {
           const av = pop(frame.stack);
           const ar = yield av;
+          if (ar instanceof ReturnSignal) throw ar;
           frame.stack.push(ar);
           break;
         }
@@ -911,6 +952,7 @@ function* run(
         case 61: {
           const yv = pop(frame.stack);
           const ys = yield { type: "yield", value: yv };
+          if (ys instanceof ReturnSignal) throw ys;
           frame.stack.push(ys);
           break;
         }
@@ -932,7 +974,103 @@ function* run(
             throw new TypeError("Byteveil VM: iterator has no next method");
           }
           let yds: Value = undefined;
+          let nextYield: Value;
+          // 首轮 next() 的 resume 值为 undefined，与后续轮次分开，避免把
+          // 调用方传入的首个 next 值误当作迭代器的 resume 值。
+          const ydr0: Value = Reflect.apply(ydn, ydit, [yds]);
+          if (
+            ydr0 === null ||
+            (typeof ydr0 !== "object" && typeof ydr0 !== "function")
+          ) {
+            throw new TypeError(
+              "Byteveil VM: iterator next() did not return an object",
+            );
+          }
+          if (ydr0.done) {
+            frame.stack.push(ydr0.value);
+            break;
+          }
+          nextYield = ydr0;
           for (;;) {
+            let resumed: Value;
+            try {
+              // yield* 原样透传内层结果对象（含 done 字段）。
+              resumed = yield { type: "yield-star", value: nextYield };
+            } catch (err) {
+              // throw 完成：优先委托内层迭代器的 throw()，让其结果继续驱动
+              // yield*；没有 throw 时才按 IteratorClose 关闭并抛出原异常。
+              const tm = Reflect.get(Object(ydit), "throw");
+              if (tm !== undefined && tm !== null) {
+                if (typeof tm !== "function") {
+                  throw new TypeError(
+                    "Byteveil VM: iterator throw method is not callable",
+                  );
+                }
+                const innerThrow: Value = Reflect.apply(tm, ydit, [err]);
+                if (
+                  innerThrow === null ||
+                  (typeof innerThrow !== "object" &&
+                    typeof innerThrow !== "function")
+                ) {
+                  throw new TypeError(
+                    "Byteveil VM: iterator throw did not return an object",
+                  );
+                }
+                if (Reflect.get(Object(innerThrow), "done")) {
+                  // 内层 throw 以 done 结束：yield* 表达式正常完成，其值为
+                  // 内层结果的 value，生成器体继续执行（不是 return 完成）。
+                  frame.stack.push(Reflect.get(Object(innerThrow), "value"));
+                  break;
+                }
+                nextYield = innerThrow;
+                continue;
+              }
+              // 内层没有 throw 方法：先关闭迭代器。关闭过程抛出的错误优先；
+              // 否则以 TypeError 完成（与主流引擎一致）。
+              let closeError: Value | undefined;
+              try {
+                const rm = Reflect.get(Object(ydit), "return");
+                if (
+                  rm !== undefined &&
+                  rm !== null &&
+                  typeof rm === "function"
+                ) {
+                  Reflect.apply(rm, ydit, []);
+                }
+              } catch (closeErr) {
+                closeError = closeErr as Value;
+              }
+              if (closeError !== undefined) throw closeError;
+              throw new TypeError(
+                "Byteveil VM: iterator does not provide a throw method",
+              );
+            }
+            if (resumed instanceof ReturnSignal) {
+              // return 完成：把 received 值交给内层 return()，用其结果决定
+              // 生成器的完成值（内层未完成则把结果继续 yield 出去）。
+              const rm = Reflect.get(Object(ydit), "return");
+              if (rm === undefined || rm === null) throw resumed;
+              if (typeof rm !== "function") {
+                throw new TypeError(
+                  "Byteveil VM: iterator return method is not callable",
+                );
+              }
+              const inner: Value = Reflect.apply(rm, ydit, [resumed.value]);
+              if (
+                inner === null ||
+                (typeof inner !== "object" && typeof inner !== "function")
+              ) {
+                throw new TypeError(
+                  "Byteveil VM: iterator return did not return an object",
+                );
+              }
+              if (Reflect.get(Object(inner), "done")) {
+                throw new ReturnSignal(Reflect.get(Object(inner), "value"));
+              }
+              nextYield = inner;
+              continue;
+            }
+            yds = resumed;
             const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
             if (
               ydr === null ||
@@ -946,8 +1084,7 @@ function* run(
               frame.stack.push(ydr.value);
               break;
             }
-            // yield* 原样透传内层结果对象（含 done 字段），不是只透传 value。
-            yds = yield { type: "yield-star", value: ydr };
+            nextYield = ydr;
           }
           break;
         }
@@ -1101,9 +1238,15 @@ function* run(
       }
     } catch (err) {
       let handled = false;
+      const isCompletion = err instanceof ReturnSignal;
       while (frames.length > 0) {
         const fr = frames[frames.length - 1]!;
-        const entry = findHandler(module, fr.functionId, fr.reader.pos - 1);
+        const entry = findHandler(
+          module,
+          fr.functionId,
+          fr.reader.pos - 1,
+          isCompletion,
+        );
         if (entry) {
           fr.stack.push(err);
           fr.reader.pos = entry.handler;

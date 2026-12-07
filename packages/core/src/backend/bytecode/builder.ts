@@ -50,7 +50,12 @@ interface FunctionState {
   code: number[];
   labels: Map<string, number>;
   fixups: Fixup[];
-  exceptions: { start: number; end: number; handler: number }[];
+  exceptions: {
+    start: number;
+    end: number;
+    handler: number;
+    kind: "catch" | "finally";
+  }[];
   flags: number;
   bodyOffset: number;
 }
@@ -116,8 +121,13 @@ export class BytecodeBuilder {
   }
 
   /** 追加一条异常表项（区间 [start, end) 由 handler 处理）。 */
-  addException(start: number, end: number, handler: number): this {
-    this.fn().exceptions.push({ start, end, handler });
+  addException(
+    start: number,
+    end: number,
+    handler: number,
+    kind: "catch" | "finally" = "catch",
+  ): this {
+    this.fn().exceptions.push({ start, end, handler, kind });
     return this;
   }
 
@@ -710,6 +720,7 @@ export class BytecodeBuilder {
       start: number;
       end: number;
       handler: number;
+      kind: "catch" | "finally";
     }[] = [];
     const codeParts: number[] = [];
     let base = 0;
@@ -757,6 +768,7 @@ export class BytecodeBuilder {
           start: base + entry.start,
           end: base + entry.end,
           handler: base + entry.handler,
+          kind: entry.kind,
         });
       }
       codeParts.push(...fn.code);

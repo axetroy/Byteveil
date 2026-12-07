@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 10;
+export const FORMAT_VERSION = 11;
 
 /** 跳转目标操作数的位宽：代码段可容纳 u16 绝对偏移时用 2，否则回退 4。 */
 export type TargetWidth = 2 | 4;
@@ -50,6 +50,11 @@ export interface ExceptionEntry {
   readonly start: number;
   readonly end: number;
   readonly handler: number;
+  /**
+   * 处理器类型：`catch` 捕获普通异常；`finally` 捕获完成信号（如生成器
+   * `.return()`）并执行清理代码。普通异常也会进入 finally 处理器。
+   */
+  readonly kind: "catch" | "finally";
 }
 
 /** 解码后的字节码模块，供反汇编器与解释器使用。 */

@@ -136,6 +136,10 @@ export interface BasicBlock {
   terminator: Terminator;
   /** 若该块属于某个 try 体，则记录其异常处理器块。 */
   handler?: BlockId;
+  /** handler 的类型：catch 捕获普通异常；finally 还会捕获完成信号。 */
+  handlerKind?: "catch" | "finally";
+  /** 额外的清理处理器（try 同时有 catch 与 finally 时指向 rethrow 块）。 */
+  finallyHandler?: BlockId;
 }
 
 export interface FunctionIR {

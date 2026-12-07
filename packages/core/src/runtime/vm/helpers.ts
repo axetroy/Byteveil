@@ -140,10 +140,14 @@ export function findHandler(
   module: BytecodeModule,
   functionId: number,
   ip: number,
+  skipCatch = false,
 ): { handler: number } | undefined {
   for (let i = 0; i < module.exceptions.length; i++) {
     const e = module.exceptions[i]!;
     if (e.functionId === functionId && ip >= e.start && ip < e.end) {
+      // 完成信号（如生成器 .return()）不能被 JS catch 捕获，只能进入
+      // finally / 迭代器关闭等清理处理器。
+      if (skipCatch && e.kind === "catch") continue;
       return e;
     }
   }

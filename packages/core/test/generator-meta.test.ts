@@ -66,4 +66,120 @@ describe("生成器 / 异步函数的不可构造性与类内部属性", () => {
       [1, true, 8, true, undefined],
     );
   });
+
+  it("return() 触发 finally，且不进入 catch", () => {
+    expectVM(
+      `function f(){
+        var log = [];
+        function* g(){
+          try { yield 1; }
+          catch (e) { log.push('catch'); }
+          finally { log.push('finally'); }
+        }
+        var it = g(); it.next();
+        var r = it.return(99);
+        return [r.value, r.done, log.join(',')];
+      }`,
+      "f",
+      [99, true, "finally"],
+    );
+  });
+
+  it("嵌套 finally 按内到外顺序执行", () => {
+    expectVM(
+      `function f(){
+        var log = [];
+        function* g(){
+          try { try { yield 1; } finally { log.push('inner'); } }
+          finally { log.push('outer'); }
+        }
+        var it = g(); it.next();
+        var r = it.return(7);
+        return [r.value, log.join(',')];
+      }`,
+      "f",
+      [7, "inner,outer"],
+    );
+  });
+
+  it("finally 内的 return 覆盖完成值", () => {
+    expectVM(
+      `function f(){
+        function* g(){ try { yield 1; } finally { return 2; } }
+        var it = g(); it.next();
+        var r = it.return(9);
+        return [r.value, r.done];
+      }`,
+      "f",
+      [2, true],
+    );
+  });
+
+  it("首次 next 前 return 不执行函数体", () => {
+    expectVM(
+      `function f(){
+        var ran = false;
+        function* g(){ ran = true; yield 1; }
+        var r = g().return(3);
+        return [r.value, r.done, ran];
+      }`,
+      "f",
+      [3, true, false],
+    );
+  });
+
+  it("return() 在 finally 内的 yield 处暂停后继续", () => {
+    expectVM(
+      `function f(){
+        var log = [];
+        function* g(){
+          try { yield 1; }
+          finally { yield 2; log.push('finally'); }
+        }
+        var it = g(); it.next();
+        var a = it.return(9), b = it.next();
+        return [a.value, a.done, b.value, b.done, log.join(',')];
+      }`,
+      "f",
+      [2, false, 9, true, "finally"],
+    );
+  });
+
+  it("yield* 的 return 完成委托给内层 return()", () => {
+    expectVM(
+      `function f(){
+        var received, callCount = 0;
+        var inner = {
+          next: function(){ return { value: 1, done: false }; },
+          return: function(v){ received = v; callCount++; return { done: true, value: 333 }; }
+        };
+        inner[Symbol.iterator] = function(){ return inner; };
+        function* g(){ yield* inner; }
+        var it = g(); it.next();
+        var r = it.return(222);
+        return [r.value, r.done, received, callCount];
+      }`,
+      "f",
+      [333, true, 222, 1],
+    );
+  });
+
+  it("yield* 的 throw 完成委托给内层 throw()", () => {
+    expectVM(
+      `function f(){
+        var received, assigned;
+        var inner = {
+          next: function(){ return { value: 1, done: false }; },
+          throw: function(v){ received = v; return { done: true, value: 444 }; }
+        };
+        inner[Symbol.iterator] = function(){ return inner; };
+        function* g(){ assigned = yield* inner; }
+        var it = g(); it.next();
+        var r = it.throw(777);
+        return [r.value, r.done, received, assigned];
+      }`,
+      "f",
+      [undefined, true, 777, 444],
+    );
+  });
 });

@@ -215,7 +215,8 @@ function decodePayload(
     const start = reader.readU32();
     const end = reader.readU32();
     const handler = reader.readU32();
-    exceptions.push({ functionId, start, end, handler });
+    const kind = reader.readU8() === 1 ? "finally" : "catch";
+    exceptions.push({ functionId, start, end, handler, kind });
   }
 
   // 剩余字节即代码段（按映射翻译为逻辑代码）。

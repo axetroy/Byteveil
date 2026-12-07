@@ -162,6 +162,7 @@ function writePayload(
     writer.u32(entry.start);
     writer.u32(entry.end);
     writer.u32(entry.handler);
+    writer.u8(entry.kind === "finally" ? 1 : 0);
   }
 
   writer.bytes(

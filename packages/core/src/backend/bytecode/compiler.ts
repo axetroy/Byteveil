@@ -102,7 +102,24 @@ export function compileFunctionIRs(
         const region = offsets.get(block.id);
         const handler = offsets.get(block.handler);
         if (region && handler) {
-          builder.addException(region.start, region.end, handler.start);
+          builder.addException(
+            region.start,
+            region.end,
+            handler.start,
+            block.handlerKind ?? "catch",
+          );
+          // try 同时有 catch 与 finally 时，额外登记一条只接完成信号的
+          // 清理入口；普通异常仍优先走上面的 catch（表项顺序即优先级）。
+          if (block.finallyHandler !== undefined) {
+            const cleanup = offsets.get(block.finallyHandler);
+            if (cleanup)
+              builder.addException(
+                region.start,
+                region.end,
+                cleanup.start,
+                "finally",
+              );
+          }
         }
       }
 
