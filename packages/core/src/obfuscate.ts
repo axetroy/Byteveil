@@ -506,20 +506,18 @@ export function obfuscate(
     globalsInit +
     runtimeOptionsLine +
     builds
-      .map(
-        (b) => {
-          if (hasCreateRuntimeBinding) {
-            // 源码中已有 createRuntime 绑定，不自动生成 __byteveil =
-            // createRuntime(...) 行，避免与源码中的导入冲突。用户需要
-            // 自己处理运行时导入和 __byteveil 变量的初始化。
-            return `// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`;
-          }
-          return `var ${b.runtimeVar}=createRuntime(${toBytecodeLiteral(
-            b.bytes,
-          )}` +
-            `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`;
-        },
-      )
+      .map((b) => {
+        if (hasCreateRuntimeBinding) {
+          // 源码中已有 createRuntime 绑定，不自动生成 __byteveil =
+          // createRuntime(...) 行，避免与源码中的导入冲突。用户需要
+          // 自己处理运行时导入和 __byteveil 变量的初始化。
+          return `// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`;
+        }
+        return (
+          `var ${b.runtimeVar}=createRuntime(${toBytecodeLiteral(b.bytes)}` +
+          `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`
+        );
+      })
       .join("");
   const patched = applyEdits(
     source,
