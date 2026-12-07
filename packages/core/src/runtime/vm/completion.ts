@@ -13,3 +13,29 @@ import type { Value } from "./types.js";
 export class ReturnSignal {
   constructor(readonly value: Value) {}
 }
+
+/**
+ * 派生构造器以非 undefined 原始值完成时的标记键。
+ *
+ * 规范要求该 TypeError 由 [[Construct]] 在构造器体**正常完成后**抛出，因此不能被
+ * 构造器体内的 try/catch 捕获。RETURN 不直接抛错，而是返回带标记的对象，交由构造
+ * 边界处理。
+ *
+ * 用 `Symbol.for`（全局注册表）而非模块级类：运行时可能被打包器与编译器分别
+ * 实例化，`instanceof` 跨实例会失效，而全局 Symbol 不会。
+ */
+export const DERIVED_RETURN = Symbol.for("byteveil.derivedReturn");
+
+/** 构造派生构造器越界返回的标记对象。 */
+export function makeDerivedReturn(): object {
+  return { [DERIVED_RETURN]: true };
+}
+
+/** 判断值是否为派生构造器越界返回标记。 */
+export function isDerivedReturn(v: unknown): boolean {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    (v as Record<symbol, unknown>)[DERIVED_RETURN] === true
+  );
+}

@@ -24,7 +24,11 @@ function isConstructor(v: Value): boolean {
     return false;
   }
   try {
-    Reflect.construct(function () {}, [], v as Function);
+    Reflect.construct(
+      function () {},
+      [],
+      v as new (...args: unknown[]) => unknown,
+    );
     return true;
   } catch {
     return false;

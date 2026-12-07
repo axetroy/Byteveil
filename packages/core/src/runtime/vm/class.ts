@@ -4,6 +4,7 @@
  */
 
 import type { EnvironmentRecord } from "../frame.js";
+import { isDerivedReturn } from "./completion.js";
 import { NO_NAME, addBrand, copyArgs } from "./helpers.js";
 import {
   CLASS_META,
@@ -39,6 +40,12 @@ export function buildClass(
         newTarget,
         brand,
       );
+      // 派生构造器以非 undefined 原始值完成：由构造边界抛 TypeError（不可被体内捕获）。
+      if (isDerivedReturn(result)) {
+        throw new TypeError(
+          "Byteveil VM: derived constructor may only return an object or undefined",
+        );
+      }
       return (typeof result === "object" && result !== null) ||
         typeof result === "function"
         ? result

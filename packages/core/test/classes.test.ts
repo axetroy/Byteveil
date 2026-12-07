@@ -295,6 +295,33 @@ describe("继承 extends / super", () => {
     }
   });
 
+  it("派生构造器返回原始值的 TypeError 不可被体内 try/catch 捕获", () => {
+    const src = `function f() {
+      class C extends class {} {
+        constructor() {
+          super();
+          try { return 0; } catch (e) { return; }
+        }
+      }
+      try { new C(); return "no-throw"; }
+      catch (e) { return e.constructor.name; }
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("派生构造器可返回对象或 undefined", () => {
+    const obj = `function f() {
+      class C extends class {} { constructor() { super(); return { x: 1 }; } }
+      return new C().x;
+    }`;
+    expectVMMatchesNative(obj, "f");
+    const undef = `function f() {
+      class C extends class {} { constructor() { super(); } }
+      return typeof new C();
+    }`;
+    expectVMMatchesNative(undef, "f");
+  });
+
   it("类方法与访问器是非构造器（没有 prototype）", () => {
     const src = `function f() {
       class C {

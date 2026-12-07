@@ -18,7 +18,11 @@ import type {
   VMFrame,
 } from "./types.js";
 import { CLASS_META } from "./types.js";
-import { ReturnSignal } from "./completion.js";
+import {
+  ReturnSignal,
+  isDerivedReturn,
+  makeDerivedReturn,
+} from "./completion.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 import {
@@ -687,9 +691,8 @@ function* run(
               exp === null ||
               (typeof exp !== "object" && typeof exp !== "function")
             ) {
-              throw new TypeError(
-                "Byteveil VM: derived constructor may only return an object or undefined",
-              );
+              // 不在此处抛错（会被构造器体内的 try/catch 误捕获），交由构造边界处理。
+              rv = makeDerivedReturn();
             } else {
               rv = exp;
             }
@@ -700,6 +703,13 @@ function* run(
                 : frame.stack.pop();
           }
           frames.pop();
+          // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
+          // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
+          if (frame.isConstruct === true && isDerivedReturn(rv)) {
+            throw new TypeError(
+              "Byteveil VM: derived constructor may only return an object or undefined",
+            );
+          }
           if (frames.length > 0) {
             frames[frames.length - 1]!.stack.push(rv);
           } else {
@@ -858,7 +868,9 @@ function* run(
                   undefined,
                   ccallee.prototype,
                 );
-                frames[frames.length - 1]!.constructResult =
+                const ctorFrame = frames[frames.length - 1]!;
+                ctorFrame.isConstruct = true;
+                ctorFrame.constructResult =
                   (module.functions[cmeta.ctor]!.flags & 16) !== 0
                     ? undefined
                     : inst;
@@ -1493,7 +1505,8 @@ class Runtime {
       let t = thisArg;
       if (!strict) {
         if (t === undefined || t === null) t = rt.globals;
-        else if (typeof t !== "object" && typeof t !== "function") t = Object(t);
+        else if (typeof t !== "object" && typeof t !== "function")
+          t = Object(t);
       }
       return rt.callSync(
         fid,
@@ -1512,7 +1525,11 @@ class Runtime {
       // 方法简写：非构造器、无 prototype（new.target 恒为 undefined）。
       const holder = {
         wrapper(this: Value): Value {
-          return invoke(this, arguments as unknown as ArrayLike<Value>, undefined);
+          return invoke(
+            this,
+            arguments as unknown as ArrayLike<Value>,
+            undefined,
+          );
         },
       };
       fn = holder.wrapper as unknown as FunctionHandle;

@@ -60,6 +60,8 @@ export interface VMFrame {
   newTarget?: Value;
   isArrow: boolean;
   derived: boolean;
+  /** 由 `new`（CONSTRUCT）在本帧栈内直接压入的构造帧。 */
+  isConstruct?: boolean;
   strict: boolean;
   brand?: Value;
   argumentsObject?: Value[];
