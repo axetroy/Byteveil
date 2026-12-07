@@ -1467,9 +1467,9 @@ class Runtime {
     home?: object,
     brand?: Value,
   ): FunctionHandle {
-    // 方法句柄复用真实函数包装：保证 typeof / length / name 与原生一致，
-    // 同时保留 home 供 super 解析；内部调用仍按 metadata 走帧。
-    const fn: FunctionHandle = this.makeFunction(fid, env, home, brand);
+    // 方法句柄复用真实函数包装，但以“方法简写”创建：方法是非构造器且没有
+    // prototype，与原生 class / 对象方法一致（`'prototype' in method === false`）。
+    const fn: FunctionHandle = this.makeFunction(fid, env, home, brand, true);
     fn.__byteveilMethod = true;
     return fn;
   }
@@ -1478,45 +1478,59 @@ class Runtime {
     env?: EnvironmentRecord,
     home?: object,
     brand?: Value,
+    asMethod = false,
   ): FunctionHandle {
     const rt = this;
     const meta = this.module.functions[fid];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
-    // 严格函数句柄本身也由严格包装器创建（函数体内 use strict）：这样
-    // caller / arguments 走 Function.prototype 的毒化访问器，既没有自有属性，
-    // 直接访问时也能抛 TypeError。非严格函数保留 sloppy 包装器以归一 this。
+    // 统一入口：按 metadata 走帧。严格函数保留 this 原样；非严格函数模拟 sloppy
+    // this 绑定（null/undefined → 全局对象，原始值 → 装箱对象）。
+    const invoke = (
+      thisArg: Value,
+      args: ArrayLike<Value>,
+      newTarget: Value,
+    ): Value => {
+      let t = thisArg;
+      if (!strict) {
+        if (t === undefined || t === null) t = rt.globals;
+        else if (typeof t !== "object" && typeof t !== "function") t = Object(t);
+      }
+      return rt.callSync(
+        fid,
+        env,
+        t,
+        copyArgs(args),
+        home,
+        newTarget,
+        fn.brand !== undefined ? fn.brand : brand,
+      );
+    };
+    // 严格函数句柄本身也由严格包装器创建：这样 caller / arguments 走
+    // Function.prototype 的毒化访问器，既没有自有属性，直接访问时也能抛 TypeError。
     let fn!: FunctionHandle;
-    if (strict) {
+    if (asMethod) {
+      // 方法简写：非构造器、无 prototype（new.target 恒为 undefined）。
+      const holder = {
+        wrapper(this: Value): Value {
+          return invoke(this, arguments as unknown as ArrayLike<Value>, undefined);
+        },
+      };
+      fn = holder.wrapper as unknown as FunctionHandle;
+    } else if (strict) {
       fn = function (this: Value) {
         "use strict";
-        return rt.callSync(
-          fid,
-          env,
+        return invoke(
           this,
-          copyArgs(arguments as unknown as ArrayLike<Value>),
-          home,
+          arguments as unknown as ArrayLike<Value>,
           new.target,
-          fn.brand !== undefined ? fn.brand : brand,
         );
       } as unknown as FunctionHandle;
     } else {
-      // 运行时是 ESM（严格）模块，包装器本身也严格；这里显式模拟 sloppy
-      // this 绑定：null/undefined → 全局对象，原始值 → 装箱对象。
       fn = function (this: Value) {
-        let t = this;
-        if (t === undefined || t === null) {
-          t = rt.globals;
-        } else if (typeof t !== "object" && typeof t !== "function") {
-          t = Object(t);
-        }
-        return rt.callSync(
-          fid,
-          env,
-          t,
-          copyArgs(arguments as unknown as ArrayLike<Value>),
-          home,
+        return invoke(
+          this,
+          arguments as unknown as ArrayLike<Value>,
           new.target,
-          fn.brand !== undefined ? fn.brand : brand,
         );
       } as unknown as FunctionHandle;
     }

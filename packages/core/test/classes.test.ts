@@ -295,6 +295,29 @@ describe("继承 extends / super", () => {
     }
   });
 
+  it("类方法与访问器是非构造器（没有 prototype）", () => {
+    const src = `function f() {
+      class C {
+        method() { return 1; }
+        static staticMethod() { return 2; }
+        get x() { return 3; }
+        set x(v) {}
+      }
+      var m = Object.getOwnPropertyDescriptor(C.prototype, "method");
+      var g = Object.getOwnPropertyDescriptor(C.prototype, "x");
+      var s = Object.getOwnPropertyDescriptor(C.prototype, "x");
+      return [
+        "prototype" in m.value,
+        "prototype" in C.staticMethod,
+        "prototype" in g.get,
+        "prototype" in s.set,
+        new C().method(),
+        C.staticMethod(),
+      ];
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
   it("继承被投毒 prototype 的非构造器先抛 TypeError", () => {
     const src = `function f() {
       var bound = (function* () {}).bind();

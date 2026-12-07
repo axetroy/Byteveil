@@ -65,7 +65,8 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       };
       h79.__byteveilDynamicHome = true;
     }
-    frame.stack.push(rt.makeFunction(fn79, frame.environment, h79));
+    // 访问器同样是非构造器（无 prototype），与方法一致创建。
+    frame.stack.push(rt.makeMethod(fn79, frame.environment, h79));
   },
   // DEFINE_FIELD：以 defineProperty 写入字段（类字段 / 静态字段）。
   89: (ctx) => {
