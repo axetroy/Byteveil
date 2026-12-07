@@ -16,13 +16,17 @@ import {
 } from "./backend/output/source-patcher.js";
 import {
   assembleOutput,
-  toUint8ArrayLiteral,
+  toBytecodeLiteral,
   type OutputFormat,
 } from "./backend/output/bundle.js";
 import { serialize } from "./backend/bytecode/serializer.js";
 import { decode } from "./backend/bytecode/decoder.js";
 import type { BytecodeModule } from "./backend/bytecode/container.js";
-import { permuteConstantPool } from "./backend/bytecode/transform.js";
+import {
+  collectUsedOpcodes,
+  permuteConstantPool,
+} from "./backend/bytecode/transform.js";
+import { OP } from "./backend/bytecode/isa.js";
 import { collectRuntimeFeatures, emptyRuntimeFeatures } from "./features.js";
 import type { RuntimeFeatureSet } from "./features.js";
 import { compileFunctionNode, functionName } from "./compile.js";
@@ -131,7 +135,10 @@ function buildGlobalsInit(ast: { readonly body: readonly unknown[] }): string {
 interface TargetBuild {
   readonly name: string;
   readonly edit: SourceEdit;
-  readonly runtimeLine: string;
+  readonly runtimeVar: string;
+  readonly bytes: Uint8Array;
+  readonly usesImportMeta: boolean;
+  readonly usesImportFn: boolean;
   readonly features: RuntimeFeatureSet;
 }
 
@@ -165,6 +172,7 @@ function buildTarget(
   }
 
   const features = collectRuntimeFeatures(module);
+  const used = collectUsedOpcodes(module);
   const runtimeVar = index === 0 ? "__byteveil" : `__byteveil${index}`;
   const wrapper = makeWrapper(
     target,
@@ -172,16 +180,14 @@ function buildTarget(
     source,
     runtimeVar,
   );
-  const runtimeLine =
-    `var ${runtimeVar}=createRuntime(${toUint8ArrayLiteral(bytes)}, ` +
-    `{ globals: typeof __bv_globals!=="undefined"?__bv_globals:undefined, ` +
-    `importMeta: typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined, ` +
-    `importFn: typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined });\n`;
 
   return {
     name,
     edit: { start: target.start, end: target.end, replacement: wrapper },
-    runtimeLine,
+    runtimeVar,
+    bytes,
+    usesImportMeta: used.has(OP.LOAD_IMPORT_META),
+    usesImportFn: used.has(OP.DYNAMIC_IMPORT),
     features,
   };
 }
@@ -277,10 +283,35 @@ export function obfuscate(
             (needsFullRuntime ? "byteveil/runtime" : "byteveil/runtime/core"),
         )};\n`
       : "";
+  // 只为实际需要的宿主能力生成选项；多个目标共享同一个选项对象。
+  const globalsInit = buildGlobalsInit(ast);
+  const runtimeOptions: string[] = [];
+  if (globalsInit) runtimeOptions.push("globals:__bv_globals");
+  if (builds.some((b) => b.usesImportMeta)) {
+    runtimeOptions.push(
+      'importMeta: typeof __bv_import_meta!=="undefined"?__bv_import_meta:undefined',
+    );
+  }
+  if (builds.some((b) => b.usesImportFn)) {
+    runtimeOptions.push(
+      'importFn: typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined',
+    );
+  }
+  const runtimeOptionsName = runtimeOptions.length > 0 ? "__bv_opts" : "";
+  const runtimeOptionsLine = runtimeOptionsName
+    ? `var ${runtimeOptionsName}={${runtimeOptions.join(", ")}};\n`
+    : "";
   const runtimeSource =
     importLine +
-    buildGlobalsInit(ast) +
-    builds.map((b) => b.runtimeLine).join("");
+    globalsInit +
+    runtimeOptionsLine +
+    builds
+      .map(
+        (b) =>
+          `var ${b.runtimeVar}=createRuntime(${toBytecodeLiteral(b.bytes)}` +
+          `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`,
+      )
+      .join("");
   const patched = applyEdits(
     source,
     builds.map((b) => b.edit),

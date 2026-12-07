@@ -81,6 +81,20 @@ export class BytecodeReader {
     return value;
   }
 
+  /** 读取无符号变长整数（LEB128），最多 5 字节（u32 范围）。 */
+  readVarUint(): number {
+    let result = 0;
+    for (let shift = 0; shift <= 28; shift += 7) {
+      const byte = this.readU8();
+      result += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) {
+        if (result > 0xffffffff) break;
+        return result;
+      }
+    }
+    throw new BytecodeFormatError("varint overflow");
+  }
+
   /** 读取 f64 小端双精度浮点。 */
   readF64(): number {
     this.ensure(8);
@@ -97,10 +111,19 @@ export class BytecodeReader {
     return out;
   }
 
-  /** 读取长度前缀为 u32 的 UTF-16 码元序列。 */
-  readString(): string {
-    // 与序列化端一致：UTF-16 码元序列（支持孤立代理项）。
-    const units = this.readU32();
+  /** 读取带类型标签、长度为变长整数的字符串（ASCII 或 UTF-16）。 */
+  readString(tag = this.readU8()): string {
+    const units = this.readVarUint();
+    if (tag === 9) {
+      const bytes = this.readBytes(units);
+      let out = "";
+      for (let i = 0; i < units; i++) out += String.fromCharCode(bytes[i]!);
+      return out;
+    }
+    if (tag !== 5) {
+      throw new BytecodeFormatError(`unknown string tag: ${tag}`);
+    }
+    // UTF-16 码元序列，支持孤立代理项。
     const bytes = this.readBytes(units * 2);
     let out = "";
     for (let i = 0; i < units; i++) {

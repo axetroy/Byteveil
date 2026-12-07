@@ -4,6 +4,7 @@
  */
 
 import { decode } from "../../backend/bytecode/decoder.js";
+import { decodeBase64 } from "../../backend/bytecode/base64.js";
 import { BytecodeReader } from "../../backend/bytecode/reader.js";
 import type { BytecodeModule } from "../../backend/bytecode/container.js";
 import type { EnvironmentRecord } from "../frame.js";
@@ -1704,14 +1705,14 @@ class Runtime {
 
 const ByteveilRuntime = {
   create: function (
-    input: Uint8Array,
+    input: Uint8Array | string,
     globals: object,
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
   ) {
-    // 输入为字节码容器 Uint8Array。
-    const m = decode(input);
+    // 输入可以是容器字节，也可以是产物中的 base64 字符串。
+    const m = decode(typeof input === "string" ? decodeBase64(input) : input);
     const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
@@ -1739,7 +1740,7 @@ const ByteveilRuntime = {
 
 /** 创建“核心”运行时实例：仅内联核心 Opcode，特性 Opcode 需通过 `featureHandlers` 注入。 */
 export function createCoreRuntime(
-  bytes: Uint8Array,
+  bytes: Uint8Array | string,
   options: CreateRuntimeOptions = {},
 ): RuntimeHandle {
   return ByteveilRuntime.create(

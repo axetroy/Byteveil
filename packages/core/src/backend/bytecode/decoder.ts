@@ -42,7 +42,9 @@ function readConstant(reader: BytecodeReader): Constant {
     case 4:
       return reader.readF64();
     case 5:
-      return reader.readString();
+    case 9:
+      // 5 = UTF-16；9 = ASCII。两者都带长度前缀。
+      return reader.readString(tag);
     case 6: {
       const source = reader.readString();
       const flags = reader.readString();
@@ -51,6 +53,11 @@ function readConstant(reader: BytecodeReader): Constant {
     case 7:
       // BigInt 常量：十进制字符串还原（与序列化器对称）。
       return BigInt(reader.readString());
+    case 8: {
+      // zigzag 小整数。
+      const zigzag = reader.readVarUint();
+      return zigzag % 2 === 0 ? zigzag / 2 : -(zigzag + 1) / 2;
+    }
     default:
       throw new BytecodeFormatError(`unknown constant tag: ${tag}`);
   }
@@ -93,28 +100,21 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     }
   }
 
-  const version = reader.readU32();
+  const version = reader.readU8();
   if (version !== FORMAT_VERSION) {
     throw new BytecodeFormatError(
       `unsupported bytecode version: ${version} (current ${FORMAT_VERSION})`,
     );
   }
 
-  const featureFlags = reader.readU32();
-  const targetWidthRaw = reader.readU8();
-  if (targetWidthRaw !== 2 && targetWidthRaw !== 4) {
-    throw new BytecodeFormatError(
-      `unsupported target width: ${targetWidthRaw} (expected 2 or 4)`,
-    );
+  const featureFlags = reader.readVarUint();
+  // 位 0：跳转宽度；位 1：操作数宽度。
+  const widths = reader.readU8();
+  if ((widths & ~3) !== 0) {
+    throw new BytecodeFormatError(`unsupported width flags: ${widths}`);
   }
-  const targetWidth: TargetWidth = targetWidthRaw;
-  const operandWidthRaw = reader.readU8();
-  if (operandWidthRaw !== 1 && operandWidthRaw !== 2) {
-    throw new BytecodeFormatError(
-      `unsupported operand width: ${operandWidthRaw} (expected 1 or 2)`,
-    );
-  }
-  const operandWidth: OperandWidth = operandWidthRaw;
+  const targetWidth: TargetWidth = (widths & 1) === 0 ? 2 : 4;
+  const operandWidth: OperandWidth = (widths & 2) === 0 ? 1 : 2;
   const seed = reader.readU32();
   const map: OpcodeMap | undefined =
     seed !== 0 ? createOpcodeMap(seed) : undefined;
@@ -123,7 +123,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   const compression = reader.readU8();
   let payload: Uint8Array;
   if (compression === 1) {
-    const payloadLength = reader.readU32();
+    const payloadLength = reader.readVarUint();
     if (payloadLength > MAX_PAYLOAD) {
       throw new BytecodeFormatError(
         `payload too large: ${payloadLength} > ${MAX_PAYLOAD}`,
@@ -170,29 +170,29 @@ function decodePayload(
   exceptions: ExceptionEntry[];
   code: Uint8Array;
 } {
-  const constantCount = reader.readU32();
+  const constantCount = reader.readVarUint();
   if (constantCount > MAX_ENTRIES) {
     throw new BytecodeFormatError(`constant pool too large: ${constantCount}`);
   }
   const constants: Constant[] = [];
   for (let i = 0; i < constantCount; i++) constants.push(readConstant(reader));
 
-  const functionCount = reader.readU32();
+  const functionCount = reader.readVarUint();
   if (functionCount > MAX_ENTRIES) {
     throw new BytecodeFormatError(`function table too large: ${functionCount}`);
   }
   const functions: FunctionEntry[] = [];
   for (let i = 0; i < functionCount; i++) {
-    const nameIndex = reader.readU16();
-    const paramCount = reader.readU16();
-    const length = reader.readU16();
-    const localCount = reader.readU16();
-    const codeOffset = reader.readU32();
-    const codeLength = reader.readU32();
-    const flags = reader.readU16();
-    const bodyOffset = reader.readU32();
+    const nameIndex = reader.readVarUint();
+    const paramCount = reader.readVarUint();
+    const length = reader.readVarUint();
+    const localCount = reader.readVarUint();
+    const codeOffset = reader.readVarUint();
+    const codeLength = reader.readVarUint();
+    const flags = reader.readU8();
+    const bodyOffset = reader.readVarUint();
     functions.push({
-      nameIndex: nameIndex === 0xffff ? NO_NAME : nameIndex,
+      nameIndex: nameIndex === 0 ? NO_NAME : nameIndex - 1,
       paramCount,
       length,
       localCount,
@@ -203,7 +203,7 @@ function decodePayload(
     });
   }
 
-  const exceptionCount = reader.readU32();
+  const exceptionCount = reader.readVarUint();
   if (exceptionCount > MAX_ENTRIES) {
     throw new BytecodeFormatError(
       `exception table too large: ${exceptionCount}`,
@@ -211,10 +211,10 @@ function decodePayload(
   }
   const exceptions: ExceptionEntry[] = [];
   for (let e = 0; e < exceptionCount; e++) {
-    const functionId = reader.readU16();
-    const start = reader.readU32();
-    const end = reader.readU32();
-    const handler = reader.readU32();
+    const functionId = reader.readVarUint();
+    const start = reader.readVarUint();
+    const end = reader.readVarUint();
+    const handler = reader.readVarUint();
     const kind = reader.readU8() === 1 ? "finally" : "catch";
     exceptions.push({ functionId, start, end, handler, kind });
   }

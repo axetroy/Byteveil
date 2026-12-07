@@ -23,7 +23,7 @@ export type { CreateRuntimeOptions, ImportFn, RuntimeHandle };
  * 携带自定义 `featureHandlers` 时与之合并（自定义优先）。
  */
 export function createRuntime(
-  bytes: Uint8Array,
+  bytes: Uint8Array | string,
   options: CreateRuntimeOptions = {},
 ): RuntimeHandle {
   return createCoreRuntime(bytes, {

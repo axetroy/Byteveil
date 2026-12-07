@@ -28,6 +28,8 @@ const TAG = {
   STRING: 5,
   REGEXP: 6,
   BIGINT: 7,
+  SMALL_INT: 8,
+  ASCII_STRING: 9,
 } as const;
 
 /** 简单的可增长字节写入器。 */
@@ -53,6 +55,16 @@ class ByteWriter {
     );
   }
 
+  /** 无符号变长整数（LEB128）；容器中的计数与偏移均使用此编码。 */
+  varUint(value: number): void {
+    let v = value >>> 0;
+    while (v >= 0x80) {
+      this.u8((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    this.u8(v);
+  }
+
   f64(value: number): void {
     const view = new DataView(new ArrayBuffer(8));
     view.setFloat64(0, value, true);
@@ -63,13 +75,26 @@ class ByteWriter {
     for (const byte of value) this.buf.push(byte);
   }
 
+  /**
+   * 写入字符串。纯 ASCII 用单字节码元；其余保留 UTF-16，
+   * 以保证孤立代理项（lone surrogate）可精确往返。
+   */
   string(value: string): void {
-    // 以 UTF-16 码元序列写入，保证孤立代理项（lone surrogate）可精确往返，
-    // 不能用 UTF-8（会把孤立代理项替换为 U+FFFD）。
-    const units = value.length;
-    this.u32(units);
-    const out = new Uint8Array(units * 2);
-    for (let i = 0; i < units; i++) {
+    let ascii = true;
+    for (let i = 0; i < value.length; i++) {
+      if (value.charCodeAt(i) >= 0x80) {
+        ascii = false;
+        break;
+      }
+    }
+    this.u8(ascii ? TAG.ASCII_STRING : TAG.STRING);
+    this.varUint(value.length);
+    if (ascii) {
+      for (let i = 0; i < value.length; i++) this.u8(value.charCodeAt(i));
+      return;
+    }
+    const out = new Uint8Array(value.length * 2);
+    for (let i = 0; i < value.length; i++) {
       const code = value.charCodeAt(i);
       out[i * 2] = code & 0xff;
       out[i * 2 + 1] = code >>> 8;
@@ -92,18 +117,28 @@ function writeConstant(writer: ByteWriter, value: Constant): void {
   } else if (value === false) {
     writer.u8(TAG.FALSE);
   } else if (typeof value === "number") {
-    writer.u8(TAG.NUMBER);
-    writer.f64(value);
+    // 小整数用 zigzag 变长编码；-0 / NaN / Infinity / 大整数仍用 f64 精确保留。
+    if (
+      Number.isInteger(value) &&
+      value >= -0x80000000 &&
+      value <= 0x7fffffff &&
+      !Object.is(value, -0)
+    ) {
+      writer.u8(TAG.SMALL_INT);
+      writer.varUint(value >= 0 ? value * 2 : -value * 2 - 1);
+    } else {
+      writer.u8(TAG.NUMBER);
+      writer.f64(value);
+    }
   } else if (value instanceof RegExp) {
     writer.u8(TAG.REGEXP);
     writer.string(value.source);
     writer.string(value.flags);
   } else if (typeof value === "bigint") {
-    // BigInt 无固定位宽：以十进制字符串往返（UTF-16 长度前缀），支持任意大小。
+    // BigInt 无固定位宽：以十进制字符串往返，支持任意大小。
     writer.u8(TAG.BIGINT);
     writer.string(value.toString(10));
   } else {
-    writer.u8(TAG.STRING);
     writer.string(value);
   }
 }
@@ -141,27 +176,28 @@ function writePayload(
   module: BytecodeModule,
   map: OpcodeMap | undefined,
 ): void {
-  writer.u32(module.constants.length);
+  writer.varUint(module.constants.length);
   for (const constant of module.constants) writeConstant(writer, constant);
 
-  writer.u32(module.functions.length);
+  writer.varUint(module.functions.length);
   for (const fn of module.functions) {
-    writer.u16(fn.nameIndex === NO_NAME ? 0xffff : fn.nameIndex);
-    writer.u16(fn.paramCount);
-    writer.u16(fn.length);
-    writer.u16(fn.localCount);
-    writer.u32(fn.codeOffset);
-    writer.u32(fn.codeLength);
-    writer.u16(fn.flags);
-    writer.u32(fn.bodyOffset);
+    // 0 表示无名称；真实索引整体 +1。
+    writer.varUint(fn.nameIndex === NO_NAME ? 0 : fn.nameIndex + 1);
+    writer.varUint(fn.paramCount);
+    writer.varUint(fn.length);
+    writer.varUint(fn.localCount);
+    writer.varUint(fn.codeOffset);
+    writer.varUint(fn.codeLength);
+    writer.u8(fn.flags);
+    writer.varUint(fn.bodyOffset);
   }
 
-  writer.u32(module.exceptions.length);
+  writer.varUint(module.exceptions.length);
   for (const entry of module.exceptions) {
-    writer.u16(entry.functionId);
-    writer.u32(entry.start);
-    writer.u32(entry.end);
-    writer.u32(entry.handler);
+    writer.varUint(entry.functionId);
+    writer.varUint(entry.start);
+    writer.varUint(entry.end);
+    writer.varUint(entry.handler);
     writer.u8(entry.kind === "finally" ? 1 : 0);
   }
 
@@ -180,10 +216,12 @@ export function serialize(
     module.seed !== 0 ? createOpcodeMap(module.seed) : undefined;
 
   for (const byte of MAGIC) writer.u8(byte);
-  writer.u32(module.version);
-  writer.u32(module.featureFlags);
-  writer.u8(module.targetWidth);
-  writer.u8(module.operandWidth);
+  writer.u8(module.version);
+  writer.varUint(module.featureFlags);
+  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）。
+  writer.u8(
+    (module.targetWidth === 2 ? 0 : 1) | (module.operandWidth === 1 ? 0 : 2),
+  );
   writer.u32(module.seed >>> 0);
 
   const payloadWriter = new ByteWriter();
@@ -193,9 +231,10 @@ export function serialize(
   // compression: 0 = 原始载荷，1 = LZSS（随后跟 u32 原始长度）。
   if (options.compression === true && payload.length > 0) {
     const compressed = compressLZ(payload);
-    if (compressed.length < payload.length) {
+    // 压缩块还要额外写入标志与原始长度（5 字节），必须把这部分算进收益。
+    if (compressed.length + 5 < payload.length) {
       writer.u8(1);
-      writer.u32(payload.length);
+      writer.varUint(payload.length);
       writer.bytes(compressed);
       return writer.toUint8Array();
     }

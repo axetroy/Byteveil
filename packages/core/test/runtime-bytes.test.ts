@@ -49,7 +49,8 @@ describe("可导入运行时", () => {
       `/* @virtualize */ function run(){ return 6 * 7; }\nconsole.log(run());`,
     );
     expect(code).toContain("createRuntime(");
-    expect(code).toContain("new Uint8Array([");
+    expect(code).toContain('createRuntime("');
+    expect(code).not.toContain("new Uint8Array([");
     expect(code).not.toContain("function byteveilRuntimeFactory");
     // 未注入 import：需要由使用方 / 插件提供 createRuntime。
     expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
@@ -95,7 +96,14 @@ describe("可导入运行时", () => {
       { bytecode: bytes, functionId: 0 },
     );
     expect(code).toContain("createRuntime(");
-    expect(code).toContain("new Uint8Array([");
+    expect(code).toContain('createRuntime("');
+  });
+
+  it("createRuntime 直接接受 base64 字节码", () => {
+    const bytes = compileToBytes("function run(a){ return a * 2; }", "run");
+    const base64 = Buffer.from(bytes).toString("base64");
+    const rt = createRuntime(base64);
+    expect(rt.call(0, [21], undefined)).toBe(42);
   });
 });
 

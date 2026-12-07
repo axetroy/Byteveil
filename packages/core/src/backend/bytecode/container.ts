@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 11;
+export const FORMAT_VERSION = 12;
 
 /** 跳转目标操作数的位宽：代码段可容纳 u16 绝对偏移时用 2，否则回退 4。 */
 export type TargetWidth = 2 | 4;

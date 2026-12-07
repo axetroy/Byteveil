@@ -148,6 +148,7 @@ export { applyEdits } from "./backend/output/source-patcher.js";
 export type { SourceEdit } from "./backend/output/source-patcher.js";
 export {
   assembleOutput,
+  toBytecodeLiteral,
   toUint8ArrayLiteral,
 } from "./backend/output/bundle.js";
 export type { OutputFormat } from "./backend/output/bundle.js";

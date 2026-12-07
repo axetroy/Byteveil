@@ -8,7 +8,14 @@
  * - "module"：在模块作用域前置运行时代码，保留源码原有的 import/export。
  */
 
+import { encodeBase64 } from "../bytecode/base64.js";
+
 export type OutputFormat = "iife" | "module";
+
+/** 把字节数组编码为 base64 字符串字面量；运行时 createRuntime 直接接受。 */
+export function toBytecodeLiteral(bytes: Uint8Array): string {
+  return JSON.stringify(encodeBase64(bytes));
+}
 
 /** 把字节数组编码为 `new Uint8Array([...])` 字面量（分块避免超大行）。 */
 export function toUint8ArrayLiteral(bytes: Uint8Array): string {
