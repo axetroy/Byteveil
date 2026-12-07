@@ -175,6 +175,7 @@ function makeGeneratorObject(
     aitIter[Symbol.iterator] = function () {
       return ait;
     };
+    Object.setPrototypeOf(ait, rt.generatorObjectProto);
     return ait;
   }
   const it = {
@@ -191,6 +192,7 @@ function makeGeneratorObject(
   (it as unknown as Record<PropertyKey, Value>)[Symbol.iterator] = function () {
     return it;
   };
+  Object.setPrototypeOf(it, rt.generatorObjectProto);
   return it;
 }
 
@@ -1114,6 +1116,10 @@ class Runtime {
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
   readonly __byteveilDynamicHome: symbol;
+  /** %GeneratorFunction.prototype%：继承 Function.prototype，其 prototype 为生成器对象原型。 */
+  readonly generatorFunctionProto: object;
+  /** %GeneratorFunction.prototype.prototype%：生成器对象共享原型。 */
+  readonly generatorObjectProto: object;
   constructor(
     module: BytecodeModule,
     globals: object,
@@ -1137,6 +1143,26 @@ class Runtime {
     this.featureHandlers = featureHandlers;
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
+    // 生成器函数 / 生成器对象的原型对象（对照 %GeneratorFunction.prototype%)。
+    const genObjProto = Object.create(Object.prototype) as Record<
+      PropertyKey,
+      Value
+    >;
+    Object.defineProperty(genObjProto, Symbol.toStringTag, {
+      value: "Generator",
+    });
+    const genFnProto = Object.create(Function.prototype) as object;
+    Object.defineProperty(genFnProto, "prototype", {
+      value: genObjProto,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+    Object.defineProperty(genFnProto, Symbol.toStringTag, {
+      value: "GeneratorFunction",
+    });
+    this.generatorObjectProto = genObjProto;
+    this.generatorFunctionProto = genFnProto;
     for (let i = 0; i < module.functions.length; i++) {
       const fn = module.functions[i]!;
       if (fn.nameIndex !== NO_NAME) {
@@ -1321,6 +1347,16 @@ class Runtime {
     // 保存 home 供内部 CALL 传播到子帧，否则类方法中的 super 解析会拿到 undefined。
     fn.home = home;
     fn.brand = brand;
+    // 生成器函数：原型链指向 %GeneratorFunction.prototype%，并拥有空的自有 prototype。
+    if (isGenerator(this.module, fid)) {
+      Object.setPrototypeOf(fn, this.generatorFunctionProto);
+      Object.defineProperty(fn, "prototype", {
+        value: {},
+        writable: true,
+        enumerable: false,
+        configurable: false,
+      });
+    }
     return fn;
   }
   callSync(
