@@ -101,6 +101,21 @@ export interface ClassInfo {
   classNameBinding?: BindingId;
 }
 
+/** 类定义时按声明序执行的静态初始化项：静态字段求值或静态块语句。 */
+export type StaticInit =
+  | {
+      readonly type: "field";
+      readonly name: string;
+      readonly value?: Node;
+      readonly computedIndex?: number;
+      /** 私有静态字段：写入模块级私有槽而非类句柄属性。 */
+      readonly privId?: number;
+    }
+  | {
+      readonly type: "block";
+      readonly fnId: number;
+    };
+
 /** 参数模式（用于默认 / rest / 解构参数的入口初始化）。 */
 export type ParamPattern =
   | {

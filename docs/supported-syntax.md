@@ -227,4 +227,4 @@
 
 - 本矩阵随实现更新；新增语法支持前，需先定义语义、实现编译 + Runtime、补差分测试并更新本文件。
 - 未列出的语法默认视为**不支持**。
-- 完整架构见 [../DESIGN.md](../DESIGN.md)。
+- 完整架构见 [架构概览](/guide/architecture) 与 [DESIGN.md](https://github.com/axetroy/Byteveil/blob/main/DESIGN.md)。

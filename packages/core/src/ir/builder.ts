@@ -9,6 +9,7 @@ import type {
   AnalyzedFunction,
   ClassInfo,
   ParamPattern,
+  StaticInit,
 } from "../analysis/scope.js";
 import type { Binding, BindingId } from "../analysis/binding.js";
 import { NO_NAME } from "../backend/bytecode/container.js";
@@ -3278,41 +3279,25 @@ export class IRBuilder {
 
     // 7. 静态初始化（类定义时按声明序执行）：静态字段求值挂到类句柄，
     // 私有静态字段写入模块级私有槽，静态块调用其独立函数。
-    for (const init of info.staticInits) {
-      if (init.type === "field") {
-        if (init.privId !== undefined) {
-          // 静态私有字段：求值后写入模块级槽。
-          if (init.value) this.compileExpression(init.value);
-          else this.emit({ op: "push-undefined" });
-          if (isAnonymousFunctionLike(init.value)) {
-            this.emitSetFunctionName(`#${init.name}`);
-          }
-          this.emit({ op: "set-priv-static", priv: init.privId });
-          continue;
+    // 静态字段初始化器中的 this 应绑定到类句柄；先保存原 this，循环结束后恢复，
+    // 避免影响类声明之后的 this 读取。
+    const hasThisBinding = this.analyzed.thisBinding !== undefined;
+    if (hasThisBinding) {
+      const savedThis = this.newTemp();
+      this.emit({ op: "load-this" });
+      this.emit({ op: "store-local", binding: savedThis });
+      for (const init of info.staticInits) {
+        if (init.type === "field" && init.privId === undefined) {
+          this.emit({ op: "load-local", binding: classTemp });
+          this.emit({ op: "store-local", binding: this.analyzed.thisBinding! });
         }
-        this.emit({ op: "load-local", binding: classTemp });
-        this.emitKeyName(info, init.name, init.computedIndex);
-        if (init.value) this.compileExpression(init.value);
-        else this.emit({ op: "push-undefined" });
-        // 静态字段的匿名函数按字段名推断 name（公共字段）。
-        if (
-          init.computedIndex === undefined &&
-          isAnonymousFunctionLike(init.value)
-        ) {
-          this.emitSetFunctionName(init.name);
-        }
-        // 静态字段用 CreateDataPropertyOrThrow 语义定义（不触发 setter，
-        // 且定义 prototype 等不可重定义属性时必须抛 TypeError）。
-        this.emit({ op: "define-field" });
-      } else {
-        // 静态块：以类句柄为 home 创建方法并调用（持有本类私有名上下文）。
-        this.emit({ op: "load-local", binding: classTemp });
-        this.emit({ op: "load-local", binding: classTemp });
-        this.emit({ op: "make-method", function: init.fnId });
-        this.emit({ op: "push-undefined" });
-        this.emit({ op: "call", argc: 1 });
-        this.emit({ op: "pop" });
+        this.compileStaticInit(init, info, classTemp);
       }
+      this.emit({ op: "load-local", binding: savedThis });
+      this.emit({ op: "store-local", binding: this.analyzed.thisBinding! });
+    } else {
+      for (const init of info.staticInits)
+        this.compileStaticInit(init, info, classTemp);
     }
 
     // 7b. 静态私有方法：以 mangled 键挂到类句柄（C.#m() 经类句柄查找）。
@@ -4193,6 +4178,48 @@ export class IRBuilder {
 
     this.start(endBlock.id);
     this.emit({ op: "load-local", binding: tmp });
+  }
+
+  /** 编译一个静态初始化项（字段或静态块），在 this 已绑定到类句柄的前提下求值。 */
+  private compileStaticInit(
+    init: StaticInit,
+    info: ClassInfo,
+    classTemp: BindingId,
+  ): void {
+    if (init.type === "field") {
+      if (init.privId !== undefined) {
+        // 静态私有字段：求值后写入模块级槽。
+        if (init.value) this.compileExpression(init.value);
+        else this.emit({ op: "push-undefined" });
+        if (isAnonymousFunctionLike(init.value)) {
+          this.emitSetFunctionName(`#${init.name}`);
+        }
+        this.emit({ op: "set-priv-static", priv: init.privId });
+        return;
+      }
+      this.emit({ op: "load-local", binding: classTemp });
+      this.emitKeyName(info, init.name, init.computedIndex);
+      if (init.value) this.compileExpression(init.value);
+      else this.emit({ op: "push-undefined" });
+      // 静态字段的匿名函数按字段名推断 name（公共字段）。
+      if (
+        init.computedIndex === undefined &&
+        isAnonymousFunctionLike(init.value)
+      ) {
+        this.emitSetFunctionName(init.name);
+      }
+      // 静态字段用 CreateDataPropertyOrThrow 语义定义（不触发 setter，
+      // 且定义 prototype 等不可重定义属性时必须抛 TypeError）。
+      this.emit({ op: "define-field" });
+    } else {
+      // 静态块：以类句柄为 home 创建方法并调用（持有本类私有名上下文）。
+      this.emit({ op: "load-local", binding: classTemp });
+      this.emit({ op: "load-local", binding: classTemp });
+      this.emit({ op: "make-method", function: init.fnId });
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "call", argc: 1 });
+      this.emit({ op: "pop" });
+    }
   }
 }
 
