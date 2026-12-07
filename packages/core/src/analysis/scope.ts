@@ -13,6 +13,7 @@ import {
   type FunctionLikeNode,
   type Node,
 } from "../frontend/parser/ast-types.js";
+import { AcornParserAdapter } from "../frontend/parser/acorn-adapter.js";
 import type { Binding, BindingId, BindingKind, ScopeId } from "./binding.js";
 
 export type ScopeKind = "function" | "block" | "class";
@@ -183,6 +184,8 @@ export interface AnalyzedFunction {
   newTargetBinding?: BindingId;
   /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
   isDerivedConstructor: boolean;
+  /** 编译期可内联的直接 eval（字面量参数 → 解析后的语句）。 */
+  evalBodies?: Map<Node, Node[]>;
 }
 
 interface FuncContext {
@@ -1489,6 +1492,68 @@ export class ScopeAnalyzer {
   }
 
   // —— 表达式遍历 ——
+  /**
+   * 尝试把 sloppy 模式下“直接 eval('字面量')”的 var 声明在编译期内联。
+   * 严格模式 eval 有独立作用域，非字面量参数 / 非纯 var 声明一律交给宿主 eval。
+   */
+  private literalEvalBody(node: Node, ctx: FuncContext): boolean {
+    if (ctx.analyzed.evalBodies?.has(node)) return true;
+    if (ctx.analyzed.strict) return false;
+    const callee = asNode(field(node, "callee"));
+    if (
+      callee?.type !== "Identifier" ||
+      String(field(callee, "name")) !== "eval" ||
+      this.resolve(ctx, "eval") !== null
+    ) {
+      return false;
+    }
+    const args = field(node, "arguments");
+    if (!Array.isArray(args) || args.length !== 1) return false;
+    const arg = asNode(args[0]);
+    if (arg?.type !== "Literal" || typeof field(arg, "value") !== "string") {
+      return false;
+    }
+    const text = String(field(arg, "value"));
+    if (text.length === 0 || text.length > 4096) return false;
+    try {
+      const { ast } = new AcornParserAdapter().parse(text, {
+        sourceType: "script",
+        ecmaVersion: "latest",
+        preserveComments: false,
+      });
+      const body = field(ast, "body");
+      if (!Array.isArray(body)) return false;
+      for (const stmt of body) {
+        const s = asNode(stmt);
+        if (
+          !s ||
+          s.type !== "VariableDeclaration" ||
+          String(field(s, "kind")) !== "var"
+        ) {
+          return false;
+        }
+        const decls = field(s, "declarations");
+        if (!Array.isArray(decls)) return false;
+        for (const d of decls) {
+          const decl = asNode(d);
+          const id = decl ? asNode(field(decl, "id")) : undefined;
+          if (!decl || id?.type !== "Identifier") return false;
+          const init = asNode(field(decl, "init"));
+          if (init && init.type !== "Literal" && init.type !== "Identifier") {
+            return false;
+          }
+        }
+      }
+      if (!ctx.analyzed.evalBodies) ctx.analyzed.evalBodies = new Map();
+      ctx.analyzed.evalBodies.set(node, body as Node[]);
+      // 在当前作用域分析 eval 的 var 声明，使更早解析的闭包也能看到它。
+      this.visitStatements(body, ctx, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private visitExpression(node: Node | undefined, ctx: FuncContext): void {
     if (!node) return;
 
@@ -1542,8 +1607,10 @@ export class ScopeAnalyzer {
         return;
 
       case "CallExpression":
-        this.visitExpression(asNode(field(node, "callee")), ctx);
-        this.visitArguments(field(node, "arguments"), ctx);
+        if (!this.literalEvalBody(node, ctx)) {
+          this.visitExpression(asNode(field(node, "callee")), ctx);
+          this.visitArguments(field(node, "arguments"), ctx);
+        }
         return;
 
       case "ConditionalExpression":

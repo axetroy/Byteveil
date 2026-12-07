@@ -2595,6 +2595,17 @@ export class IRBuilder {
     const args = field(node, "arguments");
     const list = Array.isArray(args) ? args : [];
 
+    // 编译期内联的字面量 eval（var 声明）：在当前帧环境中执行。
+    const evalBody = this.analyzed.evalBodies?.get(node);
+    if (evalBody) {
+      for (const stmt of evalBody) {
+        const s = asNode(stmt);
+        if (s) this.compileStatement(s);
+      }
+      this.emit({ op: "push-undefined" });
+      return;
+    }
+
     // super(...args)：以当前 this 为接收者调用父构造（home.constructor）。
     if (callee.type === "Super") {
       this.emit({ op: "load-this" });
