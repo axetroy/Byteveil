@@ -80,4 +80,19 @@ describe("P0 语义修复", () => {
       "ReferenceError",
     );
   });
+
+  it("块内函数声明的闭包与调用共享同一绑定", () => {
+    expectVM(
+      `function f(one){ let x = 2; { let z = one + 3; const v = one + 5; function g(){ return [one, x, z, v]; } return g(); } }`,
+      "f",
+      [5, 2, 8, 10],
+      [5],
+    );
+    expectVM(
+      `function f(n){ function fact(x){ return x <= 1 ? 1 : x * fact(x - 1); } return fact(n); }`,
+      "f",
+      120,
+      [5],
+    );
+  });
 });

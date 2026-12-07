@@ -1297,7 +1297,11 @@ export class ScopeAnalyzer {
       case "FunctionDeclaration": {
         const idNode = asNode(field(node, "id"));
         const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
-        const bid = this.declare(ctx, ctx.functionScope, name, "function");
+        // 块入口预声明的函数绑定须复用（否则闭包存入新绑定、调用读到未初始化的旧绑定）。
+        const bid =
+          idNode && this.predeclared.has(idNode)
+            ? ctx.currentScope.bindings.get(name)!
+            : this.declare(ctx, ctx.currentScope, name, "function");
         if (idNode) {
           ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
         }
