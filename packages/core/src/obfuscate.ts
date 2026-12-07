@@ -471,8 +471,13 @@ export function obfuscate(
   const needsFullRuntime = (
     Object.keys(runtimeFeatures) as (keyof RuntimeFeatureSet)[]
   ).some((key) => runtimeFeatures[key]);
+  // 源码中是否已有 createRuntime 绑定（导入或变量声明）。
+  // 如果有，就不自动插入 import { createRuntime }，避免与源码中的
+  // 同名导入冲突。用户需要自己处理 createRuntime 的导入和 __byteveil
+  // 变量的初始化。
+  const hasCreateRuntimeBinding = usedNames.has("createRuntime");
   const importLine =
-    options.emitRuntimeImport === true
+    options.emitRuntimeImport === true && !hasCreateRuntimeBinding
       ? `import { createRuntime } from ${JSON.stringify(
           options.runtimeSpecifier ??
             (needsFullRuntime ? "byteveil/runtime" : "byteveil/runtime/core"),
@@ -502,9 +507,18 @@ export function obfuscate(
     runtimeOptionsLine +
     builds
       .map(
-        (b) =>
-          `var ${b.runtimeVar}=createRuntime(${toBytecodeLiteral(b.bytes)}` +
-          `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`,
+        (b) => {
+          if (hasCreateRuntimeBinding) {
+            // 源码中已有 createRuntime 绑定，不自动生成 __byteveil =
+            // createRuntime(...) 行，避免与源码中的导入冲突。用户需要
+            // 自己处理运行时导入和 __byteveil 变量的初始化。
+            return `// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`;
+          }
+          return `var ${b.runtimeVar}=createRuntime(${toBytecodeLiteral(
+            b.bytes,
+          )}` +
+            `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`;
+        },
       )
       .join("");
   const patched = applyEdits(

@@ -206,6 +206,26 @@ console.log(f1(), f2(), f3());`;
     expect((await runNode(code)).trim()).toBe("1 2 3");
   });
 
+  it("源码中已有 createRuntime 时，不自动插入 import，由用户自行处理", async () => {
+    const src = `/* @virtualize */
+import { createRuntime } from "byteveil/runtime";
+function f() { return 1; }
+console.log(f());`;
+    const { code } = obfuscate(src, {
+      format: "module",
+      emitRuntimeImport: true,
+    });
+
+    // 产物中不应自动生成 __byteveil = createRuntime(...) 行，由用户自己处理
+    expect(code).not.toMatch(/var __byteveil = createRuntime\(/);
+
+    // 产物中应包含提示用户自行处理的注释
+    expect(code).toContain("用户需要自行提供 createRuntime");
+
+    // 源码中的原始 import 应被原样保留
+    expect(code).toContain('import { createRuntime } from "byteveil/runtime";');
+  });
+
   it("用户覆盖 Array.prototype[Symbol.iterator] 后数组解构仍可迭代", async () => {
     const src = `/* @virtualize */
 function run() {
