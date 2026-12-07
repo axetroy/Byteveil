@@ -295,6 +295,9 @@ function emitInstruction(
     case "has-priv":
       builder.hasPriv(instruction.priv);
       return;
+    case "refresh-binding":
+      builder.refreshBinding(instruction.binding);
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;

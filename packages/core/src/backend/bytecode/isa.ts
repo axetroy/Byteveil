@@ -129,6 +129,8 @@ export const OP = {
   MAKE_CONST: 99,
   /** 私有字段存在性检查（`#x in obj`）：弹出对象，压入布尔。 */
   HAS_PRIV: 100,
+  /** 为循环变量的绑定换一个新 Cell：实现 let/const 每轮迭代的独立绑定。 */
+  REFRESH_BINDING: 103,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -180,6 +182,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none" },
   [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
   [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot" },
+  [OP.REFRESH_BINDING]: { name: "REFRESH_BINDING", operand: "slot" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

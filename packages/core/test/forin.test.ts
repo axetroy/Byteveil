@@ -111,4 +111,82 @@ describe("for...in / for...of", () => {
     }`;
     expectVMMatchesNative(nonCallable, "f");
   });
+
+  it("let/const 循环变量每轮迭代使用独立绑定", () => {
+    for (const kind of ["let", "const"]) {
+      const src = `function f() {
+        var fs = [];
+        for (${kind} x of [1, 2, 3]) { fs.push(function () { return x; }); }
+        return fs.map(function (g) { return g(); }).join(',');
+      }`;
+      expectVMMatchesNative(src, "f");
+    }
+    // var 是函数作用域，闭包共享同一个绑定。
+    const varSrc = `function f() {
+      var fs = [];
+      for (var x of [1, 2, 3]) { fs.push(function () { return x; }); }
+      return fs.map(function (g) { return g(); }).join(',');
+    }`;
+    expectVMMatchesNative(varSrc, "f");
+  });
+
+  it("标签 continue 跳出 for...of 时关闭迭代器", () => {
+    const src = `function f() {
+      var started = 0, closed = 0, iterations = 0;
+      var iterable = {};
+      iterable[Symbol.iterator] = function () {
+        return {
+          next: function () { started += 1; return { done: false, value: null }; },
+          return: function () { closed += 1; return {}; }
+        };
+      };
+      L: do {
+        for (var x of iterable) { iterations += 1; continue L; }
+      } while (false);
+      return [started, closed, iterations];
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("finally 内的 throw 只执行一次 finally", () => {
+    const src = `function f() {
+      var i = 0, error = new Error("x");
+      try { for (var x of [1]) { try {} finally { i += 1; throw error; } } }
+      catch (e) {}
+      return i;
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("解构中的 return 完成传播迭代器关闭错误", () => {
+    const src = `function f() {
+      var closed = 0;
+      var iterator = {
+        next: function () { return { value: 1, done: false }; },
+        return: function () { closed += 1; throw new Error("close"); }
+      };
+      var iterable = {};
+      iterable[Symbol.iterator] = function () { return iterator; };
+      function* g() { for ([{}[(yield 1)]] of [iterable]) {} }
+      var it = g(); it.next();
+      try { it.return(); return "no-throw"; }
+      catch (e) { return [e.message, closed]; }
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("解构中 next() 抛错不关闭迭代器", () => {
+    const src = `function f() {
+      var closed = 0;
+      var iterator = {
+        next: function () { throw new Error("next"); },
+        return: function () { closed += 1; return {}; }
+      };
+      var iterable = {};
+      iterable[Symbol.iterator] = function () { return iterator; };
+      try { for ([x] of [iterable]) {} } catch (e) {}
+      return closed;
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
 });

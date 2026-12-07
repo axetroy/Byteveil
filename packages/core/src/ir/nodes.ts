@@ -113,6 +113,7 @@ export type IRInstruction =
   | { readonly op: "super-set" }
   | { readonly op: "mark-const"; readonly binding: BindingId }
   | { readonly op: "has-priv"; readonly priv: number }
+  | { readonly op: "refresh-binding"; readonly binding: BindingId }
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }

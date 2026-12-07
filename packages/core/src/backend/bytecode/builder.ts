@@ -510,6 +510,11 @@ export class BytecodeBuilder {
     this.emitOperand(priv);
     return this;
   }
+  refreshBinding(binding: number): this {
+    this.emit(OP.REFRESH_BINDING);
+    this.emitOperand(binding);
+    return this;
+  }
   makeAccessor(fn: number): this {
     this.emit(OP.MAKE_ACCESSOR);
     this.emitOperand(fn);

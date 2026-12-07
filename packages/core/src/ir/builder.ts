@@ -86,6 +86,8 @@ export class IRBuilder {
     thunk: () => void;
     breakDepth: number;
     continueDepth: number;
+    /** finally 体内异常应去往的外层处理器。 */
+    handler?: BlockId;
   }[] = [];
   /** 当前正在内联的 finally 体（其中 return 只执行外层 finally，避免无限递归）。 */
   private currentFinally: (() => void) | undefined;
@@ -733,6 +735,7 @@ export class IRBuilder {
       thunk: disposeThunk,
       breakDepth: this.breakStack.length,
       continueDepth: this.continueStack.length,
+      handler: rethrowBlock.handler,
     });
     bodyThunk();
     this.finallyStack.pop();
@@ -741,7 +744,7 @@ export class IRBuilder {
 
     // 正常完成：逆序释放后跳到 end。
     if (!this.isClosed(this.current.id)) {
-      this.inlineFinally(disposeThunk);
+      this.inlineFinally(disposeThunk, rethrowBlock.handler ?? null);
       if (!this.isClosed(this.current.id))
         this.terminate({ op: "jump", target: endBlock.id });
     }
@@ -751,7 +754,7 @@ export class IRBuilder {
     if (!this.isClosed(this.current.id)) {
       const tmp = this.newTemp();
       this.emit({ op: "store-local", binding: tmp });
-      this.inlineFinally(disposeThunk);
+      this.inlineFinally(disposeThunk, rethrowBlock.handler ?? null);
       if (!this.isClosed(this.current.id))
         this.emit({ op: "load-local", binding: tmp });
     }
@@ -1065,6 +1068,7 @@ export class IRBuilder {
         thunk: finallyThunk,
         breakDepth: this.breakStack.length,
         continueDepth: this.continueStack.length,
+        handler: rethrowBlock.handler,
       });
     this.compileStatement(blockNode);
     if (finallyThunk) this.finallyStack.pop();
@@ -1072,7 +1076,8 @@ export class IRBuilder {
 
     // 正常完成：运行 finally 后跳到 end。
     if (!this.isClosed(this.current.id)) {
-      if (finallyThunk) this.inlineFinally(finallyThunk);
+      if (finallyThunk)
+        this.inlineFinally(finallyThunk, rethrowBlock.handler ?? null);
       if (!this.isClosed(this.current.id))
         this.terminate({ op: "jump", target: endBlock.id });
     }
@@ -1087,6 +1092,7 @@ export class IRBuilder {
           thunk: finallyThunk,
           breakDepth: this.breakStack.length,
           continueDepth: this.continueStack.length,
+          handler: rethrowBlock.handler,
         });
       const param = asNode(field(handlerNode, "param"));
       const pattern = param
@@ -1106,7 +1112,8 @@ export class IRBuilder {
       if (finallyThunk) this.finallyStack.pop();
       this.handlerStack.pop();
       if (!this.isClosed(this.current.id)) {
-        if (finallyThunk) this.inlineFinally(finallyThunk);
+        if (finallyThunk)
+          this.inlineFinally(finallyThunk, rethrowBlock.handler ?? null);
         if (!this.isClosed(this.current.id))
           this.terminate({ op: "jump", target: endBlock.id });
       }
@@ -1117,7 +1124,7 @@ export class IRBuilder {
     if (finallyThunk) {
       const tmp = this.newTemp();
       this.emit({ op: "store-local", binding: tmp });
-      this.inlineFinally(finallyThunk);
+      this.inlineFinally(finallyThunk, rethrowBlock.handler ?? null);
       if (!this.isClosed(this.current.id))
         this.emit({ op: "load-local", binding: tmp });
     }
@@ -1168,12 +1175,16 @@ export class IRBuilder {
       this.currentFinally !== undefined
         ? stack.findIndex((f) => f.thunk === this.currentFinally)
         : -1;
-    const depth = isBreak ? this.breakStack.length : this.continueStack.length;
+    // depth 必须是“跳转目标”在循环栈中的索引，而不是当前栈长度：
+    // 标签跳转到外层循环（如 continue L）时，目标索引更小，应触发内层 finally。
+    const targetStack = isBreak ? this.breakStack : this.continueStack;
+    const depth = targetStack.indexOf(target);
     for (let i = stack.length - 1; i >= 0; i--) {
       if (i === curIdx) continue; // 跳过当前正在内联的 finally
       const f = stack[i]!;
       const limit = isBreak ? f.breakDepth : f.continueDepth;
-      if (depth > limit) continue; // 目标在 finally 内部（内层循环/switch），不触发
+      // -1 表示目标不在栈中（非循环标签 / 外层），需执行所有 finally。
+      if (depth >= limit) continue; // 目标在该 finally 内部，不触发
       this.inlineFinally(f.thunk);
       if (this.isClosed(this.current.id)) return;
     }
@@ -1181,9 +1192,23 @@ export class IRBuilder {
   }
 
   /** 内联执行 finally 体（其中 return 覆盖未决完成，throw 允许）。 */
-  private inlineFinally(thunk: () => void): void {
+  private inlineFinally(thunk: () => void, handler?: BlockId | null): void {
     const prev = this.currentFinally;
     this.currentFinally = thunk;
+    // finally 体内的 throw 不能回到本 try 的 rethrow 处理器（否则 finally
+    // 会被执行两次）。把 finally 体放进独立块，并使用外层处理器。
+    // 显式传 null 表示“外层没有处理器”，不能回退到当前 try 的处理器。
+    const entry = this.finallyStack.find((f) => f.thunk === thunk);
+    const cleanupBlock = this.newBlock();
+    const effective =
+      handler !== undefined
+        ? handler
+        : entry !== undefined
+          ? entry.handler
+          : this.current.handler;
+    this.setHandler(cleanupBlock, effective ?? undefined);
+    this.terminate({ op: "jump", target: cleanupBlock.id });
+    this.start(cleanupBlock.id);
     thunk();
     this.currentFinally = prev;
   }
@@ -1268,6 +1293,71 @@ export class IRBuilder {
     this.start(exitBlock.id);
   }
 
+  /** 递归收集模式中位于本函数环境的绑定（用于每轮迭代换 Cell）。 */
+  private collectPatternBindings(
+    pattern: ParamPattern | undefined,
+    add: (binding: BindingId) => void,
+  ): void {
+    if (!pattern) return;
+    switch (pattern.kind) {
+      case "identifier":
+        if (pattern.depth === undefined || pattern.depth === 0)
+          add(pattern.binding);
+        return;
+      case "default":
+        this.collectPatternBindings(pattern.left, add);
+        return;
+      case "rest":
+        this.collectPatternBindings(pattern.argument, add);
+        return;
+      case "object":
+        for (const p of pattern.properties)
+          this.collectPatternBindings(p.value, add);
+        if (pattern.rest) this.collectPatternBindings(pattern.rest, add);
+        return;
+      case "array":
+        for (const element of pattern.elements)
+          if (element) this.collectPatternBindings(element, add);
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** 收集 let/const 循环声明的绑定；var 是函数作用域，不需要每轮换 Cell。 */
+  private loopFreshBindings(left: Node): BindingId[] {
+    if (left.type !== "VariableDeclaration") return [];
+    const kind = field(left, "kind");
+    if (kind !== "let" && kind !== "const") return [];
+    const declarations = field(left, "declarations");
+    const out: BindingId[] = [];
+    const seen = new Set<BindingId>();
+    const add = (binding: BindingId) => {
+      if (!seen.has(binding)) {
+        seen.add(binding);
+        out.push(binding);
+      }
+    };
+    for (const declaration of Array.isArray(declarations) ? declarations : []) {
+      const id = asNode(field(asNode(declaration)!, "id"));
+      if (!id) continue;
+      const pattern = this.analyzed.declarationPatterns.get(id);
+      if (pattern) this.collectPatternBindings(pattern, add);
+      else {
+        const ref = this.analyzed.references.get(id);
+        if (ref && (ref.depth === undefined || ref.depth === 0))
+          add(ref.binding);
+      }
+    }
+    return out;
+  }
+
+  /** 在循环体入口刷新 let/const 循环变量绑定。 */
+  private emitLoopFreshBindings(left: Node): void {
+    for (const binding of this.loopFreshBindings(left))
+      this.emit({ op: "refresh-binding", binding });
+  }
+
   /** 把栈顶值赋给 for-in/of 的循环变量。 */
   private assignLoopTarget(left: Node): void {
     let idNode: Node | undefined;
@@ -1345,6 +1435,8 @@ export class IRBuilder {
     this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
 
     this.start(bodyBlock.id);
+    // for-in 的 let/const 声明同样每轮迭代使用独立绑定。
+    this.emitLoopFreshBindings(left);
     this.emit({ op: "load-local", binding: keysTemp });
     this.emit({ op: "load-local", binding: iTemp });
     this.emit({ op: "get-property" });
@@ -1478,6 +1570,8 @@ export class IRBuilder {
     this.terminate({ op: "jump", target: bodyBlock.id });
 
     this.start(bodyBlock.id);
+    // for-of 的 let/const 声明每轮迭代使用独立绑定，闭包捕获各自的值。
+    this.emitLoopFreshBindings(left);
     this.emit({ op: "load-local", binding: valueTemp });
     this.assignLoopTarget(left);
 
@@ -1492,6 +1586,7 @@ export class IRBuilder {
       thunk: closeThunk,
       breakDepth: this.breakStack.length,
       continueDepth: this.continueStack.length - 1,
+      handler: closeHandlerBlock.handler,
     });
     this.compileStatement(body);
     this.finallyStack.pop();

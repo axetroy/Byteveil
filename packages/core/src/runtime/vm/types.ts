@@ -61,6 +61,8 @@ export interface VMFrame {
   strict: boolean;
   brand?: Value;
   argumentsObject?: Value[];
+  /** IteratorStep 失败时为真：next() 抛错不应触发 IteratorClose。 */
+  skipIteratorClose?: boolean;
   /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */
   pauseAt?: number;
 }

@@ -18,6 +18,7 @@ import type {
   VMFrame,
 } from "./types.js";
 import { CLASS_META } from "./types.js";
+import { ReturnSignal } from "./completion.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 import {
@@ -35,17 +36,6 @@ import {
   resolveCell,
   toPropertyKey,
 } from "./helpers.js";
-
-/**
- * 生成器 `return()` 完成的内部信号。
- *
- * 驱动层把它作为宿主 generator 的 resume 值送入；VM 在挂起点识别后将它抛出，
- * 于是沿现有异常表传播：catch 块跳过它，finally / 迭代器关闭块捕获并执行内联
- * 的清理代码，最后把信号交还驱动层转成 `{ value, done: true }`。
- */
-class ReturnSignal {
-  constructor(readonly value: Value) {}
-}
 
 function makeGeneratorObject(
   rt: Runtime,
@@ -578,6 +568,23 @@ function* run(
         case 99: {
           // MAKE_CONST：把局部槽标记为不可变绑定。
           resolveCell(frame, 0, r.readOperand()).constant = true;
+          break;
+        }
+        case 103: {
+          // REFRESH_BINDING：为 let/const 循环变量换一个新 Cell，并让当前帧
+          // 指向一张新的环境记录；此前创建的闭包仍持有旧记录，从而各自捕获
+          // 本轮迭代的绑定值（for-of / for-in 的 per-iteration binding）。
+          const idx = r.readOperand();
+          const oldEnv = frame.environment;
+          const oldCells = oldEnv.cells;
+          const oldCell = oldCells[idx];
+          const newCells = oldCells.slice();
+          newCells[idx] = {
+            value: oldCell ? oldCell.value : undefined,
+            initialized: oldCell ? oldCell.initialized : false,
+            constant: oldCell?.constant,
+          };
+          frame.environment = { parent: oldEnv.parent, cells: newCells };
           break;
         }
         case 20: {

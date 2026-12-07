@@ -6,6 +6,7 @@
  * 不使用迭代协议的产物可只打包核心运行时。
  */
 
+import { ReturnSignal } from "../completion.js";
 import { pop } from "../helpers.js";
 import type { OpcodeHandler } from "../types.js";
 
@@ -19,11 +20,16 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     frame.stack.push(Reflect.apply(m81, v81, []));
   },
   // ITERATOR_STEP：调用迭代器的 next()。
+  // next() 抛错属于“迭代产生 abrupt completion”，此时不能触发 IteratorClose；
+  // 用帧标记告知关闭处理器跳过（成功后立即清除，避免影响后续完成）。
   82: (ctx) => {
     const { frame } = ctx;
     const it82 = pop(frame.stack);
     const nm82 = Reflect.get(Object(it82), "next");
-    frame.stack.push(Reflect.apply(nm82, it82, []));
+    frame.skipIteratorClose = true;
+    const result82 = Reflect.apply(nm82, it82, []);
+    frame.skipIteratorClose = false;
+    frame.stack.push(result82);
   },
   // ITERATOR_CLOSE：调用迭代器的 return() 关闭（无 return 时无操作）。
   83: (ctx) => {
@@ -48,17 +54,39 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       );
     }
   },
-  // ITERATOR_CLOSE_THROW：抛错路径关闭迭代器（关闭过程中的错误被吞掉）。
+  // ITERATOR_CLOSE_THROW：abrupt 完成时关闭迭代器。
+  // throw 完成：关闭错误被吞掉，保留原始异常；return 完成：关闭错误必须传播。
   87: (ctx) => {
     const { frame } = ctx;
+    // 栈序为 [completion, iterator]，完成信号在迭代器下方。
+    const isReturnCompletion =
+      frame.stack.length > 1 &&
+      frame.stack[frame.stack.length - 2] instanceof ReturnSignal;
     const it87 = pop(frame.stack);
+    if (frame.skipIteratorClose === true) {
+      frame.skipIteratorClose = false;
+      return; // next() 自身抛错：不关闭迭代器，交回原异常
+    }
     try {
       const rm87 = Reflect.get(Object(it87), "return");
-      if (rm87 !== undefined && rm87 !== null && typeof rm87 === "function") {
-        Reflect.apply(rm87, it87, []);
+      if (rm87 === undefined || rm87 === null) return;
+      if (typeof rm87 !== "function") {
+        throw new TypeError(
+          "Byteveil VM: iterator return method is not callable",
+        );
       }
-    } catch {
-      // body 的 throw 优先，关闭过程中的错误被吞掉
+      const inner87 = Reflect.apply(rm87, it87, []);
+      if (
+        inner87 === null ||
+        (typeof inner87 !== "object" && typeof inner87 !== "function")
+      ) {
+        throw new TypeError(
+          "Byteveil VM: iterator return method did not return an object",
+        );
+      }
+    } catch (closeErr) {
+      if (isReturnCompletion) throw closeErr;
+      // throw 完成优先，吞掉关闭错误。
     }
   },
 };
