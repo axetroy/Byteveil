@@ -490,6 +490,24 @@ export class ScopeAnalyzer {
       temps.push(temp);
     }
 
+    // 非箭头函数：在形参临时槽之后声明隐藏 @this / @arguments 绑定，供形参
+    // 默认值初始化器与函数体中的词法引用使用（默认值求值早于函数体）。
+    if (!ctx.isArrow) {
+      analyzed.thisBinding = this.declare(ctx, functionScope, "@this", "let");
+      analyzed.argumentsBinding = this.declare(
+        ctx,
+        functionScope,
+        "@arguments",
+        "let",
+      );
+      analyzed.newTargetBinding = this.declare(
+        ctx,
+        functionScope,
+        "@newTarget",
+        "let",
+      );
+    }
+
     // 第二遍：声明模式中的具名绑定并生成初始化描述。
     // 普通标识符形参直接复用实参临时槽（结合名字并登记到函数作用域），
     // 省去 prologue 的“实参 → 具名绑定”拷贝，也不额外占用槽位。
@@ -514,24 +532,6 @@ export class ScopeAnalyzer {
     for (const p of paramNodes) {
       if (p.type === "RestElement" || p.type === "AssignmentPattern") break;
       analyzed.length++;
-    }
-
-    // 非箭头函数：在形参槽之后声明隐藏 @this / @arguments 绑定（词法捕获）。
-    // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
-    if (!ctx.isArrow) {
-      analyzed.thisBinding = this.declare(ctx, functionScope, "@this", "let");
-      analyzed.argumentsBinding = this.declare(
-        ctx,
-        functionScope,
-        "@arguments",
-        "let",
-      );
-      analyzed.newTargetBinding = this.declare(
-        ctx,
-        functionScope,
-        "@newTarget",
-        "let",
-      );
     }
 
     const body = asNode(field(fn, "body"));

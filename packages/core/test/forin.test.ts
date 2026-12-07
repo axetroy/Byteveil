@@ -27,6 +27,30 @@ describe("for...in / for...of", () => {
     );
   });
 
+  it("循环体重复 var 声明不会覆盖循环变量", () => {
+    const src = `function f() {
+      var seen = 0;
+      for (var x of [99]) { var x; seen = x; }
+      return seen;
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("for...of 只在 prologue 读取一次 next", () => {
+    const src = `function f() {
+      var loads = 0;
+      var iterator = {};
+      Object.defineProperty(iterator, "next", {
+        get: function () { loads += 1; return function () { return { done: true }; }; }
+      });
+      var iterable = {};
+      iterable[Symbol.iterator] = function () { return iterator; };
+      for (var x of iterable) {}
+      return loads;
+    }`;
+    expectVMMatchesNative(src, "f");
+  });
+
   it("for...in 中 let 变量", () => {
     const src = `function f(o) { let r = 0; for (let k in o) { r += 1; } return r; }`;
     expect(runVM(src, "f", [{ a: 1, b: 2, c: 3 }])).toBe(

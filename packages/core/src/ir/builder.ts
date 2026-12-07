@@ -188,6 +188,19 @@ export class IRBuilder {
     const temps = this.analyzed.paramTemps;
     const fixed = this.analyzed.fixedParamCount;
 
+    // arguments 对象在参数初始化之前创建：默认参数初始化器可以引用它。
+    if (
+      this.analyzed.argumentsBinding !== undefined &&
+      this.analyzed.bindings.get(this.analyzed.argumentsBinding)?.referenced ===
+        true
+    ) {
+      this.emit({ op: "load-arguments" });
+      this.emit({
+        op: "store-local",
+        binding: this.analyzed.argumentsBinding,
+      });
+    }
+
     for (let i = 0; i < patterns.length; i++) {
       const pattern = patterns[i]!;
       if (pattern.kind === "rest") {
@@ -227,13 +240,6 @@ export class IRBuilder {
         if (this.analyzed.classInfo?.ctor === this.analyzed.id) {
           this.emit({ op: "init-brand" });
         }
-      }
-      if (referenced(this.analyzed.argumentsBinding)) {
-        this.emit({ op: "load-arguments" });
-        this.emit({
-          op: "store-local",
-          binding: this.analyzed.argumentsBinding!,
-        });
       }
       if (referenced(this.analyzed.newTargetBinding)) {
         this.emit({ op: "load-new-target" });
@@ -286,7 +292,38 @@ export class IRBuilder {
         return;
 
       case "global":
-        // 未绑定标识符：写全局对象。
+        // 未绑定标识符：写全局对象。严格模式下必须先确认全局属性已存在，
+        // 否则 PutValue 应抛 ReferenceError；解构目标需要消费栈顶值。
+        if (this.analyzed.strict) {
+          const value = this.newTemp();
+          const throwBlock = this.newBlock();
+          const assignBlock = this.newBlock();
+          const endBlock = this.newBlock();
+          this.emit({ op: "store-local", binding: value });
+          this.emit({ op: "push-const", value: pattern.name });
+          this.emit({ op: "load-global", name: "globalThis" });
+          this.emit({ op: "binary", operator: "in" });
+          this.terminate({
+            op: "branch",
+            then: assignBlock.id,
+            else: throwBlock.id,
+          });
+          this.start(throwBlock.id);
+          this.emit({ op: "load-global", name: "ReferenceError" });
+          this.emit({
+            op: "push-const",
+            value: `cannot assign to unresolvable reference '${pattern.name}'`,
+          });
+          this.emit({ op: "construct", argc: 1 });
+          this.terminate({ op: "throw" });
+          this.start(assignBlock.id);
+          this.emit({ op: "load-local", binding: value });
+          this.emitWriteGlobal(pattern.name);
+          this.emit({ op: "pop" });
+          this.terminate({ op: "jump", target: endBlock.id });
+          this.start(endBlock.id);
+          return;
+        }
         // emitWriteGlobal 保留赋值结果（赋值表达式语义），解构目标需要消费它。
         this.emitWriteGlobal(pattern.name);
         this.emit({ op: "pop" });
@@ -906,7 +943,12 @@ export class IRBuilder {
             ) {
               this.emitSetFunctionName(String(field(idNode, "name")));
             }
-          } else this.emit({ op: "push-undefined" });
+          } else if (kind === "var") {
+            // var 已提升；无初始化器的 var 声明不产生赋值（不会覆盖已有值）。
+            continue;
+          } else {
+            this.emit({ op: "push-undefined" });
+          }
 
           const pattern = this.analyzed.declarationPatterns.get(idNode);
           if (pattern) {
@@ -1499,6 +1541,7 @@ export class IRBuilder {
     const isAwait = field(node, "await") === true;
     const iterTemp = this.newTemp();
     const itTemp = this.newTemp();
+    const nextTemp = this.newTemp();
     const resultTemp = this.newTemp();
     const valueTemp = this.newTemp();
     // iterator = right[Symbol.asyncIterator|iterator]()
@@ -1557,6 +1600,12 @@ export class IRBuilder {
       this.emit({ op: "call", argc: 0 });
       this.emit({ op: "store-local", binding: itTemp });
     }
+    // GetIterator 在 prologue 只读取一次 next 方法；后续迭代复用该引用，
+    // 否则每次循环都会重新触发 next getter，违反规范且可被用户副作用观察。
+    this.emit({ op: "load-local", binding: itTemp });
+    this.emit({ op: "push-const", value: "next" });
+    this.emit({ op: "get-property" });
+    this.emit({ op: "store-local", binding: nextTemp });
 
     const loopBlock = this.newBlock();
     const valueBlock = this.newBlock();
@@ -1579,9 +1628,7 @@ export class IRBuilder {
     this.start(loopBlock.id);
     // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
     this.emit({ op: "load-local", binding: itTemp });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: "next" });
-    this.emit({ op: "get-property" });
+    this.emit({ op: "load-local", binding: nextTemp });
     this.emit({ op: "call", argc: 0 });
     if (isAwait) this.emit({ op: "await" });
     this.emit({ op: "store-local", binding: resultTemp });
@@ -3889,10 +3936,13 @@ export class IRBuilder {
             );
             if (needsDynamicHome) {
               this.emit({ op: "load-dynamic-home" });
-              this.emit({ op: "make-method", function: fnId });
             } else {
-              this.emit({ op: "make-closure", function: fnId });
+              // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
+              this.emit({ op: "push-undefined" });
             }
+            // 方法简写始终创建非构造器句柄（无自有 prototype）；
+            // 是否为它获取动态 home 取决于是否使用 super。
+            this.emit({ op: "make-method", function: fnId });
           } else if (valueNode) {
             this.compileExpression(valueNode);
           }
@@ -3939,10 +3989,12 @@ export class IRBuilder {
           );
           if (needsDynamicHome) {
             this.emit({ op: "load-dynamic-home" });
-            this.emit({ op: "make-method", function: fnId });
           } else {
-            this.emit({ op: "make-closure", function: fnId });
+            // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
+            this.emit({ op: "push-undefined" });
           }
+          // 方法简写始终创建非构造器句柄（无自有 prototype）。
+          this.emit({ op: "make-method", function: fnId });
         } else if (valueNode) {
           this.compileExpression(valueNode);
         }

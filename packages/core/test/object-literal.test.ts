@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 
-import { expectVM } from "./helpers.js";
+import { expectVM, expectVMThrows } from "./helpers.js";
 
 describe("对象与数组字面量", () => {
   it("对象字面量", () => {
@@ -31,6 +31,19 @@ describe("对象与数组字面量", () => {
   it("对象展开", () => {
     const src = `function f() { return { ...{ a: 1 }, b: 2 }; }`;
     expectVM(src, "f", { a: 1, b: 2 });
+  });
+
+  it("对象方法简写没有自有 prototype 且不可构造", () => {
+    expectVM(
+      `function f() { const m = { method() {} }.method; return Object.prototype.hasOwnProperty.call(m, "prototype"); }`,
+      "f",
+      false,
+    );
+    expectVMThrows(
+      `function f() { const m = { method() {} }.method; return new m(); }`,
+      "f",
+      "TypeError",
+    );
   });
 
   it("访问器后同名数据属性不会触发 setter", () => {

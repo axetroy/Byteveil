@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 
-import { expectVM } from "./helpers.js";
+import { expectVM, expectVMThrows } from "./helpers.js";
 
 describe("解构赋值目标（对象 / 数组 / 成员 / 循环）", () => {
   it("对象解构赋值到已有变量", () => {
@@ -96,6 +96,11 @@ describe("解构赋值目标（对象 / 数组 / 成员 / 循环）", () => {
   it("对象剩余模式解构赋值", () => {
     const src = `function f() { var a, rest; ({ a, ...rest } = { a: 1, b: 2 }); return a + rest.b; }`;
     expectVM(src, "f", 3);
+  });
+
+  it("严格模式下解构到未声明标识符抛 ReferenceError", () => {
+    const src = `function f() { "use strict"; [__bvMissing] = []; }`;
+    expectVMThrows(src, "f", "ReferenceError");
   });
 
   it("连续解构赋值", () => {

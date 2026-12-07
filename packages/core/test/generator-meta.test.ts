@@ -50,6 +50,64 @@ describe("生成器 / 异步函数的不可构造性与类内部属性", () => {
     );
   });
 
+  it("生成器实例继承自身函数的 prototype，并可 instanceof", () => {
+    expectVM(
+      `function f(){ var g = function*() {}; return Object.getPrototypeOf(g()) === g.prototype; }`,
+      "f",
+      true,
+    );
+    expectVM(
+      `function f(){ var g = function*() {}; return g() instanceof g; }`,
+      "f",
+      true,
+    );
+  });
+
+  it("非严格生成器方法单独调用时 this 为全局对象", () => {
+    expectVM(
+      `function f(){
+        var global = (function(){ return this; }());
+        var seen;
+        var method = { *m(){ seen = this; } }.m;
+        method().next();
+        return seen === global;
+      }`,
+      "f",
+      true,
+    );
+  });
+
+  it("生成器方法同样拥有 prototype 且继承 %GeneratorFunction%.prototype", () => {
+    expectVM(
+      `function f(){ var method = { *m() {} }.m; var GP = Object.getPrototypeOf(function*(){}).prototype; return Object.getPrototypeOf(method.prototype) === GP; }`,
+      "f",
+      true,
+    );
+  });
+
+  it("async 函数与 async 箭头函数继承 %AsyncFunction%.prototype", () => {
+    expectVM(
+      `function f(){ var Base = Object.getPrototypeOf(async function(){}); var a = async function(){}; var arrow = async () => {}; return [Object.getPrototypeOf(a) === Base, Object.getPrototypeOf(arrow) === Base]; }`,
+      "f",
+      [true, true],
+    );
+  });
+
+  it("async 生成器拥有独立的原型对象", () => {
+    expectVM(
+      `function f(){
+        var fn = async function* () {};
+        var AsyncGeneratorPrototype = Object.getPrototypeOf(fn.prototype);
+        fn.prototype = undefined;
+        var ok1 = Object.getPrototypeOf(fn()) === AsyncGeneratorPrototype;
+        fn.prototype = 1;
+        return ok1 && Object.getPrototypeOf(fn()) === AsyncGeneratorPrototype;
+      }`,
+      "f",
+      true,
+    );
+  });
+
   it("yield* 原样透传内层迭代器结果对象", () => {
     expectVM(
       `function f(){

@@ -50,9 +50,17 @@ function makeGeneratorObject(
   thisArg: Value,
   args: Value[],
   brand?: Value,
+  callee?: Value,
 ) {
   const fnEntry = rt.module.functions[fid];
   const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
+  // 非严格函数的 this 语义：null / undefined 绑定全局对象，原始值装箱。
+  // 直接 CALL 生成器函数会绕过 callSync，因此在这里补齐。
+  if (fnEntry && (fnEntry.flags & 2) === 0) {
+    if (thisArg === undefined || thisArg === null) thisArg = rt.globals;
+    else if (typeof thisArg !== "object" && typeof thisArg !== "function")
+      thisArg = Object(thisArg);
+  }
   let gen: Generator<unknown, unknown, unknown>;
   if (bodyOffset > 0) {
     const frames: VMFrame[] = [];
@@ -112,6 +120,21 @@ function makeGeneratorObject(
       undefined,
       brand,
     );
+  }
+  // OrdinaryCreateFromConstructor：在参数初始化（prologue）之后才读取函数的
+  // prototype 属性，默认参数可以在此时改写它；值不是对象时回退到内建原型。
+  const fallbackProto = isAsync(rt.module, fid)
+    ? rt.asyncGeneratorObjectProto
+    : rt.generatorObjectProto;
+  let proto: object = fallbackProto;
+  if (callee !== undefined && callee !== null) {
+    const candidate = (callee as { prototype?: Value }).prototype;
+    if (
+      (typeof candidate === "object" && candidate !== null) ||
+      typeof candidate === "function"
+    ) {
+      proto = candidate as object;
+    }
   }
   let done = false;
   let started = false;
@@ -218,7 +241,7 @@ function makeGeneratorObject(
     aitIter[Symbol.iterator] = function () {
       return ait;
     };
-    Object.setPrototypeOf(ait, rt.generatorObjectProto);
+    Object.setPrototypeOf(ait, proto);
     return ait;
   }
   const it = {
@@ -235,7 +258,7 @@ function makeGeneratorObject(
   (it as unknown as Record<PropertyKey, Value>)[Symbol.iterator] = function () {
     return it;
   };
-  Object.setPrototypeOf(it, rt.generatorObjectProto);
+  Object.setPrototypeOf(it, proto);
   return it;
 }
 
@@ -627,6 +650,7 @@ function* run(
                   thisArg,
                   argv,
                   callee.brand,
+                  callee,
                 ),
               );
             } else if (isAsync(module, callee.functionId)) {
@@ -1326,6 +1350,11 @@ class Runtime {
   readonly generatorFunctionProto: object;
   /** %GeneratorFunction.prototype.prototype%：生成器对象共享原型。 */
   readonly generatorObjectProto: object;
+  /** %AsyncGeneratorFunction.prototype% 与其 prototype 属性对象。 */
+  readonly asyncGeneratorFunctionProto: object;
+  readonly asyncGeneratorObjectProto: object;
+  /** %AsyncFunction.prototype%：所有 async 函数（含箭头函数）的 [[Prototype]]。 */
+  readonly asyncFunctionProto: object;
   constructor(
     module: BytecodeModule,
     globals: object,
@@ -1349,26 +1378,22 @@ class Runtime {
     this.featureHandlers = featureHandlers;
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
-    // 生成器函数 / 生成器对象的原型对象（对照 %GeneratorFunction.prototype%)。
-    const genObjProto = Object.create(Object.prototype) as Record<
-      PropertyKey,
-      Value
-    >;
-    Object.defineProperty(genObjProto, Symbol.toStringTag, {
-      value: "Generator",
-    });
-    const genFnProto = Object.create(Function.prototype) as object;
-    Object.defineProperty(genFnProto, "prototype", {
-      value: genObjProto,
-      writable: false,
-      enumerable: false,
-      configurable: false,
-    });
-    Object.defineProperty(genFnProto, Symbol.toStringTag, {
-      value: "GeneratorFunction",
-    });
+    // 复用宿主的 %GeneratorFunction% / %AsyncFunction% 内建原型，使 VM 内
+    // 的函数对象与 (async function(){}).constructor.prototype 等反射结果一致。
+    const genFnProto = Object.getPrototypeOf(function* () {}) as object;
+    const genObjProto = (genFnProto as { prototype: object }).prototype;
     this.generatorObjectProto = genObjProto;
     this.generatorFunctionProto = genFnProto;
+    const asyncGenFnProto = Object.getPrototypeOf(
+      async function* () {},
+    ) as object;
+    const asyncGenObjProto = (asyncGenFnProto as { prototype: object })
+      .prototype;
+    this.asyncGeneratorObjectProto = asyncGenObjProto;
+    this.asyncGeneratorFunctionProto = asyncGenFnProto;
+    this.asyncFunctionProto = Object.getPrototypeOf(
+      async function () {},
+    ) as object;
     for (let i = 0; i < module.functions.length; i++) {
       const fn = module.functions[i]!;
       if (fn.nameIndex !== NO_NAME) {
@@ -1404,6 +1429,12 @@ class Runtime {
     });
     const fnEntry = this.module.functions[fid];
     const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
+    // 同上：VM CALL 直接 spawn async 函数时也要应用 sloppy this 绑定。
+    if (fnEntry && (fnEntry.flags & 2) === 0) {
+      if (thisArg === undefined || thisArg === null) thisArg = this.globals;
+      else if (typeof thisArg !== "object" && typeof thisArg !== "function")
+        thisArg = Object(thisArg);
+    }
     let gen: Generator<unknown, unknown, unknown>;
     if (bodyOffset > 0) {
       const frames: VMFrame[] = [];
@@ -1520,6 +1551,7 @@ class Runtime {
         home,
         newTarget,
         fn.brand !== undefined ? fn.brand : brand,
+        fn,
       );
     };
     // 严格函数句柄本身也由严格包装器创建：这样 caller / arguments 走
@@ -1576,15 +1608,28 @@ class Runtime {
     // 保存 home 供内部 CALL 传播到子帧，否则类方法中的 super 解析会拿到 undefined。
     fn.home = home;
     fn.brand = brand;
-    // 生成器函数：原型链指向 %GeneratorFunction.prototype%，并拥有空的自有 prototype。
+    // 生成器 / 异步函数对象：原型链指向对应的内建函数原型。生成器函数还
+    // 拥有自有 prototype，它是生成器实例的默认 [[Prototype]]。
     if (isGenerator(this.module, fid)) {
-      Object.setPrototypeOf(fn, this.generatorFunctionProto);
+      const asyncGenerator = isAsync(this.module, fid);
+      Object.setPrototypeOf(
+        fn,
+        asyncGenerator
+          ? this.asyncGeneratorFunctionProto
+          : this.generatorFunctionProto,
+      );
       Object.defineProperty(fn, "prototype", {
-        value: {},
+        value: Object.create(
+          asyncGenerator
+            ? this.asyncGeneratorObjectProto
+            : this.generatorObjectProto,
+        ),
         writable: true,
         enumerable: false,
         configurable: false,
       });
+    } else if (isAsync(this.module, fid)) {
+      Object.setPrototypeOf(fn, this.asyncFunctionProto);
     }
     return fn;
   }
@@ -1596,6 +1641,7 @@ class Runtime {
     home?: object | undefined,
     newTarget?: Value,
     brand?: Value,
+    callee?: Value,
   ): Value {
     const meta = this.module.functions[fid];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
@@ -1612,6 +1658,7 @@ class Runtime {
         thisArg,
         copyArgs(args),
         brand,
+        callee,
       );
     }
     if (isAsync(this.module, fid)) {

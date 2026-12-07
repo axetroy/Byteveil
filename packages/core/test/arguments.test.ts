@@ -40,6 +40,11 @@ describe("arguments 对象", () => {
     expectVM(src, "f", 42, [42]);
   });
 
+  it("默认参数初始化器可以引用 arguments", () => {
+    const src = `function f(a = arguments[2]) { return a; }`;
+    expectVM(src, "f", "third", [undefined, "second", "third"]);
+  });
+
   it("严格模式 arguments.callee 抛 TypeError", () => {
     const src = `function f() { "use strict"; return arguments.callee; }`;
     expectVMThrows(src, "f", "TypeError");

@@ -94,6 +94,7 @@ export interface RuntimeLike {
     home?: object,
     newTarget?: Value,
     brand?: Value,
+    callee?: Value,
   ): Value;
 }
 
