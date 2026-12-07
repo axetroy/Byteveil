@@ -6,3 +6,5 @@ pnpm-lock.yaml
 CHANGELOG.md
 DESIGN.md
 test262
+docs/.vitepress/dist
+docs/.vitepress/cache

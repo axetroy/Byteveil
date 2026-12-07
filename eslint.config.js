@@ -10,6 +10,7 @@ export default tseslint.config(
       "**/coverage/**",
       "**/node_modules/**",
       "**/*.tsbuildinfo",
+      "docs/.vitepress/cache/**",
       "test262/**",
       "tests/fixtures/**",
     ],

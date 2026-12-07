@@ -1,0 +1,19 @@
+{
+  "name": "@byteveil/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Byteveil documentation site (VitePress).",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build:site": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "dependencies": {
+    "byteveil": "workspace:*"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4",
+    "vue": "^3.5.47"
+  }
+}

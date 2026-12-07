@@ -1,0 +1,16 @@
+/* 使用自定义语言切换器，隐藏默认主题自带的语言下拉菜单。 */
+.VPNavBarTranslations {
+  display: none !important;
+}
+
+/* 窄屏使用移动端菜单里的语言切换器，避免导航栏重复显示。 */
+@media (max-width: 767px) {
+  .VPNavBar .bv-lang-switch {
+    display: none !important;
+  }
+}
+
+/* Playground 在窄屏下保持可滚动，不撑破文档布局。 */
+.vp-doc .bv-playground {
+  margin: 24px 0;
+}

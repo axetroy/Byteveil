@@ -6,6 +6,10 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# VitePress
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+
 # Test / coverage
 coverage/
 # Test262 全量运行产物（大文件，可由 runner 重跑生成）
