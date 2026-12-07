@@ -12,6 +12,7 @@ docs/.vitepress/cache/
 
 # Test / coverage
 coverage/
+/tests/.tmp/
 # Test262 全量运行产物（大文件，可由 runner 重跑生成）
 /test262-results.jsonl
 /test262-summary.json

@@ -46,6 +46,18 @@ export default tseslint.config(
     },
   },
   {
+    // Webpack loader 以 CommonJS 形式发布，由 webpack 的 loader runner 加载。
+    files: ["**/*.cjs"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: {
+        module: "readonly",
+        exports: "readonly",
+        require: "readonly",
+      },
+    },
+  },
+  {
     // Node.js 全局（CLI / 基准脚本 / 构建期代码）。
     languageOptions: {
       globals: {

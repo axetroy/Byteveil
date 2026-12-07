@@ -11,8 +11,15 @@ export default defineConfig({
     },
   },
   test: {
+    globalSetup: ["./tests/setup-build.ts"],
     include: ["packages/*/test/**/*.test.ts", "tests/**/*.test.ts"],
     environment: "node",
+    server: {
+      deps: {
+        // 以 Node 原生方式加载构建后的插件，import.meta.resolve 才可用。
+        external: ["@byteveil/plugin"],
+      },
+    },
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],

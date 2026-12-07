@@ -54,7 +54,7 @@ export default {
 };
 ```
 
-The Webpack plugin processes generated `.js` assets during `PROCESS_ASSETS_STAGE_OPTIMIZE`.
+The Webpack plugin registers `@byteveil/plugin/loader` automatically and virtualizes modules before they enter the dependency graph, so the injected runtime import is resolved and bundled by webpack. Source modules should be ES modules; convert CommonJS modules to ESM first.
 
 ## Matching files
 
@@ -82,5 +82,6 @@ This lets the bundler tree-shake unused handlers. If `runtimeSpecifier` is set e
 ## Notes
 
 - The plugin does not change `@virtualize` selection; annotate the functions you want to protect.
-- Virtualization happens in `transform`, so the source map is `null`. Verify the output in a test environment before release.
+- The plugin emits `module` format by default, preserving top-level `import` / `export`; source modules for Vite, Rollup and Webpack should be ES modules.
+- Virtualization happens in the `transform` / loader stage, so the source map is `null`. Verify the output in a test environment before release.
 - `fallback: "native"` is useful for gradual adoption; the strict default (`error`) fails the build when a candidate cannot compile.

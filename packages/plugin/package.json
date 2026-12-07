@@ -11,10 +11,12 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./loader": "./loader.cjs"
   },
   "files": [
     "dist",
+    "loader.cjs",
     "README.md"
   ],
   "engines": {
@@ -26,6 +28,7 @@
     "clean": "rimraf dist *.tsbuildinfo"
   },
   "dependencies": {
+    "@byteveil/core": "workspace:*",
     "byteveil": "workspace:*"
   },
   "publishConfig": {

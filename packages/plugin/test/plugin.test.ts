@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { byteveilPlugin } from "../src/index.js";
@@ -42,6 +44,32 @@ describe("byteveil 插件：按特性选择运行时入口", () => {
     const result = byteveilPlugin().transform(BOTH, "/src/both.js");
     expect(result?.code).toContain('from "byteveil/runtime"');
     expect(result?.code).not.toContain("byteveil/runtime/core");
+  });
+
+  it("忽略 Byteveil 自身运行时模块", () => {
+    const runtimeId = join(
+      import.meta.dirname,
+      "..",
+      "..",
+      "core",
+      "dist",
+      "runtime-entry.js",
+    );
+    expect(byteveilPlugin().transform(PLAIN, runtimeId)).toBeNull();
+  });
+
+  it("忽略打包器内部虚拟模块", () => {
+    const result = byteveilPlugin().transform(PLAIN, "\0rolldown/runtime.js");
+    expect(result).toBeNull();
+  });
+
+  it("默认保留 ES 模块的 export 语法", () => {
+    const result = byteveilPlugin().transform(
+      "/* @virtualize */ export function f(a){ return a + 1; }",
+      "/src/esm.js",
+    );
+    expect(result?.code).toContain("export function f");
+    expect(result?.code).not.toMatch(/^\(function/);
   });
 
   it("显式 runtimeSpecifier 覆盖自动选择", () => {

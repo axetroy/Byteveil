@@ -54,7 +54,7 @@ export default {
 };
 ```
 
-Webpack 插件在 `PROCESS_ASSETS_STAGE_OPTIMIZE` 阶段处理已生成的 `.js` 资源。
+Webpack 插件会自动注册 `@byteveil/plugin/loader`，在模块进入依赖图之前完成虚拟化，因此注入的运行时 import 会被 webpack 正常解析并打包。源模块应为 ES 模块；CommonJS 模块请先转换为 ESM。
 
 ## 匹配文件
 
@@ -82,5 +82,6 @@ byteveilPlugin({
 ## 注意
 
 - 插件不改变源码中的 `@virtualize` 选择逻辑；请给需要保护的目标函数加注释。
-- 虚拟化发生在 `transform` 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
+- 插件默认以 `module` 格式输出，保留顶层 `import` / `export`；Vite、Rollup 与 Webpack 的源模块都应为 ES 模块。
+- 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
 - `fallback: "native"` 适合渐进式接入；严格模式（默认 `error`）会让无法编译的候选直接构建失败。
