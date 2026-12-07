@@ -168,6 +168,27 @@ console.log(untouched());`;
     expect((await runNode(code)).trim()).toBe("keep me");
   });
 
+  it("多个函数被虚拟化时，运行时变量名不重复", async () => {
+    const src = `/* @virtualize */
+function f1() { return 1; }
+/* @virtualize */
+function f2() { return 2; }
+/* @virtualize */
+function f3() { return 3; }
+console.log(f1(), f2(), f3());`;
+    const { code } = obfuscate(src);
+
+    // 每个运行时变量名只出现一次，且不重复
+    const bvDecls = code.match(/var __byteveil\d*/g) || [];
+    expect(bvDecls).toHaveLength(3);
+    expect([...new Set(bvDecls)]).toHaveLength(3);
+    expect(bvDecls).toContain("var __byteveil");
+    expect(bvDecls).toContain("var __byteveil1");
+    expect(bvDecls).toContain("var __byteveil2");
+
+    expect((await runNode(code)).trim()).toBe("1 2 3");
+  });
+
   it("用户覆盖 Array.prototype[Symbol.iterator] 后数组解构仍可迭代", async () => {
     const src = `/* @virtualize */
 function run() {
