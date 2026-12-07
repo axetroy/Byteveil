@@ -1,75 +1,133 @@
 # Byteveil
 
-> JavaScript Bytecode Virtualization & Obfuscation Engine
+> JavaScript 字节码虚拟化 / 混淆引擎。把受限的 JS 函数子集编译为自定义字节码，嵌入栈式 VM Runtime，使保护逻辑运行在自包含的 `.js` 产物中。目标是**提高静态分析成本，不提供密码学意义上的机密性**。
 
-Byteveil compiles a constrained subset of JavaScript functions into a custom
-bytecode and embeds a small stack-based VM runtime so the protected logic runs
-inside a self-contained `.js` file. The goal is to raise the cost of static
-analysis — not to provide cryptographic secrecy. See
-[`DESIGN.md`](./DESIGN.md) for the full architecture.
+## 用在哪里
 
-> **Status:** the compiler pipeline, VM runtime, CLI and build plugins are
-> implemented. See the [support matrix](./docs/guide/supported-syntax.md) for
-> current syntax coverage and [ROADMAP.md](./ROADMAP.md) for future work.
+Byteveil 适用于需要将部分 JS 逻辑“藏”在产物里、提高逆向与静态分析难度的场景，例如：
 
-## Packages
+- 前端 Web 应用中的核心算法、License 校验、防刷逻辑；
+- Node.js 产物中的敏感业务规则；
+- 配合构建插件（Vite / Rollup / Webpack）在打包时自动虚拟化选中函数。
 
-| Package           | npm name           | Purpose                          |
-| ----------------- | ------------------ | -------------------------------- |
-| `packages/core`   | `@byteveil/core`   | Compiler pipeline & public API   |
-| `packages/cli`    | `byteveil`         | `byteveil` CLI + re-exported API |
-| `packages/plugin` | `@byteveil/plugin` | Vite / Rollup / Webpack 构建插件 |
+它不是加密工具，只是把语义编译成字节码，让静态分析工具更难直接读懂原始逻辑。
 
-## Requirements
-
-- Node.js >= 20
-- pnpm (see `packageManager` in `package.json`)
-
-## Getting started
+## 快速开始
 
 ```bash
+# 克隆（含 test262 子模块，可选；见下方“不拉子模块”）
+git clone --recurse-submodules https://github.com/axetroy/Byteveil.git
+cd Byteveil
 pnpm install
 pnpm run build
-pnpm run test
 ```
 
-## CLI
+### 1. 标记要虚拟化的函数
+
+在函数前加 `// @virtualize`，编译器只会虚拟化带注释的函数：
+
+```js
+// @virtualize
+function checksum(input) {
+  let hash = 0;
+  for (let i = 0; i < input.length; i++) {
+    hash = (hash * 31 + input.charCodeAt(i)) | 0;
+  }
+  return hash >>> 0;
+}
+```
+
+没有 `// @virtualize` 时，所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可用 `fallback: "native"` 保留原生实现。
+
+### 2. 构建（CLI）
 
 ```bash
-# List virtualizable function candidates in a file
-byteveil list src.js
-
-# Only print candidate names
-byteveil list src.js --quiet
+byteveil build src.js -o protected.js
 ```
 
-## Scripts
+默认输出 `module` 格式，产物会插入：
 
-| Script                   | Description                      |
-| ------------------------ | -------------------------------- |
-| `pnpm run build`         | Build all packages (topological) |
-| `pnpm run typecheck`     | Type-check without emitting      |
-| `pnpm run lint`          | ESLint over the workspace        |
-| `pnpm run format`        | Prettier write                   |
-| `pnpm run format:check`  | Prettier check (CI)              |
-| `pnpm run test`          | Vitest run                       |
-| `pnpm run test:coverage` | Vitest with V8 coverage          |
-| `pnpm run release`       | Build + publish via Changesets   |
+```js
+import { createRuntime } from "byteveil/runtime";
+```
 
-## Engineering
+交给 Vite、Rollup、Webpack 等打包器解析即可。若希望产物不包含 `import`，使用 `--format iife`（需自行提供全局的 `createRuntime`）。
 
-- **Monorepo:** pnpm workspaces + per-package TypeScript configs
-- **Lint / format:** ESLint v9 (flat config) + Prettier
-- **Test:** Vitest + V8 coverage (unit, integration, differential-ready)
-- **Git hooks:** Husky + lint-staged + Commitlint (Conventional Commits)
-- **CI:** GitHub Actions (Node 20 / 22 / 24: format → lint → typecheck → test → build)
-- **Release:** Changesets → automated versioning & npm publish
+### 3. 构建（编程式 API）
 
-## 语法支持
+```ts
+import { obfuscate } from "byteveil";
 
-按 ECMAScript 版本（ES5 / ES2015 / ES2016 …）分类的语法支持矩阵见
-[`docs/guide/supported-syntax.md`](./docs/guide/supported-syntax.md)。
+const source = `
+// @virtualize
+function add(a, b) {
+  return a + b;
+}
+`;
 
-## License
+const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+  format: "module",
+  emitRuntimeImport: true,
+  fallback: "native",
+  seed: 2026,
+});
 
-MIT — see [LICENSE](./LICENSE).
+console.log(code);
+```
+
+`code` 是完整可运行的源码；`diagnostics` 是诊断列表；`runtimeFeatures` 表示产物实际需要的可选运行时特性。
+
+## 包
+
+| 包                | npm 名             | 用途                               |
+| ----------------- | ------------------ | ---------------------------------- |
+| `packages/core`   | `@byteveil/core`   | 编译器流水线与公共 API             |
+| `packages/cli`    | `byteveil`         | `byteveil` 命令行与公共 API 再导出 |
+| `packages/plugin` | `@byteveil/plugin` | Vite / Rollup / Webpack 构建插件   |
+
+更多用法见：
+
+- [快速开始](./docs/guide/getting-started.md)
+- [命令行（CLI）](./docs/guide/cli.md)
+- [编程式 API](./docs/guide/api.md)
+- [构建插件](./docs/guide/plugin.md)
+- [语法支持矩阵](./docs/guide/supported-syntax.md)
+- [架构设计](./DESIGN.md)
+
+## 开发脚本
+
+| 脚本                     | 说明                         |
+| ------------------------ | ---------------------------- |
+| `pnpm install`           | 安装依赖                     |
+| `pnpm run build`         | 拓扑顺序构建所有包           |
+| `pnpm run typecheck`     | 类型检查（不产出）           |
+| `pnpm run lint`          | ESLint                       |
+| `pnpm run lint:fix`      | ESLint 自动修复              |
+| `pnpm run format`        | Prettier 写入                |
+| `pnpm run format:check`  | Prettier 校验（CI）          |
+| `pnpm run test`          | Vitest（单元 + 集成 + 差分） |
+| `pnpm run test:coverage` | Vitest + V8 覆盖率           |
+| `pnpm run release`       | 构建并通过 Changesets 发布   |
+
+CI 在 Node 20 / 22 / 24 上执行 `format → lint → typecheck → test → build`。
+
+## 关于 test262 子模块（可选）
+
+仓库将 Test262 作为**只读 git submodule** 放在 `test262/`，仅用于 CI 的语法层差分诊断，**不是日常开发必需**。
+
+### 不拉子模块
+
+若你不需要跑 Test262 差分测试，可以只拉主仓库，并在根目录创建一个空的占位目录让差分测试不报错：
+
+```bash
+git clone https://github.com/axetroy/Byteveil.git   # 不加 --recurse-submodules
+cd Byteveil
+mkdir -p test262           # 空目录占位
+echo "*" > test262/.gitignore
+```
+
+此时 Vitest 差分测试正常运行；只跳过 `tests/test262/runner.mjs`（CI 的 `test262` job 会按需 `--init` 子模块，不影响主流水线）。
+
+## 许可
+
+MIT — 见 [LICENSE](./LICENSE)。
