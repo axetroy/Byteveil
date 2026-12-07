@@ -203,6 +203,9 @@ export interface AnalyzedFunction {
   isDerivedConstructor: boolean;
   /** 编译期可内联的直接 eval（字面量参数 → 解析后的语句）。 */
   evalBodies?: Map<Node, Node[]>;
+  /** 编译期检测到的早错（如重复 let/const、var 与词法绑定同名等）。
+   * 由运行时在函数入口抛出，避免编译期直接失败导致测试无法捕获。 */
+  earlyError?: Error;
 }
 
 interface FuncContext {
@@ -237,6 +240,8 @@ export class ScopeAnalyzer {
   private nextScopeId = 0;
   /** 私有成员（#x）的模块级唯一索引。 */
   private nextPrivId = 0;
+  /** 计算成员名（[k]）的全局唯一后缀，避免多个类在同一作用域中冲突。 */
+  private nextComputedKeyId = 0;
 
   /** 分析入口函数，返回根分析结果；全部函数可通过 .functions 获取。 */
   analyze(fn: FunctionLikeNode): AnalyzedFunction {
@@ -277,7 +282,43 @@ export class ScopeAnalyzer {
     if (kind === "var" || kind === "function") {
       target = ctx.functionScope;
       const existing = target.bindings.get(name);
-      if (existing !== undefined) return existing;
+      if (existing !== undefined) {
+        const existingBinding = this.bindings.get(existing)!;
+        // 早错：var/函数不能与已有的 let/const 同名（同一词法环境）。
+        // var 与 parameter 同名在非严格模式下允许（var 被忽略/复用），不报错。
+        if (
+          existingBinding.kind === "let" ||
+          existingBinding.kind === "const"
+        ) {
+          this.recordEarlyError(
+            ctx,
+            `Identifier '${name}' has already been declared`,
+          );
+        }
+        return existing; // 同名 var/函数/参数复用
+      }
+    } else {
+      // let/const/class：检查当前作用域是否已有同名绑定（重复词法声明）
+      const existing = scope.bindings.get(name);
+      if (existing !== undefined) {
+        this.recordEarlyError(
+          ctx,
+          `Identifier '${name}' has already been declared`,
+        );
+      } else if (scope === ctx.functionScope) {
+        // 仅在函数体顶层（scope === functionScope）才检查与 var/函数的同名冲突。
+        // 块内的 let/const 与外层 var 不冲突（如 class 表达式的类名 vs 外层 var C）。
+        const funcExisting = ctx.functionScope.bindings.get(name);
+        if (funcExisting !== undefined) {
+          const funcBinding = this.bindings.get(funcExisting)!;
+          if (funcBinding.kind === "var" || funcBinding.kind === "function") {
+            this.recordEarlyError(
+              ctx,
+              `Identifier '${name}' has already been declared`,
+            );
+          }
+        }
+      }
     }
 
     const id = this.nextBindingId++;
@@ -297,6 +338,13 @@ export class ScopeAnalyzer {
     if (kind === "var") ctx.analyzed.hoistedVars.push(id);
     if (kind !== "parameter") ctx.analyzed.locals.push(id);
     return id;
+  }
+
+  /** 记录早错（仅记录第一个，后续编译继续，由运行时在函数入口抛出）。 */
+  private recordEarlyError(ctx: FuncContext, message: string): void {
+    if (!ctx.analyzed.earlyError) {
+      ctx.analyzed.earlyError = new SyntaxError(message);
+    }
   }
 
   /** 解析名字：先本函数作用域链，再逐层父函数（depth 递增）。 */
@@ -1170,6 +1218,12 @@ export class ScopeAnalyzer {
       if (!idNode || this.predeclared.has(idNode)) continue;
       this.predeclared.add(idNode);
       const name = String(field(idNode, "name"));
+      // 重复函数声明在非严格模式下允许，复用现有绑定（避免与 let/const 早错检查冲突）。
+      const existing = ctx.currentScope.bindings.get(name);
+      if (existing !== undefined) {
+        ctx.analyzed.references.set(idNode, { binding: existing, depth: 0 });
+        continue;
+      }
       const binding = this.declare(ctx, ctx.currentScope, name, "let");
       ctx.analyzed.references.set(idNode, { binding, depth: 0 });
     }
@@ -1185,7 +1239,8 @@ export class ScopeAnalyzer {
     ctx: FuncContext,
   ): number {
     this.visitExpression(keyNode, ctx);
-    const name = `__bvKey${info.computedKeys.length}`;
+    // 使用全局递增后缀，避免多个类在同一作用域中产生同名绑定（触发早错）。
+    const name = `__bvKey${this.nextComputedKeyId++}`;
     const binding = this.declare(ctx, ctx.currentScope, name, "let");
     info.computedKeys.push({ key: keyNode, binding });
     return info.computedKeys.length - 1;

@@ -152,6 +152,15 @@ export class IRBuilder {
       }
     }
     this.compilePrologue();
+    // 早错：若编译期检测到早错（如重复 let/const、var 与词法绑定同名等），
+    // 在函数入口处抛出 SyntaxError，由调用方捕获（与原生 JS 在调用时抛错一致）。
+    if (this.analyzed.earlyError) {
+      this.emit({ op: "load-global", name: "SyntaxError" });
+      this.emit({ op: "push-const", value: this.analyzed.earlyError.message });
+      this.emit({ op: "construct", argc: 1 });
+      this.terminate({ op: "throw" });
+      return;
+    }
     // 生成器函数：发射 prologue-end 标记，供编译器记录 bodyOffset。
     if (this.analyzed.generator) {
       this.emit({ op: "prologue-end" });
