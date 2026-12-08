@@ -1,14 +1,14 @@
 {
-  "generatedAt": "2026-12-08T16:56:30.059Z",
+  "generatedAt": "2026-12-08T17:35:20.977Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12223
+    "pass": 12269
   },
   "byFeature": {
     "assignment": {
       "total": 855,
-      "failed": 63
+      "failed": 35
     },
     "destructuring": {
       "total": 4972,
@@ -20,15 +20,11 @@
     },
     "generators": {
       "total": 3058,
-      "failed": 19
+      "failed": 17
     },
     "functions": {
       "total": 1333,
-      "failed": 69
-    },
-    "async": {
-      "total": 478,
-      "failed": 3
+      "failed": 58
     },
     "arithmetic": {
       "total": 512,
@@ -36,11 +32,15 @@
     },
     "literals": {
       "total": 363,
-      "failed": 7
+      "failed": 3
     },
     "arrays": {
       "total": 51,
       "failed": 2
+    },
+    "async": {
+      "total": 478,
+      "failed": 3
     },
     "logical": {
       "total": 266,
@@ -52,7 +52,7 @@
     },
     "control-flow": {
       "total": 1410,
-      "failed": 23
+      "failed": 21
     },
     "scope": {
       "total": 266,
@@ -60,7 +60,7 @@
     },
     "objects": {
       "total": 808,
-      "failed": 22
+      "failed": 19
     },
     "comparison": {
       "total": 393,
