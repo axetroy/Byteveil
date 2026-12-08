@@ -65,6 +65,18 @@ const labels = computed(() =>
         console: "运行输出",
         stackEmpty: "无调用栈记录",
         diffEmpty: "无对比数据",
+        diffTitle: "原生 vs VM 对比",
+        diffNative: "原生执行",
+        diffVm: "VM 执行",
+        diffTime: "耗时",
+        diffLines: "行",
+        diffMatch: "一致",
+        diffMismatch: "不一致",
+        diffSummary: "对比摘要",
+        diffTotal: "总行数",
+        diffSame: "完全一致",
+        diffDiff: "存在差异",
+        diffRate: "一致率",
         emptyOutput: "选择一个示例或输入代码，然后点击“混淆并运行”。",
         emptyConsole: "运行后，这里会显示 console 输出与异常信息。",
         loading: "正在加载编译器与运行时…",
@@ -111,6 +123,18 @@ const labels = computed(() =>
         console: "Console output",
         stackEmpty: "No call stack recorded",
         diffEmpty: "No comparison data",
+        diffTitle: "Native vs VM Comparison",
+        diffNative: "Native Execution",
+        diffVm: "VM Execution",
+        diffTime: "Time",
+        diffLines: "lines",
+        diffMatch: "Match",
+        diffMismatch: "Mismatch",
+        diffSummary: "Comparison Summary",
+        diffTotal: "Total Lines",
+        diffSame: "Fully Match",
+        diffDiff: "Has Differences",
+        diffRate: "Match Rate",
         emptyOutput:
           "Select an example or type code, then click “Obfuscate & Run”.",
         emptyConsole:
@@ -340,6 +364,16 @@ interface SizePart {
 
 const stackFrames = ref<StackFrame[]>([]);
 const nativeLogs = ref<string[]>([]);
+const nativeTime = ref(0);
+const vmTime = ref(0);
+const diffItems = ref<
+  {
+    index: number;
+    native: string;
+    vm: string;
+    match: boolean;
+  }[]
+>([]);
 const bytecodeHex = ref("");
 const bytecodeDisasm = ref("");
 const sizeBreakdown = ref<SizePart[]>([]);
@@ -382,6 +416,20 @@ const sizeDeltaClass = computed(() => {
   if (difference > 0) return "is-larger";
   if (difference < 0) return "is-smaller";
   return "is-equal";
+});
+
+const matchedCount = computed(() => {
+  return diffItems.value.filter((item) => item.match).length;
+});
+
+const mismatchCount = computed(() => {
+  return diffItems.value.filter((item) => !item.match).length;
+});
+
+const matchRate = computed(() => {
+  const total = diffItems.value.length;
+  if (total === 0) return "0%";
+  return `${((matchedCount.value / total) * 100).toFixed(1)}%`;
 });
 
 /** 把运行时值转成可读文本；字符串保持原样，其余尽量 JSON 化。 */
@@ -537,11 +585,15 @@ async function run(): Promise<void> {
     await compileIr();
 
     // P0：执行虚拟化产物（已在 execute 内部记录 stackFrames）
+    const vmStart = performance.now();
     await execute(result.code, outputFormat.value);
+    const vmEnd = performance.now();
+    vmTime.value = vmEnd - vmStart;
     const vmLogsSnapshot = [...logs.value];
 
     // P1：原生对比执行（去掉 @virtualize 注释后直接跑）
     nativeLogs.value = [];
+    const nativeStart = performance.now();
     try {
       const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
       const runNative = new Function("console", nativeSource);
@@ -563,8 +615,31 @@ async function run(): Promise<void> {
         `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
       );
     }
+    const nativeEnd = performance.now();
+    nativeTime.value = nativeEnd - nativeStart;
 
-    // P2：字节码物理视图（序列化为 Uint8Array，展示 hex + 反汇编）
+    // 构建结构化 diff 数据
+    const n = Math.max(nativeLogs.value.length, vmLogsSnapshot.length);
+    const items: {
+      index: number;
+      native: string;
+      vm: string;
+      match: boolean;
+    }[] = [];
+    for (let i = 0; i < n; i++) {
+      const nativeLine = nativeLogs.value[i] ?? "";
+      const vmLine = vmLogsSnapshot[i] ?? "";
+      items.push({
+        index: i + 1,
+        native: nativeLine,
+        vm: vmLine,
+        match: nativeLine === vmLine,
+      });
+    }
+    diffItems.value = items;
+
+    // 恢复 VM logs 显示（P0 的 console 输出）
+    logs.value = vmLogsSnapshot;
     try {
       const { module } = compile(source.value, {
         sourceType: sourceType.value,
@@ -626,38 +701,6 @@ function renderStack(frames: StackFrame[]): string {
   return lines.join("\n") || "(no frames)";
 }
 
-/** 原生 vs VM 对比：两列并列显示 console 输出。 */
-function renderDiff(): string {
-  const native = nativeLogs.value;
-  const vm = logs.value;
-  const n = Math.max(native.length, vm.length);
-  const lines: string[] = [];
-  lines.push(
-    "┌─────────────────────────────────┬─────────────────────────────────┐",
-  );
-  lines.push(
-    "│           Native                │             VM                  │",
-  );
-  lines.push(
-    "├─────────────────────────────────┼─────────────────────────────────┤",
-  );
-  for (let i = 0; i < n; i++) {
-    const left = (native[i] ?? "").padEnd(33);
-    const right = (vm[i] ?? "").padEnd(33);
-    const mark = native[i] === vm[i] ? "  " : " ●";
-    lines.push(`│ ${left}│ ${right}${mark} │`);
-  }
-  lines.push(
-    "└─────────────────────────────────┴─────────────────────────────────┘",
-  );
-  if (native.length !== vm.length) {
-    lines.push(
-      `提示：原生 ${native.length} 行 vs VM ${vm.length} 行（“●” 表示两侧不一致）`,
-    );
-  }
-  return lines.join("\n");
-}
-
 /** 粗略把产物体积拆分为“字节码”与“运行时/包装器”两部分。 */
 function computeSizeBreakdown(code: string): SizePart[] {
   const encoder = new TextEncoder();
@@ -696,8 +739,16 @@ async function copyOutput(): Promise<void> {
   if (activeTab.value === "context") text = context.value;
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
   else if (activeTab.value === "stack") text = renderStack(stackFrames.value);
-  else if (activeTab.value === "diff") text = renderDiff();
-  else if (activeTab.value === "bytecode")
+  else if (activeTab.value === "diff") {
+    text = diffItems.value
+      .map(
+        (item) =>
+          `Row ${item.index}: Native=${item.native} | VM=${item.vm} | ${
+            item.match ? "Match" : "Mismatch"
+          }`,
+      )
+      .join("\n");
+  } else if (activeTab.value === "bytecode")
     text = bytecodeHex.value || bytecodeDisasm.value || "";
   else if (activeTab.value === "size") {
     text = sizeBreakdown.value
@@ -962,10 +1013,80 @@ onMounted(async () => {
           ><code v-if="stackFrames.length">{{ renderStack(stackFrames) }}</code><code v-else>{{ t.stackEmpty }}</code></pre>
 
           <!-- P1 原生 vs VM 对比 -->
-          <pre
-            v-if="activeTab === 'diff'"
-            class="bv-pg-code bv-pg-output"
-          ><code v-if="nativeLogs.length || logs.length">{{ renderDiff() }}</code><code v-else>{{ t.diffEmpty }}</code></pre>
+          <div v-if="activeTab === 'diff'" class="bv-pg-diff-panel">
+            <div class="bv-pg-diff-header">
+              <h3 class="bv-pg-diff-title">{{ t.diffTitle }}</h3>
+              <div class="bv-pg-diff-stats">
+                <span class="bv-pg-diff-stat">
+                  <span class="bv-pg-diff-stat-label">{{ t.diffNative }}</span>
+                  <span class="bv-pg-diff-stat-value"
+                    >{{ nativeTime.toFixed(2) }}ms</span
+                  >
+                </span>
+                <span class="bv-pg-diff-stat">
+                  <span class="bv-pg-diff-stat-label">{{ t.diffVm }}</span>
+                  <span class="bv-pg-diff-stat-value"
+                    >{{ vmTime.toFixed(2) }}ms</span
+                  >
+                </span>
+              </div>
+            </div>
+
+            <div class="bv-pg-diff-summary">
+              <span class="bv-pg-diff-summary-label"
+                >{{ t.diffSummary }}：</span
+              >
+              <span class="bv-pg-diff-summary-item">
+                <span class="bv-pg-diff-summary-key">{{ t.diffTotal }}</span>
+                <span class="bv-pg-diff-summary-value">{{
+                  diffItems.length
+                }}</span>
+                <span class="bv-pg-diff-summary-unit">{{ t.diffLines }}</span>
+              </span>
+              <span class="bv-pg-diff-summary-item is-match">
+                <span class="bv-pg-diff-summary-key">{{ t.diffMatch }}</span>
+                <span class="bv-pg-diff-summary-value">{{ matchedCount }}</span>
+              </span>
+              <span class="bv-pg-diff-summary-item is-mismatch">
+                <span class="bv-pg-diff-summary-key">{{ t.diffMismatch }}</span>
+                <span class="bv-pg-diff-summary-value">{{
+                  mismatchCount
+                }}</span>
+              </span>
+              <span class="bv-pg-diff-summary-item is-rate">
+                <span class="bv-pg-diff-summary-key">{{ t.diffRate }}</span>
+                <span class="bv-pg-diff-summary-value">{{ matchRate }}</span>
+              </span>
+            </div>
+
+            <div class="bv-pg-diff-table">
+              <div class="bv-pg-diff-row bv-pg-diff-row-header">
+                <span class="bv-pg-diff-col bv-pg-diff-col-index">#</span>
+                <span class="bv-pg-diff-col bv-pg-diff-col-native">{{
+                  t.diffNative
+                }}</span>
+                <span class="bv-pg-diff-col bv-pg-diff-col-vm">{{
+                  t.diffVm
+                }}</span>
+              </div>
+              <div
+                v-for="item in diffItems"
+                :key="item.index"
+                class="bv-pg-diff-row"
+                :class="{ 'is-match': item.match, 'is-mismatch': !item.match }"
+              >
+                <span class="bv-pg-diff-col bv-pg-diff-col-index">{{
+                  item.index
+                }}</span>
+                <span class="bv-pg-diff-col bv-pg-diff-col-native">{{
+                  item.native
+                }}</span>
+                <span class="bv-pg-diff-col bv-pg-diff-col-vm">{{
+                  item.vm
+                }}</span>
+              </div>
+            </div>
+          </div>
 
           <!-- P2 字节码物理视图 -->
           <pre
@@ -1340,6 +1461,138 @@ textarea.bv-pg-code {
   text-align: right;
   color: var(--vp-c-text-1);
   font-variant-numeric: tabular-nums;
+}
+
+/* 原生 vs VM 对比面板样式 */
+.bv-pg-diff-panel {
+  padding: 12px;
+  background: var(--vp-c-bg-soft);
+  border-radius: 8px;
+}
+
+.bv-pg-diff-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.bv-pg-diff-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+  letter-spacing: 0.02em;
+}
+
+.bv-pg-diff-stats {
+  display: flex;
+  gap: 20px;
+}
+
+.bv-pg-diff-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bv-pg-diff-stat-label {
+  font-size: 11px;
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-diff-stat-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.bv-pg-diff-summary {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.bv-pg-diff-summary-label {
+  color: var(--vp-c-text-2);
+  font-weight: 600;
+}
+
+.bv-pg-diff-summary-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vp-c-text-1);
+}
+
+.bv-pg-diff-summary-key {
+  color: var(--vp-c-text-2);
+}
+
+.bv-pg-diff-summary-value {
+  font-weight: 600;
+}
+
+.bv-pg-diff-summary-item.is-match .bv-pg-diff-summary-value {
+  color: var(--vp-c-success-1);
+}
+
+.bv-pg-diff-summary-item.is-mismatch .bv-pg-diff-summary-value {
+  color: var(--vp-c-danger-1);
+}
+
+.bv-pg-diff-summary-item.is-rate .bv-pg-diff-summary-value {
+  color: var(--vp-c-brand-1);
+}
+
+.bv-pg-diff-table {
+  display: flex;
+  flex-direction: column;
+}
+
+.bv-pg-diff-row {
+  display: flex;
+  border-bottom: 1px solid var(--vp-c-divider);
+  font-family: var(--vp-font-family-mono);
+  font-size: 13px;
+}
+
+.bv-pg-diff-row-header {
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+  font-weight: 600;
+}
+
+.bv-pg-diff-row.is-mismatch {
+  background: rgba(255, 71, 87, 0.05);
+}
+
+.bv-pg-diff-col {
+  padding: 6px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.bv-pg-diff-col-index {
+  width: 40px;
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-diff-col-native {
+  flex: 1;
+  border-right: 1px solid var(--vp-c-divider);
+}
+
+.bv-pg-diff-col-vm {
+  flex: 1;
+}
+
+.bv-pg-diff-row.is-mismatch .bv-pg-diff-col-native,
+.bv-pg-diff-row.is-mismatch .bv-pg-diff-col-vm {
+  color: var(--vp-c-danger-1);
 }
 
 .bv-pg-empty,
