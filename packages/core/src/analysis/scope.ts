@@ -262,6 +262,9 @@ export class ScopeAnalyzer {
 
   /** 分析入口函数，返回根分析结果；全部函数可通过 .functions 获取。 */
   analyze(fn: FunctionLikeNode, strictContext = false): AnalyzedFunction {
+    // 绑定编号在每次分析中从 0 重新分配；清空上一轮的 NFE 集合，避免优化器
+    // 把复用编号的普通绑定误判为 NFE 名称绑定。
+    fnNameBindingIds.clear();
     return this.analyzeFunction(
       fn,
       undefined,
@@ -438,7 +441,16 @@ export class ScopeAnalyzer {
     strictContext = false,
   ): AnalyzedFunction {
     const id = this.functions.length;
-    const functionScope = this.createScope("function", undefined, id);
+    // 命名函数表达式（NFE）：名称绑定位于函数环境之外、参数/函数体环境之内。
+    // 单独创建一层作用域作为 functionScope 的父级，避免与同名形参 / var 冲突，
+    // 同时让默认参数初始化器能够解析到该名称。
+    const isNamedExpr = fn.type === "FunctionExpression" && fn.id !== null;
+    const nfeName = isNamedExpr ? functionName(fn) : null;
+    const fnNameScope =
+      nfeName && nfeName !== "<anonymous>"
+        ? this.createScope("function", undefined, id)
+        : undefined;
+    const functionScope = this.createScope("function", fnNameScope?.id, id);
 
     const analyzed: AnalyzedFunction = {
       id,
@@ -482,11 +494,6 @@ export class ScopeAnalyzer {
       analyzed,
       isArrow: fn.type === "ArrowFunctionExpression",
     };
-
-    // 命名函数表达式（NFE）：名称绑定在函数自身作用域中，但必须在形参槽分配之后声明，
-    // 避免占用 0..paramCount-1 而打乱 pushFrame 的实参布局。
-    const isNamedExpr = fn.type === "FunctionExpression" && fn.id !== null;
-    const nfeName = isNamedExpr ? functionName(fn) : null;
 
     // 非箭头函数：声明隐藏 @this 绑定，用于词法 this 捕获（箭头函数经 up-scope 引用）。
     // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
@@ -587,6 +594,15 @@ export class ScopeAnalyzer {
       );
     }
 
+    // NFE 名称绑定：槽位在形参临时槽之后分配，但必须在解析默认参数初始化器
+    // 之前登记，否则初始化器里的同名标识符会被错误地解析成全局。
+    if (fnNameScope && nfeName) {
+      const bid = this.declare(ctx, fnNameScope, nfeName, "let");
+      analyzed.fnNameBindingId = bid;
+      analyzed.isNamedFunctionExpression = true;
+      fnNameBindingIds.add(bid);
+    }
+
     // 第二遍：声明模式中的具名绑定并生成初始化描述。
     // 普通标识符形参直接复用实参临时槽（结合名字并登记到函数作用域），
     // 省去 prologue 的“实参 → 具名绑定”拷贝，也不额外占用槽位。
@@ -614,15 +630,6 @@ export class ScopeAnalyzer {
       analyzed.length++;
     }
     ctx.inParams = false;
-
-    // 命名函数表达式（NFE）：在形参槽分配之后声明名称绑定，初始化为函数句柄。
-    // 严格模式赋值抛 TypeError，非严格静默忽略（运行时 fnNameBinding 标志）。
-    if (isNamedExpr && nfeName && nfeName !== "<anonymous>") {
-      const bid = this.declare(ctx, functionScope, nfeName, "let");
-      analyzed.fnNameBindingId = bid;
-      analyzed.isNamedFunctionExpression = true;
-      fnNameBindingIds.add(bid);
-    }
 
     const body = asNode(field(fn, "body"));
     if (!body) throw new Error("M4: missing function body");

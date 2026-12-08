@@ -59,7 +59,8 @@ export function compileFunctionIRs(
           (ir.strict ? 2 : 0) |
           (ir.generator ? 4 : 0) |
           (ir.arrow ? 8 : 0) |
-          (ir.derived ? 16 : 0),
+          (ir.derived ? 16 : 0) |
+          (ir.nfe ? 32 : 0),
       });
 
       const offsets = new Map<BlockId, { start: number; end: number }>();
@@ -270,6 +271,12 @@ function emitInstruction(
       return;
     case "to-property-key":
       builder.toPropertyKey();
+      return;
+    case "to-numeric":
+      builder.toNumeric();
+      return;
+    case "update-numeric":
+      builder.updateNumeric(instruction.delta);
       return;
     case "define-field":
       builder.defineField();

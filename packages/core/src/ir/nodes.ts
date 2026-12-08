@@ -105,6 +105,8 @@ export type IRInstruction =
   | { readonly op: "dynamic-import"; readonly argc: number }
   | { readonly op: "typeof-global" }
   | { readonly op: "to-property-key" }
+  | { readonly op: "to-numeric" }
+  | { readonly op: "update-numeric"; readonly delta: 1 | -1 }
   | { readonly op: "define-field" }
   | { readonly op: "set-handle-brand" }
   | { readonly op: "init-brand" }
@@ -169,6 +171,8 @@ export interface FunctionIR {
   readonly arrow?: boolean;
   /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
   readonly derived?: boolean;
+  /** 是否为命名函数表达式的函数体（名称绑定不泄漏到外层）。 */
+  readonly nfe?: boolean;
   /** 生成器函数 prologue（参数初始化）的指令数。非生成器为 0。 */
   readonly prologueInstructionCount: number;
 }

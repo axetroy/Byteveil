@@ -135,6 +135,49 @@ export function toPropertyKey(value: Value): PropertyKey {
   )[0] as PropertyKey;
 }
 
+/** ToPrimitive(value, number)：优先 Symbol.toPrimitive，其次 valueOf / toString。 */
+function toPrimitiveNumber(value: Value): Value {
+  const exotic = (value as { [Symbol.toPrimitive]?: unknown })[
+    Symbol.toPrimitive
+  ];
+  if (typeof exotic === "function") {
+    return assertPrimitive(callHost(exotic, value, ["number"]));
+  }
+  for (const key of ["valueOf", "toString"] as const) {
+    const fn = (value as Record<string, unknown>)[key];
+    if (typeof fn === "function") {
+      const result = callHost(fn, value, []);
+      if (result === null || typeof result !== "object") {
+        return result;
+      }
+    }
+  }
+  throw new TypeError("Cannot convert object to primitive value");
+}
+
+function assertPrimitive(value: Value): Value {
+  if (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function")
+  ) {
+    throw new TypeError("Cannot convert object to primitive value");
+  }
+  return value;
+}
+
+/** ToNumeric：BigInt 保留，其余值按 ToNumber 转换。 */
+export function toNumeric(value: Value): number | bigint {
+  if (typeof value === "bigint") return value;
+  if (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function")
+  ) {
+    const primitive = toPrimitiveNumber(value);
+    return typeof primitive === "bigint" ? primitive : +primitive;
+  }
+  return +value;
+}
+
 export function isHandle(v: Value): v is FunctionHandle {
   return (
     v != null &&

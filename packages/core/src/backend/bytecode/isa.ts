@@ -143,6 +143,12 @@ export const OP = {
   FOR_IN_KEYS: 107,
   /** 初始化命名函数表达式名称绑定：将当前函数句柄写入指定槽并标记 fnNameBinding。 */
   INIT_FN_NAME: 108,
+  /** ToNumeric：弹出值，BigInt 原样保留，其余按 ToNumber 转换后压回。 */
+  TO_NUMERIC: 109,
+  /** 数值自增：弹出 number/bigint，压回 +1（BigInt 用 1n）。 */
+  INC_NUMERIC: 110,
+  /** 数值自减：弹出 number/bigint，压回 -1（BigInt 用 -1n）。 */
+  DEC_NUMERIC: 111,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -201,6 +207,9 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.CHECK_CONSTRUCTOR]: { name: "CHECK_CONSTRUCTOR", operand: "none" },
   [OP.FOR_IN_KEYS]: { name: "FOR_IN_KEYS", operand: "none" },
   [OP.INIT_FN_NAME]: { name: "INIT_FN_NAME", operand: "slot" },
+  [OP.TO_NUMERIC]: { name: "TO_NUMERIC", operand: "none" },
+  [OP.INC_NUMERIC]: { name: "INC_NUMERIC", operand: "none" },
+  [OP.DEC_NUMERIC]: { name: "DEC_NUMERIC", operand: "none" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

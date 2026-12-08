@@ -287,6 +287,14 @@ export class BytecodeBuilder {
     this.emit(OP.TO_PROPERTY_KEY);
     return this;
   }
+  toNumeric(): this {
+    this.emit(OP.TO_NUMERIC);
+    return this;
+  }
+  updateNumeric(delta: 1 | -1): this {
+    this.emit(delta === 1 ? OP.INC_NUMERIC : OP.DEC_NUMERIC);
+    return this;
+  }
   defineField(): this {
     this.emit(OP.DEFINE_FIELD);
     return this;

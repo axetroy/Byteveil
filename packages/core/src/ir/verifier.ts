@@ -111,6 +111,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出名字字符串，压入 "undefined" 或类型字符串
     case "to-property-key":
       return 0; // 弹出任意值，压入 ToPropertyKey 结果
+    case "to-numeric":
+      return 0; // 弹出任意值，压入 ToNumeric 结果
+    case "update-numeric":
+      return 0; // 弹出数值，压入 ±1 后的数值
     case "define-field":
       return -3; // 弹出 recv + key + value
     case "set-handle-brand":

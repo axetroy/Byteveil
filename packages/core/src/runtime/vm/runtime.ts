@@ -41,6 +41,7 @@ import {
   makeArgumentsObject,
   pop,
   resolveCell,
+  toNumeric,
   toPropertyKey,
 } from "./helpers.js";
 
@@ -1132,6 +1133,23 @@ function* run(
         case 60:
           frame.stack.push(+pop(frame.stack));
           break;
+        case 109:
+          frame.stack.push(toNumeric(pop(frame.stack)));
+          break;
+        case 110: {
+          const v110 = pop(frame.stack);
+          frame.stack.push(
+            typeof v110 === "bigint" ? v110 + 1n : (v110 as number) + 1,
+          );
+          break;
+        }
+        case 111: {
+          const v111 = pop(frame.stack);
+          frame.stack.push(
+            typeof v111 === "bigint" ? v111 - 1n : (v111 as number) - 1,
+          );
+          break;
+        }
         case 61: {
           const yv = pop(frame.stack);
           const ys = yield { type: "yield", value: yv };
@@ -1527,7 +1545,9 @@ class Runtime {
     ) as object;
     for (let i = 0; i < module.functions.length; i++) {
       const fn = module.functions[i]!;
-      if (fn.nameIndex !== NO_NAME) {
+      // 命名函数表达式的名称只在函数内部可见，不能注册为全局函数名，
+      // 否则 `typeof nfeName` 会在外层错误地返回 "function"。
+      if (fn.nameIndex !== NO_NAME && (fn.flags & 32) === 0) {
         const nm = module.constants[fn.nameIndex];
         if (typeof nm === "string" && !(nm in this.nameToFunc)) {
           this.nameToFunc[nm] = i;

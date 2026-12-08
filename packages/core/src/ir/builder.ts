@@ -135,6 +135,7 @@ export class IRBuilder {
       generator: this.analyzed.generator,
       arrow: this.analyzed.arrow,
       derived: this.analyzed.isDerivedConstructor,
+      nfe: this.analyzed.isNamedFunctionExpression === true,
       prologueInstructionCount: this.prologueInstructionCount,
     };
   }
@@ -2288,6 +2289,25 @@ export class IRBuilder {
     this.emit({ op: "load-local", binding: value });
   }
 
+  /** 严格模式隐式全局写入前检查 `name in globalThis`，不存在则抛 ReferenceError。 */
+  private emitStrictGlobalExistenceCheck(name: string): void {
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-global", name: "globalThis" });
+    this.emit({ op: "binary", operator: "in" });
+    const ok = this.newBlock();
+    const fail = this.newBlock();
+    this.terminate({ op: "branch", then: ok.id, else: fail.id });
+    this.start(fail.id);
+    this.emit({ op: "load-global", name: "ReferenceError" });
+    this.emit({
+      op: "push-const",
+      value: `cannot assign to unresolvable reference '${name}'`,
+    });
+    this.emit({ op: "construct", argc: 1 });
+    this.terminate({ op: "throw" });
+    this.start(ok.id);
+  }
+
   /** 未绑定标识符的赋值（隐式全局）：普通赋值、复合赋值与逻辑赋值。 */
   private compileImplicitGlobalAssignment(
     name: string,
@@ -2800,21 +2820,45 @@ export class IRBuilder {
     const prefix = field(node, "prefix") === true;
     const delta = String(field(node, "operator")) === "++" ? 1 : -1;
 
+    // ++/-- 先对旧值做 ToNumeric，再按 number / BigInt 计算 ±1。
+    // 后缀返回转换后的旧值，前缀返回新值。
+    const emitUpdate = (): void => {
+      this.emit({ op: "update-numeric", delta });
+    };
+
     if (!ref && argument.type === "Identifier") {
-      // 隐式全局 ++/--
+      // 隐式全局 ++/--：读取必须走 LOAD_GLOBAL，未声明时抛 ReferenceError。
       const name = String(field(argument, "name"));
-      this.emitReadGlobal(name);
-      const old = this.newTemp();
+      this.emit({ op: "load-global", name });
+      this.emit({ op: "to-numeric" });
+      if (prefix) {
+        emitUpdate();
+        if (this.analyzed.strict) {
+          // 严格模式 PutValue：getter 可能删除属性，写入前重新检查存在性。
+          const next = this.newTemp();
+          this.emit({ op: "store-local", binding: next });
+          this.emitStrictGlobalExistenceCheck(name);
+          this.emit({ op: "load-local", binding: next });
+          this.emitWriteGlobal(name);
+          return;
+        }
+        this.emitWriteGlobal(name);
+        return;
+      }
+      // 后缀：旧值留在栈底，update 消费副本，写入新值后弹出新值得到旧值。
       this.emit({ op: "dup" });
-      this.emit({ op: "store-local", binding: old });
-      this.emit({ op: "push-const", value: delta });
-      this.emit({ op: "binary", operator: "+" });
-      const next = this.newTemp();
-      this.emit({ op: "store-local", binding: next });
-      this.emit({ op: "load-local", binding: next });
+      emitUpdate();
+      if (this.analyzed.strict) {
+        const next = this.newTemp();
+        this.emit({ op: "store-local", binding: next });
+        this.emitStrictGlobalExistenceCheck(name);
+        this.emit({ op: "load-local", binding: next });
+        this.emitWriteGlobal(name);
+        this.emit({ op: "pop" });
+        return;
+      }
       this.emitWriteGlobal(name);
       this.emit({ op: "pop" });
-      this.emit({ op: "load-local", binding: prefix ? next : old });
       return;
     }
     if (!ref && argument.type === "MemberExpression") {
@@ -2839,15 +2883,28 @@ export class IRBuilder {
       } else {
         this.emit({ op: "get-property" });
       }
-      const old = this.newTemp();
-      this.emit({ op: "store-local", binding: old });
+      this.emit({ op: "to-numeric" });
 
-      this.emit({ op: "load-local", binding: old });
-      this.emit({ op: "push-const", value: delta });
-      this.emit({ op: "binary", operator: "+" });
       const next = this.newTemp();
-      this.emit({ op: "store-local", binding: next });
+      if (prefix) {
+        emitUpdate();
+        this.emit({ op: "store-local", binding: next });
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
+        this.emit({ op: "load-local", binding: next });
+        if (isSuper) {
+          this.emit({ op: "super-set" });
+        } else {
+          this.emit({ op: "set-property" });
+        }
+        this.emit({ op: "load-local", binding: next });
+        return;
+      }
 
+      // 后缀：旧值留在栈底，update 消费副本，写入新值后旧值即表达式结果。
+      this.emit({ op: "dup" });
+      emitUpdate();
+      this.emit({ op: "store-local", binding: next });
       this.emit({ op: "load-local", binding: obj });
       this.emit({ op: "load-local", binding: key });
       this.emit({ op: "load-local", binding: next });
@@ -2856,24 +2913,23 @@ export class IRBuilder {
       } else {
         this.emit({ op: "set-property" });
       }
-      this.emit({ op: "load-local", binding: prefix ? next : old });
       return;
     }
     if (!ref) throw new Error("IR build error: ++/-- target missing binding");
 
+    this.loadBinding(ref.binding, ref.depth);
+    this.emit({ op: "to-numeric" });
     if (prefix) {
-      this.loadBinding(ref.binding, ref.depth);
-      this.emit({ op: "push-const", value: delta });
-      this.emit({ op: "binary", operator: "+" });
+      emitUpdate();
       this.emit({ op: "dup" });
       this.storeBinding(ref.binding, ref.depth);
-    } else {
-      this.loadBinding(ref.binding, ref.depth);
-      this.emit({ op: "dup" });
-      this.emit({ op: "push-const", value: delta });
-      this.emit({ op: "binary", operator: "+" });
-      this.storeBinding(ref.binding, ref.depth);
+      return;
     }
+    // 后缀：dup 保留 ToNumeric 后的旧值，update 消费副本，store 弹出新值，
+    // 栈顶留下旧值作为表达式结果。
+    this.emit({ op: "dup" });
+    emitUpdate();
+    this.storeBinding(ref.binding, ref.depth);
   }
 
   /** 解析 #name：沿词法类链查找（嵌套函数 / 嵌套类可访问外层私有名）。 */
