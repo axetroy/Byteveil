@@ -181,7 +181,7 @@ Yes. The product includes bytecode, runtime code, and source patches, so it's ty
 
 ### Q: Does it work with source maps?
 
-Yes. The product supports source maps for mapping error stack traces back to original source locations.
+Not yet. The product's sourcemap is `null`; virtualization happens at build time in the transform/loader phase, so error stacks point to bytecode instructions rather than original source lines. Verify product behavior in a test environment before release.
 
 ---
 

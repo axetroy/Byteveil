@@ -28,18 +28,22 @@ byteveil build src.js -o protected.js --format iife --seed 42
 byteveil build src.js --function checksum
 ```
 
-| Option              | Default        | Description                                     |
-| ------------------- | -------------- | ----------------------------------------------- |
-| `-o, --out <file>`  | `byteveil.js`  | Output file                                     |
-| `--format <format>` | `module`       | `module` (inserts a runtime import) or `iife`   |
-| `--function <name>` | all candidates | Virtualize only the named function              |
-| `--seed <n>`        | unset          | Seed for a reproducible physical opcode mapping |
+| Option              | Default        | Description                                                                        |
+| ------------------- | -------------- | ---------------------------------------------------------------------------------- |
+| `-o, --out <file>`  | `byteveil.js`  | Output file                                                                        |
+| `--format <format>` | `iife`         | `iife` (`createRuntime` is a free variable) or `module` (inserts a runtime import) |
+| `--function <name>` | all candidates | Virtualize only the named function                                                 |
+| `--seed <n>`        | unset          | Seed for a reproducible physical opcode mapping                                    |
 
-`module` output contains `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve. `iife` output does not embed the runtime; the CLI warns on stderr and you must provide `createRuntime` globally.
+`iife` output does not embed the runtime; `createRuntime` is a free variable in the product and must be provided globally. `module` output contains `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve.
 
 ## byteveil inspect
 
-`inspect` is currently a placeholder: it reports that bytecode disassembly is not wired into the CLI and falls back to the function candidate report. The disassembler itself is exported by `@byteveil/core` and usable programmatically.
+Disassemble bytecode products to view logical opcodes, constant pools, function tables, and jump targets. The underlying disassembler is exported by `@byteveil/core` as `disassemble` and usable programmatically.
+
+```bash
+byteveil inspect output.js
+```
 
 ## Exit codes and diagnostics
 

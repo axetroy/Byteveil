@@ -28,18 +28,22 @@ byteveil build src.js -o protected.js --format iife --seed 42
 byteveil build src.js --function checksum
 ```
 
-| 选项                | 默认值        | 说明                                           |
-| ------------------- | ------------- | ---------------------------------------------- |
-| `-o, --out <file>`  | `byteveil.js` | 输出文件                                       |
-| `--format <format>` | `module`      | `module`（插入运行时 import）或 `iife`         |
-| `--function <name>` | 全部候选      | 只虚拟化指定函数                               |
-| `--seed <n>`        | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射 |
+| 选项                | 默认值        | 说明                                                                      |
+| ------------------- | ------------- | ------------------------------------------------------------------------- |
+| `-o, --out <file>`  | `byteveil.js` | 输出文件                                                                  |
+| `--format <format>` | `iife`        | `iife`（产物中 createRuntime 为自由变量）或 `module`（插入运行时 import） |
+| `--function <name>` | 全部候选      | 只虚拟化指定函数                                                          |
+| `--seed <n>`        | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射                            |
 
-`module` 产物会带一行 `import { createRuntime } from "byteveil/runtime";`，由打包器解析。`iife` 产物不会内嵌运行时，CLI 会在 stderr 给出提示，需要在使用方全局提供 `createRuntime`。
+`iife` 产物不会内嵌运行时，产物中的 `createRuntime` 是自由变量，需要在使用方全局提供。`module` 产物会带一行 `import { createRuntime } from "byteveil/runtime";`，由打包器解析。
 
 ## byteveil inspect
 
-`inspect` 目前是占位实现：会提示字节码反汇编尚未接入 CLI，并退化为输出函数候选列表。反汇编器本身已经由 `@byteveil/core` 导出，可在编程式 API 中使用。
+反汇编字节码产物，查看逻辑 Opcode、常量池、函数表和跳转目标。底层反汇编器由 `@byteveil/core` 的 `disassemble` 导出，也可在编程式 API 中使用。
+
+```bash
+byteveil inspect output.js
+```
 
 ## 退出码与诊断
 

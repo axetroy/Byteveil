@@ -88,3 +88,4 @@ Open the [Playground](/en/guide/playground) to edit a function, generate virtual
 - [Programmatic API](/en/guide/api): the full `obfuscate()` options
 - [Build plugins](/en/guide/plugin): Vite / Rollup / Webpack
 - [Supported syntax](/en/guide/supported-syntax): what can be virtualized
+- [Test262 no-regression gate](https://github.com/axetroy/Byteveil/blob/main/tests/test262/README.md): CI syntax compatibility regression check mechanism
