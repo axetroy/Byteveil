@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useData } from "vitepress";
-import { compile, disassemble } from "byteveil";
+import { compile, disassemble, serialize } from "byteveil";
 
 interface DiagnosticLike {
   code?: string;
@@ -58,7 +58,13 @@ const labels = computed(() =>
         output: "虚拟化产物",
         ir: "IR 中间产物",
         context: "完整上下文",
+        stack: "调用栈",
+        diff: "原生 vs VM",
+        bytecode: "字节码",
+        size: "体积分解",
         console: "运行输出",
+        stackEmpty: "无调用栈记录",
+        diffEmpty: "无对比数据",
         emptyOutput: "选择一个示例或输入代码，然后点击“混淆并运行”。",
         emptyConsole: "运行后，这里会显示 console 输出与异常信息。",
         loading: "正在加载编译器与运行时…",
@@ -98,7 +104,13 @@ const labels = computed(() =>
         output: "Virtualized output",
         ir: "IR (intermediate representation)",
         context: "Full context",
+        stack: "Call stack",
+        diff: "Native vs VM",
+        bytecode: "Bytecode",
+        size: "Size breakdown",
         console: "Console output",
+        stackEmpty: "No call stack recorded",
+        diffEmpty: "No comparison data",
         emptyOutput:
           "Select an example or type code, then click “Obfuscate & Run”.",
         emptyConsole:
@@ -292,7 +304,7 @@ const seed = ref(2026);
 const fallbackNative = ref(true);
 const functionName = ref("");
 const sourceType = ref<"module" | "script">("module");
-const outputFormat = ref<OutputFormat>("iife");
+const outputFormat = ref<OutputFormat>("module");
 const compression = ref(false);
 const constantPoolShuffle = ref(false);
 const compiledSourceSize = ref(0);
@@ -300,7 +312,30 @@ const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
-const activeTab = ref("output"); // "output" | "ir" | "context"
+type TabId = "output" | "ir" | "context" | "stack" | "diff" | "bytecode" | "size";
+
+const activeTab = ref<TabId>("output");
+
+interface StackFrame {
+  id: number;
+  name: string;
+  args: unknown[];
+  event: "enter" | "exit";
+  returnValue?: unknown;
+  time: number;
+}
+
+interface SizePart {
+  label: string;
+  bytes: number;
+  percent: number;
+}
+
+const stackFrames = ref<StackFrame[]>([]);
+const nativeLogs = ref<string[]>([]);
+const bytecodeHex = ref("");
+const bytecodeDisasm = ref("");
+const sizeBreakdown = ref<SizePart[]>([]);
 
 let obfuscateFn: ObfuscateFn | undefined;
 let createRuntimeFn: CreateRuntimeFn | undefined;
@@ -373,10 +408,33 @@ async function execute(code: string, format: OutputFormat): Promise<void> {
     error: (...args: unknown[]) => appendLog("[error] ", args),
   };
 
+  /** 包装 createRuntime，在 VM 调用边界记录调用栈帧（仅 Playground 演示用）。 */
+  const tracedCreateRuntime = (bytes: Uint8Array) => {
+    const rt = createRuntimeFn!(bytes);
+    const originalCall = rt.call.bind(rt);
+    rt.call = (id: number, args: unknown[], thisArg?: unknown) => {
+      const name = `f${id}`;
+      stackFrames.value.push({
+        id,
+        name,
+        args: args.slice(),
+        event: "enter",
+        time: Date.now(),
+      });
+      const ret = originalCall(id, args, thisArg);
+      const frame = stackFrames.value[stackFrames.value.length - 1]!;
+      frame.event = "exit";
+      frame.returnValue = ret;
+      frame.time = Date.now();
+      return ret;
+    };
+    return rt;
+  };
+
   if (format === "iife") {
     // iife 产物里的 createRuntime 是自由变量，这里作为函数参数注入。
     const run = new Function("createRuntime", "console", code);
-    run(createRuntimeFn, sandboxConsole);
+    run(tracedCreateRuntime, sandboxConsole);
     return;
   }
 
@@ -385,7 +443,7 @@ async function execute(code: string, format: OutputFormat): Promise<void> {
   const scope = globalThis as typeof globalThis & PlaygroundRuntimeGlobals;
   const previousRuntime = scope.__byteveilPlaygroundRuntime;
   const previousConsole = scope.__byteveilPlaygroundConsole;
-  scope.__byteveilPlaygroundRuntime = createRuntimeFn;
+  scope.__byteveilPlaygroundRuntime = tracedCreateRuntime;
   scope.__byteveilPlaygroundConsole = sandboxConsole;
 
   const blob = new Blob(
@@ -447,6 +505,10 @@ async function run(): Promise<void> {
   copied.value = false;
   irText.value = "";
   irError.value = "";
+  stackFrames.value = [];
+  bytecodeHex.value = "";
+  bytecodeDisasm.value = "";
+  sizeBreakdown.value = [];
 
   try {
     if (!obfuscateFn) throw new Error(t.value.loadFailed);
@@ -463,8 +525,65 @@ async function run(): Promise<void> {
     output.value = result.code;
     context.value = buildContext(result.code, outputFormat.value);
     diagnostics.value = result.diagnostics;
-    await compileIr();
+
+    // P0：执行虚拟化产物（已在 execute 内部记录 stackFrames）
     await execute(result.code, outputFormat.value);
+    const vmLogsSnapshot = [...logs.value];
+
+    // P1：原生对比执行（去掉 @virtualize 注释后直接跑）
+    nativeLogs.value = [];
+    try {
+      const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
+      const runNative = new Function("console", nativeSource);
+      const nativeConsole = {
+        log: (...args: unknown[]) => nativeLogs.value.push(...args.map(formatValue)),
+        info: (...args: unknown[]) => nativeLogs.value.push(...args.map(formatValue)),
+        debug: (...args: unknown[]) => nativeLogs.value.push(...args.map(formatValue)),
+        warn: (...args: unknown[]) => nativeLogs.value.push("[warn] ", ...args.map(formatValue)),
+        error: (...args: unknown[]) => nativeLogs.value.push("[error] ", ...args.map(formatValue)),
+      };
+      runNative(nativeConsole);
+    } catch (err) {
+      nativeLogs.value.push(
+        `Error: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
+      );
+    }
+
+    // P2：字节码物理视图（序列化为 Uint8Array，展示 hex + 反汇编）
+    try {
+      const { module } = compile(source.value, {
+        sourceType: sourceType.value,
+      });
+      const bytes = serialize(module);
+      const lines: string[] = [];
+      for (let i = 0; i < bytes.length; i += 16) {
+        const chunk = bytes.slice(i, i + 16);
+        const hexParts: string[] = [];
+        const asciiParts: string[] = [];
+        for (let j = 0; j < chunk.length; j++) {
+          const b = chunk[j]!;
+          hexParts.push(b.toString(16).padStart(2, "0"));
+          asciiParts.push(b >= 32 && b < 127 ? String.fromCharCode(b) : ".");
+        }
+        const addr = i.toString(16).padStart(6, "0");
+        lines.push(
+          `${addr}  ${hexParts.join(" ").padEnd(49)}  ${asciiParts.join("")}`,
+        );
+      }
+      bytecodeHex.value = lines.join("\n") || "(empty)";
+      bytecodeDisasm.value = disassemble(module);
+    } catch (err) {
+      bytecodeHex.value = "";
+      bytecodeDisasm.value = String(
+        err instanceof Error ? err.stack ?? err.message : err,
+      );
+    }
+
+    // P3：体积分解
+    sizeBreakdown.value = computeSizeBreakdown(result.code);
+
+    // 恢复 VM logs 显示（P0 的 console 输出）
+    logs.value = vmLogsSnapshot;
   } catch (err) {
     error.value =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
@@ -473,10 +592,86 @@ async function run(): Promise<void> {
   }
 }
 
+/** 把调用栈帧渲染为可读文本。 */
+function renderStack(frames: StackFrame[]): string {
+  const lines: string[] = [];
+  let depth = 0;
+  for (const fr of frames) {
+    const indent = "  ".repeat(Math.max(0, depth));
+    if (fr.event === "enter") {
+      const argsText = fr.args.map(formatValue).join(", ");
+      lines.push(`${indent}▶ ${fr.name}(${argsText})`);
+      depth++;
+    } else {
+      depth--;
+      const ret = formatValue(fr.returnValue);
+      lines.push(`${indent}◀ ${fr.name} → ${ret}`);
+    }
+  }
+  return lines.join("\n") || "(no frames)";
+}
+
+/** 原生 vs VM 对比：两列并列显示 console 输出。 */
+function renderDiff(): string {
+  const native = nativeLogs.value;
+  const vm = logs.value;
+  const n = Math.max(native.length, vm.length);
+  const lines: string[] = [];
+  lines.push("┌─────────────────────────────────┬─────────────────────────────────┐");
+  lines.push("│           Native                │             VM                  │");
+  lines.push("├─────────────────────────────────┼─────────────────────────────────┤");
+  for (let i = 0; i < n; i++) {
+    const left = (native[i] ?? "").padEnd(33);
+    const right = (vm[i] ?? "").padEnd(33);
+    const mark = native[i] === vm[i] ? "  " : " ●";
+    lines.push(`│ ${left}│ ${right}${mark} │`);
+  }
+  lines.push("└─────────────────────────────────┴─────────────────────────────────┘");
+  if (native.length !== vm.length) {
+    lines.push(
+      `提示：原生 ${native.length} 行 vs VM ${vm.length} 行（“●” 表示两侧不一致）`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/** 粗略把产物体积拆分为“字节码”与“运行时/包装器”两部分。 */
+function computeSizeBreakdown(code: string): SizePart[] {
+  const encoder = new TextEncoder();
+  const total = encoder.encode(code).length;
+  if (total === 0) return [];
+
+  // 启发式：以出现的长 base64 字符串为字节码载荷（toBytecodeLiteral 生成）。
+  const base64Matches = code.match(/"[A-Za-z0-9+/=]{40,}"/g);
+  let bytecodeBytes = 0;
+  if (base64Matches) {
+    // base64 每 4 字符 ≈ 3 字节，去掉引号
+    bytecodeBytes = base64Matches.reduce(
+      (sum, s) => sum + Math.floor(((s.length - 2) * 3) / 4),
+      0,
+    );
+  }
+  if (bytecodeBytes > total) bytecodeBytes = total;
+
+  const runtimeBytes = total - bytecodeBytes;
+  return [
+    { label: "字节码", bytes: bytecodeBytes, percent: (bytecodeBytes / total) * 100 },
+    { label: "运行时 + 包装器", bytes: runtimeBytes, percent: (runtimeBytes / total) * 100 },
+  ];
+}
+
 async function copyOutput(): Promise<void> {
   let text: string;
   if (activeTab.value === "context") text = context.value;
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
+  else if (activeTab.value === "stack") text = renderStack(stackFrames.value);
+  else if (activeTab.value === "diff") text = renderDiff();
+  else if (activeTab.value === "bytecode") text = bytecodeHex.value || bytecodeDisasm.value || "";
+  else if (activeTab.value === "size") {
+    text = sizeBreakdown.value
+      .map((p) => `${p.label}: ${formatBytes(p.bytes)} (${p.percent.toFixed(1)}%)`)
+      .join("\n");
+  }
   else text = output.value;
   if (!text) return;
   try {
@@ -500,8 +695,13 @@ function reset(): void {
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
+  nativeLogs.value = [];
   error.value = "";
   copied.value = false;
+  stackFrames.value = [];
+  bytecodeHex.value = "";
+  bytecodeDisasm.value = "";
+  sizeBreakdown.value = [];
 }
 
 function loadExample(name: string): void {
@@ -516,8 +716,13 @@ function loadExample(name: string): void {
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
+  nativeLogs.value = [];
   error.value = "";
   copied.value = false;
+  stackFrames.value = [];
+  bytecodeHex.value = "";
+  bytecodeDisasm.value = "";
+  sizeBreakdown.value = [];
 }
 
 onMounted(async () => {
@@ -653,6 +858,34 @@ onMounted(async () => {
             >
               {{ t.context }}
             </button>
+            <button
+              class="bv-pg-tab"
+              :class="{ active: activeTab === 'stack' }"
+              @click="activeTab = 'stack'"
+            >
+              {{ t.stack }}
+            </button>
+            <button
+              class="bv-pg-tab"
+              :class="{ active: activeTab === 'diff' }"
+              @click="activeTab = 'diff'"
+            >
+              {{ t.diff }}
+            </button>
+            <button
+              class="bv-pg-tab"
+              :class="{ active: activeTab === 'bytecode' }"
+              @click="activeTab = 'bytecode'"
+            >
+              {{ t.bytecode }}
+            </button>
+            <button
+              class="bv-pg-tab"
+              :class="{ active: activeTab === 'size' }"
+              @click="activeTab = 'size'"
+            >
+              {{ t.size }}
+            </button>
           </div>
           <span class="bv-pg-sizes" :title="t.sizeDelta">
             <span
@@ -689,7 +922,50 @@ onMounted(async () => {
             v-if="activeTab === 'context' && context"
             class="bv-pg-code bv-pg-output"
           ><code>{{ context }}</code></pre>
-          <p v-else class="bv-pg-empty">{{ t.emptyOutput }}</p>
+
+          <!-- P0 堆栈跟踪 -->
+          <pre
+            v-if="activeTab === 'stack'"
+            class="bv-pg-code bv-pg-output"
+          ><code v-if="stackFrames.length">{{ renderStack(stackFrames) }}</code><code v-else>{{ t.stackEmpty }}</code></pre>
+
+          <!-- P1 原生 vs VM 对比 -->
+          <pre
+            v-if="activeTab === 'diff'"
+            class="bv-pg-code bv-pg-output"
+          ><code v-if="nativeLogs.length || logs.length">{{ renderDiff() }}</code><code v-else>{{ t.diffEmpty }}</code></pre>
+
+          <!-- P2 字节码物理视图 -->
+          <pre
+            v-if="activeTab === 'bytecode'"
+            class="bv-pg-code bv-pg-output"
+          ><code v-if="bytecodeHex">{{ bytecodeHex }}</code></pre>
+          <pre
+            v-if="activeTab === 'bytecode' && bytecodeDisasm"
+            class="bv-pg-code bv-pg-output bv-pg-mt"
+          ><code>{{ bytecodeDisasm }}</code></pre>
+
+          <!-- P3 体积分解 -->
+          <div v-if="activeTab === 'size'" class="bv-pg-size-panel">
+            <div
+              v-for="part in sizeBreakdown"
+              :key="part.label"
+              class="bv-pg-size-bar"
+            >
+              <span class="bv-pg-size-label">{{ part.label }}</span>
+              <div class="bv-pg-size-track">
+                <div
+                  class="bv-pg-size-fill"
+                  :style="{ width: part.percent + '%' }"
+                ></div>
+              </div>
+              <span class="bv-pg-size-value"
+                >{{ formatBytes(part.bytes) }} ({{ part.percent.toFixed(1) }}%)</span
+              >
+            </div>
+          </div>
+
+          <p v-if="!output" class="bv-pg-empty">{{ t.emptyOutput }}</p>
         </div>
       </section>
 
@@ -723,10 +999,11 @@ onMounted(async () => {
 <style scoped>
 .bv-playground {
   margin: 24px 0;
-  padding: 16px;
+  padding: 20px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 12px;
   background: var(--vp-c-bg-soft);
+  max-width: none;
 }
 
 .bv-pg-toolbar {
@@ -839,13 +1116,13 @@ onMounted(async () => {
 }
 
 .bv-pg-pane-input {
-  flex: 1 1 45%;
+  flex: 1 1 38%;
   min-width: 300px;
 }
 
 .bv-pg-pane-output {
-  flex: 1 1 55%;
-  min-width: 350px;
+  flex: 1 1 62%;
+  min-width: 400px;
 }
 
 .bv-pg-pane-console {
@@ -985,6 +1262,50 @@ textarea.bv-pg-code {
 
 .bv-pg-error {
   color: var(--vp-c-danger-1);
+}
+
+.bv-pg-mt {
+  margin-top: 8px;
+}
+
+.bv-pg-size-panel {
+  padding: 12px;
+  background: var(--vp-c-bg-soft);
+  border-radius: 8px;
+}
+
+.bv-pg-size-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.bv-pg-size-label {
+  width: 150px;
+  color: var(--vp-c-text-2);
+}
+
+.bv-pg-size-track {
+  flex: 1;
+  height: 10px;
+  background: var(--vp-c-divider);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.bv-pg-size-fill {
+  height: 100%;
+  background: var(--vp-c-brand-1);
+  border-radius: 5px;
+}
+
+.bv-pg-size-value {
+  width: 110px;
+  text-align: right;
+  color: var(--vp-c-text-1);
+  font-variant-numeric: tabular-nums;
 }
 
 .bv-pg-empty,
