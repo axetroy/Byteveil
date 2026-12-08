@@ -2228,9 +2228,17 @@ export class IRBuilder {
         this.emit({ op: "delete" });
         return;
       }
-      // delete 标识符：sloppy 返回 false；delete 其它表达式：求值后返回 true。
+      // delete 标识符：局部绑定返回 false；未解析标识符 / 隐式全局走
+      // [[Delete]]（可删除属性返回 true，不可删除返回 false）。
       if (argument.type === "Identifier") {
-        this.emit({ op: "push-const", value: false });
+        if (this.analyzed.references.get(argument)) {
+          this.emit({ op: "push-const", value: false });
+          return;
+        }
+        const name = String(field(argument, "name"));
+        this.emit({ op: "load-global", name: "globalThis" });
+        this.emit({ op: "push-const", value: name });
+        this.emit({ op: "delete" });
         return;
       }
       this.compileExpression(argument);

@@ -1373,7 +1373,18 @@ function* run(
         case 57: {
           const k57 = pop(frame.stack);
           const o57 = pop(frame.stack);
-          frame.stack.push(Reflect.deleteProperty(o57, k57));
+          // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
+          if (o57 === null || o57 === undefined) {
+            throw new TypeError("Cannot convert undefined or null to object");
+          }
+          const target57 = Object(o57);
+          const deleted57 = Reflect.deleteProperty(target57, k57);
+          if (frame.strict && !deleted57) {
+            throw new TypeError(
+              `Cannot delete property '${String(k57)}' of ${String(o57)}`,
+            );
+          }
+          frame.stack.push(deleted57);
           break;
         }
         case 70: {
