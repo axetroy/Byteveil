@@ -155,6 +155,34 @@ Code using `eval`, `with`, `new Function()`, special `arguments` usage, certain 
 
 You can trim runtime features to reduce size. If your code doesn't use classes, iterators, etc., you can trim corresponding runtime processors.
 
+### Q: Is there a performance overhead?
+
+Yes. Bytecode must be interpreted by the VM at runtime, which is typically several times slower than native JavaScript, depending on code complexity. We recommend virtualizing only core logic and keeping the rest native.
+
+### Q: How is this different from JavaScript obfuscators (e.g. javascript-obfuscate)?
+
+Standard obfuscators mainly do variable name mangling, string encryption, and control flow flattening—the code is still standard JavaScript executed directly by the engine. Byteveil compiles code into bytecode executed by a built-in VM, changing the code structure fundamentally, making static analysis much harder.
+
+### Q: Can it work with Vite / Rollup / Webpack?
+
+Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject only the needed runtime features. See [Build Plugins](./guide/plugin.md).
+
+### Q: Can I debug virtualized code?
+
+Not directly—the product contains bytecode, not original source. We recommend keeping the unvirtualized source for local development debugging, and enabling virtualization only when building release artifacts.
+
+### Q: Does it support TypeScript?
+
+Byteveil processes JavaScript code after TypeScript compilation. If you use TypeScript, compile it to JS first with tsc or your build tool, then virtualize the generated JS.
+
+### Q: Will the output code be larger?
+
+Yes. The product includes bytecode, runtime code, and source patches, so it's typically larger than the original source. You can enable bytecode compression, constant pool shuffling and other options to reduce size.
+
+### Q: Does it work with source maps?
+
+Yes. The product supports source maps for mapping error stack traces back to original source locations.
+
 ---
 
 ## Related Links

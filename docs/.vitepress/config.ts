@@ -167,6 +167,7 @@ export default defineConfig({
             { text: "编程式 API", link: "/guide/api" },
             { text: "构建插件", link: "/guide/plugin" },
             { text: "语法支持", link: "/guide/supported-syntax" },
+            { text: "名词解释", link: "/guide/glossary" },
             { text: "架构概览", link: "/guide/architecture" },
           ],
         },
