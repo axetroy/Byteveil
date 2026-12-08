@@ -364,6 +364,7 @@ for (const [signature, s] of [...byError].sort((a, b) => b[1].count - a[1].count
   console.log(`         例：${s.examples[0]}`);
 }
 // ── 基线比对（无回退门禁） ──
+// 基线只保留门禁需要的最小字段：counts.pass 与 per-feature 的 total/failed。
 function loadBaseline(path) {
   try {
     return JSON.parse(readFileSync(path, "utf8"));
@@ -372,12 +373,27 @@ function loadBaseline(path) {
   }
 }
 
+function baselinePassOf(b) {
+  return b?.counts?.pass ?? 0;
+}
+
+function baselineFeatureOf(b, name) {
+  const baseByFeature = b?.byFeature || {};
+  const stat = baseByFeature[name];
+  if (!stat) return null;
+  // 兼容旧格式：{ total, failed, byStatus } 或 { total, failed }
+  return {
+    total: stat.total ?? 0,
+    failed: stat.failed ?? 0,
+  };
+}
+
 let regressed = false;
 const baseline = baselineFile ? loadBaseline(baselineFile) : null;
 
 if (baseline) {
   const curPass = counts.pass ?? 0;
-  const basePass = baseline.counts?.pass ?? 0;
+  const basePass = baselinePassOf(baseline);
   if (basePass > 0 && curPass < basePass) {
     regressed = true;
     console.error(
@@ -387,9 +403,8 @@ if (baseline) {
   }
 
   // 按特性分组细粒度比对：同一分组的总数未变时，失败数增加即为回退
-  const baseByFeature = baseline.byFeature || {};
   for (const [name, stat] of byFeature) {
-    const baseStat = baseByFeature[name];
+    const baseStat = baselineFeatureOf(baseline, name);
     if (
       baseStat &&
       stat.total === baseStat.total &&
@@ -405,15 +420,19 @@ if (baseline) {
 }
 
 if (updateBaselineFile) {
+  // 只写入门禁需要的最小字段，避免 baseline 文件过大。
+  const byFeatureMin = Object.fromEntries(
+    [...byFeature].map(([name, stat]) => [
+      name,
+      { total: stat.total, failed: stat.failed },
+    ]),
+  );
   const baselinePayload = {
     generatedAt: new Date().toISOString(),
     feature: feature || null,
     filter: filter || null,
-    counts,
-    skipped,
-    byFeature: Object.fromEntries(byFeature),
-    byDirectory: Object.fromEntries(byDirectory),
-    byError: Object.fromEntries(byError),
+    counts: { pass: counts.pass ?? 0 },
+    byFeature: byFeatureMin,
   };
   writeFileSync(updateBaselineFile, JSON.stringify(baselinePayload, null, 2));
   console.log(`基线已写入：${updateBaselineFile}`);
