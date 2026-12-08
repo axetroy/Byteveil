@@ -42,4 +42,4 @@ features:
 | [Build Plugins](./guide/plugin.md)            | Integrate with Vite / Rollup / Webpack              |
 | [Syntax Support](./guide/supported-syntax.md) | Syntax support matrix by ECMAScript version         |
 | [Glossary](./guide/glossary.md)               | Plain-English explanations of technical terms       |
-| [Architecture](../DESIGN.md)                  | Compiler pipeline, IR, VM Runtime and output format |
+| [Architecture](./guide/architecture.md)       | Compiler pipeline, IR, VM Runtime and output format |

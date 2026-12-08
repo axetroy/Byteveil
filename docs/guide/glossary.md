@@ -189,6 +189,6 @@ Byteveil 处理的是已编译成 JavaScript 的代码。如果你使用 TypeScr
 
 - [快速开始](./getting-started.md) - 快速上手 Byteveil
 - [语法支持](./supported-syntax.md) - 查看哪些语法可以被虚拟化
-- [架构设计](../DESIGN.md) - 深入了解编译器流水线和运行时架构
+- [架构设计](./architecture.md) - 深入了解编译器流水线和运行时架构
 - [命令行（CLI）](./cli.md) - 命令行工具使用说明
 - [编程式 API](./api.md) - 通过 Node.js API 调用 Byteveil

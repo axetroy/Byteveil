@@ -165,7 +165,7 @@ Standard obfuscators mainly do variable name mangling, string encryption, and co
 
 ### Q: Can it work with Vite / Rollup / Webpack?
 
-Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject only the needed runtime features. See [Build Plugins](./guide/plugin.md).
+Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject only the needed runtime features. See [Build Plugins](./plugin.md).
 
 ### Q: Can I debug virtualized code?
 
@@ -189,6 +189,6 @@ Yes. The product supports source maps for mapping error stack traces back to ori
 
 - [Getting Started](./getting-started.md) - Quick start with Byteveil
 - [Syntax Support](./supported-syntax.md) - See which syntax can be virtualized
-- [Architecture](../DESIGN.md) - Deep dive into compiler pipeline and runtime architecture
+- [Architecture](./architecture.md) - Deep dive into compiler pipeline and runtime architecture
 - [Command Line (CLI)](./cli.md) - CLI tool usage
 - [Programmatic API](./api.md) - Use Byteveil via Node.js API
