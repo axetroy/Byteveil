@@ -20,6 +20,7 @@ Byteveil 的核心目标是**提高静态分析成本**，而不是提供密码�
 | [编程式 API](./guide/api.md)            | `obfuscate()` 的完整选项与返回值              |
 | [构建插件](./guide/plugin.md)           | 接入 Vite / Rollup / Webpack                  |
 | [语法支持](./guide/supported-syntax.md) | 按 ECMAScript 版本的支持矩阵与明确边界        |
+| [名词解释](./guide/glossary.md)         | 面向普通开发者的专业术语解释                  |
 | [架构设计](../DESIGN.md)                | 编译器流水线、IR、VM Runtime 与输出格式的全貌 |
 
 ## 仓库结构
