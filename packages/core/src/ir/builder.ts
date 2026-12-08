@@ -778,19 +778,24 @@ export class IRBuilder {
     this.emit({ op: "store-local", binding: this.evalCompletionTemp });
   }
 
-  /** 该语句的完成值是否可能非 empty（empty 声明不覆盖之前的完成值）。 */
+  /** 语句的完成值是否需要在使用前清空：内联 eval 未记录这些语句的完成值。 */
   private statementClearsEvalCompletion(node: Node): boolean {
     switch (node.type) {
-      case "EmptyStatement":
-      case "BlockStatement":
-      case "VariableDeclaration":
-      case "FunctionDeclaration":
-      case "ClassDeclaration":
-      case "LabeledStatement":
-      case "DebuggerStatement":
-        return false;
-      default:
+      case "IfStatement":
+      case "WhileStatement":
+      case "DoWhileStatement":
+      case "ForStatement":
+      case "ForInStatement":
+      case "ForOfStatement":
+      case "SwitchStatement":
         return true;
+      // 标签语句的完成值同其主体（`l: while (…) ;` 仍是空完成）。
+      case "LabeledStatement": {
+        const body = asNode(field(node, "body"));
+        return body !== undefined && this.statementClearsEvalCompletion(body);
+      }
+      default:
+        return false;
     }
   }
 
@@ -927,8 +932,12 @@ export class IRBuilder {
     }
   }
 
-  /** 编译函数声明：生成闭包并绑定到其名（供提升）。 */
-  private compileFunctionDeclaration(node: Node): void {
+  /**
+   * 编译函数声明：生成闭包并绑定到其名（供提升）。
+   * eval 声明的函数在模块函数表中是匿名的（避免未声明标识符按名字解析到它），
+   * 因此这里需要用 set-function-name 补回源码中的名字。
+   */
+  private compileFunctionDeclaration(node: Node, restoreName = false): void {
     const child = this.analyzed.childByNode.get(node);
     if (!child)
       throw new Error("IR build error: missing nested function analysis");
@@ -937,6 +946,8 @@ export class IRBuilder {
     if (!ref)
       throw new Error("IR build error: function declaration missing binding");
     this.emit({ op: "make-closure", function: child.id });
+    if (restoreName && idNode)
+      this.emitSetFunctionName(String(field(idNode, "name")));
     this.storeBinding(ref.binding, ref.depth, true);
   }
 
@@ -949,6 +960,9 @@ export class IRBuilder {
   }
 
   private compileStatement(node: Node): void {
+    // eval 体：if / 循环 / switch 可能以非空完成值结束却未记录该值，
+    // 执行前先清空旧值（UpdateEmpty 语义）；声明与空语句不覆盖旧值。
+    if (this.statementClearsEvalCompletion(node)) this.resetEvalCompletion();
     switch (node.type) {
       case "BlockStatement":
         this.compileBlock(field(node, "body"));
@@ -1366,8 +1380,6 @@ export class IRBuilder {
   }
 
   private compileIf(node: Node): void {
-    // IfStatement 用 UpdateEmpty(..., undefined)：分支的开始清空旧完成值。
-    this.resetEvalCompletion();
     this.compileExpression(asNode(field(node, "test"))!);
     const thenBlock = this.newBlock();
     const elseBlock = this.newBlock();
@@ -1389,7 +1401,6 @@ export class IRBuilder {
   }
 
   private compileWhile(node: Node, label?: string): void {
-    this.resetEvalCompletion();
     const testBlock = this.newBlock();
     const bodyBlock = this.newBlock();
     const exitBlock = this.newBlock();
@@ -1818,7 +1829,6 @@ export class IRBuilder {
   }
 
   private compileFor(node: Node, label?: string): void {
-    this.resetEvalCompletion();
     const init = asNode(field(node, "init"));
     if (init) {
       if (init.type === "VariableDeclaration") this.compileStatement(init);
@@ -1871,7 +1881,6 @@ export class IRBuilder {
   }
 
   private compileSwitch(node: Node): void {
-    this.resetEvalCompletion();
     const discriminant = asNode(field(node, "discriminant"))!;
     const cases = field(node, "cases");
     const caseList: Node[] = Array.isArray(cases)
@@ -2938,15 +2947,14 @@ export class IRBuilder {
     // 返回值取最后一个表达式语句的完成值（无则 undefined）。
     const evalBody = this.analyzed.evalBodies?.get(node);
     if (evalBody) {
-      // eval 的 var 与已存在的词法绑定冲突：执行到 eval 时抛 SyntaxError。
-      if (this.analyzed.evalConflicts?.has(node)) {
+      // eval 体内的早错（如 var 与已存在的词法绑定同名）：执行到 eval 时抛错。
+      const evalError = this.analyzed.evalErrors?.get(node);
+      if (evalError) {
         this.emit({ op: "load-global", name: "SyntaxError" });
-        this.emit({
-          op: "push-const",
-          value: "Identifier has already been declared",
-        });
+        this.emit({ op: "push-const", value: evalError.message });
         this.emit({ op: "construct", argc: 1 });
         this.terminate({ op: "throw" });
+        // 后续代码不可达，但表达式仍须产出一个值。
         this.start(this.newBlock().id);
         this.emit({ op: "push-undefined" });
         return;
@@ -2961,15 +2969,16 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding });
       }
       this.evalCompletionTemp = completion;
+      // eval 顶层函数声明在 eval 开始时创建（提升），先于任何语句执行。
       for (const stmt of evalBody) {
         const s = asNode(stmt);
-        if (!s) continue;
-        // 语句列表的完成值取最后一条有值的语句；有值/undefined 完成的语句
-        // 先清空（empty 的声明与空语句不覆盖之前的值）。
-        if (this.statementClearsEvalCompletion(s)) {
-          this.emit({ op: "push-undefined" });
-          this.emit({ op: "store-local", binding: completion });
-        }
+        if (s?.type === "FunctionDeclaration")
+          this.compileFunctionDeclaration(s, true);
+      }
+      for (const stmt of evalBody) {
+        const s = asNode(stmt);
+        // 函数声明已提升；其完成值为 empty，直接跳过。
+        if (!s || s.type === "FunctionDeclaration") continue;
         this.compileStatement(s);
       }
       this.evalCompletionTemp = previous;

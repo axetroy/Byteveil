@@ -70,6 +70,58 @@ describe("eval（直接内联与宿主调用）", () => {
     expectVM(src, "f", "ab");
   });
 
+  it("eval 顶层函数声明在 eval 开始时提升", () => {
+    const src = `function f() { return eval("g(); function g() { return 5; }"); }`;
+    expectVM(src, "f", 5);
+  });
+
+  it("宽松 eval 的函数声明写入当前变量环境（复用同名 var）", () => {
+    const src = `function f() { var g = 1; eval("function g() { return 4; }"); return typeof g; }`;
+    expectVM(src, "f", "function");
+  });
+
+  it("严格 eval 的函数声明不写入外层变量环境", () => {
+    // 严格 eval 有独立变量环境：同名 var 不被 eval 的函数声明覆盖。
+    const src = `function f() { "use strict"; var g = 1; eval("function g() { return 4; }"); return g; }`;
+    expectVM(src, "f", 1);
+  });
+
+  it("函数声明先于语句执行：var 初始化式可覆盖函数值", () => {
+    const src = `function f() { return eval("var g = 1; function g() { return 2; } g"); }`;
+    expectVM(src, "f", 1);
+  });
+
+  it("eval 声明的函数在 eval 执行前不可见", () => {
+    // 运行时不能按名字把模块函数当成全局：声明前 typeof 仍为 undefined。
+    const src = `function f() { var before = typeof g; eval("function g() { return 1; }"); return before + ":" + typeof g; }`;
+    expectVM(src, "f", "undefined:function");
+  });
+
+  it("eval 声明的函数保留源码中的 name", () => {
+    const src = `function f() { return eval("function g() { return 1; } g.name"); }`;
+    expectVM(src, "f", "g");
+  });
+
+  it("块级函数声明仍可执行（回退宿主 eval）", () => {
+    const src = `function f() { eval("{ function h() { return 6; } }"); return "ok"; }`;
+    expectVM(src, "f", "ok");
+  });
+
+  it("eval 自身顶层词法声明与 var 同名抛 SyntaxError", () => {
+    const src = `function f() { try { eval("let x; var x;"); return "no"; } catch (e) { return e instanceof SyntaxError; } }`;
+    expectVM(src, "f", true);
+  });
+
+  it("eval 内早错在 eval 执行时抛出，而非函数调用时", () => {
+    const src = `function g() { var side = 0; function f() { side = 1; eval("let x; var x;"); } try { f(); } catch (e) { return side === 1 && e instanceof SyntaxError; } return "no"; }`;
+    expectVM(src, "g", true);
+  });
+
+  it("标签循环的空完成值不保留旧值", () => {
+    const src = `function f() { return eval("1; l: while (false) ;"); }`;
+    expectVM(src, "f", undefined);
+  });
+
   it("形参默认值中的 eval 声明同名 var 抛 SyntaxError", () => {
     const src = `function f() { var g = function* (a = eval("var a = 42")) {}; try { g(); return "no"; } catch (e) { return e instanceof SyntaxError; } }`;
     expectVM(src, "f", true);

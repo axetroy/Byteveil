@@ -205,8 +205,8 @@ export interface AnalyzedFunction {
   evalBodies?: Map<Node, Node[]>;
   /** 严格 eval 的 var 绑定：每次执行 eval 时重新初始化为 undefined。 */
   evalVars?: Map<Node, BindingId[]>;
-  /** 内联 eval 在运行时应抛 SyntaxError 的节点（var 与已存在的词法绑定冲突）。 */
-  evalConflicts?: Set<Node>;
+  /** 内联 eval 在运行时应抛出的早错（执行到该 eval 时抛出）。 */
+  evalErrors?: Map<Node, Error>;
   /** 编译期检测到的早错（如重复 let/const、var 与词法绑定同名等）。
    * 由运行时在函数入口抛出，避免编译期直接失败导致测试无法捕获。 */
   earlyError?: Error;
@@ -228,6 +228,8 @@ interface FuncContext {
   paramNames?: Set<string>;
   /** 严格 eval 的 var 目标作用域（仅分析 eval 体期间设置，不泄漏到外层）。 */
   evalVarScope?: Scope;
+  /** 正在分析的 eval 节点：其体内的早错须延迟到 eval 执行时抛出。 */
+  evalNode?: Node;
 }
 
 /**
@@ -359,8 +361,17 @@ export class ScopeAnalyzer {
     return id;
   }
 
-  /** 记录早错（仅记录第一个，后续编译继续，由运行时在函数入口抛出）。 */
+  /** 记录早错（仅记录第一个，后续编译继续，由运行时抛出）。 */
   private recordEarlyError(ctx: FuncContext, message: string): void {
+    // eval 体内的早错属于该 eval 代码本身：须在 eval 执行时抛出，
+    // 不能提前到外层函数入口（否则调用函数就抛错）。
+    if (ctx.evalNode !== undefined) {
+      if (!ctx.analyzed.evalErrors) ctx.analyzed.evalErrors = new Map();
+      if (!ctx.analyzed.evalErrors.has(ctx.evalNode)) {
+        ctx.analyzed.evalErrors.set(ctx.evalNode, new SyntaxError(message));
+      }
+      return;
+    }
     if (!ctx.analyzed.earlyError) {
       ctx.analyzed.earlyError = new SyntaxError(message);
     }
@@ -1339,12 +1350,14 @@ export class ScopeAnalyzer {
         const idNode = asNode(field(node, "id"));
         if (idNode && !this.predeclared.has(idNode)) {
           this.predeclared.add(idNode);
-          this.declare(
+          const binding = this.declare(
             ctx,
             ctx.currentScope,
             String(field(idNode, "name")),
             "let",
           );
+          // 登记引用：类声明语句处按此复用绑定，避免重复声明。
+          ctx.analyzed.references.set(idNode, { binding, depth: 0 });
         }
         continue;
       }
@@ -1442,11 +1455,14 @@ export class ScopeAnalyzer {
       case "FunctionDeclaration": {
         const idNode = asNode(field(node, "id"));
         const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
-        // 块入口预声明的函数绑定须复用（否则闭包存入新绑定、调用读到未初始化的旧绑定）。
-        const bid =
-          idNode && this.predeclared.has(idNode)
-            ? ctx.currentScope.bindings.get(name)!
-            : this.declare(ctx, ctx.currentScope, name, "function");
+        // 已预声明的函数绑定须复用（否则闭包存入新绑定、调用读到未初始化的旧绑定）：
+        // 绑定可能位于当前块，也可能位于变量环境（eval 顶层函数声明）。
+        const hoisted = idNode
+          ? ctx.analyzed.references.get(idNode)
+          : undefined;
+        const bid = hoisted
+          ? hoisted.binding
+          : this.declare(ctx, ctx.currentScope, name, "function");
         if (idNode) {
           ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
         }
@@ -1464,10 +1480,12 @@ export class ScopeAnalyzer {
         const idNode = asNode(field(node, "id"));
         const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
         // 已在块入口预声明（TDZ）则复用现有绑定，否则就地声明。
-        const bid =
-          idNode && this.predeclared.has(idNode)
-            ? ctx.currentScope.bindings.get(name)!
-            : this.declare(ctx, ctx.currentScope, name, "let");
+        const hoisted = idNode
+          ? ctx.analyzed.references.get(idNode)
+          : undefined;
+        const bid = hoisted
+          ? hoisted.binding
+          : this.declare(ctx, ctx.currentScope, name, "let");
         if (idNode) {
           ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
         }
@@ -1635,9 +1653,10 @@ export class ScopeAnalyzer {
 
   // —— 表达式遍历 ——
   /**
-   * 把 sloppy 模式下的“直接 eval('字面量')”在编译期内联：eval 体与当前函数
-   * 共享词法环境，因此可读写外层绑定、var 声明进入当前函数作用域。
-   * 严格 eval 有独立变量环境，非字面量参数仍交给宿主 eval。
+   * 把直接 eval("字面量") 在编译期内联：eval 体与当前函数共享词法环境，
+   * 因此可读写外层绑定；sloppy 的 var / 顶层函数声明进入当前变量环境，
+   * 严格 eval 则落在 eval 自己的变量环境。非字面量参数、间接 eval、
+   * 块级函数声明与 try 语句仍交给宿主 eval。
    */
   private literalEvalBody(node: Node, ctx: FuncContext): boolean {
     if (ctx.analyzed.evalBodies?.has(node)) return true;
@@ -1660,6 +1679,11 @@ export class ScopeAnalyzer {
     }
     const text = String(field(arg, "value"));
     if (text.length === 0 || text.length > 65536) return false;
+    // 分析 eval 体期间会临时切换到 eval 作用域；任何提前退出都须恢复，
+    // 否则后续语句会被错误地解析到 eval 内部的绑定。
+    const savedScope = ctx.currentScope;
+    const savedEvalVarScope = ctx.evalVarScope;
+    const savedEvalNode = ctx.evalNode;
     try {
       // 严格调用方的 eval 代码也按严格模式解析：借助指令前缀让 Acorn
       // 拒绝严格模式保留字（如 var let = 1），失败时仍交给宿主 eval 抛错。
@@ -1729,15 +1753,22 @@ export class ScopeAnalyzer {
             return;
         }
       };
-      let hasFunctionDeclaration = false;
+      // 块级函数声明（Annex B 提升语义）暂不支持，交给宿主 eval。
+      let hasNestedFunctionDeclaration = false;
       let hasTryStatement = false;
-      const visitVarDecls = (statement: Node): void => {
+      const visitVarDecls = (statement: Node, topLevel: boolean): void => {
         if (statement.type === "FunctionDeclaration") {
-          hasFunctionDeclaration = true;
+          if (!topLevel) {
+            hasNestedFunctionDeclaration = true;
+            return;
+          }
+          // 顶层函数声明与 var 一样进入变量环境，须参与同名冲突检查。
+          const idNode = asNode(field(statement, "id"));
+          if (idNode) varNames.push(String(field(idNode, "name")));
+          return;
         }
         if (statement.type === "TryStatement") hasTryStatement = true;
         if (
-          statement.type === "FunctionDeclaration" ||
           statement.type === "FunctionExpression" ||
           statement.type === "ArrowFunctionExpression"
         ) {
@@ -1772,24 +1803,23 @@ export class ScopeAnalyzer {
           if (Array.isArray(child)) {
             for (const item of child) {
               const c = asNode(item);
-              if (c) visitVarDecls(c);
+              if (c) visitVarDecls(c, false);
             }
           } else {
             const c = asNode(child);
-            if (c) visitVarDecls(c);
+            if (c) visitVarDecls(c, false);
           }
         }
       };
       for (const stmt of body) {
         const s = asNode(stmt);
-        if (s) visitVarDecls(s);
+        if (s) visitVarDecls(s, true);
       }
-      // eval 中的函数声明需要泄漏到当前变量环境（sloppy）或 eval 局部，
-      // 当前内联模型未区分块级函数提升，交给宿主 eval。
-      if (hasFunctionDeclaration) return false;
+      if (hasNestedFunctionDeclaration) return false;
       // finally/break/continue 的完成值合并规则较细，交给宿主 eval 处理。
       if (hasTryStatement) return false;
-      let lexicalConflict = false;
+      // 与已存在的 let/const 同名时，规范在 eval 执行时抛 SyntaxError。
+      let conflictName: string | undefined;
       if (!callerStrict) {
         for (const name of varNames) {
           // 参数初始化器中的 eval 声明同名 var 是早错（参数环境与 var 环境冲突）。
@@ -1800,8 +1830,6 @@ export class ScopeAnalyzer {
             );
             continue;
           }
-          // 与已存在的 let/const 冲突时，规范在 eval 执行时抛 SyntaxError；
-          // 记录运行时检查，避免早错模型提前到函数调用时抛。
           if (ctx.paramNames?.has(name)) continue;
           // 从当前作用域向外查找同名词法绑定（含函数体的独立词法环境）。
           let scope: Scope | undefined = ctx.currentScope;
@@ -1810,7 +1838,7 @@ export class ScopeAnalyzer {
             if (existing) {
               const info = this.bindings.get(existing);
               if (info?.kind === "let" || info?.kind === "const") {
-                lexicalConflict = true;
+                conflictName = name;
               }
               break;
             }
@@ -1829,17 +1857,68 @@ export class ScopeAnalyzer {
       const evalScope = this.createScope("block", ctx.currentScope.id, ctx.id);
       const prevScope = ctx.currentScope;
       const prevEvalVarScope = ctx.evalVarScope;
+      const prevEvalNode = ctx.evalNode;
       // 冲突时 var 隔离在 eval 作用域，避免被早错检查当作与词法绑定重复声明。
-      if (callerStrict || lexicalConflict) ctx.evalVarScope = evalScope;
-      ctx.currentScope = evalScope;
-      this.visitStatements(body, ctx, false);
-      ctx.currentScope = prevScope;
-      if (lexicalConflict) {
-        if (!ctx.analyzed.evalConflicts) ctx.analyzed.evalConflicts = new Set();
-        ctx.analyzed.evalConflicts.add(node);
+      if (callerStrict || conflictName !== undefined) {
+        ctx.evalVarScope = evalScope;
       }
+      ctx.currentScope = evalScope;
+      // 此后的早错属于 eval 代码本身，须在 eval 执行时抛出。
+      ctx.evalNode = node;
+      if (conflictName !== undefined) {
+        this.recordEarlyError(
+          ctx,
+          `Identifier '${conflictName}' has already been declared`,
+        );
+      }
+      // eval 顶层函数声明提升到变量环境（sloppy）或 eval 自己的变量环境
+      // （strict），运行期在 eval 开始时创建闭包；提前登记也避免了
+      // visitStatements 把它当作块级函数预声明成 let。
+      for (const stmt of body) {
+        const s = asNode(stmt);
+        if (s?.type !== "FunctionDeclaration") continue;
+        const idNode = asNode(field(s, "id"));
+        if (!idNode) continue;
+        const binding = this.declare(
+          ctx,
+          evalScope,
+          String(field(idNode, "name")),
+          "function",
+        );
+        ctx.analyzed.references.set(idNode, { binding, depth: 0 });
+        this.predeclared.add(idNode);
+      }
+      this.visitStatements(body, ctx, false);
+      // eval 声明的函数不能以名字出现在模块函数表中：运行时的未声明标识符
+      // 回退会按名字查找模块函数，否则 `func(); eval("function func(){}")`
+      // 会在声明前就解析到函数（原生应抛 ReferenceError）。这里改登记为
+      // 匿名，运行期创建闭包后再用 set-function-name 还原真正的 name。
+      for (const stmt of body) {
+        const s = asNode(stmt);
+        if (s?.type !== "FunctionDeclaration") continue;
+        const child = ctx.analyzed.childByNode.get(s);
+        if (child) child.name = "";
+      }
+      ctx.currentScope = prevScope;
+      ctx.evalVarScope = prevEvalVarScope;
+      // sloppy 下 var/函数与 eval 自身顶层词法声明同名也是早错；
+      // 严格 eval 共用同一变量环境，declare 已检测。
+      if (!callerStrict && conflictName === undefined) {
+        for (const name of varNames) {
+          const existing = evalScope.bindings.get(name);
+          const info =
+            existing === undefined ? undefined : this.bindings.get(existing);
+          if (info?.kind === "let" || info?.kind === "const") {
+            this.recordEarlyError(
+              ctx,
+              `Identifier '${name}' has already been declared`,
+            );
+            break;
+          }
+        }
+      }
+      ctx.evalNode = prevEvalNode;
       if (callerStrict) {
-        ctx.evalVarScope = prevEvalVarScope;
         const evalVars: BindingId[] = [];
         for (const binding of evalScope.bindings.values()) {
           const info = this.bindings.get(binding);
@@ -1850,6 +1929,10 @@ export class ScopeAnalyzer {
       }
       return true;
     } catch {
+      // 分析失败时恢复上下文，交给宿主 eval 处理。
+      ctx.currentScope = savedScope;
+      ctx.evalVarScope = savedEvalVarScope;
+      ctx.evalNode = savedEvalNode;
       return false;
     }
   }
