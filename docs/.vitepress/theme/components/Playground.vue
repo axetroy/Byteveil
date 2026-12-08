@@ -613,15 +613,15 @@ async function run(): Promise<void> {
       const runNative = new Function("console", nativeSource);
       const nativeConsole = {
         log: (...args: unknown[]) =>
-          nativeLogs.value.push(...args.map(formatValue)),
+          nativeLogs.value.push(args.map(formatValue).join(" ")),
         info: (...args: unknown[]) =>
-          nativeLogs.value.push(...args.map(formatValue)),
+          nativeLogs.value.push(args.map(formatValue).join(" ")),
         debug: (...args: unknown[]) =>
-          nativeLogs.value.push(...args.map(formatValue)),
+          nativeLogs.value.push(args.map(formatValue).join(" ")),
         warn: (...args: unknown[]) =>
-          nativeLogs.value.push("[warn] ", ...args.map(formatValue)),
+          nativeLogs.value.push("[warn] " + args.map(formatValue).join(" ")),
         error: (...args: unknown[]) =>
-          nativeLogs.value.push("[error] ", ...args.map(formatValue)),
+          nativeLogs.value.push("[error] " + args.map(formatValue).join(" ")),
       };
       runNative(nativeConsole);
     } catch (err) {
