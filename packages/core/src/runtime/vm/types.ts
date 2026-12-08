@@ -64,6 +64,8 @@ export interface VMFrame {
   isConstruct?: boolean;
   strict: boolean;
   brand?: Value;
+  /** 当前帧对应的函数句柄（用于 NFE 名称绑定初始化）。 */
+  callee?: Value;
   argumentsObject?: Value[];
   /** IteratorStep 失败时为真：next() 抛错不应触发 IteratorClose。 */
   skipIteratorClose?: boolean;

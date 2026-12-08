@@ -533,6 +533,11 @@ export class BytecodeBuilder {
     this.emitOperand(binding);
     return this;
   }
+  initFnName(slot: number): this {
+    this.emit(OP.INIT_FN_NAME);
+    this.emitOperand(slot);
+    return this;
+  }
   checkConstructor(): this {
     this.emit(OP.CHECK_CONSTRUCTOR);
     return this;

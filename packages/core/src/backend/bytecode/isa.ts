@@ -141,6 +141,8 @@ export const OP = {
   CHECK_CONSTRUCTOR: 106,
   /** for-in 键快照：按规范枚举自身与原型链的可枚举字符串键（null/undefined 视为空）。 */
   FOR_IN_KEYS: 107,
+  /** 初始化命名函数表达式名称绑定：将当前函数句柄写入指定槽并标记 fnNameBinding。 */
+  INIT_FN_NAME: 108,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -198,6 +200,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.INIT_BINDING]: { name: "INIT_BINDING", operand: "slot" },
   [OP.CHECK_CONSTRUCTOR]: { name: "CHECK_CONSTRUCTOR", operand: "none" },
   [OP.FOR_IN_KEYS]: { name: "FOR_IN_KEYS", operand: "none" },
+  [OP.INIT_FN_NAME]: { name: "INIT_FN_NAME", operand: "slot" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

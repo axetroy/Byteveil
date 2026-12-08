@@ -7,6 +7,9 @@
  */
 
 export type BindingId = number;
+
+/** 命名函数表达式（NFE）名称绑定的 BindingId 集合。 */
+export const fnNameBindingIds = new Set<BindingId>();
 export type ScopeId = number;
 
 export type BindingKind = "var" | "let" | "const" | "parameter" | "function";

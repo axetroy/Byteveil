@@ -20,6 +20,7 @@ import type {
   IRInstruction,
   Terminator,
 } from "./nodes.js";
+import { fnNameBindingIds } from "../analysis/binding.js";
 import { stackEffect } from "./verifier.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
@@ -330,7 +331,8 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
       if (
         current.op === "store-local" &&
         next?.op === "load-local" &&
-        current.binding === next.binding
+        current.binding === next.binding &&
+        !fnNameBindingIds.has(current.binding)
       ) {
         output.push({ op: "dup" }, current);
         i += 1;

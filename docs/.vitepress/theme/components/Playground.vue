@@ -312,7 +312,8 @@ const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
-type TabId = "output" | "ir" | "context" | "stack" | "diff" | "bytecode" | "size";
+type TabId =
+  "output" | "ir" | "context" | "stack" | "diff" | "bytecode" | "size";
 
 const activeTab = ref<TabId>("output");
 
@@ -536,16 +537,21 @@ async function run(): Promise<void> {
       const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
       const runNative = new Function("console", nativeSource);
       const nativeConsole = {
-        log: (...args: unknown[]) => nativeLogs.value.push(...args.map(formatValue)),
-        info: (...args: unknown[]) => nativeLogs.value.push(...args.map(formatValue)),
-        debug: (...args: unknown[]) => nativeLogs.value.push(...args.map(formatValue)),
-        warn: (...args: unknown[]) => nativeLogs.value.push("[warn] ", ...args.map(formatValue)),
-        error: (...args: unknown[]) => nativeLogs.value.push("[error] ", ...args.map(formatValue)),
+        log: (...args: unknown[]) =>
+          nativeLogs.value.push(...args.map(formatValue)),
+        info: (...args: unknown[]) =>
+          nativeLogs.value.push(...args.map(formatValue)),
+        debug: (...args: unknown[]) =>
+          nativeLogs.value.push(...args.map(formatValue)),
+        warn: (...args: unknown[]) =>
+          nativeLogs.value.push("[warn] ", ...args.map(formatValue)),
+        error: (...args: unknown[]) =>
+          nativeLogs.value.push("[error] ", ...args.map(formatValue)),
       };
       runNative(nativeConsole);
     } catch (err) {
       nativeLogs.value.push(
-        `Error: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
+        `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
       );
     }
 
@@ -575,7 +581,7 @@ async function run(): Promise<void> {
     } catch (err) {
       bytecodeHex.value = "";
       bytecodeDisasm.value = String(
-        err instanceof Error ? err.stack ?? err.message : err,
+        err instanceof Error ? (err.stack ?? err.message) : err,
       );
     }
 
@@ -617,16 +623,24 @@ function renderDiff(): string {
   const vm = logs.value;
   const n = Math.max(native.length, vm.length);
   const lines: string[] = [];
-  lines.push("┌─────────────────────────────────┬─────────────────────────────────┐");
-  lines.push("│           Native                │             VM                  │");
-  lines.push("├─────────────────────────────────┼─────────────────────────────────┤");
+  lines.push(
+    "┌─────────────────────────────────┬─────────────────────────────────┐",
+  );
+  lines.push(
+    "│           Native                │             VM                  │",
+  );
+  lines.push(
+    "├─────────────────────────────────┼─────────────────────────────────┤",
+  );
   for (let i = 0; i < n; i++) {
     const left = (native[i] ?? "").padEnd(33);
     const right = (vm[i] ?? "").padEnd(33);
     const mark = native[i] === vm[i] ? "  " : " ●";
     lines.push(`│ ${left}│ ${right}${mark} │`);
   }
-  lines.push("└─────────────────────────────────┴─────────────────────────────────┘");
+  lines.push(
+    "└─────────────────────────────────┴─────────────────────────────────┘",
+  );
   if (native.length !== vm.length) {
     lines.push(
       `提示：原生 ${native.length} 行 vs VM ${vm.length} 行（“●” 表示两侧不一致）`,
@@ -655,8 +669,16 @@ function computeSizeBreakdown(code: string): SizePart[] {
 
   const runtimeBytes = total - bytecodeBytes;
   return [
-    { label: "字节码", bytes: bytecodeBytes, percent: (bytecodeBytes / total) * 100 },
-    { label: "运行时 + 包装器", bytes: runtimeBytes, percent: (runtimeBytes / total) * 100 },
+    {
+      label: "字节码",
+      bytes: bytecodeBytes,
+      percent: (bytecodeBytes / total) * 100,
+    },
+    {
+      label: "运行时 + 包装器",
+      bytes: runtimeBytes,
+      percent: (runtimeBytes / total) * 100,
+    },
   ];
 }
 
@@ -666,13 +688,15 @@ async function copyOutput(): Promise<void> {
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
   else if (activeTab.value === "stack") text = renderStack(stackFrames.value);
   else if (activeTab.value === "diff") text = renderDiff();
-  else if (activeTab.value === "bytecode") text = bytecodeHex.value || bytecodeDisasm.value || "";
+  else if (activeTab.value === "bytecode")
+    text = bytecodeHex.value || bytecodeDisasm.value || "";
   else if (activeTab.value === "size") {
     text = sizeBreakdown.value
-      .map((p) => `${p.label}: ${formatBytes(p.bytes)} (${p.percent.toFixed(1)}%)`)
+      .map(
+        (p) => `${p.label}: ${formatBytes(p.bytes)} (${p.percent.toFixed(1)}%)`,
+      )
       .join("\n");
-  }
-  else text = output.value;
+  } else text = output.value;
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
@@ -960,7 +984,9 @@ onMounted(async () => {
                 ></div>
               </div>
               <span class="bv-pg-size-value"
-                >{{ formatBytes(part.bytes) }} ({{ part.percent.toFixed(1) }}%)</span
+                >{{ formatBytes(part.bytes) }} ({{
+                  part.percent.toFixed(1)
+                }}%)</span
               >
             </div>
           </div>

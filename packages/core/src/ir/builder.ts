@@ -153,6 +153,10 @@ export class IRBuilder {
         this.emit({ op: "mark-tdz", binding: binding.id });
       }
     }
+    // 命名函数表达式名称绑定：在函数入口初始化为当前函数句柄并标记 fnNameBinding。
+    if (this.analyzed.fnNameBindingId !== undefined) {
+      this.emit({ op: "init-fn-name", binding: this.analyzed.fnNameBindingId });
+    }
     this.compilePrologue();
     // 早错：若编译期检测到早错（如重复 let/const、var 与词法绑定同名等），
     // 在函数入口处抛出 SyntaxError，由调用方捕获（与原生 JS 在调用时抛错一致）。

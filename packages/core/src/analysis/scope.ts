@@ -14,6 +14,7 @@ import {
   type Node,
 } from "../frontend/parser/ast-types.js";
 import { AcornParserAdapter } from "../frontend/parser/acorn-adapter.js";
+import { fnNameBindingIds } from "./binding.js";
 import type { Binding, BindingId, BindingKind, ScopeId } from "./binding.js";
 
 export type ScopeKind = "function" | "block" | "class";
@@ -201,6 +202,10 @@ export interface AnalyzedFunction {
   newTargetBinding?: BindingId;
   /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
   isDerivedConstructor: boolean;
+  /** 命名函数表达式名称绑定的 BindingId（若为 NFE）。 */
+  fnNameBindingId?: BindingId;
+  /** 是否为命名函数表达式。 */
+  isNamedFunctionExpression?: boolean;
   /** 编译期可内联的直接 eval（字面量参数 → 解析后的语句）。 */
   evalBodies?: Map<Node, Node[]>;
   /** 严格 eval 的 var 绑定：每次执行 eval 时重新初始化为 undefined。 */
@@ -460,6 +465,7 @@ export class ScopeAnalyzer {
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
       isDerivedConstructor: false,
+      isNamedFunctionExpression: false,
       // 私有名是词法作用域的：嵌套函数 / 类的方法都能访问外层类的私有名。
       // 显式传入的 classInfo（当前函数正是某个类的方法）优先，否则继承父函数。
       classInfo: classInfo ?? parent?.analyzed.classInfo,
@@ -476,6 +482,19 @@ export class ScopeAnalyzer {
       analyzed,
       isArrow: fn.type === "ArrowFunctionExpression",
     };
+
+    // 命名函数表达式（NFE）：在函数自身作用域中声明名称绑定，初始化为函数句柄。
+    // 严格模式赋值抛 TypeError，非严格静默忽略（运行时 fnNameBinding 标志）。
+    const isNamedExpr = fn.type === "FunctionExpression" && fn.id !== null;
+    if (isNamedExpr) {
+      const nfeName = functionName(fn);
+      if (nfeName && nfeName !== "<anonymous>") {
+        const bid = this.declare(ctx, functionScope, nfeName, "let");
+        analyzed.fnNameBindingId = bid;
+        analyzed.isNamedFunctionExpression = true;
+        fnNameBindingIds.add(bid);
+      }
+    }
 
     // 非箭头函数：声明隐藏 @this 绑定，用于词法 this 捕获（箭头函数经 up-scope 引用）。
     // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。

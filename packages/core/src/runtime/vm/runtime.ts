@@ -69,6 +69,7 @@ function makeGeneratorObject(
     frames.length = 0;
     frames.push = Array.prototype.push;
     frames.pop = Array.prototype.pop;
+    const actualCallee = callee ?? rt.makeFunction(fid, env, undefined, brand);
     pushFrame(
       frames,
       rt.module,
@@ -81,6 +82,7 @@ function makeGeneratorObject(
       undefined,
       undefined,
       brand,
+      actualCallee,
     );
     frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
     const prologueGen = run(
@@ -95,6 +97,7 @@ function makeGeneratorObject(
       undefined,
       frames,
       brand,
+      actualCallee,
     );
     prologueGen.next();
     frames[0]!.pauseAt = undefined;
@@ -279,6 +282,7 @@ function pushFrame(
   startOverride: number | undefined,
   endOverride: number | undefined,
   brand: Value,
+  callee?: Value,
 ) {
   const fn = module.functions[fid];
   if (!fn) {
@@ -337,6 +341,7 @@ function pushFrame(
     derived: (fn.flags & 16) !== 0,
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
+    callee: callee,
   });
 }
 
@@ -352,6 +357,7 @@ function* run(
   endOverride?: number | undefined,
   existingFrames?: VMFrame[] | undefined,
   brand?: Value,
+  callee?: Value,
 ): Generator<unknown, unknown, unknown> {
   const module = rt.module;
   const frames = (existingFrames || []) as VMFrame[];
@@ -372,6 +378,7 @@ function* run(
       startOverride,
       endOverride,
       brand,
+      callee,
     );
   }
   while (frames.length > 0) {
@@ -426,6 +433,15 @@ function* run(
           const c4 = resolveCell(frame, 0, s4);
           if (c4.constant === true) {
             throw new TypeError("Assignment to constant variable");
+          }
+          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
+          if (c4.fnNameBinding === true) {
+            const v4 = pop(frame.stack);
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            void v4;
+            break;
           }
           // TDZ：对 let/const/class 绑定赋值时，若尚未初始化则抛 ReferenceError。
           if (c4.tdz === true && !c4.initialized) {
@@ -698,6 +714,7 @@ function* run(
               initialized: oldCell ? oldCell.initialized : false,
               constant: oldCell?.constant,
               tdz: oldCell?.tdz,
+              fnNameBinding: oldCell?.fnNameBinding,
             },
             writable: true,
             enumerable: true,
@@ -769,6 +786,7 @@ function* run(
                 undefined,
                 undefined,
                 callee.brand,
+                callee,
               );
             }
           } else {
@@ -915,6 +933,15 @@ function* run(
           if (c37.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
+          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
+          if (c37.fnNameBinding === true) {
+            const v37 = pop(frame.stack);
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            void v37;
+            break;
+          }
           if (c37.tdz === true && !c37.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -977,6 +1004,7 @@ function* run(
                   undefined,
                   undefined,
                   ccallee.prototype,
+                  ccallee,
                 );
                 const ctorFrame = frames[frames.length - 1]!;
                 ctorFrame.isConstruct = true;
@@ -1082,6 +1110,7 @@ function* run(
               undefined,
               undefined,
               sccallee.prototype,
+              sccallee,
             );
             frames[frames.length - 1]!.constructResult =
               (scmeta!.flags & 16) !== 0 ? undefined : scthis;
@@ -1386,6 +1415,15 @@ function* run(
           frame.stack.push(forInKeys(pop(frame.stack)));
           break;
         }
+        case 108: {
+          // INIT_FN_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
+          const slot108 = r.readOperand();
+          const c108 = resolveCell(frame, 0, slot108);
+          c108.value = frame.callee;
+          c108.initialized = true;
+          c108.fnNameBinding = true;
+          break;
+        }
         default: {
           // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
           const fh = rt.featureHandlers?.[op];
@@ -1534,6 +1572,7 @@ class Runtime {
       frames.length = 0;
       frames.push = Array.prototype.push;
       frames.pop = Array.prototype.pop;
+      const callee = this.makeFunction(fid, captured, home, brand);
       pushFrame(
         frames,
         this.module,
@@ -1546,6 +1585,7 @@ class Runtime {
         undefined,
         undefined,
         brand,
+        callee,
       );
       frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
       const prologueGen = run(
@@ -1560,6 +1600,7 @@ class Runtime {
         undefined,
         frames,
         brand,
+        callee,
       );
       prologueGen.next();
       frames[0]!.pauseAt = undefined;
@@ -1780,6 +1821,7 @@ class Runtime {
       undefined,
       undefined,
       brand,
+      callee,
     );
     let step = gen.next();
     while (!step.done) {
@@ -1871,7 +1913,21 @@ const ByteveilRuntime = {
           rt.drive();
           return p;
         }
-        const gen = run(rt, fid, args, thisArg);
+        const callee = rt.makeFunction(fid, undefined, undefined, undefined);
+        const gen = run(
+          rt,
+          fid,
+          args,
+          thisArg,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          callee,
+        );
         const step = gen.next();
         while (!step.done) {
           throw new Error(

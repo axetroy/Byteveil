@@ -307,6 +307,9 @@ function emitInstruction(
     case "init-binding":
       builder.initBinding(requireSlot(slotOf, instruction.binding));
       return;
+    case "init-fn-name":
+      builder.initFnName(requireSlot(slotOf, instruction.binding));
+      return;
     case "check-constructor":
       builder.checkConstructor();
       return;

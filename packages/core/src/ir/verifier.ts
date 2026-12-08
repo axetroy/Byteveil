@@ -50,6 +50,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "init-binding":
       return -1;
+    case "init-fn-name":
+      return 0;
     case "check-constructor":
       return -1;
     case "for-in-keys":
@@ -354,6 +356,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             break;
           case "store-local":
           case "init-binding":
+          case "init-fn-name":
           case "mark-const":
             current.add(ins.binding);
             break;

@@ -12,6 +12,8 @@ export interface Cell {
   constant?: boolean;
   /** let/const/class 绑定：初始化前读写都抛 ReferenceError（TDZ）。 */
   tdz?: boolean;
+  /** 命名函数表达式名称绑定：赋值严格抛 TypeError，非严格静默忽略。 */
+  fnNameBinding?: boolean;
 }
 
 export interface EnvironmentRecord {
