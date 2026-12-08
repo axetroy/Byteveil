@@ -278,6 +278,15 @@ function emitInstruction(
     case "update-numeric":
       builder.updateNumeric(instruction.delta);
       return;
+    case "load-template-cache":
+      builder.loadTemplateCache(instruction.site);
+      return;
+    case "store-template-cache":
+      builder.storeTemplateCache(instruction.site);
+      return;
+    case "make-template-object":
+      builder.makeTemplateObject();
+      return;
     case "define-field":
       builder.defineField();
       return;

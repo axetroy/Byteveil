@@ -295,6 +295,20 @@ export class BytecodeBuilder {
     this.emit(delta === 1 ? OP.INC_NUMERIC : OP.DEC_NUMERIC);
     return this;
   }
+  loadTemplateCache(site: number): this {
+    this.emit(OP.LOAD_TEMPLATE_CACHE);
+    this.emitOperand(this.addConstant(site));
+    return this;
+  }
+  storeTemplateCache(site: number): this {
+    this.emit(OP.STORE_TEMPLATE_CACHE);
+    this.emitOperand(this.addConstant(site));
+    return this;
+  }
+  makeTemplateObject(): this {
+    this.emit(OP.MAKE_TEMPLATE_OBJECT);
+    return this;
+  }
   defineField(): this {
     this.emit(OP.DEFINE_FIELD);
     return this;

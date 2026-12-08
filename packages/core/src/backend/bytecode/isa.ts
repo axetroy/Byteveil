@@ -149,6 +149,12 @@ export const OP = {
   INC_NUMERIC: 110,
   /** 数值自减：弹出 number/bigint，压回 -1（BigInt 用 -1n）。 */
   DEC_NUMERIC: 111,
+  /** 读取按源码位置缓存的模板对象；未命中时压入 undefined。 */
+  LOAD_TEMPLATE_CACHE: 112,
+  /** 写入模板对象缓存（弹出对象后压回，便于继续使用）。 */
+  STORE_TEMPLATE_CACHE: 113,
+  /** 用 cooked/raw 数组构造冻结的模板对象（raw 为不可枚举/不可写/不可配置）。 */
+  MAKE_TEMPLATE_OBJECT: 114,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -210,6 +216,15 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.TO_NUMERIC]: { name: "TO_NUMERIC", operand: "none" },
   [OP.INC_NUMERIC]: { name: "INC_NUMERIC", operand: "none" },
   [OP.DEC_NUMERIC]: { name: "DEC_NUMERIC", operand: "none" },
+  [OP.LOAD_TEMPLATE_CACHE]: { name: "LOAD_TEMPLATE_CACHE", operand: "const" },
+  [OP.STORE_TEMPLATE_CACHE]: {
+    name: "STORE_TEMPLATE_CACHE",
+    operand: "const",
+  },
+  [OP.MAKE_TEMPLATE_OBJECT]: {
+    name: "MAKE_TEMPLATE_OBJECT",
+    operand: "none",
+  },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

@@ -1150,6 +1150,32 @@ function* run(
           );
           break;
         }
+        case 112: {
+          const site112 = r.readOperand();
+          frame.stack.push(rt.templateCache.get(site112));
+          break;
+        }
+        case 113: {
+          const site113 = r.readOperand();
+          const tmpl113 = pop(frame.stack);
+          rt.templateCache.set(site113, tmpl113);
+          frame.stack.push(tmpl113);
+          break;
+        }
+        case 114: {
+          const raw114 = pop(frame.stack) as unknown[];
+          const cooked114 = pop(frame.stack) as unknown[];
+          Object.freeze(raw114);
+          Object.defineProperty(cooked114, "raw", {
+            value: raw114,
+            writable: false,
+            enumerable: false,
+            configurable: false,
+          });
+          Object.freeze(cooked114);
+          frame.stack.push(cooked114);
+          break;
+        }
         case 61: {
           const yv = pop(frame.stack);
           const ys = yield { type: "yield", value: yv };
@@ -1499,6 +1525,8 @@ class Runtime {
   importFn: ImportFn;
   tasks: Task[] = [];
   nameToFunc: Record<string, number> = {};
+  /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
+  templateCache = new Map<number, Value>();
   // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。
   funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
   privMaps: WeakMap<object, Record<number, Value>>[] = [];

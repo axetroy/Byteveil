@@ -115,6 +115,12 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出任意值，压入 ToNumeric 结果
     case "update-numeric":
       return 0; // 弹出数值，压入 ±1 后的数值
+    case "load-template-cache":
+      return 1; // 压入缓存对象或 undefined
+    case "store-template-cache":
+      return 0; // 弹出对象写入缓存后压回
+    case "make-template-object":
+      return -1; // 弹出 cooked/raw 两个数组，压入模板对象
     case "define-field":
       return -3; // 弹出 recv + key + value
     case "set-handle-brand":

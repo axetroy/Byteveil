@@ -4296,6 +4296,15 @@ export class IRBuilder {
   }
 
   /** 模板元素文本：优先 cooked，缺失时回退 raw。 */
+  /** 模板对象的 cooked 值：非法转义序列 cooked 为 null，应得到 undefined。 */
+  private quasiCooked(node: Node): string | undefined {
+    const value = field(node, "value") as
+      { cooked?: unknown; raw?: unknown } | undefined;
+    if (!value) return "";
+    if (value.cooked === null || value.cooked === undefined) return undefined;
+    return String(value.cooked);
+  }
+
   private quasiText(node: Node, raw = false): string {
     const value = field(node, "value") as
       { cooked?: unknown; raw?: unknown } | undefined;
@@ -4341,7 +4350,23 @@ export class IRBuilder {
       this.compileExpression(tag);
     }
 
-    // 模板字符串数组：元素为 cooked 字符串，raw 为原始文本数组。
+    // 模板对象按 TemplateLiteral 的源码位置缓存；链式 tag 的父节点 start 相同，
+    // 必须用 quasi 自身的 start 才能区分每个模板站点。
+    const site = Number(field(quasi, "start") ?? 0);
+    this.emit({ op: "load-template-cache", site });
+    this.emit({ op: "dup" });
+    this.emit({ op: "push-undefined" });
+    this.emit({ op: "binary", operator: "===" });
+    const buildBlock = this.newBlock();
+    const cachedBlock = this.newBlock();
+    this.terminate({
+      op: "branch",
+      then: buildBlock.id,
+      else: cachedBlock.id,
+    });
+
+    this.start(buildBlock.id);
+    this.emit({ op: "pop" }); // 丢弃缓存未命中的 undefined
     const quasis = field(quasi, "quasis");
     const qs = Array.isArray(quasis) ? quasis : [];
     this.emit({ op: "new-array", length: qs.length });
@@ -4349,11 +4374,11 @@ export class IRBuilder {
       const q = asNode(item);
       this.emit({ op: "dup" });
       this.emit({ op: "push-const", value: index });
-      this.emit({ op: "push-const", value: q ? this.quasiText(q) : "" });
+      const cooked = q ? this.quasiCooked(q) : "";
+      if (cooked === undefined) this.emit({ op: "push-undefined" });
+      else this.emit({ op: "push-const", value: cooked });
       this.emit({ op: "set-property" });
     });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: "raw" });
     this.emit({ op: "new-array", length: qs.length });
     qs.forEach((item, index) => {
       const q = asNode(item);
@@ -4362,7 +4387,14 @@ export class IRBuilder {
       this.emit({ op: "push-const", value: q ? this.quasiText(q, true) : "" });
       this.emit({ op: "set-property" });
     });
-    this.emit({ op: "set-property" });
+    this.emit({ op: "make-template-object" });
+    this.emit({ op: "store-template-cache", site });
+    const templateEnd = this.newBlock();
+    this.terminate({ op: "jump", target: templateEnd.id });
+
+    this.start(cachedBlock.id);
+    this.terminate({ op: "jump", target: templateEnd.id });
+    this.start(templateEnd.id);
 
     const expressions = field(quasi, "expressions");
     const ex = Array.isArray(expressions) ? expressions : [];
