@@ -763,6 +763,7 @@ function* run(
                   callee.home,
                   undefined,
                   callee.brand,
+                  callee,
                 ),
               );
             } else {
@@ -1550,6 +1551,7 @@ class Runtime {
     home?: object | undefined,
     newTarget?: Value,
     brand?: Value,
+    callee?: Value,
   ): Promise<Value> {
     let resolve!: (value: Value) => void;
     let reject!: (reason: unknown) => void;
@@ -1572,7 +1574,8 @@ class Runtime {
       frames.length = 0;
       frames.push = Array.prototype.push;
       frames.pop = Array.prototype.pop;
-      const callee = this.makeFunction(fid, captured, home, brand);
+      const calleeToUse =
+        callee ?? this.makeFunction(fid, captured, home, brand);
       pushFrame(
         frames,
         this.module,
@@ -1585,7 +1588,7 @@ class Runtime {
         undefined,
         undefined,
         brand,
-        callee,
+        calleeToUse,
       );
       frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
       const prologueGen = run(
@@ -1600,7 +1603,7 @@ class Runtime {
         undefined,
         frames,
         brand,
-        callee,
+        calleeToUse,
       );
       prologueGen.next();
       frames[0]!.pauseAt = undefined;
@@ -1618,6 +1621,7 @@ class Runtime {
         brand,
       );
     } else {
+      const callee2 = callee ?? this.makeFunction(fid, captured, home, brand);
       gen = run(
         this,
         fid,
@@ -1630,6 +1634,7 @@ class Runtime {
         undefined,
         undefined,
         brand,
+        callee2,
       );
     }
     this.tasks.push({

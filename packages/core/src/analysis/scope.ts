@@ -483,18 +483,10 @@ export class ScopeAnalyzer {
       isArrow: fn.type === "ArrowFunctionExpression",
     };
 
-    // 命名函数表达式（NFE）：在函数自身作用域中声明名称绑定，初始化为函数句柄。
-    // 严格模式赋值抛 TypeError，非严格静默忽略（运行时 fnNameBinding 标志）。
+    // 命名函数表达式（NFE）：名称绑定在函数自身作用域中，但必须在形参槽分配之后声明，
+    // 避免占用 0..paramCount-1 而打乱 pushFrame 的实参布局。
     const isNamedExpr = fn.type === "FunctionExpression" && fn.id !== null;
-    if (isNamedExpr) {
-      const nfeName = functionName(fn);
-      if (nfeName && nfeName !== "<anonymous>") {
-        const bid = this.declare(ctx, functionScope, nfeName, "let");
-        analyzed.fnNameBindingId = bid;
-        analyzed.isNamedFunctionExpression = true;
-        fnNameBindingIds.add(bid);
-      }
-    }
+    const nfeName = isNamedExpr ? functionName(fn) : null;
 
     // 非箭头函数：声明隐藏 @this 绑定，用于词法 this 捕获（箭头函数经 up-scope 引用）。
     // 注意：必须在形参临时槽分配之后声明，避免打乱 pushFrame 对 0..paramCount-1 的约定。
@@ -622,6 +614,15 @@ export class ScopeAnalyzer {
       analyzed.length++;
     }
     ctx.inParams = false;
+
+    // 命名函数表达式（NFE）：在形参槽分配之后声明名称绑定，初始化为函数句柄。
+    // 严格模式赋值抛 TypeError，非严格静默忽略（运行时 fnNameBinding 标志）。
+    if (isNamedExpr && nfeName && nfeName !== "<anonymous>") {
+      const bid = this.declare(ctx, functionScope, nfeName, "let");
+      analyzed.fnNameBindingId = bid;
+      analyzed.isNamedFunctionExpression = true;
+      fnNameBindingIds.add(bid);
+    }
 
     const body = asNode(field(fn, "body"));
     if (!body) throw new Error("M4: missing function body");
