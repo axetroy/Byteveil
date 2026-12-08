@@ -1692,6 +1692,10 @@ export class ScopeAnalyzer {
         sourceType: "script",
         ecmaVersion: "latest",
         preserveComments: false,
+        // eval 体可能引用外层类的私有成员（#m），Acorn 默认要求私有名在
+        // 包围类中声明；内联 eval 共享类作用域，由 Byteveil 自身解析私有名，
+        // 因此关闭 Acorn 的私有字段存在性校验。
+        checkPrivateFields: false,
       });
       const parsedBody = field(ast, "body");
       if (!Array.isArray(parsedBody)) return false;
@@ -1994,12 +1998,41 @@ export class ScopeAnalyzer {
         this.visitUpdateTarget(asNode(field(node, "argument")), ctx);
         return;
 
-      case "MemberExpression":
+      case "MemberExpression": {
         this.visitExpression(asNode(field(node, "object")), ctx);
+        const propNode = asNode(field(node, "property"));
         if (field(node, "computed") === true) {
-          this.visitExpression(asNode(field(node, "property")), ctx);
+          this.visitExpression(propNode, ctx);
+        } else if (propNode?.type === "PrivateIdentifier") {
+          // eval 体中引用的私有名须在包围类中声明；否则 Acorn 原会在解析期
+          // 抛 SyntaxError，此处内联 eval 共享类作用域，由 Byteveil 自身校验
+          // 并延迟到 eval 执行时抛出（recordEarlyError）。
+          const name = String(field(propNode, "name"));
+          const info = ctx.analyzed.classInfo;
+          let found = false;
+          let cur: ClassInfo | undefined = info;
+          while (cur) {
+            if (cur.privates.some((p) => p.name === name)) {
+              found = true;
+              break;
+            }
+            cur = cur.parent;
+          }
+          if (!found) {
+            if (ctx.evalNode !== undefined) {
+              this.recordEarlyError(
+                ctx,
+                `Private field '#${name}' must be declared in an enclosing class`,
+              );
+            } else {
+              throw new SyntaxError(
+                `Private field '#${name}' must be declared in an enclosing class`,
+              );
+            }
+          }
         }
         return;
+      }
 
       case "CallExpression":
         if (!this.literalEvalBody(node, ctx)) {

@@ -48,6 +48,10 @@ export interface ParseOptions {
   ecmaVersion: "latest" | number;
   allowHashBang?: boolean;
   preserveComments?: boolean;
+  /** 是否校验私有字段存在性（Acorn 的 checkPrivateFields）。内联 eval 体中
+   *  的私有成员在无类上下文下解析，需关闭此校验，由 Byteveil 自身的
+   *  classInfo 解析私有名。 */
+  checkPrivateFields?: boolean;
 }
 
 export interface ParsedProgram {

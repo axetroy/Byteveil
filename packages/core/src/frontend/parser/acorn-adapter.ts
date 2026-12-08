@@ -27,6 +27,7 @@ export class AcornParserAdapter implements ParserAdapter {
       sourceType: options.sourceType,
       locations: false,
       allowHashBang: options.allowHashBang ?? true,
+      checkPrivateFields: options.checkPrivateFields ?? true,
       onComment:
         options.preserveComments === false
           ? undefined
