@@ -309,6 +309,11 @@ export class BytecodeBuilder {
     this.emit(OP.MAKE_TEMPLATE_OBJECT);
     return this;
   }
+  loadLocalOptional(slot: number): this {
+    this.emit(OP.LOAD_LOCAL_OPTIONAL);
+    this.emitOperand(slot);
+    return this;
+  }
   defineField(): this {
     this.emit(OP.DEFINE_FIELD);
     return this;

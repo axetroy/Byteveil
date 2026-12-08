@@ -288,6 +288,9 @@ function emitInstruction(
     case "make-template-object":
       builder.makeTemplateObject();
       return;
+    case "load-local-optional":
+      builder.loadLocalOptional(requireSlot(slotOf, instruction.binding));
+      return;
     case "define-field":
       builder.defineField();
       return;

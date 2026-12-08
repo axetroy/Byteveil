@@ -879,6 +879,11 @@ export class IRBuilder {
 
   /** 以隐式 try/finally 编译 using 作用域（释放逻辑放在 finally 路径）。 */
   private compileUsingScope(statements: unknown[]): void {
+    this.compileUsingScopeBody(() => this.compileStatements(statements));
+  }
+
+  /** 用隐式 try/finally 包裹任意语句体，供块与 for 头部 using 复用。 */
+  private compileUsingScopeBody(bodyThunk: () => void): void {
     const rethrowBlock = this.newBlock();
     this.markFinallyHandler(rethrowBlock.id);
     const endBlock = this.newBlock();
@@ -886,7 +891,6 @@ export class IRBuilder {
     this.usingScopeStack.push(resources);
 
     const disposeThunk = () => this.compileDisposals(resources);
-    const bodyThunk = () => this.compileStatements(statements);
 
     // try 体：异常处理器指向 rethrow 块（释放后重抛）。
     this.setHandler(this.current, rethrowBlock.id);
@@ -928,8 +932,9 @@ export class IRBuilder {
     for (let i = resources.length - 1; i >= 0; i--) {
       const resource = resources[i]!;
       // 栈序 [resource, method]：DISPOSE 先弹 method 再弹 resource。
-      this.emit({ op: "load-local", binding: resource.resource });
-      this.emit({ op: "load-local", binding: resource.method });
+      // 初始化失败的资源尚未记录释放方法，用可选读取避免清理阶段抛 ReferenceError。
+      this.emit({ op: "load-local-optional", binding: resource.resource });
+      this.emit({ op: "load-local-optional", binding: resource.method });
       this.emit({ op: "dispose", isAsync: resource.isAsync });
     }
   }
@@ -1023,6 +1028,8 @@ export class IRBuilder {
             if (ref) {
               this.emit({ op: "load-local", binding: resourceTemp });
               this.storeBinding(ref.binding, ref.depth, true);
+              // using 绑定不可重新赋值；运行时写入抛 TypeError。
+              this.emit({ op: "mark-const", binding: ref.binding });
             }
             const scope = this.usingScopeStack[this.usingScopeStack.length - 1];
             scope?.push({
@@ -1583,6 +1590,12 @@ export class IRBuilder {
       throw new Error("IR build error: loop variable missing binding");
     }
     this.storeBinding(ref.binding, ref.depth, isDeclaration);
+    if (isDeclaration && left.type === "VariableDeclaration") {
+      const loopKind = String(field(left, "kind"));
+      if (loopKind === "using" || loopKind === "await using") {
+        this.emit({ op: "mark-const", binding: ref.binding });
+      }
+    }
   }
 
   private compileForIn(node: Node): void {
@@ -1848,6 +1861,16 @@ export class IRBuilder {
   }
 
   private compileFor(node: Node, label?: string): void {
+    const init = asNode(field(node, "init"));
+    // for 头部的 using 声明：整个 for 语句是一个释放作用域。
+    if (init !== undefined && this.isUsingDeclaration(init)) {
+      this.compileUsingScopeBody(() => this.compileForCore(node, label));
+      return;
+    }
+    this.compileForCore(node, label);
+  }
+
+  private compileForCore(node: Node, label?: string): void {
     const init = asNode(field(node, "init"));
     if (init) {
       if (init.type === "VariableDeclaration") this.compileStatement(init);

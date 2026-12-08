@@ -110,6 +110,7 @@ export type IRInstruction =
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
   | { readonly op: "make-template-object" }
+  | { readonly op: "load-local-optional"; readonly binding: BindingId }
   | { readonly op: "define-field" }
   | { readonly op: "set-handle-brand" }
   | { readonly op: "init-brand" }

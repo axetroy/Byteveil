@@ -1172,6 +1172,16 @@ function* run(
           frame.stack.push(tmpl113);
           break;
         }
+        case 116: {
+          const slot116 = r.readOperand();
+          const cell116 = frame.environment.cells[slot116];
+          frame.stack.push(
+            cell116 !== undefined && cell116.initialized
+              ? cell116.value
+              : undefined,
+          );
+          break;
+        }
         case 114: {
           const raw114 = pop(frame.stack) as unknown[];
           const cooked114 = pop(frame.stack) as unknown[];
@@ -1446,6 +1456,8 @@ function* run(
           const isAsync71 = r.readOperand() === 1;
           const disp71 = pop(frame.stack);
           const rec71 = pop(frame.stack);
+          // using 初始化失败时资源未登记，清理阶段直接跳过。
+          if (disp71 === undefined || disp71 === null) break;
           let dres71;
           if (isHandle(disp71)) {
             dres71 = rt.callSync(

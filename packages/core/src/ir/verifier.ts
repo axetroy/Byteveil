@@ -121,6 +121,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出对象写入缓存后压回
     case "make-template-object":
       return -1; // 弹出 cooked/raw 两个数组，压入模板对象
+    case "load-local-optional":
+      return 1; // 读取槽位；未初始化时压入 undefined
     case "define-field":
       return -3; // 弹出 recv + key + value
     case "set-handle-brand":

@@ -155,6 +155,8 @@ export const OP = {
   STORE_TEMPLATE_CACHE: 113,
   /** 用 cooked/raw 数组构造冻结的模板对象（raw 为不可枚举/不可写/不可配置）。 */
   MAKE_TEMPLATE_OBJECT: 114,
+  /** 读取局部槽；未初始化 / 越界时压入 undefined（using 清理用）。 */
+  LOAD_LOCAL_OPTIONAL: 116,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -224,6 +226,10 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MAKE_TEMPLATE_OBJECT]: {
     name: "MAKE_TEMPLATE_OBJECT",
     operand: "none",
+  },
+  [OP.LOAD_LOCAL_OPTIONAL]: {
+    name: "LOAD_LOCAL_OPTIONAL",
+    operand: "slot",
   },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
