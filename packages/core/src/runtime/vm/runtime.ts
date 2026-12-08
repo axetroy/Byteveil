@@ -502,11 +502,12 @@ function* run(
           // 私有 mangled 成员（__bvP*）：品牌校验。
           if (typeof key94 === "string" && key94.startsWith("__bvP")) {
             const o94 = Object(obj94);
-            const p94 = Object.getPrototypeOf(o94);
-            const owns94 =
-              Object.prototype.hasOwnProperty.call(o94, key94) ||
-              (p94 !== null &&
-                Object.prototype.hasOwnProperty.call(p94, key94));
+            let owns94 = Object.prototype.hasOwnProperty.call(o94, key94);
+            let p94 = Object.getPrototypeOf(o94);
+            while (!owns94 && p94 !== null) {
+              owns94 = Object.prototype.hasOwnProperty.call(p94, key94);
+              p94 = Object.getPrototypeOf(p94);
+            }
             if (!owns94) {
               throw new TypeError(
                 "Byteveil VM: cannot access private member on non-instance",
@@ -556,11 +557,12 @@ function* run(
           // 否则抛 TypeError（品牌校验），避免内层类访问外层静态私有成员时静默返回 undefined。
           if (typeof k6 === "string" && k6.startsWith("__bvP")) {
             const obj6 = Object(o6);
-            const proto6 = Object.getPrototypeOf(obj6);
-            const owns6 =
-              Object.prototype.hasOwnProperty.call(obj6, k6) ||
-              (proto6 !== null &&
-                Object.prototype.hasOwnProperty.call(proto6, k6));
+            let owns6 = Object.prototype.hasOwnProperty.call(obj6, k6);
+            let proto6 = Object.getPrototypeOf(obj6);
+            while (!owns6 && proto6 !== null) {
+              owns6 = Object.prototype.hasOwnProperty.call(proto6, k6);
+              proto6 = Object.getPrototypeOf(proto6);
+            }
             if (!owns6) {
               throw new TypeError(
                 "Byteveil VM: cannot access private member on non-instance",
@@ -580,11 +582,12 @@ function* run(
           // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
           if (typeof k7 === "string" && k7.startsWith("__bvP")) {
             const obj7 = Object(o7);
-            const proto7 = Object.getPrototypeOf(obj7);
-            const owns7 =
-              Object.prototype.hasOwnProperty.call(obj7, k7) ||
-              (proto7 !== null &&
-                Object.prototype.hasOwnProperty.call(proto7, k7));
+            let owns7 = Object.prototype.hasOwnProperty.call(obj7, k7);
+            let proto7 = Object.getPrototypeOf(obj7);
+            while (!owns7 && proto7 !== null) {
+              owns7 = Object.prototype.hasOwnProperty.call(proto7, k7);
+              proto7 = Object.getPrototypeOf(proto7);
+            }
             if (!owns7) {
               throw new TypeError(
                 "Byteveil VM: cannot access private member on non-instance",
