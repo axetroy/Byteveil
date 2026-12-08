@@ -859,7 +859,6 @@ onMounted(async () => {
 
       <section class="bv-pg-pane bv-pg-pane-output">
         <header class="bv-pg-pane-header">
-          <span>{{ t.output }}</span>
           <div class="bv-pg-tabs">
             <button
               class="bv-pg-tab"
