@@ -191,6 +191,14 @@ export class IRBuilder {
       this.emit({ op: "push-undefined" });
       this.emit({ op: "store-local", binding });
     }
+    // 私有访问器（#x 的 getter/setter）：进入函数体前对 this 做品牌校验，
+    // 使外层类的私有访问器被内层类调用时，非声明类实例抛 TypeError。
+    // 静态访问器品牌为类句柄，实例访问器品牌为原型。
+    const privStaticFlag = this.privateAccessorStaticFlag();
+    if (privStaticFlag !== undefined) {
+      this.emit({ op: "load-this" });
+      this.emit({ op: "brand-check", static: privStaticFlag });
+    }
     const body = asNode(field(this.fn, "body"));
     if (body?.type === "BlockStatement") {
       this.compileBlock(field(body, "body"));
@@ -2849,6 +2857,26 @@ export class IRBuilder {
   }
 
   /** 解析 #name：沿词法类链查找（嵌套函数 / 嵌套类可访问外层私有名）。 */
+  /**
+   * 若当前函数是某个类的私有访问器（#x 的 getter/setter），返回其 isStatic 标志；
+   * 否则返回 undefined。用于在函数体入口注入品牌校验。
+   */
+  private privateAccessorStaticFlag(): boolean | undefined {
+    const info = this.analyzed.classInfo;
+
+    if (!info) return undefined;
+    for (const priv of info.privates) {
+      if (priv.kind !== "accessor") continue;
+      if (
+        priv.getFnId === this.analyzed.id ||
+        priv.setFnId === this.analyzed.id
+      ) {
+        return priv.isStatic === true;
+      }
+    }
+    return undefined;
+  }
+
   private resolvePriv(name: string): ClassInfo["privates"][number] {
     let info = this.analyzed.classInfo;
     let depth = 0;

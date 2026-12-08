@@ -494,13 +494,26 @@ function* run(
         case 94: {
           // GET_PROP_CONST：以常量键取属性。
           const idx94 = r.readOperand();
+          const key94 = module.constants[idx94] as PropertyKey;
           const obj94 = pop(frame.stack);
           if (obj94 === null || obj94 === undefined) {
             throw new TypeError("cannot read property of " + obj94);
           }
-          frame.stack.push(
-            Reflect.get(Object(obj94), module.constants[idx94] as PropertyKey),
-          );
+          // 私有 mangled 成员（__bvP*）：品牌校验。
+          if (typeof key94 === "string" && key94.startsWith("__bvP")) {
+            const o94 = Object(obj94);
+            const p94 = Object.getPrototypeOf(o94);
+            const owns94 =
+              Object.prototype.hasOwnProperty.call(o94, key94) ||
+              (p94 !== null &&
+                Object.prototype.hasOwnProperty.call(p94, key94));
+            if (!owns94) {
+              throw new TypeError(
+                "Byteveil VM: cannot access private member on non-instance",
+              );
+            }
+          }
+          frame.stack.push(Reflect.get(Object(obj94), key94));
           break;
         }
         case 95: {
@@ -539,6 +552,21 @@ function* run(
           if (o6 === null || o6 === undefined) {
             throw new TypeError("cannot read property of " + o6);
           }
+          // 私有 mangled 成员（__bvP*）：只有声明类的实例/类本身才能读取，
+          // 否则抛 TypeError（品牌校验），避免内层类访问外层静态私有成员时静默返回 undefined。
+          if (typeof k6 === "string" && k6.startsWith("__bvP")) {
+            const obj6 = Object(o6);
+            const proto6 = Object.getPrototypeOf(obj6);
+            const owns6 =
+              Object.prototype.hasOwnProperty.call(obj6, k6) ||
+              (proto6 !== null &&
+                Object.prototype.hasOwnProperty.call(proto6, k6));
+            if (!owns6) {
+              throw new TypeError(
+                "Byteveil VM: cannot access private member on non-instance",
+              );
+            }
+          }
           frame.stack.push(Reflect.get(Object(o6), k6));
           break;
         }
@@ -548,6 +576,20 @@ function* run(
           const o7 = pop(frame.stack);
           if (o7 === null || o7 === undefined) {
             throw new TypeError("cannot set property of " + o7);
+          }
+          // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
+          if (typeof k7 === "string" && k7.startsWith("__bvP")) {
+            const obj7 = Object(o7);
+            const proto7 = Object.getPrototypeOf(obj7);
+            const owns7 =
+              Object.prototype.hasOwnProperty.call(obj7, k7) ||
+              (proto7 !== null &&
+                Object.prototype.hasOwnProperty.call(proto7, k7));
+            if (!owns7) {
+              throw new TypeError(
+                "Byteveil VM: cannot access private member on non-instance",
+              );
+            }
           }
           if (!Reflect.set(Object(o7), k7, v7) && frame.strict) {
             throw new TypeError(
