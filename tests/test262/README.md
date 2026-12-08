@@ -32,6 +32,8 @@ node tests/test262/runner.mjs --feature BigInt       # 未定义的名字按 fro
 node tests/test262/runner.mjs --feature classes --limit 20
 node tests/test262/runner.mjs --filter statements/try
 node tests/test262/runner.mjs --report test262-report.json
+node tests/test262/runner.mjs --baseline tests/test262/baseline.json       # 无回退门禁模式
+node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json # 生成/更新基线
 ```
 
 运行器按 Test262 的严格模式语义执行：`onlyStrict` 只跑严格模式，`noStrict` 只跑
@@ -48,9 +50,22 @@ node tests/test262/runner.mjs --report test262-report.json
 `--report <file>` 导出完整 JSON 报告，含每条失败的用例路径、所属分组、
 frontmatter features 标签、原始错误与归一化签名，供后续排序和跟踪。
 
-**仅诊断，不作为门禁**：退出码始终为 0，因为已知语义缺口会产生大量 mismatch，
-没有绿色基线就无法区分新回归与既有失败。需要门禁时仍用 Vitest 差分测试。
-CI 中该 job 的 `if: always()` 上传报告 artifact，不影响主 pipeline 状态。
+### 无回退门禁（--baseline）
+
+指定 `--baseline <path>` 后，运行器会将当前 `pass` 数与基线中的 `pass` 数比对，
+以及按特性分组比对 `failed` 数。若检测到回退（当前 pass 更少，或某分组 failed
+更多），打印 `[REGRESSION]` 错误并以退出码 `1` 退出，CI 将判定失败。
+
+- **总体比对**：`counts.pass` 不得小于基线。
+- **分组比对**：在同一特性分组的 `total` 未变时，`failed` 不得增加。
+
+基线文件由 `--update-baseline <path>` 生成，格式与 `--report` 兼容。建议将基线文件
+提交到仓库（如 `tests/test262/baseline.json`），CI 直接使用仓库中的基线进行门禁检查。
+
+首次运行或基线文件不存在时，退回为纯诊断模式（退出码 0），不会拒绝构建。
+
+更新基线的流程：维护者确认当前失败是预期的（如语义缺口收缩、已修复的已知问题）
+后，手动运行 `--update-baseline` 生成新基线，并通过 PR 提交。
 
 ## 排除范围
 
