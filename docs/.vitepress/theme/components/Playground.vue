@@ -76,7 +76,7 @@ const labels = computed(() =>
           abs: "绝对值（条件分支）",
           closure: "闭包计数器",
           array: "数组与对象操作",
-          cls: "类与方法",
+          cls: "闭包与对象方法",
           async: "异步 async/await",
           generator: "生成器 yield*",
           trycatch: "try/catch/finally",
@@ -124,7 +124,7 @@ const labels = computed(() =>
           abs: "Absolute value (condition)",
           closure: "Closure counter",
           array: "Array & object",
-          cls: "Class & method",
+          cls: "Closure & object method",
           async: "Async/await",
           generator: "Generator yield*",
           trycatch: "try/catch/finally",
@@ -198,32 +198,38 @@ console.log("c() =", c());`,
     name: "array",
     desc: labels.value.examples.array,
     code: `// @virtualize
-const items = [1, 2, 3, 4, 5];
-let sum = 0;
-for (let i = 0; i < items.length; i++) {
-  sum += items[i];
+function processArray() {
+  const items = [1, 2, 3, 4, 5];
+  let sum = 0;
+  for (let i = 0; i < items.length; i++) {
+    sum += items[i];
+  }
+  const obj = { a: 1, b: 2 };
+  obj.c = obj.a + obj.b;
+  return { sum, objC: obj.c };
 }
-const obj = { a: 1, b: 2 };
-obj.c = obj.a + obj.b;
 
-console.log("sum =", sum);
-console.log("obj.c =", obj.c);`,
+const result = processArray();
+console.log("sum =", result.sum);
+console.log("obj.c =", result.objC);`,
   },
   {
     name: "cls",
     desc: labels.value.examples.cls,
     code: `// @virtualize
-class Point {
-  constructor(x, y) {
-    this.x = x;
-    this.y = y;
-  }
-  distance() {
-    return Math.sqrt(this.x * this.x + this.y * this.y);
-  }
+function makePoint(x, y) {
+  return {
+    x,
+    y,
+    distance() {
+      return Math.sqrt(x * x + y * y);
+    },
+  };
 }
 
-const p = new Point(3, 4);
+const p = makePoint(3, 4);
+console.log("p.x =", p.x);
+console.log("p.y =", p.y);
 console.log("p.distance() =", p.distance());`,
   },
   {
