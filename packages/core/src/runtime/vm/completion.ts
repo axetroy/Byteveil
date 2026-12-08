@@ -33,9 +33,11 @@ export function makeDerivedReturn(): object {
 
 /** 判断值是否为派生构造器越界返回标记。 */
 export function isDerivedReturn(v: unknown): boolean {
+  // 用 hasOwnProperty 而不是直接读 Symbol 属性：构造器可能返回 Proxy，
+  // 读取属性会触发用户的 get 陷阱（Test262 会断言只读到方法名）。
   return (
     typeof v === "object" &&
     v !== null &&
-    (v as Record<symbol, unknown>)[DERIVED_RETURN] === true
+    Object.prototype.hasOwnProperty.call(v, DERIVED_RETURN)
   );
 }

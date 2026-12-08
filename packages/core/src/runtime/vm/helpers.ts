@@ -279,6 +279,24 @@ export function toNumeric(value: Value): number | bigint {
   return +value;
 }
 
+/** 按私有 mangled 键读取成员，绕过 Proxy 的 [[Get]] 陷阱（私有访问语义）。 */
+export function getPrivateMember(target: Value, key: PropertyKey): Value {
+  const receiver = Object(target);
+  let owner: object | null = receiver;
+  while (owner !== null) {
+    const desc = Object.getOwnPropertyDescriptor(owner, key);
+    if (desc) {
+      if ("value" in desc) return desc.value;
+      if (desc.get) return Reflect.apply(desc.get, receiver, []);
+      return undefined;
+    }
+    owner = Object.getPrototypeOf(owner);
+  }
+  throw new TypeError(
+    "Byteveil VM: cannot access private member on non-instance",
+  );
+}
+
 export function isHandle(v: Value): v is FunctionHandle {
   return (
     v != null &&

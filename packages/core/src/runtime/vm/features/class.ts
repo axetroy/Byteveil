@@ -116,6 +116,12 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   68: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p68 = r.readOperand();
+    // 静态私有字段属于声明类；通过子类或 Proxy 访问时必须抛 TypeError。
+    if (frame.brand !== undefined && frame.thisValue !== frame.brand) {
+      throw new TypeError(
+        "Byteveil VM: cannot read private static field without the declaring class",
+      );
+    }
     frame.stack.push(rt.privStatic[p68]);
   },
   // SET_PRIV_STATIC
@@ -132,6 +138,9 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const rec86 = pop(frame.stack);
     const m86 = rt.privMap(p86);
     let sl86 = m86.get(rec86);
+    if (sl86 !== undefined && p86 in sl86) {
+      throw new TypeError("Byteveil VM: cannot initialize private field twice");
+    }
     if (sl86 === undefined) {
       sl86 = {};
       m86.set(rec86, sl86);

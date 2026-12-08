@@ -38,6 +38,7 @@ import {
   isGenerator,
   isHandle,
   forInKeys,
+  getPrivateMember,
   makeArgumentsObject,
   pop,
   resolveCell,
@@ -530,6 +531,8 @@ function* run(
                 "Byteveil VM: cannot access private member on non-instance",
               );
             }
+            frame.stack.push(getPrivateMember(obj94, key94));
+            break;
           }
           frame.stack.push(Reflect.get(Object(obj94), key94));
           break;
@@ -585,6 +588,8 @@ function* run(
                 "Byteveil VM: cannot access private member on non-instance",
               );
             }
+            frame.stack.push(getPrivateMember(o6, k6));
+            break;
           }
           frame.stack.push(Reflect.get(Object(o6), k6));
           break;
@@ -826,10 +831,15 @@ function* run(
               rv = exp;
             }
           } else {
+            const exp = frame.stack.length > 0 ? frame.stack.pop() : undefined;
+            // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
             rv =
-              frame.constructResult !== undefined
-                ? frame.constructResult
-                : frame.stack.pop();
+              exp !== null &&
+              (typeof exp === "object" || typeof exp === "function")
+                ? exp
+                : frame.constructResult !== undefined
+                  ? frame.constructResult
+                  : exp;
           }
           frames.pop();
           // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
