@@ -1461,7 +1461,20 @@ function* run(
           }
           const af = frames[ai]!;
           if (!af.argumentsObject) {
-            af.argumentsObject = makeArgumentsObject(af.args, af.strict);
+            const fn58 = module.functions[af.functionId];
+            const mapped58 = !!fn58 && (fn58.flags & 64) !== 0;
+            const cells58 = mapped58
+              ? af.environment.cells.slice(
+                  0,
+                  Math.min(fn58.paramCount, af.args.length),
+                )
+              : undefined;
+            af.argumentsObject = makeArgumentsObject(
+              af.args,
+              af.strict,
+              cells58,
+              af.callee,
+            );
           }
           frame.stack.push(af.argumentsObject);
           break;
@@ -1797,6 +1810,18 @@ class Runtime {
       configurable: true,
     });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
+    // 非严格函数的 caller/arguments 是自有数据属性；不遮蔽 Function.prototype
+    // 的毒化访问器会让 arguments.callee.caller 访问直接抛 TypeError。
+    if (!strict) {
+      for (const key of ["caller", "arguments"] as const) {
+        Object.defineProperty(fn, key, {
+          value: undefined,
+          writable: false,
+          enumerable: false,
+          configurable: true,
+        });
+      }
+    }
     fn.__byteveilVM = true;
     // 生成器 / 异步函数不是构造器：`class X extends (function*(){})` 必须抛 TypeError。
     if (isGenerator(this.module, fid) || isAsync(this.module, fid)) {

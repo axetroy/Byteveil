@@ -76,7 +76,21 @@ export function forInKeys(value: Value): string[] {
   return keys;
 }
 
-export function makeArgumentsObject(args: Value[], strict: boolean): Value {
+/** 数组索引形式的属性键（"0"、"1"…），其它键返回 undefined。 */
+function toArrayIndex(prop: PropertyKey): number | undefined {
+  if (typeof prop !== "string") return undefined;
+  const n = Number(prop);
+  if (!Number.isInteger(n) || n < 0 || n >= 4294967295) return undefined;
+  if (String(n) !== prop) return undefined;
+  return n;
+}
+
+export function makeArgumentsObject(
+  args: Value[],
+  strict: boolean,
+  mappedCells?: Cell[],
+  callee?: Value,
+): Value {
   const object: Record<PropertyKey, unknown> = {};
   for (let i = 0; i < args.length; i++) {
     Object.defineProperty(object, String(i), {
@@ -115,13 +129,100 @@ export function makeArgumentsObject(args: Value[], strict: boolean): Value {
     });
   } else {
     Object.defineProperty(object, "callee", {
-      value: argumentsCalleePlaceholder,
+      value: callee ?? argumentsCalleePlaceholder,
       writable: true,
       enumerable: false,
       configurable: true,
     });
   }
-  return object;
+
+  if (!mappedCells || mappedCells.length === 0) return object;
+
+  // 映射参数：索引属性与形参单元格双向联动，直到属性被定义为 accessor /
+  // 不可写，或被删除。Proxy 目标对象保留真实的属性描述符，读取时用单元格
+  // 的当前值覆盖，从而在不改写每个 STORE_LOCAL 的前提下保持同步。
+  const mapping = new Map<number, Cell>();
+  for (let i = 0; i < mappedCells.length; i++) mapping.set(i, mappedCells[i]!);
+  return new Proxy(object, {
+    get(target, prop, receiver) {
+      const idx = toArrayIndex(prop);
+      if (idx !== undefined) {
+        const cell = mapping.get(idx);
+        if (cell) return cell.value;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+    set(target, prop, value) {
+      const idx = toArrayIndex(prop);
+      if (idx !== undefined) {
+        const cell = mapping.get(idx);
+        if (cell) {
+          cell.value = value;
+          return Reflect.set(target, prop, value);
+        }
+      }
+      return Reflect.set(target, prop, value);
+    },
+    defineProperty(target, prop, desc) {
+      const idx = toArrayIndex(prop);
+      const cell = idx !== undefined ? mapping.get(idx) : undefined;
+      // 映射属性改为不可写但未提供 value 时，规范要求把映射中的当前值
+      // 写入目标属性，而不是沿用可能已过期的存储值。
+      let effective = desc;
+      if (cell && !("value" in desc) && desc.writable === false) {
+        effective = { ...desc, value: cell.value };
+      }
+      if (!Reflect.defineProperty(target, prop, effective)) return false;
+      if (cell && idx !== undefined) {
+        if ("value" in effective) cell.value = effective.value;
+        const final = Reflect.getOwnPropertyDescriptor(target, prop);
+        if (
+          !final ||
+          "get" in final ||
+          "set" in final ||
+          final.writable === false
+        ) {
+          mapping.delete(idx);
+        }
+      }
+      return true;
+    },
+    deleteProperty(target, prop) {
+      const deleted = Reflect.deleteProperty(target, prop);
+      const idx = toArrayIndex(prop);
+      // 删除失败时映射保持不变。
+      if (deleted && idx !== undefined) mapping.delete(idx);
+      return deleted;
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      const desc = Reflect.getOwnPropertyDescriptor(target, prop);
+      if (!desc) return undefined;
+      const idx = toArrayIndex(prop);
+      if (idx !== undefined && "value" in desc) {
+        const cell = mapping.get(idx);
+        if (cell) return { ...desc, value: cell.value };
+      }
+      return desc;
+    },
+    has(target, prop) {
+      return Reflect.has(target, prop);
+    },
+    ownKeys(target) {
+      return Reflect.ownKeys(target);
+    },
+    getPrototypeOf(target) {
+      return Reflect.getPrototypeOf(target);
+    },
+    setPrototypeOf(target, proto) {
+      return Reflect.setPrototypeOf(target, proto);
+    },
+    isExtensible(target) {
+      return Reflect.isExtensible(target);
+    },
+    preventExtensions(target) {
+      return Reflect.preventExtensions(target);
+    },
+  });
 }
 
 // 按 ToPropertyKey 转换：Symbol 保留，其余交给宿主 defineProperty 做

@@ -66,7 +66,7 @@ export interface VMFrame {
   brand?: Value;
   /** 当前帧对应的函数句柄（用于 NFE 名称绑定初始化）。 */
   callee?: Value;
-  argumentsObject?: Value[];
+  argumentsObject?: Value;
   /** IteratorStep 失败时为真：next() 抛错不应触发 IteratorClose。 */
   skipIteratorClose?: boolean;
   /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */

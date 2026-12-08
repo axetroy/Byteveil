@@ -136,6 +136,12 @@ export class IRBuilder {
       arrow: this.analyzed.arrow,
       derived: this.analyzed.isDerivedConstructor,
       nfe: this.analyzed.isNamedFunctionExpression === true,
+      mappedArguments:
+        !this.analyzed.strict &&
+        this.analyzed.paramPatterns.length > 0 &&
+        this.analyzed.paramPatterns.every(
+          (pattern) => pattern.kind === "identifier",
+        ),
       prologueInstructionCount: this.prologueInstructionCount,
     };
   }

@@ -60,7 +60,8 @@ export function compileFunctionIRs(
           (ir.generator ? 4 : 0) |
           (ir.arrow ? 8 : 0) |
           (ir.derived ? 16 : 0) |
-          (ir.nfe ? 32 : 0),
+          (ir.nfe ? 32 : 0) |
+          (ir.mappedArguments ? 64 : 0),
       });
 
       const offsets = new Map<BlockId, { start: number; end: number }>();

@@ -176,6 +176,8 @@ export interface FunctionIR {
   readonly derived?: boolean;
   /** 是否为命名函数表达式的函数体（名称绑定不泄漏到外层）。 */
   readonly nfe?: boolean;
+  /** 是否为可创建映射 arguments 的简单参数列表（非严格、无解构/默认/rest）。 */
+  readonly mappedArguments?: boolean;
   /** 生成器函数 prologue（参数初始化）的指令数。非生成器为 0。 */
   readonly prologueInstructionCount: number;
 }
