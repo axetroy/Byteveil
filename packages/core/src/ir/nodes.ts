@@ -111,6 +111,7 @@ export type IRInstruction =
   | { readonly op: "brand-check"; readonly static: boolean }
   | { readonly op: "super-get" }
   | { readonly op: "super-set" }
+  | { readonly op: "super-check-this" }
   | { readonly op: "mark-const"; readonly binding: BindingId }
   | { readonly op: "has-priv"; readonly priv: number }
   | { readonly op: "refresh-binding"; readonly binding: BindingId }

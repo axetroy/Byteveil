@@ -286,6 +286,9 @@ function emitInstruction(
     case "super-get":
       builder.superGet();
       return;
+    case "super-check-this":
+      builder.superCheckThis();
+      return;
     case "super-set":
       builder.superSet();
       return;

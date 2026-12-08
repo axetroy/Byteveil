@@ -2484,6 +2484,7 @@ export class IRBuilder {
       if (asNode(field(left, "object"))?.type === "Super") {
         const home = this.newTemp();
         const key = this.newTemp();
+        this.emit({ op: "super-check-this" });
         this.emit({ op: "load-home" });
         this.emit({ op: "store-local", binding: home });
         this.compileComputedKey(left);
@@ -2669,6 +2670,7 @@ export class IRBuilder {
           this.emit({ op: "get-priv", priv: p.privId });
         }
       } else if (asNode(field(left, "object"))?.type === "Super") {
+        this.emit({ op: "super-check-this" });
         this.emit({ op: "load-home" });
         this.emit({ op: "store-local", binding: obj });
         this.compileComputedKey(left);
@@ -2813,16 +2815,26 @@ export class IRBuilder {
     }
     if (!ref && argument.type === "MemberExpression") {
       // 成员目标 ++/--：对象与键只求值一次。
+      const isSuper = asNode(field(argument, "object"))?.type === "Super";
       const obj = this.newTemp();
       const key = this.newTemp();
-      this.compileExpression(asNode(field(argument, "object"))!);
+      if (isSuper) {
+        this.emit({ op: "super-check-this" });
+        this.emit({ op: "load-home" });
+      } else {
+        this.compileExpression(asNode(field(argument, "object"))!);
+      }
       this.emit({ op: "store-local", binding: obj });
       this.compileComputedKey(argument);
       this.emit({ op: "store-local", binding: key });
 
       this.emit({ op: "load-local", binding: obj });
       this.emit({ op: "load-local", binding: key });
-      this.emit({ op: "get-property" });
+      if (isSuper) {
+        this.emit({ op: "super-get" });
+      } else {
+        this.emit({ op: "get-property" });
+      }
       const old = this.newTemp();
       this.emit({ op: "store-local", binding: old });
 
@@ -2835,7 +2847,11 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: obj });
       this.emit({ op: "load-local", binding: key });
       this.emit({ op: "load-local", binding: next });
-      this.emit({ op: "set-property" });
+      if (isSuper) {
+        this.emit({ op: "super-set" });
+      } else {
+        this.emit({ op: "set-property" });
+      }
       this.emit({ op: "load-local", binding: prefix ? next : old });
       return;
     }
@@ -2898,6 +2914,7 @@ export class IRBuilder {
     const objectNode = asNode(field(node, "object"))!;
     // super.x：home 对象即 super 的目标（父原型 / 父构造），receiver 为当前 this。
     if (objectNode.type === "Super") {
+      this.emit({ op: "super-check-this" });
       this.emit({ op: "load-home" });
       this.compileComputedKey(node);
       this.emit({ op: "super-get" });

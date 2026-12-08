@@ -500,6 +500,10 @@ export class BytecodeBuilder {
     this.emit(OP.SUPER_GET);
     return this;
   }
+  superCheckThis(): this {
+    this.emit(OP.SUPER_CHECK_THIS);
+    return this;
+  }
   superSet(): this {
     this.emit(OP.SUPER_SET);
     return this;

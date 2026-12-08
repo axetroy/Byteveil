@@ -13,12 +13,34 @@ import type { OpcodeHandler, Value } from "../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
 export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
+  101: (ctx) => {
+    const { frame } = ctx;
+    // 派生构造器中 super() 调用前 this 未初始化：抛 ReferenceError。
+    if (frame.derived && frame.constructResult === undefined) {
+      throw new ReferenceError(
+        "Byteveil VM: super property access before super() in derived constructor",
+      );
+    }
+  },
   98: (ctx) => {
     const { frame } = ctx;
     const value = pop(frame.stack);
     const key = pop(frame.stack);
     const home = pop(frame.stack);
-    Reflect.set(Object(home), key, value, frame.thisValue);
+    if (frame.derived && frame.constructResult === undefined) {
+      throw new ReferenceError(
+        "Byteveil VM: super property access before super() in derived constructor",
+      );
+    }
+    const ok98 = Reflect.set(Object(home), key, value, frame.thisValue);
+    if (!ok98 && frame.strict) {
+      throw new TypeError(
+        "Cannot assign to read only property " +
+          String(key) +
+          " of " +
+          typeof home,
+      );
+    }
   },
   // LOAD_HOME：压入当前方法的 home 对象（super 解析用）。
   62: (ctx) => {
@@ -51,6 +73,13 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     const h78 = pop(frame.stack);
     if (h78 === null || h78 === undefined) {
       throw new TypeError("Byteveil VM: cannot read super property of null");
+    }
+    // 派生构造器中 super() 调用前 this 未初始化：constructResult 为 undefined
+    // 即表示 this 尚未绑定（MakeSuperPropertyReference → GetThisBinding 抛 ReferenceError）。
+    if (frame.derived && frame.constructResult === undefined) {
+      throw new ReferenceError(
+        "Byteveil VM: super property access before super() in derived constructor",
+      );
     }
     frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue));
   },

@@ -119,6 +119,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1; // 弹出接收者并做品牌检查
     case "super-get":
       return -1; // 弹出 key + home，压入 Reflect.get(home, key, this)
+    case "super-check-this":
+      return 0; // 无栈效应，仅校验 this 初始化状态
     case "super-set":
       return -3; // 弹出 [home, key, value]，以 this 为 receiver 写入
     case "mark-const":

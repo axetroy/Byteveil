@@ -123,6 +123,8 @@ export const OP = {
   JUMP_SHORT: 96,
   /** 短条件跳转：弹出条件为假时按 i8 相对偏移跳转。 */
   JUMP_IF_FALSE_SHORT: 97,
+  /** 派生构造器 this 未初始化检查：未初始化时抛 ReferenceError，无栈效应。 */
+  SUPER_CHECK_THIS: 101,
   /** super 属性写入：栈 [home, key, value] → []，receiver 为当前 this。 */
   SUPER_SET: 98,
   /** 把局部槽标记为不可变绑定（类名内部绑定）。 */
@@ -188,6 +190,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     operand: "target-short",
   },
   [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none" },
+  [OP.SUPER_CHECK_THIS]: { name: "SUPER_CHECK_THIS", operand: "none" },
   [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
   [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot" },
   [OP.REFRESH_BINDING]: { name: "REFRESH_BINDING", operand: "slot" },
