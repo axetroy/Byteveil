@@ -129,6 +129,20 @@ Two output packaging formats:
 - **IIFE (Immediately Invoked Function Expression)**: suitable for direct use in `<script>` tags
 - **ESM (ES Module)**: ES module format, suitable for modern build tools (Vite, Webpack, Rollup)
 
+### Named Function Expression (NFE)
+
+A function expression with a name. For example:
+
+```js
+const f = function foo() {
+  return foo; // The function body can refer to itself via foo
+};
+```
+
+The NFE name binding is only visible inside the function's own scope; the outside cannot access it by name. In strict mode, assigning to the name throws a `TypeError`; in sloppy mode it is silently ignored.
+
+Byteveil creates a separate binding slot for the NFE name at compile time, and emits an `INIT_FN_NAME` instruction at function entry to write the current function handle into that slot, implementing name-reference semantics consistent with native JavaScript.
+
 ### Differential Testing
 
 A testing method: executing the same code with both "native JavaScript engine" and "Byteveil VM", comparing return values, exceptions, and side effects. If they differ, the virtualization has a semantic error.

@@ -129,6 +129,20 @@ function add(a, b) {
 - **IIFE (Immediately Invoked Function Expression)**：立即执行函数，适合直接在 `<script>` 标签中使用
 - **ESM (ES Module)**：ES 模块格式，适合在现代构建工具（Vite、Webpack、Rollup）中使用
 
+### 命名函数表达式 (NFE, Named Function Expression)
+
+带有名称的函数表达式。例如：
+
+```js
+const f = function foo() {
+  return foo; // 函数体内部可以通过 foo 引用自身
+};
+```
+
+NFE 的名称绑定仅在函数自身作用域内可见，外部无法通过名称访问。严格模式下对名称赋值会抛出 `TypeError`，非严格模式下静默忽略。
+
+Byteveil 在编译期会为 NFE 的名称创建一个单独的绑定槽位，并在函数入口时用 `INIT_FN_NAME` 指令将当前函数句柄写入该槽位，实现与原生 JavaScript 一致的名称引用语义。
+
 ### 差分测试 (Differential Testing)
 
 一种测试方法：把同一段代码分别用“原生 JavaScript 引擎”和“Byteveil VM”执行，比较返回值、异常和副作用是否一致。如果不一致，说明虚拟化有语义错误。
