@@ -533,6 +533,9 @@ async function run(): Promise<void> {
     context.value = buildContext(result.code, outputFormat.value);
     diagnostics.value = result.diagnostics;
 
+    // 编译 IR 并反汇编（用于 IR 标签页展示）
+    await compileIr();
+
     // P0：执行虚拟化产物（已在 execute 内部记录 stackFrames）
     await execute(result.code, outputFormat.value);
     const vmLogsSnapshot = [...logs.value];
