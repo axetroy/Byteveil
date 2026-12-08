@@ -68,6 +68,12 @@ pnpm run release        # 构建并通过 Changesets 发布
 - 差分测试需对比“原生 JS 执行”与“VM 执行”的返回值、异常与副作用，不能只比较 JSON。
 - 新增语法或 VM 能力前，先更新支持矩阵（Supported / Experimental / Unsupported），再实现并补差分测试。
 - 按 ECMAScript 版本的语法支持矩阵见 [docs/guide/supported-syntax.md](docs/guide/supported-syntax.md)。
+- 修改 `packages/core` 核心实现（尤其是 VM Runtime、字节码编译器、序列化器）前，先运行 Test262 无回退检查，确保 pass 数不回落：
+  ```bash
+  pnpm run build
+  node tests/test262/runner.mjs --baseline tests/test262/baseline.json
+  ```
+  若检测到 `[REGRESSION]`，应先修复回退，或在确认变更是预期的语义收缩后，手动运行 `node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json` 更新基线并通过 PR 提交。
 
 ## 6. 当前进度
 
