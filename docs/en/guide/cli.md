@@ -24,18 +24,18 @@ Compile target functions to bytecode, replace them with runtime calls and write 
 
 ```bash
 byteveil build src.js -o protected.js
-byteveil build src.js -o protected.js --format iife --seed 42
+byteveil build src.js -o protected.js --format module --seed 42
 byteveil build src.js --function checksum
 ```
 
 | Option              | Default        | Description                                                                        |
 | ------------------- | -------------- | ---------------------------------------------------------------------------------- |
 | `-o, --out <file>`  | `byteveil.js`  | Output file                                                                        |
-| `--format <format>` | `iife`         | `iife` (`createRuntime` is a free variable) or `module` (inserts a runtime import) |
+| `--format <format>` | `module`       | `module` (inserts a runtime import) or `iife` (`createRuntime` is a free variable) |
 | `--function <name>` | all candidates | Virtualize only the named function                                                 |
 | `--seed <n>`        | unset          | Seed for a reproducible physical opcode mapping                                    |
 
-`iife` output does not embed the runtime; `createRuntime` is a free variable in the product and must be provided globally. `module` output contains `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve.
+Default output is `module` format, which inserts `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve. If using `--format iife`, the output does not embed the runtime; `createRuntime` is a free variable in the product and must be provided globally.
 
 ## byteveil inspect
 

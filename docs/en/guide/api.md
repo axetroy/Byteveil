@@ -37,7 +37,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 | `sourceType`                      | `"module"`           | `"script"` or `"module"`                                          |
 | `ecmaVersion`                     | `"latest"`           | ECMAScript version passed to the parser                           |
 | `functionName`                    | —                    | Virtualize only the named function                                |
-| `format`                          | `"iife"`             | `"iife"` or `"module"`                                            |
+| `format`                          | `"module"`           | `"module"` or `"iife"`                                            |
 | `seed`                            | `0`                  | Opcode randomization seed; the same seed reproduces the mapping   |
 | `fallback`                        | `"error"`            | `"native"` keeps uncompilable functions; `"error"` throws         |
 | `runtimeSpecifier`                | `"byteveil/runtime"` | Runtime module specifier used for the injected import             |
@@ -55,8 +55,8 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 | `diagnostics`     | `Diagnostic[]` with info / warning entries                    |
 | `runtimeFeatures` | Optional features needed: `classes` / `iterators` / `methods` |
 
-::: tip IIFE vs module runtime
-`format: "iife"` does not embed the runtime. `createRuntime(...)` in the output is a free variable that must be provided by the surrounding scope. `format: "module"` with `emitRuntimeImport: true` inserts the import for you.
+::: tip Output format and runtime
+Default output is `module` format, which automatically inserts `import { createRuntime } from "byteveil/runtime";`. If using `format: "iife"`, `createRuntime(...)` in the output is a free variable that must be provided globally.
 :::
 
 ## Runtime entries

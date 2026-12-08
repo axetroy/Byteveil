@@ -37,7 +37,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 | `sourceType`                      | `"module"`           | `"script"` 或 `"module"`                                      |
 | `ecmaVersion`                     | `"latest"`           | 传给解析器的 ECMAScript 版本                                  |
 | `functionName`                    | —                    | 只虚拟化指定名称的函数                                        |
-| `format`                          | `"iife"`             | 输出格式：`"iife"` 或 `"module"`                              |
+| `format`                          | `"module"`           | 输出格式：`"module"` 或 `"iife"`                              |
 | `seed`                            | `0`                  | Opcode 随机化种子；相同种子得到可复现映射                     |
 | `fallback`                        | `"error"`            | `"native"` 保留无法编译的函数；`"error"` 直接抛错             |
 | `runtimeSpecifier`                | `"byteveil/runtime"` | 运行时模块标识符，用于自动插入 import                         |
@@ -55,8 +55,8 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 | `diagnostics`     | `Diagnostic[]`，包含 info / warning                     |
 | `runtimeFeatures` | 产物需要的可选特性：`classes` / `iterators` / `methods` |
 
-::: tip IIFE 与 module 的运行时
-`format: "iife"` 不会内嵌运行时，产物中的 `createRuntime(...)` 是自由变量，需要在使用作用域中提供。`format: "module"` 配合 `emitRuntimeImport: true` 会自动插入 import。
+::: tip 运行时与输出格式
+默认输出 `module` 格式，会自动插入 `import { createRuntime } from "byteveil/runtime";`。若使用 `format: "iife"`，产物中的 `createRuntime(...)` 是自由变量，需要在使用作用域中自行提供全局运行时。
 :::
 
 ## 运行时入口

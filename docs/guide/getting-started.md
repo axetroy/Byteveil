@@ -88,13 +88,13 @@ console.log(checksum("byteveil"));
 byteveil build src.js -o protected.js
 ```
 
-默认输出 `iife` 格式，产物中的 `createRuntime` 为自由变量，需要在使用作用域中提供全局运行时。若希望产物通过打包器解析运行时 import，请使用 `--format module`：
+默认输出 `module` 格式，产物会自动插入：
 
 ```js
 import { createRuntime } from "byteveil/runtime";
 ```
 
-`module` 格式适合 Vite、Rollup、Webpack 等打包器直接解析；`iife` 格式适合直接在 `<script>` 标签中使用，但需自行提供 `createRuntime`。
+交给 Vite、Rollup、Webpack 等打包器解析即可。若希望产物不包含 `import`（例如直接在 `<script>` 标签中使用），请使用 `--format iife`，但需要自行提供全局的 `createRuntime`。
 
 ## 用 API 构建
 

@@ -461,7 +461,7 @@ export function obfuscate(
   }
 
   const runtimeFeatures = unionFeatures(builds);
-  const format = options.format ?? "iife";
+  const format = options.format ?? "module";
   if (options.emitRuntimeImport === true && format !== "module") {
     throw new Error(
       "byteveil: emitRuntimeImport requires format=module (imports are not valid in iife/script)",
