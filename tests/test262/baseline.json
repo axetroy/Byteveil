@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-08T17:35:20.977Z",
+  "generatedAt": "2026-12-08T18:25:42.586Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12269
+    "pass": 12334
   },
   "byFeature": {
     "assignment": {
@@ -16,15 +16,19 @@
     },
     "classes": {
       "total": 5467,
-      "failed": 143
+      "failed": 135
     },
     "generators": {
       "total": 3058,
-      "failed": 17
+      "failed": 16
     },
     "functions": {
       "total": 1333,
-      "failed": 58
+      "failed": 33
+    },
+    "async": {
+      "total": 478,
+      "failed": 3
     },
     "arithmetic": {
       "total": 512,
@@ -38,21 +42,17 @@
       "total": 51,
       "failed": 2
     },
-    "async": {
-      "total": 478,
-      "failed": 3
-    },
     "logical": {
       "total": 266,
-      "failed": 22
+      "failed": 9
     },
     "syntax-boundaries": {
       "total": 211,
-      "failed": 1
+      "failed": 0
     },
     "control-flow": {
       "total": 1410,
-      "failed": 21
+      "failed": 20
     },
     "scope": {
       "total": 266,
@@ -72,11 +72,11 @@
     },
     "templates": {
       "total": 69,
-      "failed": 9
+      "failed": 1
     },
     "resource-management": {
       "total": 49,
-      "failed": 13
+      "failed": 5
     }
   }
 }
