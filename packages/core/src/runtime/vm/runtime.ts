@@ -534,7 +534,8 @@ function* run(
             frame.stack.push(getPrivateMember(obj94, key94));
             break;
           }
-          frame.stack.push(Reflect.get(Object(obj94), key94));
+          // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
+          frame.stack.push(Reflect.get(Object(obj94), key94, obj94));
           break;
         }
         case 95: {
@@ -591,7 +592,7 @@ function* run(
             frame.stack.push(getPrivateMember(o6, k6));
             break;
           }
-          frame.stack.push(Reflect.get(Object(o6), k6));
+          frame.stack.push(Reflect.get(Object(o6), k6, o6));
           break;
         }
         case 7: {
