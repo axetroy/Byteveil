@@ -68,14 +68,6 @@ jobs:
       - name: Build core
         run: pnpm run build
 
-      - name: Download previous baseline
-        id: download-baseline
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: test262-baseline
-          path: tests/test262/
-
       - name: Run Test262 (gate)
         run: |
           if [ -f tests/test262/baseline.json ]; then
@@ -93,11 +85,3 @@ jobs:
           name: test262-report
           path: tests/test262/test262-report.json
           retention-days: 7
-
-      - name: Upload baseline (only on main, manual approval)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: test262-baseline
-          path: tests/test262/baseline.json
-          retention-days: 30
