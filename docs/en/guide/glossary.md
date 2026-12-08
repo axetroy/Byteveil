@@ -135,6 +135,37 @@ A testing method: executing the same code with both "native JavaScript engine" a
 
 Byteveil relies heavily on differential testing to ensure semantic correctness.
 
+### Slot
+
+A numbered position in bytecode used to store local variables and parameters. At compile time, each binding (such as `let x` or function parameters) is assigned a fixed slot index. At runtime, `load-local` / `store-local` instructions read and write that slot by index. Bytecode no longer uses variable names—it accesses them via numeric slot indices directly.
+
+### Temporal Dead Zone (TDZ)
+
+The region where `let`, `const`, and `class` declarations cannot be accessed before initialization. For example:
+
+```js
+console.log(x); // throws: x is in TDZ
+let x = 1;
+```
+
+Byteveil marks bindings with a `tdz` flag, and the runtime throws a `ReferenceError` when reading an uninitialized slot, keeping semantics consistent with native JavaScript.
+
+### Brand (Private Brand)
+
+An internal marker used for private field (`#x`) access control. When a class defines private fields, the VM stamps instances with the class's "brand". Accessing a private field checks whether the target object carries the corresponding brand. If not (e.g., accessing `#x` on a non-instance object), a `TypeError` is thrown, preventing private members from leaking to objects outside the class.
+
+### Environment Record / Cell
+
+A data structure in the VM representing a scope environment. Each function call creates an environment record containing a set of `Cell`s, each storing a variable's value and initialization state. When closures capture variables, multiple functions can share the same environment record, enabling variable sharing and modification visibility.
+
+### Closure
+
+A combination of a function and its referenced outer variable environment. When a function references variables from an outer scope, and the outer function has already returned, the function can still access those variables. Byteveil creates closures via the `make-closure` instruction and resolves captured variables at runtime through the environment record chain (upvalues).
+
+### VM Frame
+
+The execution context created by the VM when executing a function. A frame contains the operand stack, local slots, instruction pointer (ip), `this` value, environment record, etc. When a function is called, a new frame is pushed; when it returns, the frame is popped. Nested calls form a call stack of frames.
+
 ### Test262
 
 The official JavaScript language test suite maintained by ECMA International. Byteveil uses a subset of Test262 to verify VM support for various language features.
