@@ -1833,18 +1833,6 @@ class Runtime {
       configurable: true,
     });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
-    // 非严格函数的 caller/arguments 是自有数据属性；不遮蔽 Function.prototype
-    // 的毒化访问器会让 arguments.callee.caller 访问直接抛 TypeError。
-    if (!strict) {
-      for (const key of ["caller", "arguments"] as const) {
-        Object.defineProperty(fn, key, {
-          value: undefined,
-          writable: false,
-          enumerable: false,
-          configurable: true,
-        });
-      }
-    }
     fn.__byteveilVM = true;
     // 生成器 / 异步函数不是构造器：`class X extends (function*(){})` 必须抛 TypeError。
     if (isGenerator(this.module, fid) || isAsync(this.module, fid)) {

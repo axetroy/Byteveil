@@ -128,8 +128,26 @@ export function makeArgumentsObject(
       configurable: false,
     });
   } else {
+    const calleeValue = callee ?? argumentsCalleePlaceholder;
+    // 仅当函数实际暴露 arguments.callee 时才为它安装 caller/arguments 自有
+    // 属性，避免污染箭头函数 / 生成器 / 方法等函数对象。
+    if (
+      calleeValue !== null &&
+      (typeof calleeValue === "object" || typeof calleeValue === "function")
+    ) {
+      for (const key of ["caller", "arguments"] as const) {
+        if (!Object.prototype.hasOwnProperty.call(calleeValue, key)) {
+          Object.defineProperty(calleeValue, key, {
+            value: undefined,
+            writable: false,
+            enumerable: false,
+            configurable: true,
+          });
+        }
+      }
+    }
     Object.defineProperty(object, "callee", {
-      value: callee ?? argumentsCalleePlaceholder,
+      value: calleeValue,
       writable: true,
       enumerable: false,
       configurable: true,

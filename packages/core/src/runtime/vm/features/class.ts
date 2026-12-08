@@ -7,7 +7,7 @@
  */
 
 import { buildClass } from "../class.js";
-import { addBrand, hasBrand, pop } from "../helpers.js";
+import { addBrand, hasBrand, isClassHandle, pop } from "../helpers.js";
 import type { OpcodeHandler, Value } from "../types.js";
 
 /**
@@ -117,7 +117,15 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const { rt, frame, reader: r } = ctx;
     const p68 = r.readOperand();
     // 静态私有字段属于声明类；通过子类或 Proxy 访问时必须抛 TypeError。
-    if (frame.brand !== undefined && frame.thisValue !== frame.brand) {
+    // 静态块中的 `C.#x` 的 this 不是类句柄，不做接收者校验。
+    if (
+      frame.brand !== undefined &&
+      isClassHandle(frame.thisValue) &&
+      // 静态块 / 类字段初始化不是具名静态方法，允许 C.#x 形式。
+      typeof frame.callee === "function" &&
+      frame.callee.name !== "" &&
+      frame.thisValue !== frame.brand
+    ) {
       throw new TypeError(
         "Byteveil VM: cannot read private static field without the declaring class",
       );
