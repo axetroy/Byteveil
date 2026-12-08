@@ -7,25 +7,26 @@ on:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Lint / Typecheck / Test / Build (Node ${{ matrix.node-version }})
+  test:
+    name: Test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node-version: [24, 26]
+        node: [20, 22, 24]
     steps:
-      - uses: actions/checkout@v7.0.1
-
-      - uses: pnpm/action-setup@v6.1.1
-
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/checkout@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          submodules: true
+
+      - name: Use Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
           cache: pnpm
 
       - name: Install dependencies
@@ -40,50 +41,63 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Test
-        run: pnpm run test:coverage
+      - name: Unit tests
+        run: pnpm run test
 
       - name: Build
         run: pnpm run build
 
-      - name: Upload coverage
-        if: matrix.node-version == 24
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: coverage
-          path: coverage/
-          if-no-files-found: ignore
-
-  # Test262 syntax diagnostics (non-blocking; exit code is always 0).
-  # Full features.yml (18 groups, ~9k files) takes ~90s; runs in a standalone job.
   test262:
-    name: Test262 syntax diagnostics (non-gating)
+    name: Test262 (no-regression gate)
+    needs: [test]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v4
         with:
           submodules: true
 
-      - uses: pnpm/action-setup@v6.1.1
-
-      - uses: actions/setup-node@v7.1.0
+      - name: Use Node.js 20
+        uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 20
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build
+      - name: Build core
         run: pnpm run build
 
-      - name: Run Test262 diagnostic runner
-        run: node tests/test262/runner.mjs --report test262-report.json
+      - name: Download previous baseline
+        id: download-baseline
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: test262-baseline
+          path: tests/test262/
 
-      - name: Upload diagnostic report
+      - name: Run Test262 (gate)
+        run: |
+          if [ -f tests/test262/baseline.json ]; then
+            echo "Baseline found, running with --baseline gate"
+            node tests/test262/runner.mjs --baseline tests/test262/baseline.json --report tests/test262/test262-report.json
+          else
+            echo "No baseline found, running in diagnostic mode only"
+            node tests/test262/runner.mjs --report tests/test262/test262-report.json
+          fi
+
+      - name: Upload Test262 report
         if: always()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@v4
         with:
           name: test262-report
-          path: test262-report.json
-          if-no-files-found: warn
+          path: tests/test262/test262-report.json
+          retention-days: 7
+
+      - name: Upload baseline (only on main, manual approval)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test262-baseline
+          path: tests/test262/baseline.json
+          retention-days: 30

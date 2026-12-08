@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-12-08T16:05:48.742Z",
+  "feature": "arithmetic",
+  "filter": null,
+  "counts": {
+    "pass": 512
+  },
+  "skipped": {
+    "out": 12518,
+    "negative": 4296,
+    "async": 4786,
+    "unsupported-path": 1181,
+    "raw": 5,
+    "module": 817
+  },
+  "byFeature": {
+    "arithmetic": {
+      "total": 512,
+      "failed": 0,
+      "byStatus": {}
+    }
+  },
+  "byDirectory": {},
+  "byError": {}
+}

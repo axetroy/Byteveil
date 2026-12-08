@@ -30,6 +30,8 @@ const filter = option("filter", "");
 const feature = option("feature", "");
 const limit = Number(option("limit", "0")) || 0;
 const offset = Number(option("offset", "0")) || 0;
+const baselineFile = option("baseline", "");
+const updateBaselineFile = option("update-baseline", "");
 
 if (!existsSync(languageRoot)) {
   console.error("找不到 Test262 子模块，请先执行：git submodule update --init test262");
@@ -361,7 +363,76 @@ for (const [signature, s] of [...byError].sort((a, b) => b[1].count - a[1].count
   console.log(`  ${String(s.count).padStart(5)} 次  ${signature}`);
   console.log(`         例：${s.examples[0]}`);
 }
-console.log("\n仅诊断，不作为门禁（退出码始终为 0）。");
+// ── 基线比对（无回退门禁） ──
+function loadBaseline(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+let regressed = false;
+const baseline = baselineFile ? loadBaseline(baselineFile) : null;
+
+if (baseline) {
+  const curPass = counts.pass ?? 0;
+  const basePass = baseline.counts?.pass ?? 0;
+  if (basePass > 0 && curPass < basePass) {
+    regressed = true;
+    console.error(
+      `\n[REGRESSION] Test262 pass 回退: ${basePass} → ${curPass} ` +
+        `(减少 ${basePass - curPass})`,
+    );
+  }
+
+  // 按特性分组细粒度比对：同一分组的总数未变时，失败数增加即为回退
+  const baseByFeature = baseline.byFeature || {};
+  for (const [name, stat] of byFeature) {
+    const baseStat = baseByFeature[name];
+    if (
+      baseStat &&
+      stat.total === baseStat.total &&
+      stat.failed > baseStat.failed
+    ) {
+      regressed = true;
+      console.error(
+        `\n[REGRESSION] 特性分组 "${name}" 失败增加: ` +
+          `${baseStat.failed} → ${stat.failed}`,
+      );
+    }
+  }
+}
+
+if (updateBaselineFile) {
+  const baselinePayload = {
+    generatedAt: new Date().toISOString(),
+    feature: feature || null,
+    filter: filter || null,
+    counts,
+    skipped,
+    byFeature: Object.fromEntries(byFeature),
+    byDirectory: Object.fromEntries(byDirectory),
+    byError: Object.fromEntries(byError),
+  };
+  writeFileSync(updateBaselineFile, JSON.stringify(baselinePayload, null, 2));
+  console.log(`基线已写入：${updateBaselineFile}`);
+}
+
+if (baselineFile && !baseline) {
+  console.warn(
+    `\n[警告] 基线文件不存在或无法读取：${baselineFile}，跳过回退比对。`,
+  );
+}
+
+if (regressed) {
+  console.error("\nTest262 检测到 pass 回退，作为门禁拒绝。");
+  process.exit(1);
+}
+
+if (!baselineFile) {
+  console.log("\n提示：未指定 --baseline，运行为纯诊断模式，不作为门禁。");
+}
 
 const reportFile = option("report", "");
 if (reportFile) {
