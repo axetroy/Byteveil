@@ -432,6 +432,20 @@ const matchRate = computed(() => {
   return `${((matchedCount.value / total) * 100).toFixed(1)}%`;
 });
 
+/** 生成统一 diff 格式文本：空格=相同，-=仅原生，+=仅 VM。 */
+const diffText = computed(() => {
+  const lines: string[] = [];
+  for (const item of diffItems.value) {
+    if (item.match) {
+      lines.push(`  ${item.native}`);
+    } else {
+      if (item.native) lines.push(`- ${item.native}`);
+      if (item.vm) lines.push(`+ ${item.vm}`);
+    }
+  }
+  return lines;
+});
+
 /** 把运行时值转成可读文本；字符串保持原样，其余尽量 JSON 化。 */
 function formatValue(value: unknown): string {
   if (typeof value === "string") return value;
@@ -738,16 +752,8 @@ async function copyOutput(): Promise<void> {
   let text: string;
   if (activeTab.value === "context") text = context.value;
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
-  else if (activeTab.value === "stack") text = renderStack(stackFrames.value);
   else if (activeTab.value === "diff") {
-    text = diffItems.value
-      .map(
-        (item) =>
-          `Row ${item.index}: Native=${item.native} | VM=${item.vm} | ${
-            item.match ? "Match" : "Mismatch"
-          }`,
-      )
-      .join("\n");
+    text = diffText.value.join("\n");
   } else if (activeTab.value === "bytecode")
     text = bytecodeHex.value || bytecodeDisasm.value || "";
   else if (activeTab.value === "size") {
@@ -997,96 +1003,35 @@ onMounted(async () => {
             v-if="activeTab === 'ir' && irText"
             class="bv-pg-code bv-pg-output"
           ><code>{{ irText }}</code></pre>
-          <pre
-            v-if="activeTab === 'ir' && irError"
-            class="bv-pg-code bv-pg-output bv-pg-error"
-          ><code>{{ irError }}</code></pre>
-          <pre
-            v-if="activeTab === 'context' && context"
-            class="bv-pg-code bv-pg-output"
-          ><code>{{ context }}</code></pre>
 
-          <!-- P0 堆栈跟踪 -->
-          <pre
-            v-if="activeTab === 'stack'"
-            class="bv-pg-code bv-pg-output"
-          ><code v-if="stackFrames.length">{{ renderStack(stackFrames) }}</code><code v-else>{{ t.stackEmpty }}</code></pre>
-
-          <!-- P1 原生 vs VM 对比 -->
-          <div v-if="activeTab === 'diff'" class="bv-pg-diff-panel">
-            <div class="bv-pg-diff-header">
-              <h3 class="bv-pg-diff-title">{{ t.diffTitle }}</h3>
-              <div class="bv-pg-diff-stats">
-                <span class="bv-pg-diff-stat">
-                  <span class="bv-pg-diff-stat-label">{{ t.diffNative }}</span>
-                  <span class="bv-pg-diff-stat-value"
-                    >{{ nativeTime.toFixed(2) }}ms</span
-                  >
-                </span>
-                <span class="bv-pg-diff-stat">
-                  <span class="bv-pg-diff-stat-label">{{ t.diffVm }}</span>
-                  <span class="bv-pg-diff-stat-value"
-                    >{{ vmTime.toFixed(2) }}ms</span
-                  >
-                </span>
-              </div>
-            </div>
-
-            <div class="bv-pg-diff-summary">
-              <span class="bv-pg-diff-summary-label"
-                >{{ t.diffSummary }}：</span
-              >
-              <span class="bv-pg-diff-summary-item">
-                <span class="bv-pg-diff-summary-key">{{ t.diffTotal }}</span>
-                <span class="bv-pg-diff-summary-value">{{
-                  diffItems.length
-                }}</span>
-                <span class="bv-pg-diff-summary-unit">{{ t.diffLines }}</span>
-              </span>
-              <span class="bv-pg-diff-summary-item is-match">
-                <span class="bv-pg-diff-summary-key">{{ t.diffMatch }}</span>
-                <span class="bv-pg-diff-summary-value">{{ matchedCount }}</span>
-              </span>
-              <span class="bv-pg-diff-summary-item is-mismatch">
-                <span class="bv-pg-diff-summary-key">{{ t.diffMismatch }}</span>
-                <span class="bv-pg-diff-summary-value">{{
-                  mismatchCount
-                }}</span>
-              </span>
-              <span class="bv-pg-diff-summary-item is-rate">
-                <span class="bv-pg-diff-summary-key">{{ t.diffRate }}</span>
-                <span class="bv-pg-diff-summary-value">{{ matchRate }}</span>
-              </span>
-            </div>
-
-            <div class="bv-pg-diff-table">
-              <div class="bv-pg-diff-row bv-pg-diff-row-header">
-                <span class="bv-pg-diff-col bv-pg-diff-col-index">#</span>
-                <span class="bv-pg-diff-col bv-pg-diff-col-native">{{
-                  t.diffNative
-                }}</span>
-                <span class="bv-pg-diff-col bv-pg-diff-col-vm">{{
-                  t.diffVm
-                }}</span>
-              </div>
-              <div
-                v-for="item in diffItems"
-                :key="item.index"
-                class="bv-pg-diff-row"
-                :class="{ 'is-match': item.match, 'is-mismatch': !item.match }"
-              >
-                <span class="bv-pg-diff-col bv-pg-diff-col-index">{{
-                  item.index
-                }}</span>
-                <span class="bv-pg-diff-col bv-pg-diff-col-native">{{
-                  item.native
-                }}</span>
-                <span class="bv-pg-diff-col bv-pg-diff-col-vm">{{
-                  item.vm
-                }}</span>
-              </div>
-            </div>
+          <div class="bv-pg-diff-summary">
+            <span class="bv-pg-diff-summary-label">{{ t.diffSummary }}：</span>
+            <span class="bv-pg-diff-summary-item">
+              <span class="bv-pg-diff-summary-key">{{ t.diffTotal }}</span>
+              <span class="bv-pg-diff-summary-value">{{
+                diffItems.length
+              }}</span>
+              <span class="bv-pg-diff-summary-unit">{{ t.diffLines }}</span>
+            </span>
+            <span class="bv-pg-diff-summary-item is-match">
+              <span class="bv-pg-diff-summary-key">{{ t.diffMatch }}</span>
+              <span class="bv-pg-diff-summary-value">{{ matchedCount }}</span>
+            </span>
+            <span class="bv-pg-diff-summary-item is-mismatch">
+              <span class="bv-pg-diff-summary-key">{{ t.diffMismatch }}</span>
+              <span class="bv-pg-diff-summary-value">{{ mismatchCount }}</span>
+            </span>
+            <span class="bv-pg-diff-summary-item is-rate">
+              <span class="bv-pg-diff-summary-key">{{ t.diffRate }}</span>
+              <span class="bv-pg-diff-summary-value">{{ matchRate }}</span>
+            </span>
           </div>
+
+          <pre class="bv-pg-diff-text">
+<span v-for="line in diffText" :key="line" class="bv-pg-diff-line"
+   :class="line.startsWith('+') ? 'is-added' : line.startsWith('-') ? 'is-removed' : 'is-unchanged'"
+>{{ line }}</span>
+</pre>
 
           <!-- P2 字节码物理视图 -->
           <pre
@@ -1547,52 +1492,28 @@ textarea.bv-pg-code {
   color: var(--vp-c-brand-1);
 }
 
-.bv-pg-diff-table {
-  display: flex;
-  flex-direction: column;
-}
-
-.bv-pg-diff-row {
-  display: flex;
-  border-bottom: 1px solid var(--vp-c-divider);
+.bv-pg-diff-text {
   font-family: var(--vp-font-family-mono);
   font-size: 13px;
-}
-
-.bv-pg-diff-row-header {
-  background: var(--vp-c-bg-alt);
-  color: var(--vp-c-text-2);
-  font-weight: 600;
-}
-
-.bv-pg-diff-row.is-mismatch {
-  background: rgba(255, 71, 87, 0.05);
-}
-
-.bv-pg-diff-col {
-  padding: 6px 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.5;
   white-space: pre;
 }
 
-.bv-pg-diff-col-index {
-  width: 40px;
-  color: var(--vp-c-text-3);
+.bv-pg-diff-line {
+  display: block;
+  padding: 2px 4px;
 }
 
-.bv-pg-diff-col-native {
-  flex: 1;
-  border-right: 1px solid var(--vp-c-divider);
+.bv-pg-diff-line.is-added {
+  color: var(--vp-c-success-1);
 }
 
-.bv-pg-diff-col-vm {
-  flex: 1;
-}
-
-.bv-pg-diff-row.is-mismatch .bv-pg-diff-col-native,
-.bv-pg-diff-row.is-mismatch .bv-pg-diff-col-vm {
+.bv-pg-diff-line.is-removed {
   color: var(--vp-c-danger-1);
+}
+
+.bv-pg-diff-line.is-unchanged {
+  color: var(--vp-c-text-2);
 }
 
 .bv-pg-empty,
