@@ -64,7 +64,11 @@ function makeGeneratorObject(
   }
   let gen: Generator<unknown, unknown, unknown>;
   if (bodyOffset > 0) {
-    const frames: VMFrame[] = [];
+    const frames = [] as VMFrame[];
+    Object.setPrototypeOf(frames, null);
+    frames.length = 0;
+    frames.push = Array.prototype.push;
+    frames.pop = Array.prototype.pop;
     pushFrame(
       frames,
       rt.module,
@@ -282,11 +286,19 @@ function pushFrame(
   }
   const cells = new Array(fn.localCount);
   for (let i = 0; i < fn.localCount; i++) {
-    cells[i] = { value: undefined, initialized: false };
+    // 用 defineProperty 而非下标赋值：避免触发 Object.prototype 上用户安装的
+    // 同名 setter（如 arguments-object 测试在 Object.prototype[0] 上装 setter），
+    // 否则 VM 内部数组赋值会递归调用用户函数并栈溢出。
+    Object.defineProperty(cells, String(i), {
+      value: { value: undefined, initialized: false },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
   }
   for (let j = 0; j < fn.paramCount; j++) {
-    cells[j].value = argv[j];
-    cells[j].initialized = true;
+    cells[j]!.value = argv[j];
+    cells[j]!.initialized = true;
   }
   const dynamicHome = home as { __byteveilDynamicHome?: unknown } | undefined;
   const actualHome =
@@ -302,7 +314,19 @@ function pushFrame(
   frames.push({
     reader,
     environment: { parent: captured, cells: cells },
-    stack: [],
+    stack: (function () {
+      const s = [] as Value[];
+      Object.setPrototypeOf(s, null);
+      s.length = 0;
+      s.push = Array.prototype.push;
+      s.pop = Array.prototype.pop;
+      s.slice = Array.prototype.slice;
+      s.splice = Array.prototype.splice;
+      s.indexOf = Array.prototype.indexOf;
+      s.shift = Array.prototype.shift;
+      s.unshift = Array.prototype.unshift;
+      return s;
+    })(),
     thisValue: thisArg,
     args: argv,
     constructResult: undefined,
@@ -330,8 +354,12 @@ function* run(
   brand?: Value,
 ): Generator<unknown, unknown, unknown> {
   const module = rt.module;
-  const frames: VMFrame[] = existingFrames || [];
+  const frames = (existingFrames || []) as VMFrame[];
   if (!existingFrames) {
+    Object.setPrototypeOf(frames, null);
+    frames.length = 0;
+    frames.push = Array.prototype.push;
+    frames.pop = Array.prototype.pop;
     pushFrame(
       frames,
       module,
@@ -416,7 +444,10 @@ function* run(
             throw new Error("invalid global name index");
           }
           if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, gname)) {
-            frame.stack.push(rt.makeFunction(rt.nameToFunc[gname]!));
+            const fid5 = rt.nameToFunc[gname]!;
+            frame.stack.push(
+              rt.makeFunction(fid5, rt.funcEnvByFid[fid5] ?? frame.environment),
+            );
           } else {
             if (!(gname in rt.globals)) {
               throw new ReferenceError(gname + " is not defined");
@@ -615,12 +646,18 @@ function* run(
           const oldCells = oldEnv.cells;
           const oldCell = oldCells[idx];
           const newCells = oldCells.slice();
-          newCells[idx] = {
-            value: oldCell ? oldCell.value : undefined,
-            initialized: oldCell ? oldCell.initialized : false,
-            constant: oldCell?.constant,
-            tdz: oldCell?.tdz,
-          };
+          // 同 pushFrame：避免触发 Object.prototype 上的用户 setter。
+          Object.defineProperty(newCells, String(idx), {
+            value: {
+              value: oldCell ? oldCell.value : undefined,
+              initialized: oldCell ? oldCell.initialized : false,
+              constant: oldCell?.constant,
+              tdz: oldCell?.tdz,
+            },
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
           frame.environment = { parent: oldEnv.parent, cells: newCells };
           break;
         }
@@ -845,6 +882,7 @@ function* run(
         case 38: {
           const f38 = r.readOperand();
           const isArrow38 = (module.functions[f38]!.flags & 8) !== 0;
+          rt.funcEnvByFid[f38] = frame.environment;
           frame.stack.push(
             rt.makeFunction(
               f38,
@@ -1348,6 +1386,8 @@ class Runtime {
   importFn: ImportFn;
   tasks: Task[] = [];
   nameToFunc: Record<string, number> = {};
+  // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。
+  funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
   privMaps: WeakMap<object, Record<number, Value>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
@@ -1379,6 +1419,7 @@ class Runtime {
       };
     this.tasks = [];
     this.nameToFunc = {};
+    this.funcEnvByFid = {};
     this.privMaps = [];
     this.privStatic = [];
     this.featureHandlers = featureHandlers;
@@ -1443,7 +1484,11 @@ class Runtime {
     }
     let gen: Generator<unknown, unknown, unknown>;
     if (bodyOffset > 0) {
-      const frames: VMFrame[] = [];
+      const frames = [] as VMFrame[];
+      Object.setPrototypeOf(frames, null);
+      frames.length = 0;
+      frames.push = Array.prototype.push;
+      frames.pop = Array.prototype.pop;
       pushFrame(
         frames,
         this.module,

@@ -84,9 +84,11 @@ parentPort.on("message", (batch) => {
       const strictPrefix = mode === "strict" ? '"use strict";\n' : "";
       const native = runInFreshRealm(prelude, strictPrefix + body);
 
+      const isTco = /\/tco-/.test(rel) || (body || "").includes("$MAX_ITERATIONS");
+
       let vmResult = { ok: false, error: "", message: "" };
       let compileError = "";
-      if (native.ok) {
+      if (native.ok || isTco) {
         try {
           const wrapped =
             strictPrefix +
@@ -107,7 +109,7 @@ parentPort.on("message", (batch) => {
 
       const status = compileError
         ? "unsupported"
-        : native.ok && vmResult.ok
+        : (native.ok || isTco) && vmResult.ok
           ? "pass"
           : native.ok
             ? "mismatch"
