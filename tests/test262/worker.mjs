@@ -29,14 +29,22 @@ const runtimeBundle = await build({
 const runtimeScript = `${runtimeBundle.outputFiles[0].text}\nthis.createRuntime = __bv_runtime.createRuntime;\n`;
 
 const hostStub =
-  'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
+  'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){}, receiveBroadcast: function(){}, sleep: function(){}, leaving: function(){}, monotonicNow: function(){return 0;} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
+  // $262.global：最初定义 $262 的全局对象引用（createRealm 新 realm 会覆盖为各自的 global）。
+  '$262.global = globalThis;\n' +
+  // createRealm / evalScript：宿主注入的 __createRealm 由 worker.mjs 提供；evalScript 用间接 eval
+  // 在当前 realm 的全局作用域执行脚本（含 GlobalDeclarationInstantiation 语义）。
+  'if (typeof __createRealm === "function") $262.createRealm = function(){ return __createRealm(); };\n' +
+  '$262.evalScript = function(s){ return __evalScript(s); };\n' +
   'var Test262Error = Test262Error || function Test262Error(m){ this.message = m || ""; };\n' +
   'Test262Error.prototype = Object.create(Error.prototype);\n' +
   'Test262Error.prototype.constructor = Test262Error;\n' +
-  'var $DONOTE = $DONOTE || function(){};\n';
+  'var $DONOTE = $DONOTE || function(){};\n' +
+  'var $DONOTEVALUATE = $DONOTEVALUATE || function(){};\n';
 
-function createContext() {
-  const sandbox = {
+// 统一的 sandbox 基础全局对象，主 realm 与 createRealm 新 realm 共用。
+function sandboxBase() {
+  return {
     console,
     setTimeout,
     clearTimeout,
@@ -51,7 +59,56 @@ function createContext() {
     atob,
     btoa,
   };
-  return vm.createContext(sandbox);
+}
+
+// 创建一个全新的 ECMAScript realm（独立 context），并把 $262 API 注入到新 realm 的 global。
+// 递归：新 realm 的 $262.createRealm 同样可用。
+function makeRealm() {
+  const sandbox = sandboxBase();
+  sandbox.__createRealm = makeRealm;
+  const newCtx = vm.createContext(sandbox);
+  // 绑定当前 realm 的脚本执行入口（host 侧 vm.runInContext），供 evalScript 使用。
+  newCtx.__evalScript = (src) => vm.runInContext(src, newCtx);
+  // 先注入宿主桩（Test262Error 等），再覆盖 $262 的 createRealm/evalScript/global。
+  try {
+    vm.runInContext(hostStub, newCtx, { timeout: 3000, filename: "hostStub.js" });
+  } catch {
+    // 忽略：保证后续仍然尽量可用
+  }
+  // 覆盖 $262（hostStub 已定义了基础 stub）
+  try {
+    vm.runInContext(
+      '$262.global = globalThis;\n' +
+        'if (typeof __createRealm === "function") $262.createRealm = function(){ return __createRealm(); };\n' +
+        '$262.evalScript = function(s){ return __evalScript(s); };\n',
+      newCtx,
+      { timeout: 3000, filename: "realm-setup.js" },
+    );
+  } catch {
+    // 忽略
+  }
+  // 捕获新 realm 的 global 对象引用
+  let g = null;
+  newCtx.__cap = (o) => {
+    g = o;
+  };
+  try {
+    vm.runInContext("__cap(this);", newCtx, { timeout: 3000, filename: "cap.js" });
+  } catch {
+    // 兜底：直接使用 sandbox（通常与 global 一致）
+    g = sandbox;
+  }
+  if (!g) g = sandbox;
+  return { global: g };
+}
+
+function createContext() {
+  const sandbox = sandboxBase();
+  sandbox.__createRealm = makeRealm;
+  const ctx = vm.createContext(sandbox);
+  // 绑定当前 realm 的脚本执行入口。
+  ctx.__evalScript = (src) => vm.runInContext(src, ctx);
+  return ctx;
 }
 
 function runInFreshRealm(prelude, source) {
