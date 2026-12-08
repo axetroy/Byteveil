@@ -67,6 +67,10 @@ frontmatter features 标签、原始错误与归一化签名，供后续排序�
 更新基线的流程：维护者确认当前失败是预期的（如语义缺口收缩、已修复的已知问题）
 后，手动运行 `--update-baseline` 生成新基线，并通过 PR 提交。
 
+基线文件只包含 `counts.pass` 与 per-feature 的 `total/failed`，体积很小（通常几百字节），
+直接提交到仓库即可，**不需要每次 CI 都重新生成**。只有当语义支持范围有预期变化时，
+才需要维护者手动更新 baseline 并通过 PR 提交。
+
 ## 排除范围
 
 - 明确不支持 / runner 无法承载：`module`、`async` 标志，`negative`、`raw`，
