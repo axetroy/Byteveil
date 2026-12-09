@@ -497,10 +497,14 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
         time: Date.now(),
       });
       const ret = originalCall(id, args, thisArg);
-      const frame = stackFrames.value[stackFrames.value.length - 1]!;
-      frame.event = "exit";
-      frame.returnValue = ret;
-      frame.time = Date.now();
+      stackFrames.value.push({
+        id,
+        name,
+        args: [],
+        event: "exit",
+        returnValue: ret,
+        time: Date.now(),
+      });
       return ret;
     };
     return rt;
@@ -870,6 +874,7 @@ function loadExample(name: string): void {
   saveStateToHash();
   setTimeout(() => {
     isLoadingExample = false;
+    scheduleAutoRun();
   }, 100);
 }
 
@@ -912,6 +917,15 @@ onMounted(async () => {
     loadError.value = err instanceof Error ? err.message : t.value.loadFailed;
   }
 });
+
+// 选中示例变化时加载对应代码。
+watch(
+  selectedExample,
+  (name) => {
+    if (name) loadExample(name);
+  },
+  { flush: "post" },
+);
 
 // 源码手动编辑时自动 debounce 重新编译；加载示例或程序化修改不触发。
 watch(
@@ -959,7 +973,7 @@ onMounted(() => {
     </p>
 
     <div class="bv-pg-main">
-      <section class="bv-pg-pane bv-pg-pane-input">
+      <section class="bv-pg-pane bv-pg-pane-input" :style="{ flex: `1 1 ${inputFlex}%` }">
         <header>{{ t.input }}</header>
         <textarea
           v-model="source"
@@ -977,7 +991,7 @@ onMounted(() => {
         @mousedown="startSplitterDrag"
       ></div>
 
-      <section class="bv-pg-pane bv-pg-pane-output">
+      <section class="bv-pg-pane bv-pg-pane-output" :style="{ flex: `1 1 ${100 - inputFlex}%` }">
         <header class="bv-pg-pane-header">
           <div class="bv-pg-tabs">
             <button
@@ -1054,38 +1068,51 @@ onMounted(() => {
             class="bv-pg-code bv-pg-output"
           ><code>{{ output }}</code></pre>
           <pre
-            v-if="activeTab === 'ir' && irText"
+            v-if="activeTab === 'ir'"
             class="bv-pg-code bv-pg-output"
-          ><code>{{ irText }}</code></pre>
+          ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code></pre>
 
-          <div class="bv-pg-diff-summary">
-            <span class="bv-pg-diff-summary-label">{{ t.diffSummary }}：</span>
-            <span class="bv-pg-diff-summary-item">
-              <span class="bv-pg-diff-summary-key">{{ t.diffTotal }}</span>
-              <span class="bv-pg-diff-summary-value">{{
-                diffItems.length
-              }}</span>
-              <span class="bv-pg-diff-summary-unit">{{ t.diffLines }}</span>
-            </span>
-            <span class="bv-pg-diff-summary-item is-match">
-              <span class="bv-pg-diff-summary-key">{{ t.diffMatch }}</span>
-              <span class="bv-pg-diff-summary-value">{{ matchedCount }}</span>
-            </span>
-            <span class="bv-pg-diff-summary-item is-mismatch">
-              <span class="bv-pg-diff-summary-key">{{ t.diffMismatch }}</span>
-              <span class="bv-pg-diff-summary-value">{{ mismatchCount }}</span>
-            </span>
-            <span class="bv-pg-diff-summary-item is-rate">
-              <span class="bv-pg-diff-summary-key">{{ t.diffRate }}</span>
-              <span class="bv-pg-diff-summary-value">{{ matchRate }}</span>
-            </span>
-          </div>
+          <pre
+            v-if="activeTab === 'context' && context"
+            class="bv-pg-code bv-pg-output"
+          ><code>{{ context }}</code></pre>
 
-          <pre class="bv-pg-diff-text">
+          <pre
+            v-if="activeTab === 'stack'"
+            class="bv-pg-code bv-pg-output"
+          ><code>{{ stackFrames.length ? renderStack(stackFrames) : t.stackEmpty }}</code></pre>
+
+          <div v-if="activeTab === 'diff'" class="bv-pg-diff-panel">
+            <div class="bv-pg-diff-summary">
+              <span class="bv-pg-diff-summary-label">{{ t.diffSummary }}：</span>
+              <span class="bv-pg-diff-summary-item">
+                <span class="bv-pg-diff-summary-key">{{ t.diffTotal }}</span>
+                <span class="bv-pg-diff-summary-value">{{
+                  diffItems.length
+                }}</span>
+                <span class="bv-pg-diff-summary-unit">{{ t.diffLines }}</span>
+              </span>
+              <span class="bv-pg-diff-summary-item is-match">
+                <span class="bv-pg-diff-summary-key">{{ t.diffMatch }}</span>
+                <span class="bv-pg-diff-summary-value">{{ matchedCount }}</span>
+              </span>
+              <span class="bv-pg-diff-summary-item is-mismatch">
+                <span class="bv-pg-diff-summary-key">{{ t.diffMismatch }}</span>
+                <span class="bv-pg-diff-summary-value">{{ mismatchCount }}</span>
+              </span>
+              <span class="bv-pg-diff-summary-item is-rate">
+                <span class="bv-pg-diff-summary-key">{{ t.diffRate }}</span>
+                <span class="bv-pg-diff-summary-value">{{ matchRate }}</span>
+              </span>
+            </div>
+
+            <pre class="bv-pg-diff-text">
 <span v-for="line in diffText" :key="line" class="bv-pg-diff-line"
    :class="line.startsWith('+') ? 'is-added' : line.startsWith('-') ? 'is-removed' : 'is-unchanged'"
 >{{ line }}</span>
 </pre>
+            <p v-if="!diffItems.length" class="bv-pg-empty">{{ t.diffEmpty }}</p>
+          </div>
 
           <!-- P2 字节码物理视图 -->
           <pre
@@ -1119,7 +1146,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <p v-if="!output" class="bv-pg-empty">{{ t.emptyOutput }}</p>
+          <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">{{ t.emptyOutput }}</p>
         </div>
       </section>
 
