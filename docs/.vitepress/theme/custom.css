@@ -16,18 +16,9 @@
 }
 
 /* 加宽正文内容容器。 */
-.VPDoc .container {
-  max-width: 1200px;
-}
-
-.VPDoc .content {
-  max-width: 1200px;
-}
-
-.VPDoc .content-container {
-  max-width: 1200px;
-}
-
+.VPDoc .container,
+.VPDoc .content,
+.VPDoc .content-container,
 .VPDoc.has-aside .content-container {
-  max-width: 1200px;
+  max-width: 1200px !important;
 }
