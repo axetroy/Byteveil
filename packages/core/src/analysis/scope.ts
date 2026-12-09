@@ -1910,8 +1910,11 @@ export class ScopeAnalyzer {
     if (arg?.type !== "Literal" || typeof field(arg, "value") !== "string") {
       return false;
     }
-    const text = String(field(arg, "value"));
-    if (text.length === 0 || text.length > 65536) return false;
+    const raw = String(field(arg, "value"));
+    if (raw.length === 0 || raw.length > 65536) return false;
+    // hashbang（#!）只在解析文本的开头有效。内联时源码会被包进容器或加前置
+    // 指令，位置不再为 0；当作行注释改写以保留原语义。
+    const text = raw.startsWith("#!") ? "//" + raw.slice(2) : raw;
     // 类字段初始化器中的直接 eval 不得包含 `arguments` 引用（含箭头函数体）。
     // Acorn 对静态块只在语句层拒绝，箭头函数体仍会放行，所以先自行判定，
     // 直接登记为“执行到 eval 时抛 SyntaxError”。
@@ -1961,15 +1964,31 @@ export class ScopeAnalyzer {
       } else {
         source = prefix + text;
       }
-      const { ast } = new AcornParserAdapter().parse(source, {
-        sourceType: "script",
-        ecmaVersion: "latest",
-        preserveComments: false,
-        // eval 体可能引用外层类的私有成员（#m），Acorn 默认要求私有名在
-        // 包围类中声明；内联 eval 共享类作用域，由 Byteveil 自身解析私有名，
-        // 因此关闭 Acorn 的私有字段存在性校验。
-        checkPrivateFields: false,
-      });
+      let ast: Node;
+      try {
+        ast = new AcornParserAdapter().parse(source, {
+          sourceType: "script",
+          ecmaVersion: "latest",
+          preserveComments: false,
+          // eval 体可能引用外层类的私有成员（#m），Acorn 默认要求私有名在
+          // 包围类中声明；内联 eval 共享类作用域，由 Byteveil 自身解析私有名，
+          // 因此关闭 Acorn 的私有字段存在性校验。
+          checkPrivateFields: false,
+        }).ast;
+      } catch (err) {
+        // eval 代码本身语法错误：必须在执行到该 eval 时抛 SyntaxError。回退到
+        // 宿主 eval 会用不同的作用域 / 严格模式重新解析，可能不报错。
+        if (!ctx.analyzed.evalBodies) ctx.analyzed.evalBodies = new Map();
+        ctx.analyzed.evalBodies.set(node, []);
+        if (!ctx.analyzed.evalErrors) ctx.analyzed.evalErrors = new Map();
+        ctx.analyzed.evalErrors.set(
+          node,
+          err instanceof Error
+            ? err
+            : new SyntaxError("Invalid or unexpected token"),
+        );
+        return true;
+      }
       let parsedBody = field(ast, "body");
       if (wrapped) {
         const programBody = parsedBody;

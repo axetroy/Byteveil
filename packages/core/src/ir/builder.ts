@@ -2049,11 +2049,12 @@ export class IRBuilder {
         const regex = field(node, "regex") as
           { pattern: string; flags: string } | undefined;
         if (regex) {
-          // 正则字面量：构造 RegExp 常量（保留 source 与 flags）。
-          this.emit({
-            op: "push-const",
-            value: new RegExp(regex.pattern, regex.flags),
-          });
+          // 正则字面量：每次求值都新建对象（`/x/ !== /x/`）。不能用共享常量，
+          // 否则同一字面量的两次求值会得到同一个对象。
+          this.emit({ op: "load-global", name: "RegExp" });
+          this.emit({ op: "push-const", value: regex.pattern });
+          this.emit({ op: "push-const", value: regex.flags });
+          this.emit({ op: "construct", argc: 2 });
           return;
         }
         // 普通字面量：acorn 的 node.value 即真值——数字/字符串/布尔，BigInt 字面量

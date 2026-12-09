@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-09T18:08:20.732Z",
+  "generatedAt": "2026-12-09T18:14:57.036Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12502
+    "pass": 12509
   },
   "byFeature": {
     "assignment": {
@@ -24,7 +24,7 @@
     },
     "functions": {
       "total": 1333,
-      "failed": 14
+      "failed": 12
     },
     "async": {
       "total": 478,
@@ -36,7 +36,7 @@
     },
     "literals": {
       "total": 363,
-      "failed": 3
+      "failed": 0
     },
     "arrays": {
       "total": 51,
@@ -52,7 +52,7 @@
     },
     "control-flow": {
       "total": 1410,
-      "failed": 11
+      "failed": 9
     },
     "scope": {
       "total": 266,
