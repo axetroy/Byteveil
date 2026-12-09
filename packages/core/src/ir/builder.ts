@@ -172,6 +172,14 @@ export class IRBuilder {
     if (this.analyzed.fnNameBindingId !== undefined) {
       this.emit({ op: "init-fn-name", binding: this.analyzed.fnNameBindingId });
     }
+    // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
+    // 必须先于参数初始化（compilePrologue）：参数默认值中的 sloppy 直接 eval
+    // 可以声明 var（如 eval('var x = 1')），该 var 与函数体共享变量环境；
+    // 若提升在参数初始化之后执行，会把 eval 写入的值重置为 undefined。
+    for (const binding of this.analyzed.hoistedVars) {
+      this.emit({ op: "push-undefined" });
+      this.emit({ op: "store-local", binding });
+    }
     this.compilePrologue();
     // 早错：若编译期检测到早错（如重复 let/const、var 与词法绑定同名等），
     // 在函数入口处抛出 SyntaxError，由调用方捕获（与原生 JS 在调用时抛错一致）。
@@ -214,11 +222,6 @@ export class IRBuilder {
       ) {
         this.emit({ op: "declare-global-var", name: binding.name });
       }
-    }
-    // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
-    for (const binding of this.analyzed.hoistedVars) {
-      this.emit({ op: "push-undefined" });
-      this.emit({ op: "store-local", binding });
     }
     // 私有访问器（#x 的 getter/setter）：进入函数体前对 this 做品牌校验，
     // 使外层类的私有访问器被内层类调用时，非声明类实例抛 TypeError。

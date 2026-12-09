@@ -622,10 +622,97 @@ export class ScopeAnalyzer {
       fnNameBindingIds.add(bid);
     }
 
+    ctx.inParams = true;
+    // 预扫描：提前注册参数默认值中直接 eval 引入的 var 绑定。
+    // sloppy 直接 eval 在形参列表中声明的 var 落在变量环境，必须对所有参数
+    // 闭包（包括 eval 之前的闭包）可见。若在常规参数遍历时才声明，eval 之前
+    // 的闭包会把该名字错误解析到外层全局。literalEvalBody 带缓存，后续遍历
+    // 到同一 eval 时直接返回，不会重复声明。
+    const preScanEval = (node: Node | undefined): void => {
+      if (!node) return;
+      switch (node.type) {
+        case "CallExpression":
+          if (!this.literalEvalBody(node, ctx)) {
+            preScanEval(asNode(field(node, "callee")));
+            const callArgs = field(node, "arguments");
+            if (Array.isArray(callArgs))
+              for (const a of callArgs) preScanEval(asNode(a));
+          }
+          return;
+        case "SequenceExpression": {
+          const exprs = field(node, "expressions");
+          if (Array.isArray(exprs))
+            for (const e of exprs) preScanEval(asNode(e));
+          return;
+        }
+        case "AssignmentExpression":
+        case "BinaryExpression":
+        case "LogicalExpression":
+          preScanEval(asNode(field(node, "right")));
+          if (node.type !== "AssignmentExpression")
+            preScanEval(asNode(field(node, "left")));
+          return;
+        case "UnaryExpression":
+        case "UpdateExpression":
+        case "AwaitExpression":
+        case "SpreadElement":
+        case "RestElement":
+        case "YieldExpression":
+          preScanEval(asNode(field(node, "argument")));
+          return;
+        case "ConditionalExpression":
+          preScanEval(asNode(field(node, "test")));
+          preScanEval(asNode(field(node, "consequent")));
+          preScanEval(asNode(field(node, "alternate")));
+          return;
+        case "MemberExpression":
+          preScanEval(asNode(field(node, "object")));
+          if (field(node, "computed") === true)
+            preScanEval(asNode(field(node, "property")));
+          return;
+        case "AssignmentPattern":
+          preScanEval(asNode(field(node, "left")));
+          preScanEval(asNode(field(node, "right")));
+          return;
+        case "ArrayPattern":
+        case "ArrayExpression": {
+          const elements = field(node, "elements");
+          if (Array.isArray(elements))
+            for (const item of elements) preScanEval(asNode(item));
+          return;
+        }
+        case "ObjectPattern":
+        case "ObjectExpression": {
+          const properties = field(node, "properties");
+          if (Array.isArray(properties))
+            for (const item of properties) {
+              const prop = asNode(item);
+              if (!prop) continue;
+              if (prop.type === "RestElement")
+                preScanEval(asNode(field(prop, "argument")));
+              else preScanEval(asNode(field(prop, "value")));
+            }
+          return;
+        }
+        case "TaggedTemplateExpression":
+          preScanEval(asNode(field(node, "tag")));
+          return;
+        case "TemplateLiteral": {
+          const exprs = field(node, "expressions");
+          if (Array.isArray(exprs))
+            for (const e of exprs) preScanEval(asNode(e));
+          return;
+        }
+        default:
+          // 标识符 / 字面量 / 嵌套函数体不属于参数列表作用域，无需预扫描。
+          return;
+      }
+    };
+    for (const p of paramNodes) preScanEval(p);
+
     // 第二遍：声明模式中的具名绑定并生成初始化描述。
     // 普通标识符形参直接复用实参临时槽（结合名字并登记到函数作用域），
     // 省去 prologue 的“实参 → 具名绑定”拷贝，也不额外占用槽位。
-    ctx.inParams = true;
     paramNodes.forEach((p, i) => {
       const temp = temps[i];
       let pattern: ParamPattern;
