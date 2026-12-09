@@ -1,30 +1,30 @@
 # Byteveil
 
-> JavaScript 字节码虚拟化 / 混淆引擎。把受限的 JS 函数子集编译为自定义字节码，嵌入栈式 VM Runtime，使保护逻辑运行在自包含的 `.js` 产物中。目标是**提高静态分析成本，不提供密码学意义上的机密性**。
+> JavaScript bytecode virtualization / obfuscation engine. Compiles a restricted JS function subset into custom bytecode and embeds a stack-based VM Runtime, so protected logic runs in self-contained `.js` files. Goal: **raise the cost of static analysis**, not provide cryptographic confidentiality.
 
-## 用在哪里
+## Use Cases
 
-Byteveil 适用于需要将部分 JS 逻辑“藏”在产物里、提高逆向与静态分析难度的场景，例如：
+Byteveil is suitable for scenarios where part of the JS logic needs to be "hidden" in the product and reverse engineering / static analysis made harder, such as:
 
-- 前端 Web 应用中的核心算法、License 校验、防刷逻辑；
-- Node.js 产物中的敏感业务规则；
-- 配合构建插件（Vite / Rollup / Webpack）在打包时自动虚拟化选中函数。
+- Core algorithms, license checks, and anti-bot logic in frontend web apps
+- Sensitive business rules in Node.js products
+- Selective virtualization of selected functions via Vite / Rollup / Webpack build plugins at build time
 
-它不是加密工具，只是把语义编译成字节码，让静态分析工具更难直接读懂原始逻辑。
+It is not an encryption tool; logic is compiled into bytecode to make static analysis tools harder to directly understand the original logic.
 
-## 快速开始
+## Quick Start
 
 ```bash
-# 克隆（含 test262 子模块，可选；见下方“不拉子模块”）
+# Clone (including test262 submodule, optional; see below)
 git clone --recurse-submodules https://github.com/axetroy/Byteveil.git
 cd Byteveil
 pnpm install
 pnpm run build
 ```
 
-### 1. 标记要虚拟化的函数
+### 1. Mark functions to virtualize
 
-在函数前加 `// @virtualize`，编译器只会虚拟化带注释的函数：
+Add `// @virtualize` before a function; the compiler will only virtualize annotated functions:
 
 ```js
 // @virtualize
@@ -37,23 +37,23 @@ function checksum(input) {
 }
 ```
 
-没有 `// @virtualize` 时，所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可用 `fallback: "native"` 保留原生实现。
+Without `// @virtualize`, all compilable top-level functions become candidates; uncompilable candidates cause build failure by default, or you can use `fallback: "native"` to keep the original implementation.
 
-### 2. 构建（CLI）
+### 2. Build (CLI)
 
 ```bash
 byteveil build src.js -o protected.js
 ```
 
-默认输出 `module` 格式，产物会插入：
+Default output is `module` format, which inserts:
 
 ```js
 import { createRuntime } from "byteveil/runtime";
 ```
 
-交给 Vite、Rollup、Webpack 等打包器解析即可。若希望产物不包含 `import`，使用 `--format iife`（需自行提供全局的 `createRuntime`）。
+Resolve with Vite, Rollup, Webpack, etc. If you want output without `import`, use `--format iife` (you need to provide a global `createRuntime` yourself).
 
-### 3. 构建（编程式 API）
+### 3. Build (Programmatic API)
 
 ```ts
 import { obfuscate } from "byteveil";
@@ -75,59 +75,63 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 console.log(code);
 ```
 
-`code` 是完整可运行的源码；`diagnostics` 是诊断列表；`runtimeFeatures` 表示产物实际需要的可选运行时特性。
+`code` is complete runnable source code; `diagnostics` is the diagnostic list; `runtimeFeatures` indicates which optional runtime features the product actually needs.
 
-## 包
+## Packages
 
-| 包                | npm 名             | 用途                               |
-| ----------------- | ------------------ | ---------------------------------- |
-| `packages/core`   | `@byteveil/core`   | 编译器流水线与公共 API             |
-| `packages/cli`    | `byteveil`         | `byteveil` 命令行与公共 API 再导出 |
-| `packages/plugin` | `@byteveil/plugin` | Vite / Rollup / Webpack 构建插件   |
+| Package           | npm name           | Purpose                                     |
+| ----------------- | ------------------ | ------------------------------------------- |
+| `packages/core`   | `@byteveil/core`   | Compiler pipeline and public API            |
+| `packages/cli`    | `byteveil`         | `byteveil` command line tool and public API |
+| `packages/plugin` | `@byteveil/plugin` | Vite / Rollup / Webpack build plugins       |
 
-更多用法见：
+More usage:
 
-- [快速开始](./docs/guide/getting-started.md)
-- [命令行（CLI）](./docs/guide/cli.md)
-- [编程式 API](./docs/guide/api.md)
-- [构建插件](./docs/guide/plugin.md)
-- [语法支持矩阵](./docs/guide/supported-syntax.md)
-- [架构设计](./DESIGN.md)
+- [Quick Start](./docs/guide/getting-started.md)
+- [Command Line (CLI)](./docs/guide/cli.md)
+- [Programmatic API](./docs/guide/api.md)
+- [Build Plugins](./docs/guide/plugin.md)
+- [Supported Syntax Matrix](./docs/guide/supported-syntax.md)
+- [Architecture Design](./DESIGN.md)
 
-## 开发脚本
+## Development Scripts
 
-| 脚本                     | 说明                         |
-| ------------------------ | ---------------------------- |
-| `pnpm install`           | 安装依赖                     |
-| `pnpm run build`         | 拓扑顺序构建所有包           |
-| `pnpm run typecheck`     | 类型检查（不产出）           |
-| `pnpm run lint`          | ESLint                       |
-| `pnpm run lint:fix`      | ESLint 自动修复              |
-| `pnpm run format`        | Prettier 写入                |
-| `pnpm run format:check`  | Prettier 校验（CI）          |
-| `pnpm run test`          | Vitest（单元 + 集成 + 差分） |
-| `pnpm run test:coverage` | Vitest + V8 覆盖率           |
-| `pnpm run release`       | 构建并通过 Changesets 发布   |
+| Script                   | Description                             |
+| ------------------------ | --------------------------------------- |
+| `pnpm install`           | Install dependencies                    |
+| `pnpm run build`         | Build all packages in topological order |
+| `pnpm run typecheck`     | Type check (no emit)                    |
+| `pnpm run lint`          | ESLint                                  |
+| `pnpm run lint:fix`      | ESLint auto-fix                         |
+| `pnpm run format`        | Prettier write                          |
+| `pnpm run format:check`  | Prettier check (CI)                     |
+| `pnpm run test`          | Vitest (unit / integration / diff)      |
+| `pnpm run test:coverage` | Vitest + V8 coverage                    |
+| `pnpm run release`       | Build and release via Changesets        |
 
-CI 在 Node 20 / 22 / 24 上执行 `format → lint → typecheck → test → build`。
+CI runs `format → lint → typecheck → test → build` on Node 20 / 22 / 24.
 
-## 关于 test262 子模块（可选）
+## About test262 Submodule (Optional)
 
-仓库将 Test262 作为**只读 git submodule** 放在 `test262/`，仅用于 CI 的语法层差分诊断，**不是日常开发必需**。
+The repo places Test262 as a **read-only git submodule** in `test262/`, used only for CI syntax-level differential diagnosis, **not required for daily development**.
 
-### 不拉子模块
+### Without Submodule
 
-若你不需要跑 Test262 差分测试，可以只拉主仓库，并在根目录创建一个空的占位目录让差分测试不报错：
+If you don't need to run Test262 differential tests, clone only the main repo and create an empty placeholder directory in the root so differential tests don't error:
 
 ```bash
-git clone https://github.com/axetroy/Byteveil.git   # 不加 --recurse-submodules
+git clone https://github.com/axetroy/Byteveil.git   # without --recurse-submodules
 cd Byteveil
-mkdir -p test262           # 空目录占位
+mkdir -p test262           # empty directory placeholder
 echo "*" > test262/.gitignore
 ```
 
-此时 Vitest 差分测试正常运行；只跳过 `tests/test262/runner.mjs`（CI 的 `test262` job 会按需 `--init` 子模块，不影响主流水线）。
+Vitest differential tests run normally; only `tests/test262/runner.mjs` is skipped (CI's `test262` job will `--init` the submodule as needed, not affecting the main pipeline).
 
-## 许可
+## License
 
-MIT — 见 [LICENSE](./LICENSE)。
+MIT — see [LICENSE](./LICENSE).
+
+---
+
+🇨🇳 [中文版](./README.zh.md)
