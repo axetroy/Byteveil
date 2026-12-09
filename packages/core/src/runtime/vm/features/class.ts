@@ -17,13 +17,14 @@ import type { OpcodeHandler, Value } from "../types.js";
  */
 function isConstructor(v: Value): boolean {
   if (typeof v !== "function") return false;
-  if (
-    (v as { __byteveilNonConstructor?: boolean }).__byteveilNonConstructor ===
-    true
-  ) {
-    return false;
-  }
   try {
+    // 标记读取也放在 try 里：Proxy 的 get 陷阱可以抛错。
+    if (
+      (v as { __byteveilNonConstructor?: boolean }).__byteveilNonConstructor ===
+      true
+    ) {
+      return false;
+    }
     Reflect.construct(
       function () {},
       [],
