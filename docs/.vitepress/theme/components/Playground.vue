@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useData } from "vitepress";
 import { compile, disassemble, serialize } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
@@ -32,7 +32,7 @@ interface Example {
   code: string;
 }
 
-const { lang } = useData();
+const { lang, isDark } = useData();
 const isZh = computed(() => lang.value.toLowerCase().startsWith("zh"));
 
 const labels = computed(() =>
@@ -352,9 +352,10 @@ const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
 type TabId =
-  | "output" | "ir" | "context" | "stack" | "diff" | "bytecode" | "size";
+  | "output" | "ir" | "context" | "stack" | "bytecode" | "size";
 
 const activeTab = ref<TabId>("output");
+const monacoTheme = computed(() => (isDark.value ? "vs-dark" : "vs"));
 
 // 分割条拖拽状态
 const splitterDragging = ref(false);
@@ -819,9 +820,7 @@ async function copyOutput(): Promise<void> {
   let text: string;
   if (activeTab.value === "context") text = context.value;
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
-  else if (activeTab.value === "diff") {
-    text = diffText.value.join("\n");
-  } else if (activeTab.value === "bytecode")
+  else if (activeTab.value === "bytecode")
     text = bytecodeHex.value || bytecodeDisasm.value || "";
   else if (activeTab.value === "size") {
     text = sizeBreakdown.value
@@ -955,7 +954,7 @@ onMounted(async () => {
     inputEditor = m.editor.create(inputEditorEl.value, {
       value: source.value,
       language: "javascript",
-      theme: "vs",
+      theme: monacoTheme.value,
       automaticLayout: true,
       minimap: { enabled: false },
       fontSize: 13,
@@ -991,22 +990,34 @@ function updateDiffEditor(): void {
   }
 }
 
-watch(activeTab, async (tab) => {
-  if (tab !== "diff") return;
-  const m = await loadMonaco();
-  if (!diffEditorEl.value || diffEditor) return;
-  diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
-    readOnly: true,
-    automaticLayout: true,
-    minimap: { enabled: false },
-    fontSize: 13,
-    scrollBeyondLastLine: false,
-  });
-  updateDiffEditor();
-});
+watch(
+  diffItems,
+  async (items) => {
+    if (!items.length) return;
+    await nextTick();
+    const m = await loadMonaco();
+    if (!diffEditorEl.value) return;
+    if (!diffEditor) {
+      diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
+        readOnly: true,
+        theme: monacoTheme.value,
+        automaticLayout: true,
+        minimap: { enabled: false },
+        fontSize: 13,
+        scrollBeyondLastLine: false,
+      });
+    }
+    updateDiffEditor();
+  },
+  { flush: "post" },
+);
 
 watch([nativeOutput, vmOutput], () => {
   if (diffEditor) updateDiffEditor();
+});
+
+watch(monacoTheme, (theme) => {
+  if (monacoModule) monacoModule.editor.setTheme(theme);
 });
 
 // 选中示例变化时加载对应代码。
@@ -1117,13 +1128,6 @@ onMounted(() => {
             </button>
             <button
               class="bv-pg-tab"
-              :class="{ active: activeTab === 'diff' }"
-              @click="activeTab = 'diff'"
-            >
-              {{ t.diff }}
-            </button>
-            <button
-              class="bv-pg-tab"
               :class="{ active: activeTab === 'bytecode' }"
               @click="activeTab = 'bytecode'"
             >
@@ -1175,34 +1179,6 @@ onMounted(() => {
             class="bv-pg-code bv-pg-output"
           ><code>{{ stackFrames.length ? renderStack(stackFrames) : t.stackEmpty }}</code></pre>
 
-          <div v-if="activeTab === 'diff'" class="bv-pg-diff-panel">
-            <div class="bv-pg-diff-summary">
-              <span class="bv-pg-diff-summary-label">{{ t.diffSummary }}：</span>
-              <span class="bv-pg-diff-summary-item">
-                <span class="bv-pg-diff-summary-key">{{ t.diffTotal }}</span>
-                <span class="bv-pg-diff-summary-value">{{
-                  diffItems.length
-                }}</span>
-                <span class="bv-pg-diff-summary-unit">{{ t.diffLines }}</span>
-              </span>
-              <span class="bv-pg-diff-summary-item is-match">
-                <span class="bv-pg-diff-summary-key">{{ t.diffMatch }}</span>
-                <span class="bv-pg-diff-summary-value">{{ matchedCount }}</span>
-              </span>
-              <span class="bv-pg-diff-summary-item is-mismatch">
-                <span class="bv-pg-diff-summary-key">{{ t.diffMismatch }}</span>
-                <span class="bv-pg-diff-summary-value">{{ mismatchCount }}</span>
-              </span>
-              <span class="bv-pg-diff-summary-item is-rate">
-                <span class="bv-pg-diff-summary-key">{{ t.diffRate }}</span>
-                <span class="bv-pg-diff-summary-value">{{ matchRate }}</span>
-              </span>
-            </div>
-
-            <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
-            <p v-if="!diffItems.length" class="bv-pg-empty">{{ t.diffEmpty }}</p>
-          </div>
-
           <!-- P2 字节码物理视图 -->
           <pre
             v-if="activeTab === 'bytecode'"
@@ -1241,15 +1217,12 @@ onMounted(() => {
 
       <section class="bv-pg-pane bv-pg-pane-console">
         <header>{{ t.console }}</header>
+        <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
         <pre
-          v-if="logs.length"
-          class="bv-pg-code bv-pg-output bv-pg-console"
-        ><code>{{ logs.join("\n") }}</code></pre>
-        <pre
-          v-else-if="error"
+          v-if="!diffItems.length && error"
           class="bv-pg-code bv-pg-output bv-pg-error"
         ><code>{{ error }}</code></pre>
-        <p v-else class="bv-pg-empty">{{ t.emptyConsole }}</p>
+        <p v-if="!diffItems.length && !error" class="bv-pg-empty">{{ t.emptyConsole }}</p>
       </section>
     </div>
 
