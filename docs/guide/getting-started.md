@@ -11,6 +11,18 @@ Byteveil 把一个**受限的 JavaScript 函数**编译成自定义字节码，�
 
 Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAScript 语言特性与标准库。编译产物本身不包含运行时，运行时通过 `import`（或 IIFE 注入）引入，宿主必须满足下表要求才能正确执行。
 
+#### 运行时版本兼容性
+
+| 环境        | 最低版本 | 说明                                     |
+| ----------- | -------- | ---------------------------------------- |
+| **Node.js** | 20+      | 与 `package.json` 的 `engines.node` 一致 |
+| **Chrome**  | 80+      | 支持 ES2020+ 及 Symbol.asyncIterator     |
+| **Firefox** | 78+      | 支持 ES2020+ 及 Symbol.asyncIterator     |
+| **Safari**  | 13.1+    | 支持 ES2020+ 及 Symbol.asyncIterator     |
+| **Edge**    | 80+      | 支持 ES2020+ 及 Symbol.asyncIterator     |
+
+低于上述版本的浏览器可能缺少 `Symbol.asyncIterator`、`globalThis`、`Promise.allSettled` 等特性，导致 VM 运行时无法正确工作。
+
 #### 必须原生支持（无法通过 Polyfill 补齐）
 
 以下特性是语言层面或引擎执行模型的一部分，运行时直接依赖，不建议通过 Polyfill 替代：
