@@ -1090,16 +1090,38 @@ async function ensureContextEditor() {
 }
 
 watch(output, () => {
+  if (!output.value) {
+    if (outputEditor) {
+      outputEditor.dispose();
+      outputEditor = null;
+    }
+    return;
+  }
   if (outputEditor) outputEditor.setValue(output.value);
   void ensureOutputEditor();
 });
 
 watch(context, () => {
+  if (!context.value) {
+    if (contextEditor) {
+      contextEditor.dispose();
+      contextEditor = null;
+    }
+    return;
+  }
   if (contextEditor) contextEditor.setValue(context.value);
   void ensureContextEditor();
 });
 
-watch(activeTab, () => {
+watch(activeTab, (tab) => {
+  if (tab !== "output" && outputEditor) {
+    outputEditor.dispose();
+    outputEditor = null;
+  }
+  if (tab !== "context" && contextEditor) {
+    contextEditor.dispose();
+    contextEditor = null;
+  }
   void ensureOutputEditor();
   void ensureContextEditor();
 });
