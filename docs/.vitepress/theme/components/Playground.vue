@@ -970,6 +970,7 @@ onMounted(async () => {
 });
 
 onMounted(async () => {
+  document.body.classList.add("bv-playground-page");
   const m = await loadMonaco();
   if (inputEditorEl.value) {
     stopKeyPropagation(inputEditorEl.value);
@@ -993,6 +994,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  document.body.classList.remove("bv-playground-page");
   if (inputEditor) inputEditor.dispose();
   if (diffEditor) diffEditor.dispose();
   if (outputEditor) outputEditor.dispose();
