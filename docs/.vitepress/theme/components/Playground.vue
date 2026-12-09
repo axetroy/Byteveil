@@ -412,8 +412,8 @@ const sizeDeltaLabel = computed(() => {
   const difference = sizeDifference.value;
   if (difference === null || displayedSourceSize.value === 0) return "";
   const sign = difference > 0 ? "+" : difference < 0 ? "-" : "";
-  const percent = (Math.abs(difference) / displayedSourceSize.value) * 100;
-  return `${sign}${formatBytes(Math.abs(difference))} (${sign}${percent.toFixed(1)}%)`;
+  const ratio = outputSize.value / compiledSourceSize.value;
+  return `${sign}${formatBytes(Math.abs(difference))} (${ratio.toFixed(2)}×)`;
 });
 
 const sizeDeltaClass = computed(() => {
