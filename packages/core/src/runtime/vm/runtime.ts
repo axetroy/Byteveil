@@ -1991,8 +1991,13 @@ class Runtime {
     });
     Object.defineProperty(fn, "name", { value: nm, configurable: true });
     fn.__byteveilVM = true;
-    // 生成器 / 异步函数不是构造器：`class X extends (function*(){})` 必须抛 TypeError。
-    if (isGenerator(this.module, fid) || isAsync(this.module, fid)) {
+    // 生成器 / 异步函数 / 箭头函数不是构造器：`class X extends (()=>{})`
+    // 必须抛 TypeError，`new f()` 也必须失败。
+    if (
+      isGenerator(this.module, fid) ||
+      isAsync(this.module, fid) ||
+      (meta !== undefined && (meta.flags & 8) !== 0)
+    ) {
       fn.__byteveilNonConstructor = true;
     }
     fn.functionId = fid;
