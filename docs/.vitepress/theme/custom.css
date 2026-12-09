@@ -14,3 +14,12 @@
 .vp-doc .bv-playground {
   margin: 24px 0;
 }
+
+/* 加宽正文内容容器。 */
+.VPDoc .content-container {
+  max-width: 864px;
+}
+
+.VPDoc.has-aside .content-container {
+  max-width: 864px;
+}
