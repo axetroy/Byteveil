@@ -1,5 +1,7 @@
 # Byteveil
 
+English | [简体中文](./README.zh.md)
+
 > JavaScript bytecode virtualization / obfuscation engine. Compiles a restricted JS function subset into custom bytecode and embeds a stack-based VM Runtime, so protected logic runs in self-contained `.js` files. Goal: **raise the cost of static analysis**, not provide cryptographic confidentiality.
 
 ## Use Cases
@@ -133,5 +135,3 @@ Vitest differential tests run normally; only `tests/test262/runner.mjs` is skipp
 MIT — see [LICENSE](./LICENSE).
 
 ---
-
-🇨🇳 [中文版](./README.zh.md)
