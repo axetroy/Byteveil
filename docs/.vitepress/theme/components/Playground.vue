@@ -926,6 +926,7 @@ async function loadMonaco(): Promise<any> {
               "../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js",
               import.meta.url,
             ),
+            { type: "module" },
           );
         }
         return new Worker(
@@ -933,6 +934,7 @@ async function loadMonaco(): Promise<any> {
             "../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js",
             import.meta.url,
           ),
+          { type: "module" },
         );
       },
     };
