@@ -178,3 +178,24 @@ features:
       - white-space
       - types/reference
       - types/string
+
+  - name: keywords
+    paths:
+      - keywords
+
+  - name: punctuators
+    paths:
+      - punctuators
+
+  - name: source-text
+    paths:
+      - source-text
+
+  - name: statement-list
+    paths:
+      - statementList
+
+  - name: export-import
+    paths:
+      - export
+      - import

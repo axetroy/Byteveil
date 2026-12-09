@@ -886,7 +886,16 @@ function* run(
             );
           }
           if (frames.length > 0) {
-            frames[frames.length - 1]!.stack.push(rv);
+            const parent = frames[frames.length - 1]!;
+            parent.stack.push(rv);
+            // 超类构造器帧返回时，把其实例回写到父帧（派生构造器）的
+            // constructResult，避免在父帧无显式返回值时误判"未调用 super()"，
+            // 以及避免 super 属性访问误判"super() 尚未调用"。
+            // 普通函数在 super() 之前设置的 constructResult 会被 SUPER_CALL 重设，
+            // 故只在 constructResult 仍为 undefined 时回写是安全的。
+            if (parent.derived && parent.constructResult === undefined) {
+              parent.constructResult = rv;
+            }
           } else {
             return rv;
           }

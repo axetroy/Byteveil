@@ -239,6 +239,8 @@ interface FuncContext {
   evalVarScope?: Scope;
   /** 正在分析的 eval 节点：其体内的早错须延迟到 eval 执行时抛出。 */
   evalNode?: Node;
+  /** 正在分析类字段初始化器：其中的直接 eval 受"Eval Inside Initializer"早错规则限制。 */
+  inFieldInit?: boolean;
 }
 
 /**
@@ -939,6 +941,8 @@ export class ScopeAnalyzer {
     ctx: FuncContext,
     classScope: Scope,
   ): ClassInfo {
+    const prevInFieldInit = ctx.inFieldInit;
+    ctx.inFieldInit = true;
     // 父类表达式在类作用域求值（命名类可见内部类名绑定）。
     const superClass = asNode(field(node, "superClass"));
     const isDerived = superClass !== undefined;
@@ -948,7 +952,10 @@ export class ScopeAnalyzer {
     }
     const bodyNode = asNode(field(node, "body"));
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];
-    if (!Array.isArray(methodNodes)) return info;
+    if (!Array.isArray(methodNodes)) {
+      ctx.inFieldInit = prevInFieldInit;
+      return info;
+    }
 
     // 预扫描：私有名在整个类体可见（声明顺序无关），先登记再分析。
     if (Array.isArray(methodNodes)) {
@@ -1193,6 +1200,7 @@ export class ScopeAnalyzer {
       child.strict = true;
       info.ctor = child.id;
     }
+    ctx.inFieldInit = prevInFieldInit;
     return info;
   }
 
@@ -1901,6 +1909,55 @@ export class ScopeAnalyzer {
 
       if (!ctx.analyzed.evalBodies) ctx.analyzed.evalBodies = new Map();
       ctx.analyzed.evalBodies.set(node, body as Node[]);
+      // 类字段初始化器中的直接 eval 体不得包含 `arguments` 标识符引用
+      //（ES2022+ PerformEval 额外早错规则）。
+      if (ctx.inFieldInit) {
+        let inString = false;
+        let stringChar = "";
+        let foundArgs = false;
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          if (inString) {
+            if (ch === stringChar && text[i - 1] !== "\\") inString = false;
+            continue;
+          }
+          if (ch === '"' || ch === "'" || ch === "`") {
+            inString = true;
+            stringChar = ch;
+            continue;
+          }
+          if (ch === "/" && text[i + 1] === "/") {
+            while (i < text.length && text[i] !== "\n") i++;
+            continue;
+          }
+          if (ch === "/" && text[i + 1] === "*") {
+            i += 2;
+            while (i < text.length && !(text[i] === "*" && text[i + 1] === "/"))
+              i++;
+            i += 2;
+            continue;
+          }
+          if (text.startsWith("arguments", i)) {
+            const before = i === 0 || !/[\w$]/.test(text.charAt(i - 1));
+            const after =
+              i + 9 >= text.length || !/[\w$]/.test(text.charAt(i + 9));
+            if (before && after) {
+              foundArgs = true;
+              break;
+            }
+            i += 8;
+          }
+        }
+        if (foundArgs) {
+          if (!ctx.analyzed.evalErrors) ctx.analyzed.evalErrors = new Map();
+          if (!ctx.analyzed.evalErrors.has(node)) {
+            ctx.analyzed.evalErrors.set(
+              node,
+              new SyntaxError("Invalid or unexpected token"),
+            );
+          }
+        }
+      }
       // eval 的 let/const 使用独立词法作用域；sloppy var 仍提升到当前函数
       // 作用域，严格 eval 的 var 则落在 eval 自己的变量环境。
       const evalScope = this.createScope("block", ctx.currentScope.id, ctx.id);
