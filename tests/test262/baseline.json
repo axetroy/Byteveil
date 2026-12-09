@@ -1,34 +1,34 @@
 {
-  "generatedAt": "2026-12-09T09:33:46.344Z",
+  "generatedAt": "2026-12-09T17:10:33.320Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12349
+    "pass": 12452
   },
   "byFeature": {
     "assignment": {
       "total": 855,
-      "failed": 50
+      "failed": 33
     },
     "destructuring": {
       "total": 4972,
-      "failed": 6
+      "failed": 2
     },
     "classes": {
       "total": 5467,
-      "failed": 118
+      "failed": 111
     },
     "generators": {
       "total": 3058,
-      "failed": 17
+      "failed": 2
     },
     "functions": {
       "total": 1333,
-      "failed": 26
+      "failed": 14
     },
     "async": {
       "total": 478,
-      "failed": 5
+      "failed": 3
     },
     "arithmetic": {
       "total": 512,
@@ -38,13 +38,13 @@
       "total": 363,
       "failed": 3
     },
-    "logical": {
-      "total": 266,
-      "failed": 12
-    },
     "arrays": {
       "total": 51,
       "failed": 2
+    },
+    "logical": {
+      "total": 266,
+      "failed": 8
     },
     "syntax-boundaries": {
       "total": 211,
@@ -52,15 +52,15 @@
     },
     "control-flow": {
       "total": 1410,
-      "failed": 15
+      "failed": 11
     },
     "scope": {
       "total": 266,
-      "failed": 11
+      "failed": 12
     },
     "objects": {
       "total": 808,
-      "failed": 16
+      "failed": 8
     },
     "comparison": {
       "total": 393,
@@ -69,6 +69,10 @@
     "modules": {
       "total": 5,
       "failed": 1
+    },
+    "export-import": {
+      "total": 8,
+      "failed": 3
     },
     "templates": {
       "total": 69,
@@ -88,10 +92,6 @@
     },
     "resource-management": {
       "total": 49,
-      "failed": 45
-    },
-    "export-import": {
-      "total": 3,
       "failed": 2
     }
   }
