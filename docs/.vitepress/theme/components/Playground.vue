@@ -958,53 +958,6 @@ function stopSplitterDrag(): void {
   document.removeEventListener("mouseup", stopSplitterDrag);
 }
 
-/**
- * 在给定 DOM 元素上使用捕获阶段（capture: true）监听文本输入事件，
- * 只调用 stopImmediatePropagation()，不调用 preventDefault()（避免破坏
- * Monaco Editor 的正常输入）。捕获阶段在事件向下传播到目标元素之前
- * 就会执行，能比冒泡阶段更早拦截事件，防止事件被外层扩展或扩展
- * 在 document 上的捕获监听器捕获。
- *
- * 只监听真正的文本输入事件（input/beforeinput/composition*），不监听
- * 键盘按键事件（keydown/keyup/keypress），避免干扰 Ctrl+A、Ctrl+C 等
- * 键盘快捷键和编辑器的焦点管理。
- */
-function stopEventBubble(el: HTMLElement): void {
-  const handler = (event: Event) => {
-    event.stopImmediatePropagation();
-  };
-  el.addEventListener("input", handler, true);
-  el.addEventListener("beforeinput", handler, true);
-  el.addEventListener("compositionstart", handler, true);
-  el.addEventListener("compositionupdate", handler, true);
-  el.addEventListener("compositionend", handler, true);
-}
-
-/**
- * 在 document 层使用捕获阶段监听，检查事件目标是否在编辑器内部，
- * 如果是则阻止冒泡。这是针对浏览器扩展在 document 上使用 capture: true
- * 监听的双重保险。只处理文本输入事件，不处理键盘按键或鼠标点击。
- */
-function blockEditorInputOnDocument(): void {
-  const handler = (event: Event) => {
-    const target = event.target as Node | null;
-    if (
-      target &&
-      (inputEditorEl.value?.contains(target) ||
-        diffEditorEl.value?.contains(target) ||
-        outputEditorEl.value?.contains(target) ||
-        contextEditorEl.value?.contains(target))
-    ) {
-      event.stopImmediatePropagation();
-    }
-  };
-  document.addEventListener("input", handler, true);
-  document.addEventListener("beforeinput", handler, true);
-  document.addEventListener("compositionstart", handler, true);
-  document.addEventListener("compositionupdate", handler, true);
-  document.addEventListener("compositionend", handler, true);
-}
-
 async function loadMonaco(): Promise<any> {
   if (monacoModule) return monacoModule;
   if (typeof window !== "undefined") {
@@ -1054,9 +1007,6 @@ onMounted(async () => {
   document.body.classList.add("bv-playground-page");
   const m = await loadMonaco();
   if (inputEditorEl.value) {
-    // 使用捕获阶段监听，在事件向下传播到 Monaco 内部之前就阻止冒泡，
-    // 避免被浏览器扩展或外层元素捕获。
-    stopEventBubble(inputEditorEl.value);
     inputEditor = m.editor.create(inputEditorEl.value, {
       value: source.value,
       language: "javascript",
@@ -1074,8 +1024,6 @@ onMounted(async () => {
       scheduleAutoRun();
     });
   }
-  // 文档层双重保险：针对在 document 上使用 capture: true 监听的扩展。
-  blockEditorInputOnDocument();
 });
 
 onBeforeUnmount(() => {
@@ -1112,7 +1060,6 @@ watch(
     const m = await loadMonaco();
     if (!diffEditorEl.value) return;
     if (!diffEditor) {
-      if (diffEditorEl.value) stopEventBubble(diffEditorEl.value);
       diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
         readOnly: true,
         theme: monacoTheme.value,
@@ -1141,7 +1088,6 @@ async function ensureOutputEditor() {
   }
   const m = await loadMonaco();
   if (!outputEditorEl.value) return;
-  stopEventBubble(outputEditorEl.value);
   outputEditor = m.editor.create(outputEditorEl.value, {
     value: output.value,
     language: "javascript",
@@ -1164,7 +1110,6 @@ async function ensureContextEditor() {
   }
   const m = await loadMonaco();
   if (!contextEditorEl.value) return;
-  stopEventBubble(contextEditorEl.value);
   contextEditor = m.editor.create(contextEditorEl.value, {
     value: context.value,
     language: "javascript",
