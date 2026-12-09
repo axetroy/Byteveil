@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-09T18:19:04.983Z",
+  "generatedAt": "2026-12-09T18:22:59.113Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12515
+    "pass": 12517
   },
   "byFeature": {
     "assignment": {
@@ -16,7 +16,7 @@
     },
     "classes": {
       "total": 5467,
-      "failed": 68
+      "failed": 66
     },
     "generators": {
       "total": 3058,

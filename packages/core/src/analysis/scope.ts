@@ -67,6 +67,11 @@ export interface ClassInfo {
         readonly computedIndex?: number;
         /** 私有静态字段：写入模块级私有槽而非类句柄属性。 */
         readonly privId?: number;
+        /**
+         * 初始化值的求值函数：以类句柄为 this 调用，返回值再写入字段。
+         * 这样静态字段里的 this / super / new.target 才符合规范。
+         */
+        readonly fnId?: number;
       }
     | {
         readonly type: "block";
@@ -111,6 +116,8 @@ export type StaticInit =
       readonly computedIndex?: number;
       /** 私有静态字段：写入模块级私有槽而非类句柄属性。 */
       readonly privId?: number;
+      /** 初始化值的求值函数：以类句柄为 this 调用，返回值再写入字段。 */
+      readonly fnId?: number;
     }
   | {
       readonly type: "block";
@@ -1178,13 +1185,13 @@ export class ScopeAnalyzer {
           const privId = entry.privId;
           if (field(method, "static") === true) {
             // 静态私有字段：类定义时按声明序求值（类作用域，可访问本类私有名）。
-            if (value) this.visitExpression(value, ctx);
             entry.value = value;
             info.staticInits.push({
               type: "field",
               name: pName,
               value: value ?? undefined,
               privId,
+              fnId: this.wrapStaticFieldValue(value, ctx, classScope, info),
             });
           } else {
             // 实例私有字段：初始值注入构造器（同实例字段）。
@@ -1204,12 +1211,12 @@ export class ScopeAnalyzer {
           const computedIndex = this.declareComputedKey(info, keyNode, ctx);
           const keyName = `__bvKey${computedIndex}`;
           if (field(method, "static") === true) {
-            if (value) this.visitExpression(value, ctx);
             info.staticInits.push({
               type: "field",
               name: keyName,
               value: value!,
               computedIndex,
+              fnId: this.wrapStaticFieldValue(value, ctx, classScope, info),
             });
             continue;
           }
@@ -1227,8 +1234,12 @@ export class ScopeAnalyzer {
             : String(field(keyNode, "value"));
         if (field(method, "static") === true) {
           // 静态字段：类定义时求值（类作用域），挂到类句柄（与静态块按声明序执行）。
-          if (value) this.visitExpression(value, ctx);
-          info.staticInits.push({ type: "field", name, value: value! });
+          info.staticInits.push({
+            type: "field",
+            name,
+            value: value!,
+            fnId: this.wrapStaticFieldValue(value, ctx, classScope, info),
+          });
           continue;
         }
         // 实例字段：值在构造器作用域分析（可捕获形参与 this），此处仅记录。
@@ -1382,6 +1393,41 @@ export class ScopeAnalyzer {
       info.ctor = child.id;
     }
     return info;
+  }
+
+  /**
+   * 把静态字段初始化值包成独立函数：以类句柄为 this 求值。
+   * 字段初始化器里的 this / super / new.target / 直接 eval 都按初始化器上下文处理。
+   */
+  private wrapStaticFieldValue(
+    value: Node | undefined,
+    ctx: FuncContext,
+    classScope: Scope,
+    info: ClassInfo,
+  ): number {
+    const body: Node[] = value
+      ? [synNode("ReturnStatement", { argument: value })]
+      : [];
+    const fieldFn = synNode("FunctionExpression", {
+      id: null,
+      params: [],
+      body: synNode("BlockStatement", { body }),
+      async: false,
+      generator: false,
+    });
+    const child = this.analyzeFunction(
+      fieldFn as unknown as FunctionLikeNode,
+      ctx,
+      classScope,
+      info,
+      false,
+      false,
+      true,
+      true,
+    );
+    child.classInfo = info;
+    child.strict = true;
+    return child.id;
   }
 
   /** 依据实例字段与是否继承，构造「注入字段初始化后的」构造器节点（或 undefined）。 */

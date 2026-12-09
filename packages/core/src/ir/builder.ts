@@ -4724,6 +4724,34 @@ export class IRBuilder {
     classTemp: BindingId,
   ): void {
     if (init.type === "field") {
+      if (init.fnId !== undefined) {
+        // 以类句柄为 this 调用初始化函数：静态字段里的 this 就是类本身。
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "make-method", function: init.fnId });
+        this.emit({ op: "push-undefined" });
+        this.emit({ op: "call", argc: 1 });
+        if (init.privId !== undefined) {
+          if (isAnonymousFunctionLike(init.value)) {
+            this.emitSetFunctionName(`#${init.name}`);
+          }
+          this.emit({ op: "set-priv-static", priv: init.privId });
+          return;
+        }
+        if (
+          init.computedIndex === undefined &&
+          isAnonymousFunctionLike(init.value)
+        ) {
+          this.emitSetFunctionName(init.name);
+        }
+        const valueTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: valueTemp });
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emitKeyName(info, init.name, init.computedIndex);
+        this.emit({ op: "load-local", binding: valueTemp });
+        this.emit({ op: "define-field" });
+        return;
+      }
       if (init.privId !== undefined) {
         // 静态私有字段：求值后写入模块级槽。
         if (init.value) this.compileExpression(init.value);
