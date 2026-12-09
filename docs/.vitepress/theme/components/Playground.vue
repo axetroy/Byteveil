@@ -919,9 +919,9 @@ function stopKeyPropagation(el: HTMLElement): void {
   const handler = (event: KeyboardEvent) => {
     event.stopPropagation();
   };
-  el.addEventListener("keydown", handler, true);
-  el.addEventListener("keyup", handler, true);
-  el.addEventListener("keypress", handler, true);
+  el.addEventListener("keydown", handler, false);
+  el.addEventListener("keyup", handler, false);
+  el.addEventListener("keypress", handler, false);
 }
 
 async function loadMonaco(): Promise<any> {
