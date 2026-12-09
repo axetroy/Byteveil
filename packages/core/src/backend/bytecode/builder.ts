@@ -240,6 +240,10 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  setProtoLiteral(): this {
+    this.emit(OP.SET_PROTO_LITERAL);
+    return this;
+  }
   getProp(): this {
     this.emit(OP.GET_PROP);
     return this;

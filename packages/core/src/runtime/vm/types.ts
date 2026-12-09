@@ -93,6 +93,10 @@ export interface Task {
 
 /** buildClass 需要的运行时能力（避免与 Runtime 类循环依赖）。 */
 export interface RuntimeLike {
+  /** 当前模块（用于读取函数元数据，如 length）。 */
+  readonly module: {
+    readonly functions: readonly { readonly length: number }[];
+  };
   callSync(
     functionId: number,
     environment: EnvironmentRecord | undefined,

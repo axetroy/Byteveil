@@ -414,6 +414,16 @@ export class ScopeAnalyzer {
       }
     }
 
+    // 函数里的 `var arguments` 是重复声明隐式 arguments 绑定，不是新变量。
+    if (
+      kind === "var" &&
+      name === "arguments" &&
+      target === ctx.functionScope &&
+      ctx.analyzed.argumentsBinding !== undefined
+    ) {
+      return ctx.analyzed.argumentsBinding;
+    }
+
     // 全局代码模式：根函数作用域的 var / 函数声明同时是全局对象属性。
     // 块级函数声明是 let 绑定，不计入；eval 变量环境中的声明也不计入。
     const isGlobalCodeBinding =

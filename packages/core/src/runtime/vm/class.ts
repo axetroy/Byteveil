@@ -65,6 +65,16 @@ export function buildClass(
     return instance;
   };
   Object.defineProperty(C, "prototype", { value: proto, writable: false });
+  // 类构造器的 length = 构造器的形参个数（首个默认 / rest 之前）。
+  if (ctor !== NO_NAME) {
+    const ctorMeta = rt.module.functions[ctor];
+    if (ctorMeta) {
+      Object.defineProperty(C, "length", {
+        value: ctorMeta.length,
+        configurable: true,
+      });
+    }
+  }
   // 当原型上没有自有 constructor 属性，或只有预置的 undefined 占位时才设置
   // proto.constructor = C。这匹配原生行为，且属性顺序保持 constructor 在首位。
   const ctorDesc = Object.getOwnPropertyDescriptor(proto, "constructor");

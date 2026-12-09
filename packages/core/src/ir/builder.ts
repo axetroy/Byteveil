@@ -4416,14 +4416,10 @@ export class IRBuilder {
           const vTemp = this.newTemp();
           this.emit({ op: "store-local", binding: vTemp });
           this.emit({ op: "pop" });
-          this.emit({ op: "load-global", name: "Object" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "setPrototypeOf" });
-          this.emit({ op: "get-property" });
           this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "load-local", binding: vTemp });
-          this.emit({ op: "call", argc: 2 });
-          this.emit({ op: "pop" });
+          // 原始值不改变原型，也不创建属性。
+          this.emit({ op: "set-proto-literal" });
         } else {
           // 数据属性用 CreateDataProperty，原型上的只读属性或 setter 不影响。
           this.emit({ op: "define-field" });

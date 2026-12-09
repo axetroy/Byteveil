@@ -1978,7 +1978,12 @@ class Runtime {
     let fn!: FunctionHandle;
     // 箭头函数同样用“方法简写”句柄：它没有 [[Construct]]，也没有 prototype
     // 属性（`Object.defineProperty(f, "prototype", …)` 在原生是可用的）。
-    if (asMethod || (meta !== undefined && (meta.flags & 8) !== 0)) {
+    if (
+      asMethod ||
+      (meta !== undefined &&
+        ((meta.flags & 8) !== 0 ||
+          (isAsync(this.module, fid) && !isGenerator(this.module, fid))))
+    ) {
       // 方法简写：非构造器、无 prototype（new.target 恒为 undefined）。
       const holder = {
         wrapper(this: Value): Value {

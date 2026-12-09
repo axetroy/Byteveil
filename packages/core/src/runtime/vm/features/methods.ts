@@ -110,4 +110,14 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       configurable: true,
     });
   },
+  // SET_PROTO_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置原型，
+  // 其他原始值被忽略（也不会创建同名自有属性）。
+  119: (ctx) => {
+    const { frame } = ctx;
+    const pv = pop(frame.stack);
+    const po = pop(frame.stack);
+    if (pv === null || typeof pv === "object" || typeof pv === "function") {
+      Object.setPrototypeOf(Object(po), pv as object | null);
+    }
+  },
 };

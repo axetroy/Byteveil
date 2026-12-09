@@ -163,6 +163,8 @@ export const OP = {
   DECLARE_GLOBAL_VAR: 117,
   /** 全局代码模式：弹出值并写入同名全局属性（用 Reflect.set 保留普通写入语义）。 */
   SET_GLOBAL_VAR: 118,
+  /** 对象字面量 `__proto__: v`：v 是对象或 null 时设置原型，否则忽略。 */
+  SET_PROTO_LITERAL: 119,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -243,6 +245,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     operand: "name",
   },
   [OP.SET_GLOBAL_VAR]: { name: "SET_GLOBAL_VAR", operand: "name" },
+  [OP.SET_PROTO_LITERAL]: { name: "SET_PROTO_LITERAL", operand: "none" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

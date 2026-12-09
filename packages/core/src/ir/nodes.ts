@@ -114,6 +114,7 @@ export type IRInstruction =
   | { readonly op: "make-template-object" }
   | { readonly op: "load-local-optional"; readonly binding: BindingId }
   | { readonly op: "define-field" }
+  | { readonly op: "set-proto-literal" }
   | { readonly op: "set-handle-brand" }
   | { readonly op: "init-brand" }
   | { readonly op: "brand-check"; readonly static: boolean }

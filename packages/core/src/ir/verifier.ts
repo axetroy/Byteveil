@@ -129,6 +129,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1; // 弹出 cooked/raw 两个数组，压入模板对象
     case "load-local-optional":
       return 1; // 读取槽位；未初始化时压入 undefined
+    case "set-proto-literal":
+      return -2; // 弹出 [obj, value]，不压入
     case "define-field":
       return -3; // 弹出 recv + key + value
     case "set-handle-brand":

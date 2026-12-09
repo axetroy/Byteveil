@@ -62,6 +62,18 @@ export interface ObfuscateOptions {
    * 是否在产物中写入运行时 import（默认 false：由使用方 import 或插件自动插入）。
    */
   emitRuntimeImport?: boolean;
+  /**
+   * 是否在产物中内联运行时源码，使产物自包含，可拷贝到任意 JS 运行时执行。
+   * 开启后必须同时提供 `runtimeSource`（已打包为单文件的运行时脚本源码）。
+   * 运行时源码会被原样前置到产物中，产物中的 `createRuntime` 引用即可解析。
+   */
+  inlineRuntime?: boolean;
+  /**
+   * 已打包为单文件的运行时脚本源码（含 `createRuntime`）。
+   * `inlineRuntime` 为 true 时必填；源码中的 `export` 语句会被剔除，
+   * 其余按原样前置到产物中。
+   */
+  runtimeSource?: string;
   /** 直接提供已序列化字节码（插件 / 编程式），跳过源码编译。 */
   bytecode?: Uint8Array;
   /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
@@ -140,6 +152,26 @@ function buildGlobalsInit(ast: { readonly body: readonly unknown[] }): string {
     (name) => `__bv_globals[${JSON.stringify(name)}] = ${name};`,
   );
   return `var __bv_globals = Object.create(globalThis);\n${lines.join("\n")}\n`;
+}
+
+/** 剔除运行时源码中的 `export` 语句，使其可作为普通脚本前置到产物中。 */
+function stripExportStatements(source: string): string {
+  const lines = source.split("\n");
+  const out: string[] = [];
+  let inExport = false;
+  for (const line of lines) {
+    if (inExport) {
+      if (line.trim().endsWith("};")) inExport = false;
+      continue;
+    }
+    if (line.trim().startsWith("export")) {
+      if (line.trim().endsWith("};")) continue;
+      inExport = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
 }
 
 /** 单个目标函数的构建结果（尚未拼装成最终产物）。 */
@@ -486,13 +518,17 @@ export function obfuscate(
   // 同名导入冲突。用户需要自己处理 createRuntime 的导入和 __byteveil
   // 变量的初始化。
   const hasCreateRuntimeBinding = usedNames.has("createRuntime");
+  // inlineRuntime 时产物自包含运行时，不再写入外部 import；
+  // 运行时源码会直接前置到产物中，createRuntime 由产物自身定义。
   const importLine =
-    options.emitRuntimeImport === true && !hasCreateRuntimeBinding
-      ? `import { createRuntime } from ${JSON.stringify(
-          options.runtimeSpecifier ??
-            (needsFullRuntime ? "byteveil/runtime" : "byteveil/runtime/core"),
-        )};\n`
-      : "";
+    options.inlineRuntime === true
+      ? ""
+      : options.emitRuntimeImport === true && !hasCreateRuntimeBinding
+        ? `import { createRuntime } from ${JSON.stringify(
+            options.runtimeSpecifier ??
+              (needsFullRuntime ? "byteveil/runtime" : "byteveil/runtime/core"),
+          )};\n`
+        : "";
   // 只为实际需要的宿主能力生成选项；多个目标共享同一个选项对象。
   const globalsInit = buildGlobalsInit(ast);
   const runtimeOptions: string[] = [];
@@ -511,7 +547,19 @@ export function obfuscate(
   const runtimeOptionsLine = runtimeOptionsName
     ? `var ${runtimeOptionsName}={${runtimeOptions.join(", ")}};\n`
     : "";
+
+  let inlinePrefix = "";
+  if (options.inlineRuntime === true) {
+    if (typeof options.runtimeSource !== "string") {
+      throw new Error(
+        "byteveil: inlineRuntime requires a runtimeSource string (bundled runtime script)",
+      );
+    }
+    inlinePrefix = stripExportStatements(options.runtimeSource) + "\n";
+  }
+
   const runtimeSource =
+    inlinePrefix +
     importLine +
     globalsInit +
     runtimeOptionsLine +
