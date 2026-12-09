@@ -2039,9 +2039,9 @@ class Runtime {
   ): Value {
     const meta = this.module.functions[fid];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
-    if (strict && (thisArg === globalThis || thisArg === this.globals)) {
-      thisArg = undefined;
-    } else if (!strict && thisArg === undefined) {
+    // 严格函数保留调用方传入的 this（包括显式传入的全局对象）；
+    // 只有非严格函数才把 undefined 换成全局对象。
+    if (!strict && thisArg === undefined) {
       thisArg = this.globals;
     }
     if (isGenerator(this.module, fid)) {
