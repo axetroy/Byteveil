@@ -324,10 +324,14 @@ const t = labels;
 const source = ref(examples[0]!.code);
 const inputEditorEl = ref<HTMLElement | null>(null);
 const diffEditorEl = ref<HTMLElement | null>(null);
+const outputEditorEl = ref<HTMLElement | null>(null);
+const contextEditorEl = ref<HTMLElement | null>(null);
 const nativeOutput = ref("");
 const vmOutput = ref("");
 let inputEditor: any = null;
 let diffEditor: any = null;
+let outputEditor: any = null;
+let contextEditor: any = null;
 let monacoModule: any = null;
 let updatingFromEditor = false;
 let updatingFromSource = false;
@@ -979,6 +983,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (inputEditor) inputEditor.dispose();
   if (diffEditor) diffEditor.dispose();
+  if (outputEditor) outputEditor.dispose();
+  if (contextEditor) contextEditor.dispose();
 });
 
 function updateDiffEditor(): void {
@@ -1020,6 +1026,46 @@ watch(
 
 watch([nativeOutput, vmOutput], () => {
   if (diffEditor) updateDiffEditor();
+});
+
+watch(output, (val) => {
+  if (outputEditor) outputEditor.setValue(val);
+});
+
+watch(context, (val) => {
+  if (contextEditor) contextEditor.setValue(val);
+});
+
+watch(activeTab, async (tab) => {
+  if (tab !== "output" && tab !== "context") return;
+  await nextTick();
+  const m = await loadMonaco();
+  if (tab === "output" && output.value && outputEditorEl.value && !outputEditor) {
+    outputEditor = m.editor.create(outputEditorEl.value, {
+      value: output.value,
+      language: "javascript",
+      readOnly: true,
+      theme: monacoTheme.value,
+      automaticLayout: true,
+      minimap: { enabled: false },
+      fontSize: 13,
+      scrollBeyondLastLine: false,
+    });
+  }
+  if (tab === "context" && context.value && contextEditorEl.value && !contextEditor) {
+    contextEditor = m.editor.create(contextEditorEl.value, {
+      value: context.value,
+      language: "javascript",
+      readOnly: true,
+      theme: monacoTheme.value,
+      automaticLayout: true,
+      minimap: { enabled: false },
+      fontSize: 13,
+      scrollBeyondLastLine: false,
+    });
+  }
+  if (outputEditor && output.value) outputEditor.setValue(output.value);
+  if (contextEditor && context.value) contextEditor.setValue(context.value);
 });
 
 watch(monacoTheme, (theme) => {
@@ -1166,19 +1212,21 @@ onMounted(() => {
           </span>
         </header>
         <div class="bv-pg-code-wrap">
-          <pre
+          <div
             v-if="activeTab === 'output' && output"
-            class="bv-pg-code bv-pg-output"
-          ><code>{{ output }}</code></pre>
+            ref="outputEditorEl"
+            class="bv-pg-monaco bv-pg-output-editor"
+          ></div>
           <pre
             v-if="activeTab === 'ir'"
             class="bv-pg-code bv-pg-output"
           ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code></pre>
 
-          <pre
+          <div
             v-if="activeTab === 'context' && context"
-            class="bv-pg-code bv-pg-output"
-          ><code>{{ context }}</code></pre>
+            ref="contextEditorEl"
+            class="bv-pg-monaco bv-pg-output-editor"
+          ></div>
 
           <pre
             v-if="activeTab === 'stack'"
@@ -1415,6 +1463,10 @@ textarea.bv-pg-code {
 
 .bv-pg-diff-editor {
   min-height: 260px;
+}
+
+.bv-pg-output-editor {
+  min-height: 240px;
 }
 
 .bv-pg-code-wrap {
