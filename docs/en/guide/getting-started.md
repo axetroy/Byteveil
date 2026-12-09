@@ -139,7 +139,7 @@ console.log(code);
 
 ## Try it in the browser
 
-Open the [Playground](/en/guide/playground) to edit a function, generate virtualized output and inspect its console output. Everything runs locally in your browser; no source is uploaded.
+Open the [Playground](/en/playground) to edit a function, generate virtualized output and inspect its console output. Everything runs locally in your browser; no source is uploaded.
 
 ## Next
 

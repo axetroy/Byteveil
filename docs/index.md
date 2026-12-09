@@ -14,7 +14,7 @@ hero:
       link: /guide/getting-started
     - theme: alt
       text: 在线 Playground
-      link: /guide/playground
+      link: /playground
     - theme: alt
       text: GitHub
       link: https://github.com/axetroy/Byteveil

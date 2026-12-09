@@ -13,7 +13,7 @@ actions: - theme: brand
 text: Get Started
 link: /en/guide/getting-started - theme: alt
 text: Open Playground
-link: /en/guide/playground - theme: alt
+link: /en/playground - theme: alt
 text: GitHub
 link: https://github.com/axetroy/Byteveil
 

@@ -76,7 +76,7 @@ const englishThemeConfig = {
       link: "/en/guide/getting-started",
       activeMatch: "/en/guide/",
     },
-    { text: "Playground", link: "/en/guide/playground" },
+    { text: "Playground", link: "/en/playground" },
     { text: "Syntax", link: "/en/guide/supported-syntax" },
   ],
   sidebar: {
@@ -85,13 +85,18 @@ const englishThemeConfig = {
         text: "Guide",
         items: [
           { text: "Getting Started", link: "/en/guide/getting-started" },
-          { text: "Playground", link: "/en/guide/playground" },
           { text: "CLI", link: "/en/guide/cli" },
           { text: "Programmatic API", link: "/en/guide/api" },
           { text: "Build Plugins", link: "/en/guide/plugin" },
           { text: "Supported Syntax", link: "/en/guide/supported-syntax" },
           { text: "Architecture", link: "/en/guide/architecture" },
         ],
+      },
+    ],
+    "/en/playground/": [
+      {
+        text: "Playground",
+        items: [{ text: "Playground", link: "/en/playground" }],
       },
     ],
   },
@@ -153,7 +158,7 @@ export default defineConfig({
         link: "/guide/getting-started",
         activeMatch: "/guide/",
       },
-      { text: "Playground", link: "/guide/playground" },
+      { text: "Playground", link: "/playground" },
       { text: "语法支持", link: "/guide/supported-syntax" },
     ],
     sidebar: {
@@ -162,7 +167,6 @@ export default defineConfig({
           text: "使用指南",
           items: [
             { text: "快速开始", link: "/guide/getting-started" },
-            { text: "在线 Playground", link: "/guide/playground" },
             { text: "命令行（CLI）", link: "/guide/cli" },
             { text: "编程式 API", link: "/guide/api" },
             { text: "构建插件", link: "/guide/plugin" },
@@ -170,6 +174,12 @@ export default defineConfig({
             { text: "名词解释", link: "/guide/glossary" },
             { text: "架构概览", link: "/guide/architecture" },
           ],
+        },
+      ],
+      "/playground/": [
+        {
+          text: "Playground",
+          items: [{ text: "在线 Playground", link: "/playground" }],
         },
       ],
     },
