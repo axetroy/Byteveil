@@ -12,7 +12,7 @@
 
 @media (max-width: 1280px) {
   .VPDoc:not(.has-sidebar) .content[data-v-cc6807d2] {
-    max-width: 1000px !important;
+    max-width: 1200px !important;
   }
 }
 
@@ -26,5 +26,9 @@
 .bv-playground-page .VPDoc .content,
 .bv-playground-page .VPDoc .content-container,
 .bv-playground-page .VPDoc.has-aside .content-container {
-  max-width: 1000px !important;
+  max-width: 1200px !important;
+}
+
+.bv-playground-page .aside {
+  display: none !important;
 }
