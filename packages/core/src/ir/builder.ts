@@ -189,6 +189,9 @@ export class IRBuilder {
     // 可以声明 var（如 eval('var x = 1')），该 var 与函数体共享变量环境；
     // 若提升在参数初始化之后执行，会把 eval 写入的值重置为 undefined。
     for (const binding of this.analyzed.hoistedVars) {
+      // `var arguments` 重复声明已有的 arguments 绑定，不是新变量，
+      // 不能把它重置为 undefined。
+      if (binding === this.analyzed.argumentsBinding) continue;
       this.emit({ op: "push-undefined" });
       this.emit({ op: "store-local", binding });
     }
@@ -4253,6 +4256,8 @@ export class IRBuilder {
         let staticKeyName: string | undefined;
         if (field(prop, "computed") === true) {
           this.compileExpression(asNode(field(prop, "key"))!);
+          // 计算键在求值 value 之前完成 ToPropertyKey。
+          this.emit({ op: "to-property-key" });
         } else {
           const keyNode = asNode(field(prop, "key"))!;
           if (keyNode.type === "Identifier") {
@@ -4401,9 +4406,24 @@ export class IRBuilder {
         ) {
           this.emitSetFunctionNameFromKey(key);
         }
-        if (staticKeyName === "__proto__") {
-          // 字面量里的 `__proto__: v` 是设置原型，不是创建属性。
-          this.emit({ op: "set-property" });
+        if (
+          staticKeyName === "__proto__" &&
+          isMethod !== true &&
+          field(prop, "shorthand") !== true
+        ) {
+          // 字面量里的 `__proto__: v` 是设置原型，不是创建属性；
+          // 简写 `{__proto__}` 与方法 `{__proto__(){}}` 都是普通属性。
+          const vTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: vTemp });
+          this.emit({ op: "pop" });
+          this.emit({ op: "load-global", name: "Object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "setPrototypeOf" });
+          this.emit({ op: "get-property" });
+          this.emit({ op: "load-local", binding: obj });
+          this.emit({ op: "load-local", binding: vTemp });
+          this.emit({ op: "call", argc: 2 });
+          this.emit({ op: "pop" });
         } else {
           // 数据属性用 CreateDataProperty，原型上的只读属性或 setter 不影响。
           this.emit({ op: "define-field" });

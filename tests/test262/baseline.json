@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-09T18:29:28.346Z",
+  "generatedAt": "2026-12-09T18:38:08.376Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12520
+    "pass": 12525
   },
   "byFeature": {
     "assignment": {
@@ -40,7 +40,7 @@
     },
     "arrays": {
       "total": 51,
-      "failed": 2
+      "failed": 0
     },
     "logical": {
       "total": 266,
@@ -60,7 +60,7 @@
     },
     "objects": {
       "total": 808,
-      "failed": 6
+      "failed": 3
     },
     "comparison": {
       "total": 393,
