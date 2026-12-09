@@ -54,6 +54,7 @@ function makeGeneratorObject(
   args: Value[],
   brand?: Value,
   callee?: Value,
+  home?: object,
 ) {
   const fnEntry = rt.module.functions[fid];
   const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
@@ -79,7 +80,7 @@ function makeGeneratorObject(
       thisArg,
       args,
       env,
-      undefined,
+      home,
       undefined,
       undefined,
       undefined,
@@ -93,7 +94,7 @@ function makeGeneratorObject(
       args,
       thisArg,
       env,
-      undefined,
+      home,
       undefined,
       undefined,
       undefined,
@@ -109,7 +110,7 @@ function makeGeneratorObject(
       args,
       thisArg,
       env,
-      undefined,
+      home,
       undefined,
       undefined,
       undefined,
@@ -123,7 +124,7 @@ function makeGeneratorObject(
       args,
       thisArg,
       env,
-      undefined,
+      home,
       undefined,
       undefined,
       undefined,
@@ -793,6 +794,7 @@ function* run(
                   argv,
                   callee.brand,
                   callee,
+                  callee.home,
                 ),
               );
             } else if (isAsync(module, callee.functionId)) {
@@ -1938,6 +1940,7 @@ class Runtime {
         copyArgs(args),
         brand,
         callee,
+        home,
       );
     }
     if (isAsync(this.module, fid)) {

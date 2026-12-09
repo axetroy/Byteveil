@@ -509,6 +509,9 @@ export class ScopeAnalyzer {
       nextSlot: 0,
       analyzed,
       isArrow: fn.type === "ArrowFunctionExpression",
+      // 从父函数继承 inFieldInit：子函数中的直接 eval 若处于类字段初始化器上下文，
+      // 仍需受"Eval Inside Initializer"早错规则约束。
+      inFieldInit: parent?.inFieldInit ?? false,
     };
 
     // 非箭头函数：声明隐藏 @this 绑定，用于词法 this 捕获（箭头函数经 up-scope 引用）。
