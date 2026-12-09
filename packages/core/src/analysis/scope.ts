@@ -241,6 +241,8 @@ interface FuncContext {
   evalNode?: Node;
   /** 正在分析类字段初始化器：其中的直接 eval 受"Eval Inside Initializer"早错规则限制。 */
   inFieldInit?: boolean;
+  /** 正在分析类 heritage（extends）表达式：其中定义的函数处于严格模式。 */
+  inClassHeritage?: boolean;
 }
 
 /**
@@ -599,12 +601,16 @@ export class ScopeAnalyzer {
     // 默认值初始化器与函数体中的词法引用使用（默认值求值早于函数体）。
     if (!ctx.isArrow) {
       analyzed.thisBinding = this.declare(ctx, functionScope, "@this", "let");
-      analyzed.argumentsBinding = this.declare(
-        ctx,
-        functionScope,
-        "@arguments",
-        "let",
-      );
+      // 全局代码没有函数 arguments 对象：`arguments` 应作为普通变量处理，
+      // 不声明隐藏 @arguments 绑定，避免遮蔽用户声明的 arguments 变量。
+      if (!analyzed.globalCode) {
+        analyzed.argumentsBinding = this.declare(
+          ctx,
+          functionScope,
+          "@arguments",
+          "let",
+        );
+      }
       analyzed.newTargetBinding = this.declare(
         ctx,
         functionScope,
@@ -1037,7 +1043,10 @@ export class ScopeAnalyzer {
     const superClass = asNode(field(node, "superClass"));
     const isDerived = superClass !== undefined;
     if (superClass) {
+      const prevInClassHeritage = ctx.inClassHeritage;
+      ctx.inClassHeritage = true;
       this.visitExpression(superClass, ctx);
+      ctx.inClassHeritage = prevInClassHeritage;
       info.superClass = superClass;
     }
     const bodyNode = asNode(field(node, "body"));
@@ -2144,14 +2153,22 @@ export class ScopeAnalyzer {
         if (name === "arguments") {
           const ref = this.resolve(ctx, "arguments");
           // 非箭头函数：外层同名绑定不得遮蔽本函数的隐式 arguments。
-          if (!ctx.isArrow && (!ref || ref.depth > 0)) {
+          // 仅当本函数拥有隐藏 @arguments 绑定时才适用（全局代码没有）。
+          if (
+            !ctx.isArrow &&
+            ctx.analyzed.argumentsBinding !== undefined &&
+            (!ref || ref.depth > 0)
+          ) {
             this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
             return;
           }
           // 箭头函数没有自己的 arguments：优先外层真实绑定，否则捕获外层 @arguments。
           if (ctx.isArrow && !ref) {
-            this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
-            return;
+            const outerArgs = this.resolve(ctx, "@arguments");
+            if (outerArgs) {
+              this.recordRead(node, ctx, outerArgs);
+              return;
+            }
           }
           this.recordRead(node, ctx, ref);
           return;
@@ -2334,6 +2351,8 @@ export class ScopeAnalyzer {
           ctx.currentScope,
           ctx.analyzed.classInfo,
         );
+        // 类 heritage（extends）中的函数处于严格模式。
+        if (ctx.inClassHeritage) child.strict = true;
         ctx.analyzed.childByNode.set(node, child);
         ctx.analyzed.children.push(child);
         return;

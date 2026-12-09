@@ -2205,7 +2205,11 @@ export class IRBuilder {
       return;
     }
     const ref = this.analyzed.references.get(node);
-    if (name === "arguments" && !ref) {
+    if (
+      name === "arguments" &&
+      !ref &&
+      this.analyzed.argumentsBinding !== undefined
+    ) {
       // 普通函数中的 arguments 对象（未绑定到局部变量时）。
       this.emit({ op: "load-arguments" });
       return;

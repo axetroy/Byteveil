@@ -85,34 +85,72 @@ function toArrayIndex(prop: PropertyKey): number | undefined {
   return n;
 }
 
+/** 原生 arguments 对象工厂：借宿主函数创建真正的 arguments exotic 对象。 */
+type ArgumentsFactory = (...args: Value[]) => Value;
+const createSloppyArguments = new Function(
+  "return arguments;",
+) as ArgumentsFactory;
+const createStrictArguments = new Function(
+  '"use strict"; return arguments;',
+) as ArgumentsFactory;
+
 export function makeArgumentsObject(
   args: Value[],
   strict: boolean,
   mappedCells?: Cell[],
   callee?: Value,
 ): Value {
-  const object: Record<PropertyKey, unknown> = {};
-  for (let i = 0; i < args.length; i++) {
-    Object.defineProperty(object, String(i), {
-      value: args[i],
+  const hasMapping =
+    !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
+
+  let object: Value;
+  if (hasMapping) {
+    // 使用真正的非严格 arguments exotic 对象作为基底，保留 slice/迭代/toString
+    // 等数组语义；映射索引随后通过 Proxy 转发到 VM 单元格。
+    object = createSloppyArguments(...args);
+  } else if (strict) {
+    object = createStrictArguments(...args);
+  } else {
+    object = {} as Record<PropertyKey, unknown>;
+    for (let i = 0; i < args.length; i++) {
+      Object.defineProperty(object, String(i), {
+        value: args[i],
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    Object.defineProperty(object, "length", {
+      value: args.length,
       writable: true,
-      enumerable: true,
+      enumerable: false,
+      configurable: true,
+    });
+    Object.defineProperty(object, Symbol.iterator, {
+      value: Array.prototype[Symbol.iterator],
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+    Object.defineProperty(object, Symbol.toStringTag, {
+      value: "Arguments",
+      writable: false,
+      enumerable: false,
       configurable: true,
     });
   }
-  Object.defineProperty(object, "length", {
-    value: args.length,
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  });
-  Object.defineProperty(object, Symbol.iterator, {
-    value: Array.prototype[Symbol.iterator],
-    writable: true,
-    enumerable: false,
-    configurable: true,
-  });
-  if (strict) {
+  if (
+    (strict || hasMapping) &&
+    !Object.prototype.hasOwnProperty.call(object, Symbol.toStringTag)
+  ) {
+    Object.defineProperty(object, Symbol.toStringTag, {
+      value: "Arguments",
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  if (strict && !Object.prototype.hasOwnProperty.call(object, "callee")) {
     Object.defineProperty(object, "callee", {
       get() {
         throw new TypeError(
@@ -127,7 +165,7 @@ export function makeArgumentsObject(
       enumerable: false,
       configurable: false,
     });
-  } else {
+  } else if (!strict) {
     const calleeValue = callee ?? argumentsCalleePlaceholder;
     // 仅当函数实际暴露 arguments.callee 时才为它安装 caller/arguments 自有
     // 属性，避免污染箭头函数 / 生成器 / 方法等函数对象。
@@ -146,12 +184,16 @@ export function makeArgumentsObject(
         }
       }
     }
-    Object.defineProperty(object, "callee", {
-      value: calleeValue,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
+    try {
+      Object.defineProperty(object, "callee", {
+        value: calleeValue,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+    } catch {
+      object.callee = calleeValue;
+    }
   }
 
   if (!mappedCells || mappedCells.length === 0) return object;
