@@ -25,6 +25,11 @@ Browsers below these versions may lack `Symbol.asyncIterator`, `globalThis`, `Pr
 
 #### Must Be Native (Cannot Be Polyfilled)
 
+**The runtime code itself depends on the following language-level primitives, so the host must support them natively:**
+
+- **Generator (`function*` / `yield`)**: The VM interpreter's main loop `run()` is a generator function; bytecode instruction suspension and resumption are implemented via `yield`.
+- **Async Function (`async function` / `await`)**: Async function/generator driving uses `async function` and `Promise` cooperation, for handling `await` suspension/resumption and microtask scheduling.
+
 The following features are part of the language specification or engine execution model; the runtime depends on them directly and polyfilling is not recommended:
 
 | Feature                                      | Version | Runtime Usage                                                                                                                                | Why Polyfill Is Not Recommended                                            |

@@ -25,6 +25,11 @@ Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAS
 
 #### 必须原生支持（无法通过 Polyfill 补齐）
 
+**运行时代码本身依赖以下语言层面原语，因此宿主必须原生支持它们：**
+
+- **Generator（`function*` / `yield`）**：VM 解释器的主循环 `run()` 是一个生成器函数，字节码指令的挂起与恢复通过 `yield` 实现。
+- **Async Function（`async function` / `await`）**：异步函数/生成器的驱动使用 `async function` 和 `Promise` 协作，用于处理 `await` 的挂起恢复与微任务调度。
+
 以下特性是语言层面或引擎执行模型的一部分，运行时直接依赖，不建议通过 Polyfill 替代：
 
 | 特性                                         | 版本   | 运行时用途                                                                                                  | 无法 Polyfill 的原因                              |
