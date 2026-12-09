@@ -199,3 +199,4 @@ features:
     paths:
       - export
       - import
+      - expressions/import.meta

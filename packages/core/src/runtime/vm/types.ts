@@ -71,6 +71,8 @@ export interface VMFrame {
   skipIteratorClose?: boolean;
   /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */
   pauseAt?: number;
+  /** using 释放阶段捕获的异常（用于构建 SuppressedError）。 */
+  disposeError?: Value;
 }
 
 /** 调度任务（async 驱动）。 */

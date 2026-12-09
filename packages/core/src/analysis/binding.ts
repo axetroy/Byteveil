@@ -12,7 +12,8 @@ export type BindingId = number;
 export const fnNameBindingIds = new Set<BindingId>();
 export type ScopeId = number;
 
-export type BindingKind = "var" | "let" | "const" | "parameter" | "function";
+export type BindingKind =
+  "var" | "let" | "const" | "parameter" | "function" | "using";
 
 export interface Binding {
   readonly id: BindingId;

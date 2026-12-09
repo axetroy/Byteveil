@@ -345,6 +345,7 @@ function pushFrame(
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
     callee: callee,
+    disposeError: undefined,
   });
 }
 
@@ -1484,8 +1485,16 @@ function* run(
           const isAsync70 = r.readOperand() === 1;
           const res70 = pop(frame.stack);
           if (res70 === null || res70 === undefined) {
+            // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
             frame.stack.push(null);
             break;
+          }
+          // 非对象原始值不能作为 using 资源：CreateDisposableResource 会抛 TypeError。
+          // 函数也是对象，允许通过。
+          if (typeof res70 !== "object" && typeof res70 !== "function") {
+            throw new TypeError(
+              "Byteveil VM: resource must be an object or null/undefined",
+            );
           }
           const dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose;
           const disp70 = res70[dispKey70];
@@ -1584,7 +1593,21 @@ function* run(
           isCompletion,
         );
         if (entry) {
-          fr.stack.push(err);
+          // using 释放阶段若捕获到异常，与当前异常合并为 SuppressedError。
+          const disposeErr = fr.disposeError;
+          let completedErr = err;
+          if (disposeErr !== undefined) {
+            fr.disposeError = undefined;
+            const SuppressedError = (rt.globals as Record<string, unknown>)
+              .SuppressedError;
+            if (typeof SuppressedError === "function") {
+              completedErr = Reflect.construct(SuppressedError, [
+                disposeErr,
+                err,
+              ]);
+            }
+          }
+          fr.stack.push(completedErr);
           fr.reader.pos = entry.handler;
           handled = true;
           break;

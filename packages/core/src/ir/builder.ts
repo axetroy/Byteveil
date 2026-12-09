@@ -152,15 +152,18 @@ export class IRBuilder {
     for (const binding of this.analyzed.bindings.values()) {
       if (
         binding.functionId === this.analyzed.id &&
-        (binding.kind === "let" || binding.kind === "const") &&
+        // using 绑定与 const 同语义：不可重新赋值，运行期 store-local 会抛 TypeError。
+        (binding.kind === "let" ||
+          binding.kind === "const" ||
+          binding.kind === "using") &&
         // 隐藏绑定（@this / @arguments / @newTarget）由 prologue 直接写入，
         // 其 TDZ 语义依赖 initialized 标志，不走用户 let/const 的写检查。
         !binding.name.startsWith("@")
       ) {
         this.emit({ op: "mark-tdz", binding: binding.id });
-        // 规范把 const 赋值定义为运行期 TypeError：入口即把 const 单元标记为不可变，
+        // 规范把 const / using 赋值定义为运行期 TypeError：入口即把单元标记为不可变，
         // 后续 store-local 会抛错；init-binding / REFRESH_BINDING 不受该检查影响。
-        if (binding.kind === "const") {
+        if (binding.kind === "const" || binding.kind === "using") {
           this.emit({ op: "mark-const", binding: binding.id });
         }
       }
@@ -2286,12 +2289,31 @@ export class IRBuilder {
         this.emit({ op: "delete" });
         return;
       }
-      // delete 标识符：局部绑定返回 false；未解析标识符 / 隐式全局走
-      // [[Delete]]（可删除属性返回 true，不可删除返回 false）。
+      // delete 标识符：局部绑定返回 false（非严格）/ 语法错误（严格）；
+      // 未解析标识符 / 隐式全局 / 全局绑定走 [[Delete]]（可删除属性返回 true，不可删除返回 false）。
       if (argument.type === "Identifier") {
-        if (this.analyzed.references.get(argument)) {
-          this.emit({ op: "push-const", value: false });
-          return;
+        const ref = this.analyzed.references.get(argument);
+        if (ref) {
+          const binding = this.analyzed.bindings.get(ref.binding);
+          const isLocalBinding =
+            binding &&
+            (binding.kind === "var" ||
+              binding.kind === "let" ||
+              binding.kind === "const" ||
+              binding.kind === "parameter" ||
+              binding.kind === "function");
+          if (isLocalBinding) {
+            if (this.analyzed.strict) {
+              // 严格模式下删除局部绑定是早期语法错误。
+              this.emitThrowExpression(
+                "Cannot delete local variable",
+                "SyntaxError",
+              );
+              return;
+            }
+            this.emit({ op: "push-const", value: false });
+            return;
+          }
         }
         const name = String(field(argument, "name"));
         this.emit({ op: "load-global", name: "globalThis" });
