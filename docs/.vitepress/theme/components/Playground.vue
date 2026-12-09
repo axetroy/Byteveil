@@ -1208,14 +1208,14 @@ onMounted(() => {
 
 .bv-pg-pane-input {
   flex: 1 1 38%;
-  min-width: 300px;
-  max-width: 75%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .bv-pg-pane-output {
   flex: 1 1 62%;
-  min-width: 400px;
-  max-width: 75%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .bv-pg-pane-console {
