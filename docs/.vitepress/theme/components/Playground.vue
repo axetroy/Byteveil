@@ -825,7 +825,7 @@ async function copyOutput(): Promise<void> {
   if (activeTab.value === "context") text = context.value;
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
   else if (activeTab.value === "bytecode")
-    text = bytecodeHex.value || bytecodeDisasm.value || "";
+    text = bytecodeHex.value || "";
   else if (activeTab.value === "size") {
     text = sizeBreakdown.value
       .map(
@@ -1257,10 +1257,6 @@ onMounted(() => {
             v-if="activeTab === 'bytecode'"
             class="bv-pg-code bv-pg-output"
           ><code v-if="bytecodeHex">{{ bytecodeHex }}</code></pre>
-          <pre
-            v-if="activeTab === 'bytecode' && bytecodeDisasm"
-            class="bv-pg-code bv-pg-output bv-pg-mt"
-          ><code>{{ bytecodeDisasm }}</code></pre>
 
           <!-- P3 体积分解 -->
           <div v-if="activeTab === 'size'" class="bv-pg-size-panel">
