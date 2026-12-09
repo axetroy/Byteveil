@@ -1029,7 +1029,7 @@ watch([nativeOutput, vmOutput], () => {
 });
 
 async function ensureOutputEditor() {
-  if (activeTab.value !== "output" || !output.value || !outputEditorEl.value) return;
+  if (activeTab.value !== "output" || !output.value) return;
   await nextTick();
   if (!outputEditorEl.value) return;
   if (outputEditor) {
@@ -1051,7 +1051,7 @@ async function ensureOutputEditor() {
 }
 
 async function ensureContextEditor() {
-  if (activeTab.value !== "context" || !context.value || !contextEditorEl.value) return;
+  if (activeTab.value !== "context" || !context.value) return;
   await nextTick();
   if (!contextEditorEl.value) return;
   if (contextEditor) {
