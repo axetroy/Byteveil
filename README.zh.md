@@ -135,5 +135,3 @@ echo "*" > test262/.gitignore
 MIT — 见 [LICENSE](./LICENSE)。
 
 ---
-
-🇺🇸 [English](./README.md)
