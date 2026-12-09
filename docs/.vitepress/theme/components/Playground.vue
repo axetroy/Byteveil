@@ -958,26 +958,63 @@ function stopSplitterDrag(): void {
   document.removeEventListener("mouseup", stopSplitterDrag);
 }
 
-function stopEventPropagation(el: HTMLElement): void {
+/**
+ * 在给定 DOM 元素上使用捕获阶段（capture: true）监听所有输入相关事件，
+ * 只调用 stopImmediatePropagation()，不调用 preventDefault()（避免破坏
+ * Monaco Editor 的正常输入）。捕获阶段在事件向下传播到目标元素之前
+ * 就会执行，能比冒泡阶段更早拦截事件，防止事件被外层扩展或扩展
+ * 在 document 上的捕获监听器捕获。
+ */
+function stopEventBubble(el: HTMLElement): void {
   const handler = (event: Event) => {
     event.stopImmediatePropagation();
-    event.preventDefault();
   };
-  // 键盘输入事件：阻止所有按键与输入事件冒泡，避免被浏览器扩展或外层元素捕获
-  el.addEventListener("keydown", handler, false);
-  el.addEventListener("keyup", handler, false);
-  el.addEventListener("keypress", handler, false);
-  el.addEventListener("input", handler, false);
-  el.addEventListener("beforeinput", handler, false);
-  el.addEventListener("compositionstart", handler, false);
-  el.addEventListener("compositionupdate", handler, false);
-  el.addEventListener("compositionend", handler, false);
-  // 鼠标按下：阻止冒泡，避免点击编辑器时触发外层元素的点击行为
-  el.addEventListener("mousedown", handler, false);
-  el.addEventListener("mouseup", handler, false);
-  el.addEventListener("click", handler, false);
-  el.addEventListener("dblclick", handler, false);
+  el.addEventListener("keydown", handler, true);
+  el.addEventListener("keyup", handler, true);
+  el.addEventListener("keypress", handler, true);
+  el.addEventListener("input", handler, true);
+  el.addEventListener("beforeinput", handler, true);
+  el.addEventListener("compositionstart", handler, true);
+  el.addEventListener("compositionupdate", handler, true);
+  el.addEventListener("compositionend", handler, true);
+  el.addEventListener("mousedown", handler, true);
+  el.addEventListener("mouseup", handler, true);
+  el.addEventListener("click", handler, true);
+  el.addEventListener("dblclick", handler, true);
   el.addEventListener("wheel", handler, { passive: false });
+}
+
+/**
+ * 在 document 层使用捕获阶段监听，检查事件目标是否在编辑器内部，
+ * 如果是则阻止冒泡。这是针对浏览器扩展在 document 上使用 capture: true
+ * 监听的双重保险。
+ */
+function blockEditorInputOnDocument(): void {
+  const handler = (event: Event) => {
+    const target = event.target as Node | null;
+    if (
+      target &&
+      (inputEditorEl.value?.contains(target) ||
+        diffEditorEl.value?.contains(target) ||
+        outputEditorEl.value?.contains(target) ||
+        contextEditorEl.value?.contains(target))
+    ) {
+      event.stopImmediatePropagation();
+    }
+  };
+  document.addEventListener("keydown", handler, true);
+  document.addEventListener("keyup", handler, true);
+  document.addEventListener("keypress", handler, true);
+  document.addEventListener("input", handler, true);
+  document.addEventListener("beforeinput", handler, true);
+  document.addEventListener("compositionstart", handler, true);
+  document.addEventListener("compositionupdate", handler, true);
+  document.addEventListener("compositionend", handler, true);
+  document.addEventListener("mousedown", handler, true);
+  document.addEventListener("mouseup", handler, true);
+  document.addEventListener("click", handler, true);
+  document.addEventListener("dblclick", handler, true);
+  document.addEventListener("wheel", handler, { passive: false });
 }
 
 async function loadMonaco(): Promise<any> {
@@ -1029,7 +1066,9 @@ onMounted(async () => {
   document.body.classList.add("bv-playground-page");
   const m = await loadMonaco();
   if (inputEditorEl.value) {
-    stopEventPropagation(inputEditorEl.value);
+    // 使用捕获阶段监听，在事件向下传播到 Monaco 内部之前就阻止冒泡，
+    // 避免被浏览器扩展或外层元素捕获。
+    stopEventBubble(inputEditorEl.value);
     inputEditor = m.editor.create(inputEditorEl.value, {
       value: source.value,
       language: "javascript",
@@ -1047,6 +1086,8 @@ onMounted(async () => {
       scheduleAutoRun();
     });
   }
+  // 文档层双重保险：针对在 document 上使用 capture: true 监听的扩展。
+  blockEditorInputOnDocument();
 });
 
 onBeforeUnmount(() => {
@@ -1083,7 +1124,7 @@ watch(
     const m = await loadMonaco();
     if (!diffEditorEl.value) return;
     if (!diffEditor) {
-      if (diffEditorEl.value) stopEventPropagation(diffEditorEl.value);
+      if (diffEditorEl.value) stopEventBubble(diffEditorEl.value);
       diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
         readOnly: true,
         theme: monacoTheme.value,
@@ -1112,7 +1153,7 @@ async function ensureOutputEditor() {
   }
   const m = await loadMonaco();
   if (!outputEditorEl.value) return;
-  stopEventPropagation(outputEditorEl.value);
+  stopEventBubble(outputEditorEl.value);
   outputEditor = m.editor.create(outputEditorEl.value, {
     value: output.value,
     language: "javascript",
@@ -1135,7 +1176,7 @@ async function ensureContextEditor() {
   }
   const m = await loadMonaco();
   if (!contextEditorEl.value) return;
-  stopEventPropagation(contextEditorEl.value);
+  stopEventBubble(contextEditorEl.value);
   contextEditor = m.editor.create(contextEditorEl.value, {
     value: context.value,
     language: "javascript",
