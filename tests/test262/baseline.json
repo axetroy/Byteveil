@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-09T18:38:08.376Z",
+  "generatedAt": "2026-12-09T18:41:56.094Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12525
+    "pass": 12533
   },
   "byFeature": {
     "assignment": {
@@ -12,7 +12,7 @@
     },
     "destructuring": {
       "total": 4972,
-      "failed": 2
+      "failed": 1
     },
     "classes": {
       "total": 5467,
@@ -52,11 +52,11 @@
     },
     "control-flow": {
       "total": 1410,
-      "failed": 9
+      "failed": 3
     },
     "scope": {
       "total": 266,
-      "failed": 12
+      "failed": 11
     },
     "objects": {
       "total": 808,

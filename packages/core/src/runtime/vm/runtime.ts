@@ -26,6 +26,25 @@ import {
 } from "./completion.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
+
+/** 宿主全局词法绑定不存在时的哨兵值。 */
+const LEXICAL_NOT_FOUND: unique symbol = Symbol("byteveil.lexicalNotFound");
+
+/**
+ * 读取宿主 realm 的全局词法绑定。
+ *
+ * VM 编译的脚本看不到在同一 realm 里用原生脚本声明的顶层 `let` / `const`
+ * （它们不在全局对象上）。运行时包本身在该 realm 内执行，因此间接 `eval`
+ * 能读到这些绑定；名字不存在时返回哨兵值，交由调用方决定报错还是当作 undefined。
+ */
+function readHostLexical(name: string): unknown {
+  try {
+    return (0, eval)(name);
+  } catch (err) {
+    if (err instanceof ReferenceError) return LEXICAL_NOT_FOUND;
+    throw err;
+  }
+}
 import {
   NO_NAME,
   addBrand,
@@ -491,11 +510,16 @@ function* run(
             frame.stack.push(
               rt.makeFunction(fid5, rt.funcEnvByFid[fid5] ?? frame.environment),
             );
+          } else if (gname in rt.globals) {
+            frame.stack.push(Reflect.get(rt.globals, gname));
           } else {
-            if (!(gname in rt.globals)) {
+            // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
+            // 只在 realm 的全局词法环境里，用间接 eval 读取。
+            const lx5 = readHostLexical(gname);
+            if (lx5 === LEXICAL_NOT_FOUND) {
               throw new ReferenceError(gname + " is not defined");
             }
-            frame.stack.push(Reflect.get(rt.globals, gname));
+            frame.stack.push(lx5 as Value);
           }
           break;
         }
@@ -538,11 +562,12 @@ function* run(
           const tn = pop(frame.stack);
           if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, tn)) {
             frame.stack.push("function");
+          } else if (tn in rt.globals) {
+            frame.stack.push(typeof Reflect.get(rt.globals, tn));
           } else {
+            const lx77 = readHostLexical(String(tn));
             frame.stack.push(
-              tn in rt.globals
-                ? typeof Reflect.get(rt.globals, tn)
-                : "undefined",
+              lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77,
             );
           }
           break;
