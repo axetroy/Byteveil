@@ -4213,7 +4213,9 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: arr });
       this.emit({ op: "push-const", value: i });
       this.compileExpression(el);
-      this.emit({ op: "set-property" });
+      // 数组元素用 CreateDataProperty，不是 [[Set]]：原型上的只读属性或
+      // setter 不能阻止字面量创建自有元素。
+      this.emit({ op: "define-field" });
     }
     this.emit({ op: "load-local", binding: arr });
   }
@@ -4399,7 +4401,13 @@ export class IRBuilder {
         ) {
           this.emitSetFunctionNameFromKey(key);
         }
-        this.emit({ op: "set-property" });
+        if (staticKeyName === "__proto__") {
+          // 字面量里的 `__proto__: v` 是设置原型，不是创建属性。
+          this.emit({ op: "set-property" });
+        } else {
+          // 数据属性用 CreateDataProperty，原型上的只读属性或 setter 不影响。
+          this.emit({ op: "define-field" });
+        }
       }
     }
     this.emit({ op: "load-local", binding: obj });
