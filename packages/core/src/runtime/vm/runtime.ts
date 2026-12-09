@@ -1951,7 +1951,9 @@ class Runtime {
     // 严格函数句柄本身也由严格包装器创建：这样 caller / arguments 走
     // Function.prototype 的毒化访问器，既没有自有属性，直接访问时也能抛 TypeError。
     let fn!: FunctionHandle;
-    if (asMethod) {
+    // 箭头函数同样用“方法简写”句柄：它没有 [[Construct]]，也没有 prototype
+    // 属性（`Object.defineProperty(f, "prototype", …)` 在原生是可用的）。
+    if (asMethod || (meta !== undefined && (meta.flags & 8) !== 0)) {
       // 方法简写：非构造器、无 prototype（new.target 恒为 undefined）。
       const holder = {
         wrapper(this: Value): Value {
