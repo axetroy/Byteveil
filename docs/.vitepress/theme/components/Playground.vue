@@ -525,9 +525,17 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
   };
 
   if (format === "iife") {
-    // iife 产物里的 createRuntime 是自由变量，这里作为函数参数注入。
-    const run = new Function("createRuntime", "console", code);
-    run(tracedCreateRuntime, sandboxConsole);
+    // VM 内部使用 LOAD_GLOBAL "console"，需要把沙箱 console 挂到全局，
+    // 否则虚拟化函数内部的 console 会绕过沙箱收集器。
+    const previousGlobalConsole = globalThis.console;
+    (globalThis as any).console = sandboxConsole;
+    try {
+      // iife 产物里的 createRuntime 是自由变量，这里作为函数参数注入。
+      const run = new Function("createRuntime", "console", code);
+      run(tracedCreateRuntime, sandboxConsole);
+    } finally {
+      globalThis.console = previousGlobalConsole;
+    }
     return;
   }
 
@@ -536,8 +544,10 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
   const scope = globalThis as typeof globalThis & PlaygroundRuntimeGlobals;
   const previousRuntime = scope.__byteveilPlaygroundRuntime;
   const previousConsole = scope.__byteveilPlaygroundConsole;
+  const previousGlobalConsole = globalThis.console;
   scope.__byteveilPlaygroundRuntime = tracedCreateRuntime;
   scope.__byteveilPlaygroundConsole = sandboxConsole;
+  (globalThis as any).console = sandboxConsole;
 
   const blob = new Blob(
     [
@@ -552,6 +562,7 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     await import(/* @vite-ignore */ url);
   } finally {
     URL.revokeObjectURL(url);
+    globalThis.console = previousGlobalConsole;
     if (previousRuntime === undefined) {
       delete scope.__byteveilPlaygroundRuntime;
     } else {
