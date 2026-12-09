@@ -1028,44 +1028,63 @@ watch([nativeOutput, vmOutput], () => {
   if (diffEditor) updateDiffEditor();
 });
 
-watch(output, (val) => {
-  if (outputEditor) outputEditor.setValue(val);
-});
-
-watch(context, (val) => {
-  if (contextEditor) contextEditor.setValue(val);
-});
-
-watch(activeTab, async (tab) => {
-  if (tab !== "output" && tab !== "context") return;
+async function ensureOutputEditor() {
+  if (activeTab.value !== "output" || !output.value || !outputEditorEl.value) return;
   await nextTick();
+  if (!outputEditorEl.value) return;
+  if (outputEditor) {
+    outputEditor.setValue(output.value);
+    return;
+  }
   const m = await loadMonaco();
-  if (tab === "output" && output.value && outputEditorEl.value && !outputEditor) {
-    outputEditor = m.editor.create(outputEditorEl.value, {
-      value: output.value,
-      language: "javascript",
-      readOnly: true,
-      theme: monacoTheme.value,
-      automaticLayout: true,
-      minimap: { enabled: false },
-      fontSize: 13,
-      scrollBeyondLastLine: false,
-    });
+  if (!outputEditorEl.value) return;
+  outputEditor = m.editor.create(outputEditorEl.value, {
+    value: output.value,
+    language: "javascript",
+    readOnly: true,
+    theme: monacoTheme.value,
+    automaticLayout: true,
+    minimap: { enabled: false },
+    fontSize: 13,
+    scrollBeyondLastLine: false,
+  });
+}
+
+async function ensureContextEditor() {
+  if (activeTab.value !== "context" || !context.value || !contextEditorEl.value) return;
+  await nextTick();
+  if (!contextEditorEl.value) return;
+  if (contextEditor) {
+    contextEditor.setValue(context.value);
+    return;
   }
-  if (tab === "context" && context.value && contextEditorEl.value && !contextEditor) {
-    contextEditor = m.editor.create(contextEditorEl.value, {
-      value: context.value,
-      language: "javascript",
-      readOnly: true,
-      theme: monacoTheme.value,
-      automaticLayout: true,
-      minimap: { enabled: false },
-      fontSize: 13,
-      scrollBeyondLastLine: false,
-    });
-  }
-  if (outputEditor && output.value) outputEditor.setValue(output.value);
-  if (contextEditor && context.value) contextEditor.setValue(context.value);
+  const m = await loadMonaco();
+  if (!contextEditorEl.value) return;
+  contextEditor = m.editor.create(contextEditorEl.value, {
+    value: context.value,
+    language: "javascript",
+    readOnly: true,
+    theme: monacoTheme.value,
+    automaticLayout: true,
+    minimap: { enabled: false },
+    fontSize: 13,
+    scrollBeyondLastLine: false,
+  });
+}
+
+watch(output, () => {
+  if (outputEditor) outputEditor.setValue(output.value);
+  void ensureOutputEditor();
+});
+
+watch(context, () => {
+  if (contextEditor) contextEditor.setValue(context.value);
+  void ensureContextEditor();
+});
+
+watch(activeTab, () => {
+  void ensureOutputEditor();
+  void ensureContextEditor();
 });
 
 watch(monacoTheme, (theme) => {
