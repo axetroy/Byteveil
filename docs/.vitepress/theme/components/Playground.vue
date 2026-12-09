@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useData } from "vitepress";
 import { compile, disassemble, serialize } from "byteveil";
+import { createRuntime } from "byteveil/runtime";
+import ConfigPanel from "./ConfigPanel.vue";
 
 interface DiagnosticLike {
   code?: string;
@@ -18,8 +20,6 @@ type ObfuscateFn = (
   source: string,
   options?: Record<string, unknown>,
 ) => ObfuscateResultLike;
-
-type OutputFormat = "iife" | "module";
 
 type CreateRuntimeFn = (
   bytes: Uint8Array,
@@ -334,7 +334,7 @@ const seed = ref(2026);
 const fallbackNative = ref(true);
 const functionName = ref("");
 const sourceType = ref<"module" | "script">("module");
-const outputFormat = ref<OutputFormat>("module");
+const outputFormat = ref<"module" | "iife">("module");
 const compression = ref(false);
 const constantPoolShuffle = ref(false);
 const compiledSourceSize = ref(0);
@@ -343,9 +343,13 @@ const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
 type TabId =
-  "output" | "ir" | "context" | "stack" | "diff" | "bytecode" | "size";
+  | "output" | "ir" | "context" | "stack" | "diff" | "bytecode" | "size";
 
 const activeTab = ref<TabId>("output");
+
+// 分割条拖拽状态
+const splitterDragging = ref(false);
+const inputFlex = ref(38); // 输入面板初始百分比
 
 interface StackFrame {
   id: number;
@@ -380,6 +384,8 @@ const sizeBreakdown = ref<SizePart[]>([]);
 
 let obfuscateFn: ObfuscateFn | undefined;
 let createRuntimeFn: CreateRuntimeFn | undefined;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let isLoadingExample = false;
 
 const textEncoder = new TextEncoder();
 const sourceSize = computed(() => textEncoder.encode(source.value).length);
@@ -467,7 +473,7 @@ interface PlaygroundRuntimeGlobals {
 }
 
 /** 在隔离的作用域里执行产物，并注入完整运行时与 console 收集器。 */
-async function execute(code: string, format: OutputFormat): Promise<void> {
+async function execute(code: string, format: "iife" | "module"): Promise<void> {
   if (!createRuntimeFn) throw new Error(t.value.loadFailed);
   const sandboxConsole = {
     log: (...args: unknown[]) => appendLog("", args),
@@ -542,7 +548,7 @@ async function execute(code: string, format: OutputFormat): Promise<void> {
 }
 
 /** 构建“完整上下文”预览：展示产物如何嵌入运行时。 */
-function buildContext(code: string, format: OutputFormat): string {
+function buildContext(code: string, format: "iife" | "module"): string {
   if (format === "iife") {
     return `// IIFE 格式：产物被包装在立即执行函数中，createRuntime 作为参数注入\n(function (createRuntime) {\n${code}\n})(createRuntime);`;
   }
@@ -563,6 +569,49 @@ async function compileIr(): Promise<void> {
     irError.value =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
   }
+}
+
+/** 从 URL hash 恢复配置状态。 */
+function loadStateFromHash(): void {
+  const hash = window.location.hash.slice(1);
+  if (!hash) return;
+  try {
+    const params = new URLSearchParams(hash);
+    if (params.has("seed")) seed.value = Number(params.get("seed")) || 2026;
+    if (params.has("functionName")) functionName.value = params.get("functionName") ?? "";
+    if (params.has("sourceType")) sourceType.value = (params.get("sourceType") as "module" | "script") ?? "module";
+    if (params.has("format")) outputFormat.value = (params.get("format") as "module" | "iife") ?? "module";
+    if (params.has("fallback")) fallbackNative.value = params.get("fallback") === "1";
+    if (params.has("compression")) compression.value = params.get("compression") === "1";
+    if (params.has("constantPool")) constantPoolShuffle.value = params.get("constantPool") === "1";
+    if (params.has("example")) selectedExample.value = params.get("example") ?? examples[0]!.name;
+  } catch {
+    /* 忽略解析错误，保持默认值。 */
+  }
+}
+
+/** 将当前配置写入 URL hash（不包含源码，源码过长不适合存 hash）。 */
+function saveStateToHash(): void {
+  const params = new URLSearchParams();
+  params.set("seed", String(seed.value));
+  params.set("functionName", functionName.value);
+  params.set("sourceType", sourceType.value);
+  params.set("format", outputFormat.value);
+  params.set("fallback", fallbackNative.value ? "1" : "0");
+  params.set("compression", compression.value ? "1" : "0");
+  params.set("constantPool", constantPoolShuffle.value ? "1" : "0");
+  params.set("example", selectedExample.value);
+  window.location.replace(`#${params.toString()}`);
+}
+
+/** 防抖包装：延迟 500ms 后自动重新编译运行。 */
+function scheduleAutoRun(): void {
+  if (isLoadingExample) return;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    if (!ready.value || busy.value) return;
+    void run();
+  }, 500);
 }
 
 async function run(): Promise<void> {
@@ -688,6 +737,9 @@ async function run(): Promise<void> {
 
     // 恢复 VM logs 显示（P0 的 console 输出）
     logs.value = vmLogsSnapshot;
+
+    // 配置变更后同步到 URL
+    saveStateToHash();
   } catch (err) {
     error.value =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
@@ -797,6 +849,7 @@ function reset(): void {
 function loadExample(name: string): void {
   const ex = examples.find((e) => e.name === name);
   if (!ex) return;
+  isLoadingExample = true;
   selectedExample.value = name;
   source.value = ex.code;
   output.value = "";
@@ -813,9 +866,40 @@ function loadExample(name: string): void {
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
   sizeBreakdown.value = [];
+  // 示例切换后同步 URL 中的 example 选中状态
+  saveStateToHash();
+  setTimeout(() => {
+    isLoadingExample = false;
+  }, 100);
+}
+
+/** 分割条拖拽：mousedown 开始，mousemove 调整，mouseup 结束。 */
+function startSplitterDrag(event: MouseEvent): void {
+  splitterDragging.value = true;
+  document.addEventListener("mousemove", onSplitterMove);
+  document.addEventListener("mouseup", stopSplitterDrag);
+}
+
+function onSplitterMove(event: MouseEvent): void {
+  if (!splitterDragging.value) return;
+  const main = document.querySelector(".bv-pg-main") as HTMLElement | null;
+  if (!main) return;
+  const rect = main.getBoundingClientRect();
+  let percent = ((event.clientX - rect.left) / rect.width) * 100;
+  percent = Math.max(25, Math.min(75, percent));
+  inputFlex.value = percent;
+}
+
+function stopSplitterDrag(): void {
+  splitterDragging.value = false;
+  document.removeEventListener("mousemove", onSplitterMove);
+  document.removeEventListener("mouseup", stopSplitterDrag);
 }
 
 onMounted(async () => {
+  // 先恢复 URL 状态（包括选中示例），再加载示例代码
+  loadStateFromHash();
+
   try {
     const [core, runtime] = await Promise.all([
       import("byteveil"),
@@ -828,84 +912,47 @@ onMounted(async () => {
     loadError.value = err instanceof Error ? err.message : t.value.loadFailed;
   }
 });
+
+// 源码手动编辑时自动 debounce 重新编译；加载示例或程序化修改不触发。
+watch(
+  source,
+  (newVal) => {
+    if (isLoadingExample) return;
+    if (output.value && newVal === source.value) return;
+    scheduleAutoRun();
+  },
+  { flush: "post" },
+);
+
+// 组件卸载时清理定时器
+onMounted(() => {
+  return () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+  };
+});
 </script>
 
 <template>
   <div class="bv-playground">
-    <div class="bv-pg-toolbar">
-      <div class="bv-pg-params">
-        <label class="bv-pg-field">
-          <span>{{ t.example }}</span>
-          <select
-            v-model="selectedExample"
-            @change="loadExample(selectedExample)"
-          >
-            <option v-for="ex in examples" :key="ex.name" :value="ex.name">
-              {{ ex.desc }}
-            </option>
-          </select>
-        </label>
-        <label class="bv-pg-field">
-          <span>{{ t.seed }}</span>
-          <input v-model.number="seed" type="number" min="0" step="1" />
-        </label>
-        <label class="bv-pg-field">
-          <span>{{ t.functionName }}</span>
-          <input
-            v-model.trim="functionName"
-            type="text"
-            :placeholder="t.functionNamePlaceholder"
-          />
-        </label>
-        <label class="bv-pg-field">
-          <span>{{ t.sourceType }}</span>
-          <select v-model="sourceType">
-            <option value="module">module</option>
-            <option value="script">script</option>
-          </select>
-        </label>
-        <label class="bv-pg-field">
-          <span>{{ t.format }}</span>
-          <select v-model="outputFormat">
-            <option value="iife">iife</option>
-            <option value="module">module</option>
-          </select>
-        </label>
-        <label class="bv-pg-check">
-          <input v-model="fallbackNative" type="checkbox" />
-          <span>{{ t.fallback }}</span>
-        </label>
-        <label class="bv-pg-check">
-          <input v-model="compression" type="checkbox" />
-          <span>{{ t.compression }}</span>
-        </label>
-        <label class="bv-pg-check">
-          <input v-model="constantPoolShuffle" type="checkbox" />
-          <span>{{ t.constantPool }}</span>
-        </label>
-      </div>
-      <div class="bv-pg-actions">
-        <button
-          class="bv-pg-button primary"
-          type="button"
-          :disabled="busy || !ready"
-          @click="run"
-        >
-          {{ busy ? t.running : t.run }}
-        </button>
-        <button
-          class="bv-pg-button"
-          type="button"
-          :disabled="!output"
-          @click="copyOutput"
-        >
-          {{ copied ? t.copied : t.copy }}
-        </button>
-        <button class="bv-pg-button" type="button" @click="reset">
-          {{ t.reset }}
-        </button>
-      </div>
-    </div>
+    <ConfigPanel
+      :labels="t"
+      v-model:seed="seed"
+      v-model:functionName="functionName"
+      v-model:sourceType="sourceType"
+      v-model:outputFormat="outputFormat"
+      v-model:fallbackNative="fallbackNative"
+      v-model:compression="compression"
+      v-model:constantPoolShuffle="constantPoolShuffle"
+      :busy="busy"
+      :ready="ready"
+      :copied="copied"
+      :output="output"
+      :examples="examples"
+      v-model:selectedExample="selectedExample"
+      @run="run"
+      @copy="copyOutput"
+      @reset="reset"
+    />
 
     <p v-if="!ready" class="bv-pg-hint">
       {{ loadError ? `${t.loadFailed} ${loadError}` : t.loading }}
@@ -920,8 +967,15 @@ onMounted(async () => {
           spellcheck="false"
           rows="14"
           :aria-label="t.input"
+          @input="scheduleAutoRun"
         />
       </section>
+
+      <div
+        class="bv-pg-splitter"
+        :class="{ dragging: splitterDragging }"
+        @mousedown="startSplitterDrag"
+      ></div>
 
       <section class="bv-pg-pane bv-pg-pane-output">
         <header class="bv-pg-pane-header">
@@ -1106,104 +1160,14 @@ onMounted(async () => {
   max-width: none;
 }
 
-.bv-pg-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px 20px;
-  margin-bottom: 16px;
-}
+/* ConfigPanel 的样式已移至该子组件自身，此处保留主布局样式。 */
 
-.bv-pg-params {
-  display: flex;
-  flex: 1 1 640px;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 16px;
-}
-
-.bv-pg-field,
-.bv-pg-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--vp-c-text-2);
-  font-size: 13px;
-}
-
-.bv-pg-field input,
-.bv-pg-field select {
-  width: 96px;
-  padding: 4px 8px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 6px;
-  background: var(--vp-c-bg);
-  color: var(--vp-c-text-1);
-  font-size: 13px;
-}
-
-.bv-pg-field input[type="text"] {
-  width: 140px;
-}
-
-.bv-pg-field select {
-  width: auto;
-  cursor: pointer;
-}
-
-.bv-pg-check input {
-  accent-color: var(--vp-c-brand-1);
-}
-
-.bv-pg-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.bv-pg-button {
-  padding: 6px 12px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  background: var(--vp-c-bg);
-  color: var(--vp-c-text-1);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    border-color 0.25s,
-    color 0.25s,
-    background-color 0.25s;
-}
-
-.bv-pg-button:hover:not(:disabled) {
-  border-color: var(--vp-c-brand-1);
-  color: var(--vp-c-brand-1);
-}
-
-.bv-pg-button.primary {
-  border-color: transparent;
-  background: var(--vp-c-brand-1);
-  color: var(--vp-c-white);
-}
-
-.bv-pg-button.primary:hover:not(:disabled) {
-  background: var(--vp-c-brand-2);
-  color: var(--vp-c-white);
-}
-
-.bv-pg-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-/* 主布局：左右两栏 */
 .bv-pg-main {
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
   margin-top: 12px;
+  position: relative;
 }
 
 .bv-pg-pane {
@@ -1218,11 +1182,13 @@ onMounted(async () => {
 .bv-pg-pane-input {
   flex: 1 1 38%;
   min-width: 300px;
+  max-width: 75%;
 }
 
 .bv-pg-pane-output {
   flex: 1 1 62%;
   min-width: 400px;
+  max-width: 75%;
 }
 
 .bv-pg-pane-console {
@@ -1552,7 +1518,27 @@ textarea.bv-pg-code {
   color: var(--vp-c-danger-1);
 }
 
-/* 响应式：窄屏时上下堆叠 */
+/* 分割条：输入与输出面板之间的可拖拽条 */
+.bv-pg-splitter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 10;
+  background: transparent;
+}
+
+.bv-pg-splitter.dragging {
+  background: var(--vp-c-brand-1);
+  opacity: 0.6;
+}
+
+.bv-pg-splitter:hover {
+  background: var(--vp-c-divider);
+}
+
+/* 响应式：窄屏时上下堆叠，隐藏分割条 */
 @media (max-width: 900px) {
   .bv-pg-main {
     flex-direction: column;
@@ -1563,23 +1549,13 @@ textarea.bv-pg-code {
     flex: none;
     width: 100%;
     min-width: unset;
+    max-width: none;
   }
   .bv-pg-pane-console {
     margin-top: 12px;
   }
-  .bv-pg-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .bv-pg-params {
-    flex: none;
-    width: 100%;
-    justify-content: center;
-  }
-  .bv-pg-actions {
-    margin-left: 0;
-    justify-content: center;
-    margin-top: 8px;
+  .bv-pg-splitter {
+    display: none;
   }
 }
 </style>
