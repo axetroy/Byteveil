@@ -915,6 +915,15 @@ function stopSplitterDrag(): void {
   document.removeEventListener("mouseup", stopSplitterDrag);
 }
 
+function stopKeyPropagation(el: HTMLElement): void {
+  const handler = (event: KeyboardEvent) => {
+    event.stopPropagation();
+  };
+  el.addEventListener("keydown", handler, true);
+  el.addEventListener("keyup", handler, true);
+  el.addEventListener("keypress", handler, true);
+}
+
 async function loadMonaco(): Promise<any> {
   if (monacoModule) return monacoModule;
   if (typeof window !== "undefined") {
@@ -963,6 +972,7 @@ onMounted(async () => {
 onMounted(async () => {
   const m = await loadMonaco();
   if (inputEditorEl.value) {
+    stopKeyPropagation(inputEditorEl.value);
     inputEditor = m.editor.create(inputEditorEl.value, {
       value: source.value,
       language: "javascript",
@@ -1012,6 +1022,7 @@ watch(
     const m = await loadMonaco();
     if (!diffEditorEl.value) return;
     if (!diffEditor) {
+      if (diffEditorEl.value) stopKeyPropagation(diffEditorEl.value);
       diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
         readOnly: true,
         theme: monacoTheme.value,
@@ -1040,6 +1051,7 @@ async function ensureOutputEditor() {
   }
   const m = await loadMonaco();
   if (!outputEditorEl.value) return;
+  stopKeyPropagation(outputEditorEl.value);
   outputEditor = m.editor.create(outputEditorEl.value, {
     value: output.value,
     language: "javascript",
@@ -1062,6 +1074,7 @@ async function ensureContextEditor() {
   }
   const m = await loadMonaco();
   if (!contextEditorEl.value) return;
+  stopKeyPropagation(contextEditorEl.value);
   contextEditor = m.editor.create(contextEditorEl.value, {
     value: context.value,
     language: "javascript",
