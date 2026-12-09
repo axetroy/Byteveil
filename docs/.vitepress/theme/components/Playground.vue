@@ -875,6 +875,9 @@ function reset(): void {
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
+  diffItems.value = [];
+  nativeOutput.value = "";
+  vmOutput.value = "";
 }
 
 function loadExample(name: string): void {
@@ -899,6 +902,9 @@ function loadExample(name: string): void {
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
+  diffItems.value = [];
+  nativeOutput.value = "";
+  vmOutput.value = "";
   // 示例切换后同步 URL 中的 example 选中状态
   saveStateToHash();
   setTimeout(() => {
