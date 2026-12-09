@@ -1851,7 +1851,7 @@ class Runtime {
         callee2,
       );
     }
-    this.tasks.push({
+    const task: Task = {
       gen: gen,
       done: false,
       waiting: false,
@@ -1861,7 +1861,37 @@ class Runtime {
       resumeError: undefined,
       resolve: resolve,
       reject: reject,
-    });
+    };
+    // async 函数体在调用时就同步执行到首个 await（与原生一致）：否则调用方在
+    // 下一个微任务前看到的副作用会缺失（如静态块里立刻读取赋值结果）。
+    try {
+      const step = gen.next();
+      if (step.done) {
+        task.done = true;
+        resolve(step.value);
+      } else {
+        task.waiting = true;
+        Promise.resolve(step.value).then(
+          (value: Value) => {
+            task.waiting = false;
+            task.resumeIsError = false;
+            task.resumeValue = value;
+            task.hasResume = true;
+          },
+          (err: unknown) => {
+            task.waiting = false;
+            task.resumeIsError = true;
+            task.resumeError = err;
+            task.hasResume = true;
+          },
+        );
+      }
+    } catch (err) {
+      // async 函数不会同步抛错：转为 rejected promise。
+      task.done = true;
+      reject(err);
+    }
+    this.tasks.push(task);
     return promise;
   }
   makeMethod(
