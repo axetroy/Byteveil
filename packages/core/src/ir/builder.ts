@@ -2117,6 +2117,11 @@ export class IRBuilder {
         const propName = property ? String(field(property, "name")) : "";
         // new.target：词法捕获（@newTarget 绑定，箭头函数经 up-scope 取外层）。
         if (metaName === "new" && propName === "target") {
+          // 类字段初始化器内联 eval 中的 new.target 恒为 undefined。
+          if (this.analyzed.fieldInitNewTargets?.has(node)) {
+            this.emit({ op: "push-undefined" });
+            return;
+          }
           const ref = this.analyzed.references.get(node);
           if (ref) this.loadBinding(ref.binding, ref.depth);
           else this.emit({ op: "load-new-target" });
