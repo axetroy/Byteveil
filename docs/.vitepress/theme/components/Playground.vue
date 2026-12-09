@@ -271,7 +271,7 @@ async function main() {
   console.log("async value =", v);
 }
 
-main();`,
+await main();`,
   },
   {
     name: "generator",
@@ -530,9 +530,14 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     const previousGlobalConsole = globalThis.console;
     (globalThis as any).console = sandboxConsole;
     try {
-      // iife 产物里的 createRuntime 是自由变量，这里作为函数参数注入。
-      const run = new Function("createRuntime", "console", code);
-      run(tracedCreateRuntime, sandboxConsole);
+      // 支持产物中的顶层 await：将 IIFE 改为 async，并等待其完成。
+      const asyncCode = code.replace("(function () {", "(async function () {");
+      const run = new Function(
+        "createRuntime",
+        "console",
+        "return (async () => { return await (" + asyncCode + "); })();",
+      );
+      await run(tracedCreateRuntime, sandboxConsole);
     } finally {
       globalThis.console = previousGlobalConsole;
     }
@@ -688,7 +693,10 @@ async function run(): Promise<void> {
     const nativeStart = performance.now();
     try {
       const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
-      const runNative = new Function("console", nativeSource);
+      const runNative = new Function(
+        "console",
+        "return (async () => { " + nativeSource + " })();",
+      );
       const nativeConsole = {
         log: (...args: unknown[]) =>
           nativeLogs.value.push(args.map(formatValue).join(" ")),
@@ -701,14 +709,14 @@ async function run(): Promise<void> {
         error: (...args: unknown[]) =>
           nativeLogs.value.push("[error] " + args.map(formatValue).join(" ")),
       };
-      runNative(nativeConsole);
+      await runNative(nativeConsole);
+      const nativeEnd = performance.now();
+      nativeTime.value = nativeEnd - nativeStart;
     } catch (err) {
       nativeLogs.value.push(
         `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
       );
     }
-    const nativeEnd = performance.now();
-    nativeTime.value = nativeEnd - nativeStart;
 
     // 构建结构化 diff 数据
     const n = Math.max(nativeLogs.value.length, vmLogsSnapshot.length);
