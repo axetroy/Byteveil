@@ -4531,6 +4531,15 @@ export class IRBuilder {
   /** 编译可选链中的一环（成员访问 / 调用），短路时跳到 exit。 */
   private compileChainNode(node: Node, exit: BlockId): void {
     if (node.type === "MemberExpression") {
+      // super.x 作为链的基值（super.a?.c）：super 不是普通表达式，直接按
+      // 父原型属性读取编译，receiver 为当前 this。
+      if (asNode(field(node, "object"))?.type === "Super") {
+        this.emit({ op: "super-check-this" });
+        this.emit({ op: "load-home" });
+        this.compileComputedKey(node);
+        this.emit({ op: "super-get" });
+        return;
+      }
       this.compileChainNode(asNode(field(node, "object"))!, exit);
       if (field(node, "optional") === true) {
         const base = this.newTemp();
@@ -4584,20 +4593,53 @@ export class IRBuilder {
     const thisArg = this.newTemp();
     const fn = this.newTemp();
 
-    if (callee.type === "MemberExpression") {
-      // 方法调用：先求接收者，再取方法；`a?.b()` 的短路检查在取属性之前。
-      this.compileChainNode(asNode(field(callee, "object"))!, exit);
-      this.emit({ op: "store-local", binding: thisArg });
-      if (field(callee, "optional") === true) {
-        this.emitChainGuard(thisArg, exit);
-      }
-      this.emit({ op: "load-local", binding: thisArg });
-      this.emit({ op: "dup" });
-      this.compileComputedKey(callee);
+    // super()?.x：super 构造调用的结果作为可选链的基值，与 compileCall 的
+    // 普通 super() 路径一致（回写 this 与构造结果）。
+    if (callee.type === "Super") {
+      this.emit({ op: "load-this" });
+      this.emit({ op: "load-home" });
+      this.emit({ op: "push-const", value: "constructor" });
       this.emit({ op: "get-property" });
-      // 栈上为 [recv, fn]，先取出再按调用约定重新压入。
-      this.emit({ op: "store-local", binding: fn });
-      this.emit({ op: "store-local", binding: thisArg });
+      if (spread) {
+        this.emitSuperConstructorSpreadCall(list);
+      } else {
+        for (const arg of list) this.compileExpression(asNode(arg)!);
+        this.emit({ op: "super-call", argc: list.length });
+      }
+      if (this.analyzed.thisBinding !== undefined) {
+        this.emit({ op: "dup" });
+        this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
+        this.emit({ op: "dup" });
+        this.emit({ op: "set-construct-result" });
+      }
+      return;
+    }
+
+    if (callee.type === "MemberExpression") {
+      // super.x?.()：接收者是当前 this，方法从 home 上查找。
+      if (asNode(field(callee, "object"))?.type === "Super") {
+        this.emit({ op: "super-check-this" });
+        this.emit({ op: "load-this" });
+        this.emit({ op: "store-local", binding: thisArg });
+        this.emit({ op: "load-home" });
+        this.compileComputedKey(callee);
+        this.emit({ op: "get-property" });
+        this.emit({ op: "store-local", binding: fn });
+      } else {
+        // 方法调用：先求接收者，再取方法；`a?.b()` 的短路检查在取属性之前。
+        this.compileChainNode(asNode(field(callee, "object"))!, exit);
+        this.emit({ op: "store-local", binding: thisArg });
+        if (field(callee, "optional") === true) {
+          this.emitChainGuard(thisArg, exit);
+        }
+        this.emit({ op: "load-local", binding: thisArg });
+        this.emit({ op: "dup" });
+        this.compileComputedKey(callee);
+        this.emit({ op: "get-property" });
+        // 栈上为 [recv, fn]，先取出再按调用约定重新压入。
+        this.emit({ op: "store-local", binding: fn });
+        this.emit({ op: "store-local", binding: thisArg });
+      }
     } else {
       this.emit({ op: "push-undefined" });
       this.emit({ op: "store-local", binding: thisArg });
