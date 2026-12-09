@@ -345,8 +345,31 @@ function pushFrame(
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
     callee: callee,
-    disposeError: undefined,
+    disposeErrors: undefined,
   });
+}
+
+/**
+ * 按 DisposeResources 规范折叠 using 释放异常。
+ * completion 为 undefined 表示 body 正常完成：首个释放异常直接成为 completion，
+ * 后续异常逐个包成 SuppressedError（completion 永远是最内层 suppressed）。
+ */
+function foldDisposeErrors(
+  rt: Runtime,
+  completion: Value | undefined,
+  errors: Value[],
+): Value | undefined {
+  const SuppressedError = (rt.globals as Record<string, unknown>)
+    .SuppressedError;
+  let result = completion;
+  for (const disposeErr of errors) {
+    if (result === undefined) {
+      result = disposeErr;
+    } else if (typeof SuppressedError === "function") {
+      result = Reflect.construct(SuppressedError, [disposeErr, result]);
+    }
+  }
+  return result;
 }
 
 function* run(
@@ -1548,9 +1571,10 @@ function* run(
               yield dres71;
             }
           } catch (disposeErr) {
-            // 释放阶段抛出的异常：保存到帧中，继续释放其余资源。
-            // 在 CHECK_DISPOSE_ERROR 指令处抛出，由外层 catch 合并为 SuppressedError。
-            frame.disposeError = disposeErr;
+            // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
+            // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
+            if (frame.disposeErrors === undefined) frame.disposeErrors = [];
+            frame.disposeErrors.push(disposeErr);
           }
           break;
         }
@@ -1580,11 +1604,13 @@ function* run(
           break;
         }
         case 102: {
-          // CHECK_DISPOSE_ERROR：using 释放阶段若捕获到异常，此处抛出，
-          // 由外层 catch 处理器合并为 SuppressedError 或原样重抛。
-          // 不清除 frame.disposeError，由 catch 块统一清除。
-          if (frame.disposeError !== undefined) {
-            throw frame.disposeError;
+          // CHECK_DISPOSE_ERROR：正常完成路径释放阶段若捕获到异常，按规范
+          // 折叠成 SuppressedError 链后抛出；body 正常完成（completion=undefined）
+          // 时首个异常直接成为最终异常，不会自抑制。
+          const pending = frame.disposeErrors;
+          if (pending !== undefined && pending.length > 0) {
+            frame.disposeErrors = undefined;
+            throw foldDisposeErrors(rt, undefined, pending);
           }
           break;
         }
@@ -1624,19 +1650,14 @@ function* run(
           isCompletion,
         );
         if (entry) {
-          // using 释放阶段若捕获到异常，与当前异常合并为 SuppressedError。
-          const disposeErr = fr.disposeError;
+          // using 释放阶段的多个异常按规范逐个包裹当前 completion：
+          // 最初 completion 是 body 抛出的 err（最内层 suppressed），
+          // 逆序释放的异常依次成为外层 error，形成嵌套 SuppressedError 链。
+          const pending = fr.disposeErrors;
           let completedErr = err;
-          if (disposeErr !== undefined) {
-            fr.disposeError = undefined;
-            const SuppressedError = (rt.globals as Record<string, unknown>)
-              .SuppressedError;
-            if (typeof SuppressedError === "function") {
-              completedErr = Reflect.construct(SuppressedError, [
-                disposeErr,
-                err,
-              ]);
-            }
+          if (pending !== undefined && pending.length > 0) {
+            fr.disposeErrors = undefined;
+            completedErr = foldDisposeErrors(rt, err, pending) ?? err;
           }
           fr.stack.push(completedErr);
           fr.reader.pos = entry.handler;
