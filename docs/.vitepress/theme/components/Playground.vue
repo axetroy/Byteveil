@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useData } from "vitepress";
 import { compile, disassemble, serialize } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
@@ -322,6 +322,15 @@ console.log("fib(10) =", fib(10));`,
 
 const t = labels;
 const source = ref(examples[0]!.code);
+const inputEditorEl = ref<HTMLElement | null>(null);
+const diffEditorEl = ref<HTMLElement | null>(null);
+const nativeOutput = ref("");
+const vmOutput = ref("");
+let inputEditor: any = null;
+let diffEditor: any = null;
+let monacoModule: any = null;
+let updatingFromEditor = false;
+let updatingFromSource = false;
 const selectedExample = ref(examples[0]!.name);
 const output = ref("");
 const irText = ref("");
@@ -704,6 +713,8 @@ async function run(): Promise<void> {
       });
     }
     diffItems.value = items;
+    nativeOutput.value = nativeLogs.value.join("\n");
+    vmOutput.value = vmLogsSnapshot.join("\n");
 
     // 恢复 VM logs 显示（P0 的 console 输出）
     logs.value = vmLogsSnapshot;
@@ -901,6 +912,26 @@ function stopSplitterDrag(): void {
   document.removeEventListener("mouseup", stopSplitterDrag);
 }
 
+async function loadMonaco(): Promise<any> {
+  if (monacoModule) return monacoModule;
+  const monacoVersion = "0.58.0";
+  const cdnBase = `https://cdn.jsdelivr.net/npm/monaco-editor@${monacoVersion}/min/vs`;
+  (window as any).MonacoEnvironment = {
+    getWorkerUrl(_moduleId: string, label: string) {
+      if (label === "json") return `${cdnBase}/language/json/json.worker.js`;
+      if (label === "css" || label === "scss" || label === "less")
+        return `${cdnBase}/language/css/css.worker.js`;
+      if (label === "html" || label === "handlebars" || label === "razor")
+        return `${cdnBase}/language/html/html.worker.js`;
+      if (label === "typescript" || label === "javascript")
+        return `${cdnBase}/language/typescript/ts.worker.js`;
+      return `${cdnBase}/editor/editor.worker.js`;
+    },
+  };
+  monacoModule = await import("monaco-editor");
+  return monacoModule;
+}
+
 onMounted(async () => {
   // 先恢复 URL 状态（包括选中示例），再加载示例代码
   loadStateFromHash();
@@ -918,6 +949,66 @@ onMounted(async () => {
   }
 });
 
+onMounted(async () => {
+  const m = await loadMonaco();
+  if (inputEditorEl.value) {
+    inputEditor = m.editor.create(inputEditorEl.value, {
+      value: source.value,
+      language: "javascript",
+      theme: "vs",
+      automaticLayout: true,
+      minimap: { enabled: false },
+      fontSize: 13,
+      scrollBeyondLastLine: false,
+    });
+    inputEditor.onDidChangeModelContent(() => {
+      if (updatingFromSource) return;
+      updatingFromEditor = true;
+      source.value = inputEditor.getValue();
+      updatingFromEditor = false;
+      scheduleAutoRun();
+    });
+  }
+});
+
+onBeforeUnmount(() => {
+  if (inputEditor) inputEditor.dispose();
+  if (diffEditor) diffEditor.dispose();
+});
+
+function updateDiffEditor(): void {
+  if (!diffEditor || !monacoModule) return;
+  const oldModel = diffEditor.getModel();
+  const originalModel = monacoModule.editor.createModel(
+    nativeOutput.value,
+    "plaintext",
+  );
+  const modifiedModel = monacoModule.editor.createModel(vmOutput.value, "plaintext");
+  diffEditor.setModel({ original: originalModel, modified: modifiedModel });
+  if (oldModel) {
+    oldModel.original?.dispose();
+    oldModel.modified?.dispose();
+  }
+}
+
+watch(activeTab, async (tab) => {
+  if (tab !== "diff") return;
+  const m = await loadMonaco();
+  if (!diffEditorEl.value || diffEditor) return;
+  diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
+    readOnly: true,
+    automaticLayout: true,
+    minimap: { enabled: false },
+    fontSize: 13,
+    scrollBeyondLastLine: false,
+  });
+  updateDiffEditor();
+});
+
+watch([nativeOutput, vmOutput], () => {
+  if (diffEditor) updateDiffEditor();
+});
+
 // 选中示例变化时加载对应代码。
 watch(
   selectedExample,
@@ -931,8 +1022,13 @@ watch(
 watch(
   source,
   (newVal) => {
+    if (updatingFromEditor) return;
+    if (inputEditor && inputEditor.getValue() !== newVal) {
+      updatingFromSource = true;
+      inputEditor.setValue(newVal);
+      updatingFromSource = false;
+    }
     if (isLoadingExample) return;
-    if (output.value && newVal === source.value) return;
     scheduleAutoRun();
   },
   { flush: "post" },
@@ -975,14 +1071,11 @@ onMounted(() => {
     <div class="bv-pg-main">
       <section class="bv-pg-pane bv-pg-pane-input" :style="{ flex: `1 1 ${inputFlex}%` }">
         <header>{{ t.input }}</header>
-        <textarea
-          v-model="source"
-          class="bv-pg-code bv-pg-input"
-          spellcheck="false"
-          rows="14"
+        <div
+          ref="inputEditorEl"
+          class="bv-pg-monaco bv-pg-input-editor"
           :aria-label="t.input"
-          @input="scheduleAutoRun"
-        />
+        ></div>
       </section>
 
       <div
@@ -1106,11 +1199,7 @@ onMounted(() => {
               </span>
             </div>
 
-            <pre class="bv-pg-diff-text">
-<span v-for="line in diffText" :key="line" class="bv-pg-diff-line"
-   :class="line.startsWith('+') ? 'is-added' : line.startsWith('-') ? 'is-removed' : 'is-unchanged'"
->{{ line }}</span>
-</pre>
+            <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
             <p v-if="!diffItems.length" class="bv-pg-empty">{{ t.diffEmpty }}</p>
           </div>
 
@@ -1330,6 +1419,23 @@ onMounted(() => {
 textarea.bv-pg-code {
   min-height: 220px;
   outline: none;
+}
+
+.bv-pg-monaco {
+  width: 100%;
+  min-height: 220px;
+  flex: 1 1 auto;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.bv-pg-input-editor {
+  min-height: 320px;
+}
+
+.bv-pg-diff-editor {
+  min-height: 260px;
 }
 
 .bv-pg-code-wrap {
