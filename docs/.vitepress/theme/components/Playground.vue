@@ -862,6 +862,8 @@ function reset(): void {
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
   sizeBreakdown.value = [];
+  nativeTime.value = 0;
+  vmTime.value = 0;
 }
 
 function loadExample(name: string): void {
@@ -884,6 +886,8 @@ function loadExample(name: string): void {
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
   sizeBreakdown.value = [];
+  nativeTime.value = 0;
+  vmTime.value = 0;
   // 示例切换后同步 URL 中的 example 选中状态
   saveStateToHash();
   setTimeout(() => {
@@ -1324,7 +1328,7 @@ onMounted(() => {
       </section>
 
       <section class="bv-pg-pane bv-pg-pane-console">
-        <header>{{ t.console }}</header>
+        <header>{{ t.console }} <span class="bv-pg-times">{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }} {{ vmTime.toFixed(2) }} ms</span></header>
         <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
         <pre
           v-if="!diffItems.length && error"
