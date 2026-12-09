@@ -51,8 +51,8 @@ const props = defineProps<{
 
 const emit = defineEmits<Emits>();
 
-const selectedExampleLabel = computed(() =>
-  props.examples.find((e) => e.name === props.selectedExample)?.desc
+const selectedExampleLabel = computed(
+  () => props.examples.find((e) => e.name === props.selectedExample)?.desc,
 );
 </script>
 
@@ -61,7 +61,15 @@ const selectedExampleLabel = computed(() =>
     <div class="bv-pg-params">
       <label class="bv-pg-field">
         <span>{{ labels.example }}</span>
-        <select :value="selectedExample" @change="$emit('update:selectedExample', ($event.target as HTMLSelectElement).value)">
+        <select
+          :value="selectedExample"
+          @change="
+            $emit(
+              'update:selectedExample',
+              ($event.target as HTMLSelectElement).value,
+            )
+          "
+        >
           <option v-for="ex in examples" :key="ex.name" :value="ex.name">
             {{ ex.desc }}
           </option>
@@ -69,7 +77,18 @@ const selectedExampleLabel = computed(() =>
       </label>
       <label class="bv-pg-field">
         <span>{{ labels.seed }}</span>
-        <input :value="seed" type="number" min="0" step="1" @input="$emit('update:seed', Number(($event.target as HTMLInputElement).value))" />
+        <input
+          :value="seed"
+          type="number"
+          min="0"
+          step="1"
+          @input="
+            $emit(
+              'update:seed',
+              Number(($event.target as HTMLInputElement).value),
+            )
+          "
+        />
       </label>
       <label class="bv-pg-field">
         <span>{{ labels.functionName }}</span>
@@ -77,33 +96,81 @@ const selectedExampleLabel = computed(() =>
           :value="functionName"
           type="text"
           :placeholder="labels.functionNamePlaceholder"
-          @input="$emit('update:functionName', ($event.target as HTMLInputElement).value.trim())"
+          @input="
+            $emit(
+              'update:functionName',
+              ($event.target as HTMLInputElement).value.trim(),
+            )
+          "
         />
       </label>
       <label class="bv-pg-field">
         <span>{{ labels.sourceType }}</span>
-        <select :value="sourceType" @change="$emit('update:sourceType', ($event.target as HTMLSelectElement).value as 'module' | 'script')">
+        <select
+          :value="sourceType"
+          @change="
+            $emit(
+              'update:sourceType',
+              ($event.target as HTMLSelectElement).value as 'module' | 'script',
+            )
+          "
+        >
           <option value="module">module</option>
           <option value="script">script</option>
         </select>
       </label>
       <label class="bv-pg-field">
         <span>{{ labels.format }}</span>
-        <select :value="outputFormat" @change="$emit('update:outputFormat', ($event.target as HTMLSelectElement).value as 'iife' | 'module')">
+        <select
+          :value="outputFormat"
+          @change="
+            $emit(
+              'update:outputFormat',
+              ($event.target as HTMLSelectElement).value as 'iife' | 'module',
+            )
+          "
+        >
           <option value="iife">iife</option>
           <option value="module">module</option>
         </select>
       </label>
       <label class="bv-pg-check">
-        <input :checked="fallbackNative" type="checkbox" @change="$emit('update:fallbackNative', ($event.target as HTMLInputElement).checked)" />
+        <input
+          :checked="fallbackNative"
+          type="checkbox"
+          @change="
+            $emit(
+              'update:fallbackNative',
+              ($event.target as HTMLInputElement).checked,
+            )
+          "
+        />
         <span>{{ labels.fallback }}</span>
       </label>
       <label class="bv-pg-check">
-        <input :checked="compression" type="checkbox" @change="$emit('update:compression', ($event.target as HTMLInputElement).checked)" />
+        <input
+          :checked="compression"
+          type="checkbox"
+          @change="
+            $emit(
+              'update:compression',
+              ($event.target as HTMLInputElement).checked,
+            )
+          "
+        />
         <span>{{ labels.compression }}</span>
       </label>
       <label class="bv-pg-check">
-        <input :checked="constantPoolShuffle" type="checkbox" @change="$emit('update:constantPoolShuffle', ($event.target as HTMLInputElement).checked)" />
+        <input
+          :checked="constantPoolShuffle"
+          type="checkbox"
+          @change="
+            $emit(
+              'update:constantPoolShuffle',
+              ($event.target as HTMLInputElement).checked,
+            )
+          "
+        />
         <span>{{ labels.constantPool }}</span>
       </label>
     </div>

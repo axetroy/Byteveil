@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useData } from "vitepress";
 import { compile, disassemble, serialize } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
@@ -355,8 +362,7 @@ const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
-type TabId =
-  | "output" | "ir" | "context" | "stack" | "bytecode" | "size";
+type TabId = "output" | "ir" | "context" | "stack" | "bytecode" | "size";
 
 const activeTab = ref<TabId>("output");
 const monacoTheme = computed(() => (isDark.value ? "vs-dark" : "vs"));
@@ -612,13 +618,22 @@ function loadStateFromHash(): void {
   try {
     const params = new URLSearchParams(hash);
     if (params.has("seed")) seed.value = Number(params.get("seed")) || 2026;
-    if (params.has("functionName")) functionName.value = params.get("functionName") ?? "";
-    if (params.has("sourceType")) sourceType.value = (params.get("sourceType") as "module" | "script") ?? "module";
-    if (params.has("format")) outputFormat.value = (params.get("format") as "module" | "iife") ?? "module";
-    if (params.has("fallback")) fallbackNative.value = params.get("fallback") === "1";
-    if (params.has("compression")) compression.value = params.get("compression") === "1";
-    if (params.has("constantPool")) constantPoolShuffle.value = params.get("constantPool") === "1";
-    if (params.has("example")) selectedExample.value = params.get("example") ?? examples[0]!.name;
+    if (params.has("functionName"))
+      functionName.value = params.get("functionName") ?? "";
+    if (params.has("sourceType"))
+      sourceType.value =
+        (params.get("sourceType") as "module" | "script") ?? "module";
+    if (params.has("format"))
+      outputFormat.value =
+        (params.get("format") as "module" | "iife") ?? "module";
+    if (params.has("fallback"))
+      fallbackNative.value = params.get("fallback") === "1";
+    if (params.has("compression"))
+      compression.value = params.get("compression") === "1";
+    if (params.has("constantPool"))
+      constantPoolShuffle.value = params.get("constantPool") === "1";
+    if (params.has("example"))
+      selectedExample.value = params.get("example") ?? examples[0]!.name;
   } catch {
     /* 忽略解析错误，保持默认值。 */
   }
@@ -843,8 +858,7 @@ async function copyOutput(): Promise<void> {
   let text: string;
   if (activeTab.value === "context") text = context.value;
   else if (activeTab.value === "ir") text = irText.value || irError.value || "";
-  else if (activeTab.value === "bytecode")
-    text = bytecodeHex.value || "";
+  else if (activeTab.value === "bytecode") text = bytecodeHex.value || "";
   else if (activeTab.value === "size") {
     text = sizeBreakdown.value
       .map(
@@ -944,13 +958,26 @@ function stopSplitterDrag(): void {
   document.removeEventListener("mouseup", stopSplitterDrag);
 }
 
-function stopKeyPropagation(el: HTMLElement): void {
-  const handler = (event: KeyboardEvent) => {
-    event.stopPropagation();
+function stopEventPropagation(el: HTMLElement): void {
+  const handler = (event: Event) => {
+    event.stopImmediatePropagation();
+    event.preventDefault();
   };
+  // 键盘输入事件：阻止所有按键与输入事件冒泡，避免被浏览器扩展或外层元素捕获
   el.addEventListener("keydown", handler, false);
   el.addEventListener("keyup", handler, false);
   el.addEventListener("keypress", handler, false);
+  el.addEventListener("input", handler, false);
+  el.addEventListener("beforeinput", handler, false);
+  el.addEventListener("compositionstart", handler, false);
+  el.addEventListener("compositionupdate", handler, false);
+  el.addEventListener("compositionend", handler, false);
+  // 鼠标按下：阻止冒泡，避免点击编辑器时触发外层元素的点击行为
+  el.addEventListener("mousedown", handler, false);
+  el.addEventListener("mouseup", handler, false);
+  el.addEventListener("click", handler, false);
+  el.addEventListener("dblclick", handler, false);
+  el.addEventListener("wheel", handler, { passive: false });
 }
 
 async function loadMonaco(): Promise<any> {
@@ -1002,7 +1029,7 @@ onMounted(async () => {
   document.body.classList.add("bv-playground-page");
   const m = await loadMonaco();
   if (inputEditorEl.value) {
-    stopKeyPropagation(inputEditorEl.value);
+    stopEventPropagation(inputEditorEl.value);
     inputEditor = m.editor.create(inputEditorEl.value, {
       value: source.value,
       language: "javascript",
@@ -1037,7 +1064,10 @@ function updateDiffEditor(): void {
     nativeOutput.value,
     "plaintext",
   );
-  const modifiedModel = monacoModule.editor.createModel(vmOutput.value, "plaintext");
+  const modifiedModel = monacoModule.editor.createModel(
+    vmOutput.value,
+    "plaintext",
+  );
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
   if (oldModel) {
     oldModel.original?.dispose();
@@ -1053,7 +1083,7 @@ watch(
     const m = await loadMonaco();
     if (!diffEditorEl.value) return;
     if (!diffEditor) {
-      if (diffEditorEl.value) stopKeyPropagation(diffEditorEl.value);
+      if (diffEditorEl.value) stopEventPropagation(diffEditorEl.value);
       diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
         readOnly: true,
         theme: monacoTheme.value,
@@ -1082,7 +1112,7 @@ async function ensureOutputEditor() {
   }
   const m = await loadMonaco();
   if (!outputEditorEl.value) return;
-  stopKeyPropagation(outputEditorEl.value);
+  stopEventPropagation(outputEditorEl.value);
   outputEditor = m.editor.create(outputEditorEl.value, {
     value: output.value,
     language: "javascript",
@@ -1105,7 +1135,7 @@ async function ensureContextEditor() {
   }
   const m = await loadMonaco();
   if (!contextEditorEl.value) return;
-  stopKeyPropagation(contextEditorEl.value);
+  stopEventPropagation(contextEditorEl.value);
   contextEditor = m.editor.create(contextEditorEl.value, {
     value: context.value,
     language: "javascript",
@@ -1219,7 +1249,10 @@ onMounted(() => {
     </p>
 
     <div class="bv-pg-main">
-      <section class="bv-pg-pane bv-pg-pane-input" :style="{ flex: `1 1 ${inputFlex}%` }">
+      <section
+        class="bv-pg-pane bv-pg-pane-input"
+        :style="{ flex: `1 1 ${inputFlex}%` }"
+      >
         <header>{{ t.input }}</header>
         <div
           ref="inputEditorEl"
@@ -1234,7 +1267,10 @@ onMounted(() => {
         @mousedown="startSplitterDrag"
       ></div>
 
-      <section class="bv-pg-pane bv-pg-pane-output" :style="{ flex: `1 1 ${100 - inputFlex}%` }">
+      <section
+        class="bv-pg-pane bv-pg-pane-output"
+        :style="{ flex: `1 1 ${100 - inputFlex}%` }"
+      >
         <header class="bv-pg-pane-header">
           <div class="bv-pg-tabs">
             <button
@@ -1348,18 +1384,28 @@ onMounted(() => {
             </div>
           </div>
 
-          <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">{{ t.emptyOutput }}</p>
+          <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">
+            {{ t.emptyOutput }}
+          </p>
         </div>
       </section>
 
       <section class="bv-pg-pane bv-pg-pane-console">
-        <header>{{ t.console }} <span class="bv-pg-times">{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }} {{ vmTime.toFixed(2) }} ms</span></header>
+        <header>
+          {{ t.console }}
+          <span class="bv-pg-times"
+            >{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }}
+            {{ vmTime.toFixed(2) }} ms</span
+          >
+        </header>
         <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
         <pre
           v-if="!diffItems.length && error"
           class="bv-pg-code bv-pg-output bv-pg-error"
         ><code>{{ error }}</code></pre>
-        <p v-if="!diffItems.length && !error" class="bv-pg-empty">{{ t.emptyConsole }}</p>
+        <p v-if="!diffItems.length && !error" class="bv-pg-empty">
+          {{ t.emptyConsole }}
+        </p>
       </section>
     </div>
 
