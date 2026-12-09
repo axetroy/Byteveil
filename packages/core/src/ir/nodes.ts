@@ -122,6 +122,7 @@ export type IRInstruction =
   | { readonly op: "super-check-this" }
   | { readonly op: "mark-const"; readonly binding: BindingId }
   | { readonly op: "has-priv"; readonly priv: number }
+  | { readonly op: "check-dispose-error" }
   | { readonly op: "refresh-binding"; readonly binding: BindingId }
   | { readonly op: "mark-tdz"; readonly binding: BindingId }
   | { readonly op: "init-binding"; readonly binding: BindingId }

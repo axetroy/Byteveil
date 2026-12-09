@@ -555,6 +555,10 @@ export class BytecodeBuilder {
     this.emitOperand(priv);
     return this;
   }
+  checkDisposeError(): this {
+    this.emit(OP.CHECK_DISPOSE_ERROR);
+    return this;
+  }
   refreshBinding(binding: number): this {
     this.emit(OP.REFRESH_BINDING);
     this.emitOperand(binding);

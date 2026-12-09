@@ -45,6 +45,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "has-priv":
       return 0; // 弹出对象，压入布尔
+    case "check-dispose-error":
+      return 0; // 检查 frame.disposeError，若有值则抛出
     case "refresh-binding":
     case "mark-tdz":
       return 0;

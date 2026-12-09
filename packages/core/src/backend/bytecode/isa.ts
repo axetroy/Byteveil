@@ -131,6 +131,8 @@ export const OP = {
   MAKE_CONST: 99,
   /** 私有字段存在性检查（`#x in obj`）：弹出对象，压入布尔。 */
   HAS_PRIV: 100,
+  /** 检查 using 释放阶段捕获的异常：若 frame.disposeError 有值则抛出，用于 SuppressedError 合并。 */
+  CHECK_DISPOSE_ERROR: 102,
   /** 为循环变量的绑定换一个新 Cell：实现 let/const 每轮迭代的独立绑定。 */
   REFRESH_BINDING: 103,
   /** 把绑定标记为 let/const/class（TDZ）：初始化前读写抛 ReferenceError。 */
@@ -213,6 +215,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SUPER_CHECK_THIS]: { name: "SUPER_CHECK_THIS", operand: "none" },
   [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
   [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot" },
+  [OP.CHECK_DISPOSE_ERROR]: { name: "CHECK_DISPOSE_ERROR", operand: "none" },
   [OP.REFRESH_BINDING]: { name: "REFRESH_BINDING", operand: "slot" },
   [OP.MARK_TDZ]: { name: "MARK_TDZ", operand: "slot" },
   [OP.INIT_BINDING]: { name: "INIT_BINDING", operand: "slot" },

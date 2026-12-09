@@ -941,6 +941,9 @@ export class IRBuilder {
     // 正常完成：逆序释放后跳到 end。
     if (!this.isClosed(this.current.id)) {
       this.inlineFinally(disposeThunk, rethrowBlock.handler ?? null);
+      // 释放阶段若捕获到异常（保存在 frame.disposeError），此处抛出，
+      // 由外层 catch 处理器合并为 SuppressedError 或原样重抛。
+      this.emit({ op: "check-dispose-error" });
       if (!this.isClosed(this.current.id))
         this.terminate({ op: "jump", target: endBlock.id });
     }

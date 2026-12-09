@@ -1515,20 +1515,26 @@ function* run(
           // using 初始化失败时资源未登记，清理阶段直接跳过。
           if (disp71 === undefined || disp71 === null) break;
           let dres71;
-          if (isHandle(disp71)) {
-            dres71 = rt.callSync(
-              disp71.functionId,
-              disp71.environment,
-              rec71,
-              [],
-            );
-          } else if (typeof disp71 === "function") {
-            dres71 = disp71.call(rec71);
-          } else {
-            break;
-          }
-          if (isAsync71) {
-            yield dres71;
+          try {
+            if (isHandle(disp71)) {
+              dres71 = rt.callSync(
+                disp71.functionId,
+                disp71.environment,
+                rec71,
+                [],
+              );
+            } else if (typeof disp71 === "function") {
+              dres71 = disp71.call(rec71);
+            } else {
+              break;
+            }
+            if (isAsync71) {
+              yield dres71;
+            }
+          } catch (disposeErr) {
+            // 释放阶段抛出的异常：保存到帧中，继续释放其余资源。
+            // 在 CHECK_DISPOSE_ERROR 指令处抛出，由外层 catch 合并为 SuppressedError。
+            frame.disposeError = disposeErr;
           }
           break;
         }
@@ -1555,6 +1561,15 @@ function* run(
             );
           }
           frame.stack.push(af.argumentsObject);
+          break;
+        }
+        case 102: {
+          // CHECK_DISPOSE_ERROR：using 释放阶段若捕获到异常，此处抛出，
+          // 由外层 catch 处理器合并为 SuppressedError 或原样重抛。
+          // 不清除 frame.disposeError，由 catch 块统一清除。
+          if (frame.disposeError !== undefined) {
+            throw frame.disposeError;
+          }
           break;
         }
         case 107: {

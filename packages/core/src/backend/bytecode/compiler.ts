@@ -324,6 +324,9 @@ function emitInstruction(
     case "has-priv":
       builder.hasPriv(instruction.priv);
       return;
+    case "check-dispose-error":
+      builder.checkDisposeError();
+      return;
     case "refresh-binding":
       builder.refreshBinding(requireSlot(slotOf, instruction.binding));
       return;
