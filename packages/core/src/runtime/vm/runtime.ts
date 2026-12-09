@@ -532,7 +532,9 @@ function* run(
           frame.stack.push(toPropertyKey(pop(frame.stack)));
           break;
         case 93: {
-          // COPY_LOCAL：target = source（保持 load 时 TDZ 检查语义）。
+          // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
+          // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时
+          // 抛 TypeError，否则优化会绕过运行时的常量检查。
           const src = r.readOperand();
           const dst = r.readOperand();
           const srcCell = resolveCell(frame, 0, src);
@@ -542,6 +544,20 @@ function* run(
             );
           }
           const dstCell = resolveCell(frame, 0, dst);
+          if (dstCell.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (dstCell.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (dstCell.tdz === true && !dstCell.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
           dstCell.value = srcCell.value;
           dstCell.initialized = true;
           break;

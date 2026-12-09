@@ -170,7 +170,10 @@ function foldBinary(
 }
 
 /** 单块内的指令级精简（可能多轮）。 */
-function simplifyBlock(block: BasicBlock): BasicBlock {
+function simplifyBlock(
+  block: BasicBlock,
+  protectedBindings: ReadonlySet<number>,
+): BasicBlock {
   let input = block.instructions;
   let changed = true;
   while (changed) {
@@ -244,11 +247,15 @@ function simplifyBlock(block: BasicBlock): BasicBlock {
       }
 
       // `load-local a; store-local b` → `copy-local a b`
+      // 不可变/受保护绑定（const / using / TDZ / NFE 名称）不可折叠：
+      // COPY_LOCAL 是裸写，绕过 STORE_LOCAL 对 constant/TDZ/fnNameBinding 的
+      // 运行时检查。保留 store-local 才能让赋值正确抛 TypeError。
       if (
         current.op === "load-local" &&
         next?.op === "store-local" &&
         current.binding !== undefined &&
-        next.binding !== undefined
+        next.binding !== undefined &&
+        !protectedBindings.has(next.binding)
       ) {
         output.push({
           op: "copy-local",
@@ -443,7 +450,23 @@ function removeUnreachable(ir: FunctionIR): BasicBlock[] {
 
 /** 对单个函数 IR 做一整套精简与融合。 */
 export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
-  let blocks = ir.blocks.map(simplifyBlock);
+  // 收集不可变/受保护绑定：mark-const（const / using / 类名）与 mark-tdz
+  // （let / const / using 的暂时性死区）。这些绑定作为 store-local 目标时
+  // 不能折叠为 copy-local，否则会绕过运行时的写保护检查。
+  const protectedBindings = new Set<number>();
+  for (const block of ir.blocks) {
+    for (const instr of block.instructions) {
+      if (
+        (instr.op === "mark-const" || instr.op === "mark-tdz") &&
+        instr.binding !== undefined
+      ) {
+        protectedBindings.add(instr.binding);
+      }
+    }
+  }
+  let blocks = ir.blocks.map((block) =>
+    simplifyBlock(block, protectedBindings),
+  );
   blocks = simplifyTerminators(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
