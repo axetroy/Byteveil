@@ -2590,7 +2590,13 @@ export class IRBuilder {
         this.emit({ op: "binary", operator: compoundToBinary(operator) });
       }
       this.emit({ op: "dup" });
-      this.storeBinding(ref.binding, ref.depth);
+      // using 绑定直接发射 store-local，绕过 storeBinding 避免操作数偏移。
+      const b = this.analyzed.bindings.get(ref.binding);
+      if (b?.kind === "using") {
+        this.emit({ op: "store-local", binding: ref.binding });
+      } else {
+        this.storeBinding(ref.binding, ref.depth);
+      }
       return;
     }
 
