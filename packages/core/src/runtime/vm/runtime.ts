@@ -1190,6 +1190,9 @@ function* run(
           );
           const sccallee = pop(frame.stack);
           const scthis = pop(frame.stack);
+          // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
+          // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
+          const thisWasInitialized = frame.constructResult !== undefined;
           if (
             isClassHandle(sccallee) &&
             sccallee[CLASS_META].ctor !== NO_NAME
@@ -1224,6 +1227,11 @@ function* run(
             frame.stack.push(scres);
           } else {
             frame.stack.push(callHost(sccallee, scthis, scargv));
+          }
+          if (thisWasInitialized) {
+            throw new ReferenceError(
+              "Byteveil VM: super() called after this was initialized",
+            );
           }
           break;
         }

@@ -3232,10 +3232,12 @@ export class IRBuilder {
     }
 
     // super.x(...args)：this 为接收者，函数在 home 上查找。
+    // 派生构造器中 super() 之前访问 super 属性同样抛 ReferenceError。
     if (
       callee.type === "MemberExpression" &&
       asNode(field(callee, "object"))?.type === "Super"
     ) {
+      this.emit({ op: "super-check-this" });
       this.emit({ op: "load-this" });
       this.emit({ op: "load-home" });
       this.compileComputedKey(callee);

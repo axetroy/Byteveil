@@ -243,6 +243,8 @@ interface FuncContext {
   evalNode?: Node;
   /** 正在分析类字段初始化器：其中的直接 eval 受"Eval Inside Initializer"早错规则限制。 */
   inFieldInit?: boolean;
+  /** 处于方法 / 构造器 / 静态块等允许 `super` 的上下文中（箭头函数继承）。 */
+  superContext?: boolean;
   /** 正在分析类字段初始化器里的内联 eval 体：其中 new.target 恒为 undefined。 */
   inFieldInitEval?: boolean;
   /** 正在分析类 heritage（extends）表达式：其中定义的函数处于严格模式。 */
@@ -498,6 +500,8 @@ export class ScopeAnalyzer {
     globalCode = false,
     /** 新建的函数体是否就是类字段初始化上下文（静态块）。 */
     inFieldInit = false,
+    /** 新建的函数体是否拥有 home 对象（方法 / 构造器 / 静态块）。 */
+    superContext = false,
   ): AnalyzedFunction {
     const id = this.functions.length;
     // 命名函数表达式（NFE）：名称绑定位于函数环境之外、参数/函数体环境之内。
@@ -567,6 +571,11 @@ export class ScopeAnalyzer {
       inFieldInitEval:
         fn.type === "ArrowFunctionExpression" &&
         (parent?.inFieldInitEval ?? false),
+      // 箭头函数继承外层方法的 super 能力；普通函数没有自己的 home。
+      superContext:
+        superContext ||
+        (fn.type === "ArrowFunctionExpression" &&
+          (parent?.superContext ?? false)),
     };
 
     // 非箭头函数：声明隐藏 @this 绑定，用于词法 this 捕获（箭头函数经 up-scope 引用）。
@@ -1246,6 +1255,7 @@ export class ScopeAnalyzer {
           false,
           false,
           true,
+          true,
         );
         child.classInfo = info;
         child.strict = true;
@@ -1267,6 +1277,10 @@ export class ScopeAnalyzer {
           ctx,
           classScope,
           info,
+          false,
+          false,
+          false,
+          true,
         );
         child.classInfo = info;
         if (mKind === "get" || mKind === "set") {
@@ -1318,6 +1332,10 @@ export class ScopeAnalyzer {
         ctx,
         classScope,
         info,
+        false,
+        false,
+        false,
+        true,
       );
       const kind = String(field(method, "kind"));
       // 类体始终处于严格模式（无论外层脚本是否严格）。
@@ -1347,7 +1365,16 @@ export class ScopeAnalyzer {
     // 注入构造器体（基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
     const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
     if (ctorNode !== undefined) {
-      const child = this.analyzeFunction(ctorNode, ctx, classScope, info);
+      const child = this.analyzeFunction(
+        ctorNode,
+        ctx,
+        classScope,
+        info,
+        false,
+        false,
+        false,
+        true,
+      );
       // 派生类构造器在 super() 之前 this 未初始化，运行期据此做 TDZ 检查。
       child.isDerivedConstructor = isDerived;
       // 类构造器同样处于严格模式。
@@ -1910,10 +1937,30 @@ export class ScopeAnalyzer {
       // 类字段初始化器里的 eval 代码“像方法内部一样”求值：super 属性和
       // new.target 合法。用静态块作为解析容器获得正确的作用域标记；super()
       // 调用仍会被 Acorn 拒绝，符合规范（此时回退到宿主 eval 抛 SyntaxError）。
-      const wrapped = ctx.inFieldInit === true;
-      const source = wrapped
-        ? `class __bvEvalInit { static {\n${prefix}${text}\n} }`
-        : prefix + text;
+      // 选择解析容器：字段初始化器 -> 静态块；方法 -> 派生类方法；派生构造器
+      // -> 派生类构造器（允许 super()）。super 只有在这些上下文中才合法。
+      const wrap: "static" | "method" | "ctor" | "none" = ctx.inFieldInit
+        ? "static"
+        : ctx.superContext
+          ? ctx.analyzed.isDerivedConstructor
+            ? "ctor"
+            : "method"
+          : "none";
+      const wrapped = wrap !== "none";
+      let source: string;
+      if (wrap === "static") {
+        source = `class __bvEvalInit { static {\n${prefix}${text}\n} }`;
+      } else if (wrap === "method") {
+        source =
+          `class __bvEvalBase {}\n` +
+          `class __bvEvalInit extends __bvEvalBase { m() {\n${prefix}${text}\n} }`;
+      } else if (wrap === "ctor") {
+        source =
+          `class __bvEvalBase {}\n` +
+          `class __bvEvalInit extends __bvEvalBase { constructor() {\n${prefix}${text}\n} }`;
+      } else {
+        source = prefix + text;
+      }
       const { ast } = new AcornParserAdapter().parse(source, {
         sourceType: "script",
         ecmaVersion: "latest",
@@ -1927,14 +1974,20 @@ export class ScopeAnalyzer {
       if (wrapped) {
         const programBody = parsedBody;
         const classNode = Array.isArray(programBody)
-          ? asNode(programBody[0])
+          ? asNode(programBody[wrap === "static" ? 0 : 1])
           : undefined;
         const classBody = classNode
           ? asNode(field(classNode, "body"))
           : undefined;
         const members = classBody ? field(classBody, "body") : undefined;
-        const block = Array.isArray(members) ? asNode(members[0]) : undefined;
-        parsedBody = block ? field(block, "body") : undefined;
+        const member = Array.isArray(members) ? asNode(members[0]) : undefined;
+        if (wrap === "static") {
+          parsedBody = member ? field(member, "body") : undefined;
+        } else {
+          const fnBody = member ? asNode(field(member, "value")) : undefined;
+          const stmtList = fnBody ? asNode(field(fnBody, "body")) : undefined;
+          parsedBody = stmtList ? field(stmtList, "body") : undefined;
+        }
       }
       if (!Array.isArray(parsedBody)) return false;
       const body = prefix ? parsedBody.slice(1) : parsedBody;
