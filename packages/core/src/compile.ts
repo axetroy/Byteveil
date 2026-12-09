@@ -64,9 +64,10 @@ export function compileFunctionNode(
   fn: FunctionLikeNode,
   _functionId = 0,
   strictContext = false,
+  globalCode = false,
 ): CompileResult {
   const analyzer = new ScopeAnalyzer();
-  const root = analyzer.analyze(fn, strictContext);
+  const root = analyzer.analyze(fn, strictContext, globalCode);
 
   const rawIrs: FunctionIR[] = analyzer.allFunctions.map((analyzed) => {
     const builder = new IRBuilder(analyzed, analyzed.fn);

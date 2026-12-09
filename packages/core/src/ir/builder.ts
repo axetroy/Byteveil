@@ -158,6 +158,11 @@ export class IRBuilder {
         !binding.name.startsWith("@")
       ) {
         this.emit({ op: "mark-tdz", binding: binding.id });
+        // 规范把 const 赋值定义为运行期 TypeError：入口即把 const 单元标记为不可变，
+        // 后续 store-local 会抛错；init-binding / REFRESH_BINDING 不受该检查影响。
+        if (binding.kind === "const") {
+          this.emit({ op: "mark-const", binding: binding.id });
+        }
       }
     }
     // 命名函数表达式名称绑定：在函数入口初始化为当前函数句柄并标记 fnNameBinding。
@@ -196,6 +201,16 @@ export class IRBuilder {
     // 生成器函数：发射 prologue-end 标记，供编译器记录 bodyOffset。
     if (this.analyzed.generator) {
       this.emit({ op: "prologue-end" });
+    }
+    // 全局代码模式：顶层 var / 函数声明须在全局对象上创建不可配置属性。
+    // 先于用户代码声明，保证 `typeof x` 与 `this.x` 在声明前也是可观察的。
+    for (const binding of this.analyzed.bindings.values()) {
+      if (
+        binding.functionId === this.analyzed.id &&
+        binding.globalCode === true
+      ) {
+        this.emit({ op: "declare-global-var", name: binding.name });
+      }
     }
     // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
     for (const binding of this.analyzed.hoistedVars) {
@@ -835,6 +850,11 @@ export class IRBuilder {
     return id;
   }
 
+  /** 全局代码模式下，该绑定对应的全局属性名；普通绑定返回 undefined。 */
+  private globalSyncName(binding: BindingId): string | undefined {
+    return this.analyzed.globalBindings.get(binding);
+  }
+
   // —— 绑定读写（按深度选择本/祖先环境）——
   private loadBinding(binding: BindingId, depth: number): void {
     if (depth === 0) this.emit({ op: "load-local", binding });
@@ -846,13 +866,22 @@ export class IRBuilder {
     depth: number,
     isDeclaration = false,
   ): void {
+    // 全局代码模式的 var / 函数绑定：每次写入都同步到全局对象属性。
+    // 写入前复制一份值，供同步写入使用（store-local 会消费栈顶）。
+    const globalName = this.globalSyncName(binding);
+    if (globalName !== undefined) this.emit({ op: "dup" });
     if (isDeclaration && depth === 0) {
       // 声明初始化：清除 TDZ，即使绑定处于未初始化状态也允许写入。
       this.emit({ op: "init-binding", binding });
+      if (globalName === undefined) return;
+      this.emit({ op: "set-global-var", name: globalName });
       return;
     }
     if (depth === 0) this.emit({ op: "store-local", binding });
     else this.emit({ op: "store-up", depth, binding });
+    if (globalName !== undefined) {
+      this.emit({ op: "set-global-var", name: globalName });
+    }
   }
 
   // —— 语句降级 ——

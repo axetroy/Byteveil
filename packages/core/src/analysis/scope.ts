@@ -186,6 +186,10 @@ export interface AnalyzedFunction {
   readonly classByNode: Map<Node, ClassInfo>;
   /** 若本函数是某个类的方法 / 构造器，则为其所属类的信息（用于解析 #私有成员）。 */
   classInfo?: ClassInfo;
+  /** 是否按脚本全局代码编译（顶层 var / 函数声明写入全局对象）。 */
+  readonly globalCode?: boolean;
+  /** 全局代码模式的绑定 → 全局属性名（子函数共享父函数的映射）。 */
+  readonly globalBindings: Map<BindingId, string>;
   /** 是否为 async 函数。 */
   readonly async: boolean;
   /** 是否为严格模式函数（自身含 "use strict" 指令）。 */
@@ -261,7 +265,11 @@ export class ScopeAnalyzer {
   private nextComputedKeyId = 0;
 
   /** 分析入口函数，返回根分析结果；全部函数可通过 .functions 获取。 */
-  analyze(fn: FunctionLikeNode, strictContext = false): AnalyzedFunction {
+  analyze(
+    fn: FunctionLikeNode,
+    strictContext = false,
+    globalCode = false,
+  ): AnalyzedFunction {
     // 绑定编号在每次分析中从 0 重新分配；清空上一轮的 NFE 集合，避免优化器
     // 把复用编号的普通绑定误判为 NFE 名称绑定。
     fnNameBindingIds.clear();
@@ -271,6 +279,7 @@ export class ScopeAnalyzer {
       undefined,
       undefined,
       strictContext,
+      globalCode,
     );
   }
 
@@ -348,6 +357,12 @@ export class ScopeAnalyzer {
       }
     }
 
+    // 全局代码模式：根函数作用域的 var / 函数声明同时是全局对象属性。
+    // 块级函数声明是 let 绑定，不计入；eval 变量环境中的声明也不计入。
+    const isGlobalCodeBinding =
+      (kind === "var" || kind === "function") &&
+      target === ctx.functionScope &&
+      ctx.analyzed.globalCode === true;
     const id = this.nextBindingId++;
     const binding: Binding = {
       id,
@@ -358,10 +373,12 @@ export class ScopeAnalyzer {
       slot: ctx.nextSlot++,
       captured: false,
       referenced: false,
+      ...(isGlobalCodeBinding ? { globalCode: true } : {}),
     };
     this.bindings.set(id, binding);
     target.bindings.set(name, id);
     ctx.analyzed.bindings.set(id, binding);
+    if (isGlobalCodeBinding) ctx.analyzed.globalBindings.set(id, name);
     // eval 局部 var 由 eval 入口初始化，不能提升到函数入口。
     if (kind === "var" && ctx.evalVarScope === undefined)
       ctx.analyzed.hoistedVars.push(id);
@@ -424,21 +441,13 @@ export class ScopeAnalyzer {
     }
   }
 
-  /** 写入既有绑定时拒绝 const（早期错误，与原生 JS 一致）。 */
-  private assertWritable(ref: ResolvedRef | null, node: Node): void {
-    if (!ref) return; // 隐式全局不是 const 绑定
-    if (this.bindings.get(ref.binding)?.kind === "const") {
-      const name = String(field(node, "name"));
-      throw new SyntaxError(`Assignment to constant variable '${name}'`);
-    }
-  }
-
   private analyzeFunction(
     fn: FunctionLikeNode,
     parent: FuncContext | undefined,
     definingScope: Scope | undefined,
     classInfo?: ClassInfo,
     strictContext = false,
+    globalCode = false,
   ): AnalyzedFunction {
     const id = this.functions.length;
     // 命名函数表达式（NFE）：名称绑定位于函数环境之外、参数/函数体环境之内。
@@ -470,6 +479,11 @@ export class ScopeAnalyzer {
       fixedParamCount: 0,
       length: 0,
       classByNode: new Map(),
+      // 只有根函数代表脚本全局代码；嵌套函数仍为普通函数作用域。
+      globalCode: parent ? false : globalCode,
+      globalBindings: parent
+        ? parent.analyzed.globalBindings
+        : new Map<BindingId, string>(),
       async: fn.async,
       // 严格性沿作用域链继承（父严格则子严格）；根函数还需继承脚本级
       // "use strict" 指令，否则严格脚本中的函数会被错误地按 sloppy 编译。
@@ -1329,7 +1343,10 @@ export class ScopeAnalyzer {
         ctx.analyzed.references.set(idNode, { binding: existing, depth: 0 });
         continue;
       }
-      const binding = this.declare(ctx, ctx.currentScope, name, "let");
+      // 函数体顶层的函数声明进入变量环境（全局代码模式下即全局属性）；
+      // 块级函数声明仍为块作用域的 let 绑定。
+      const kind = ctx.currentScope === ctx.functionScope ? "function" : "let";
+      const binding = this.declare(ctx, ctx.currentScope, name, kind);
       ctx.analyzed.references.set(idNode, { binding, depth: 0 });
     }
   }
@@ -1357,10 +1374,11 @@ export class ScopeAnalyzer {
     isFunctionBody: boolean,
   ): void {
     if (!Array.isArray(statements)) return;
+    // 先预声明函数声明（提升），使声明前可调用；也让 let/const 模式默认值中的
+    // 函数名引用能解析到绑定，而不是退化成全局查找。
+    this.hoistFunctions(statements, ctx);
     // 块入口预声明 let/const，使提前引用解析到绑定（TDZ 由运行期 initialized 标志保证）。
     this.hoistLexical(statements, ctx);
-    // 预声明函数声明（提升），使声明前可调用。
-    this.hoistFunctions(statements, ctx);
     for (const statement of statements) {
       const node = asNode(statement);
       if (node) this.visitStatement(node, ctx, isFunctionBody);
@@ -2242,7 +2260,7 @@ export class ScopeAnalyzer {
     if (node.type === "Identifier") {
       const name = String(field(node, "name"));
       const ref = this.resolve(ctx, name);
-      this.assertWritable(ref, node);
+      // const 赋值是运行期 TypeError（不是早期错误），由运行时的常量单元检查抛出。
       ctx.analyzed.references.set(node, ref);
     } else if (node.type === "MemberExpression") {
       // 成员目标（obj.k / obj[k]）：成员表达式不是绑定，直接注册为
@@ -2275,7 +2293,6 @@ export class ScopeAnalyzer {
     if (node && node.type === "Identifier") {
       const name = String(field(node, "name"));
       const ref = this.resolve(ctx, name);
-      this.assertWritable(ref, node);
       this.recordRead(node, ctx, ref);
     } else if (node && node.type === "MemberExpression") {
       this.visitExpression(asNode(field(node, "object")), ctx);

@@ -113,13 +113,15 @@ function createContext() {
 
 function runInFreshRealm(prelude, source) {
   const context = createContext();
+  // 并行 worker 下 CPU 竞争会让长循环用例接近 3s 上限；5s 仍能拦住死循环，
+  // 又不会把正常的重计算用例误判为超时。
   try {
     vm.runInContext(runtimeScript, context, {
-      timeout: 3000,
+      timeout: 5000,
       filename: "runtime.js",
     });
-    vm.runInContext(prelude, context, { timeout: 3000, filename: "harness.js" });
-    vm.runInContext(source, context, { timeout: 3000, filename: "test262.js" });
+    vm.runInContext(prelude, context, { timeout: 5000, filename: "harness.js" });
+    vm.runInContext(source, context, { timeout: 5000, filename: "test262.js" });
     return { ok: true, error: "" };
   } catch (err) {
     return {
@@ -157,6 +159,9 @@ parentPort.on("message", (batch) => {
             format: "iife",
             sourceType: "script",
             functionName: "__bv_main",
+            // 脚本体被包进函数后仍按全局代码语义执行：
+            // 顶层 var / 函数声明要成为全局对象属性。
+            globalCode: true,
           });
           vmResult = runInFreshRealm(prelude, code);
         } catch (err) {

@@ -180,6 +180,12 @@ function emitInstruction(
     case "store-local":
       builder.storeLocal(requireSlot(slotOf, instruction.binding));
       return;
+    case "declare-global-var":
+      builder.declareGlobalVar(instruction.name);
+      return;
+    case "set-global-var":
+      builder.setGlobalVar(instruction.name);
+      return;
     case "load-up":
       builder.loadUp(
         instruction.depth,

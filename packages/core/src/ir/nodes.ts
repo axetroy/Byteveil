@@ -75,6 +75,8 @@ export type IRInstruction =
   | { readonly op: "load-arguments" }
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
+  | { readonly op: "declare-global-var"; readonly name: string }
+  | { readonly op: "set-global-var"; readonly name: string }
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }
   | { readonly op: "new-array"; readonly length: number }

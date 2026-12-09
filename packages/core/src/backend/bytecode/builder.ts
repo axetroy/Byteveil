@@ -230,6 +230,16 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  declareGlobalVar(name: string): this {
+    this.emit(OP.DECLARE_GLOBAL_VAR);
+    this.emitOperand(this.addConstant(name));
+    return this;
+  }
+  setGlobalVar(name: string): this {
+    this.emit(OP.SET_GLOBAL_VAR);
+    this.emitOperand(this.addConstant(name));
+    return this;
+  }
   getProp(): this {
     this.emit(OP.GET_PROP);
     return this;

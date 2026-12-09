@@ -474,6 +474,41 @@ function* run(
           }
           break;
         }
+        case 118: {
+          // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
+          const n118 = module.constants[r.readOperand()];
+          if (typeof n118 !== "string") {
+            throw new Error("invalid global name index");
+          }
+          Reflect.set(rt.globals, n118, pop(frame.stack));
+          break;
+        }
+        case 117: {
+          // DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明。
+          // 不存在时创建不可配置、可写、可枚举的属性；已存在且可配置时收紧为不可配置。
+          const n117 = module.constants[r.readOperand()];
+          if (typeof n117 !== "string") {
+            throw new Error("invalid global name index");
+          }
+          const desc117 = Object.getOwnPropertyDescriptor(rt.globals, n117);
+          if (desc117 === undefined) {
+            if (!Object.isExtensible(rt.globals)) {
+              throw new TypeError(
+                "Cannot declare global property on a non-extensible object",
+              );
+            }
+            Object.defineProperty(rt.globals, n117, {
+              value: undefined,
+              writable: true,
+              enumerable: true,
+              configurable: false,
+            });
+          } else if (desc117.configurable === true) {
+            // 保留既有值与可写 / 可枚举性，仅把属性收紧为不可配置。
+            Object.defineProperty(rt.globals, n117, { configurable: false });
+          }
+          break;
+        }
         case 77: {
           const tn = pop(frame.stack);
           if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, tn)) {
@@ -1618,16 +1653,14 @@ class Runtime {
     this.asyncFunctionProto = Object.getPrototypeOf(
       async function () {},
     ) as object;
-    for (let i = 0; i < module.functions.length; i++) {
-      const fn = module.functions[i]!;
-      // 命名函数表达式的名称只在函数内部可见，不能注册为全局函数名，
-      // 否则 `typeof nfeName` 会在外层错误地返回 "function"。
-      if (fn.nameIndex !== NO_NAME && (fn.flags & 32) === 0) {
-        const nm = module.constants[fn.nameIndex];
-        if (typeof nm === "string" && !(nm in this.nameToFunc)) {
-          this.nameToFunc[nm] = i;
-        }
-      }
+    // 只把模块入口函数注册为全局可解析名称，用于入口函数的递归调用。
+    // 嵌套闭包（含块级函数声明）属于外层函数的局部绑定，不能按名字当作全局：
+    // 否则 `{ function g(){} }` 之后的 `typeof g` 会错误地返回 "function"，
+    // 严格模式下块外引用也应抛 ReferenceError。
+    const rootFn = module.functions[0];
+    if (rootFn && rootFn.nameIndex !== NO_NAME && (rootFn.flags & 32) === 0) {
+      const nm = module.constants[rootFn.nameIndex];
+      if (typeof nm === "string") this.nameToFunc[nm] = 0;
     }
   }
   privMap(pid: number) {

@@ -68,6 +68,11 @@ export interface ObfuscateOptions {
   functionId?: number;
   /** 是否对容器载荷使用 LZSS 压缩（默认关闭；仅在确实变小时采用）。 */
   compression?: boolean;
+  /**
+   * 目标函数是否代表脚本的全局代码（如测试运行器把脚本体包进函数）。
+   * 开启后顶层 var / 函数声明会同步为全局对象属性。
+   */
+  globalCode?: boolean;
   obfuscation?: {
     constantPoolShuffle?: boolean;
   };
@@ -344,7 +349,12 @@ function buildTarget(
     bytes = options.bytecode;
     module = decode(bytes);
   } else {
-    module = compileFunctionNode(target, 0, hasUseStrictDirective(ast)).module;
+    module = compileFunctionNode(
+      target,
+      0,
+      hasUseStrictDirective(ast),
+      options.globalCode === true,
+    ).module;
     if (
       options.obfuscation?.constantPoolShuffle &&
       options.seed !== undefined

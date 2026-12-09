@@ -35,15 +35,10 @@ describe("P0 语义修复", () => {
     ).toEqual([1, { b: 2, c: 3 }]);
   });
 
-  it("const 赋值在编译期被拒绝", () => {
-    for (const source of [
-      "function f(){ const x=1; x=2; }",
-      "function f(){ const x=1; x++; }",
-    ]) {
-      expect(() =>
-        compile(source, { functionName: "f", sourceType: "script" }),
-      ).toThrow(/Assignment to constant variable/);
-    }
+  it("const 赋值在运行时抛 TypeError", () => {
+    // 规范把 const 赋值定义为运行期 TypeError，而非编译期早期错误。
+    expectVMThrows("function f(){ const x=1; x=2; }", "f", "TypeError");
+    expectVMThrows("function f(){ const x=1; x++; }", "f", "TypeError");
   });
 
   it("解构赋值中的 const 写入在运行时抛 TypeError", () => {

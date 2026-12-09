@@ -157,6 +157,10 @@ export const OP = {
   MAKE_TEMPLATE_OBJECT: 114,
   /** 读取局部槽；未初始化 / 越界时压入 undefined（using 清理用）。 */
   LOAD_LOCAL_OPTIONAL: 116,
+  /** 全局代码模式：把顶层 var / 函数名声明为全局对象属性（不可配置）。 */
+  DECLARE_GLOBAL_VAR: 117,
+  /** 全局代码模式：弹出值并写入同名全局属性（用 Reflect.set 保留普通写入语义）。 */
+  SET_GLOBAL_VAR: 118,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -231,6 +235,11 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "LOAD_LOCAL_OPTIONAL",
     operand: "slot",
   },
+  [OP.DECLARE_GLOBAL_VAR]: {
+    name: "DECLARE_GLOBAL_VAR",
+    operand: "name",
+  },
+  [OP.SET_GLOBAL_VAR]: { name: "SET_GLOBAL_VAR", operand: "name" },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },

@@ -27,4 +27,9 @@ export interface Binding {
   captured: boolean;
   /** 是否被读取（用于省略 @this/@arguments/@newTarget 等无引用时的初始化）。 */
   referenced: boolean;
+  /**
+   * 全局代码模式下，顶层 var / 函数声明同时是全局对象属性。
+   * 编译期据此在入口创建属性，并在每次写入时同步。
+   */
+  globalCode?: boolean;
 }
