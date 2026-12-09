@@ -913,20 +913,26 @@ function stopSplitterDrag(): void {
 
 async function loadMonaco(): Promise<any> {
   if (monacoModule) return monacoModule;
-  const monacoVersion = "0.58.0";
-  const cdnBase = `https://cdn.jsdelivr.net/npm/monaco-editor@${monacoVersion}/min/vs`;
-  (window as any).MonacoEnvironment = {
-    getWorkerUrl(_moduleId: string, label: string) {
-      if (label === "json") return `${cdnBase}/language/json/json.worker.js`;
-      if (label === "css" || label === "scss" || label === "less")
-        return `${cdnBase}/language/css/css.worker.js`;
-      if (label === "html" || label === "handlebars" || label === "razor")
-        return `${cdnBase}/language/html/html.worker.js`;
-      if (label === "typescript" || label === "javascript")
-        return `${cdnBase}/language/typescript/ts.worker.js`;
-      return `${cdnBase}/editor/editor.worker.js`;
-    },
-  };
+  if (typeof window !== "undefined") {
+    (window as any).MonacoEnvironment = {
+      getWorker(_moduleId: string, label: string) {
+        if (label === "typescript" || label === "javascript") {
+          return new Worker(
+            new URL(
+              "../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js",
+              import.meta.url,
+            ),
+          );
+        }
+        return new Worker(
+          new URL(
+            "../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js",
+            import.meta.url,
+          ),
+        );
+      },
+    };
+  }
   monacoModule = await import("monaco-editor");
   return monacoModule;
 }

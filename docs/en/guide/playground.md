@@ -2,7 +2,9 @@
 
 The playground below runs `byteveil` locally in your browser: edit JavaScript, generate virtualized output and execute it to inspect `console` output. No code is uploaded.
 
-<Playground />
+<ClientOnly>
+  <Playground />
+</ClientOnly>
 
 ## Notes
 
