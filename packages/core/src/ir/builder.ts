@@ -43,12 +43,24 @@ function isAnonymousFunctionLike(node: Node | undefined): boolean {
   return id === undefined || id === null;
 }
 
-/** 检查函数体是否包含 Super 节点（用于判断访问器是否需要 home 对象支持 super）。 */
+/**
+ * 检查函数（含参数默认值）是否包含 Super 节点。
+ * 用于判断方法 / 访问器是否需要 home 对象：`m(x = super.y) {}` 的 super
+ * 在参数初始化时就会求值，漏掉参数会导致 home 缺失。
+ */
 function functionContainsSuper(node: FunctionLikeNode): boolean {
   let hasSuper = false;
-  walk(node.body, (n) => {
-    if (n.type === "Super") hasSuper = true;
-  });
+  const check = (root: Node | undefined): void => {
+    if (!root) return;
+    walk(root, (n) => {
+      if (n.type === "Super") hasSuper = true;
+    });
+  };
+  const params = field(node, "params");
+  if (Array.isArray(params)) {
+    for (const param of params) check(asNode(param));
+  }
+  check(node.body);
   return hasSuper;
 }
 

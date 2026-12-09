@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-09T17:37:02.637Z",
+  "generatedAt": "2026-12-09T17:50:14.432Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12495
+    "pass": 12497
   },
   "byFeature": {
     "assignment": {
@@ -20,7 +20,7 @@
     },
     "generators": {
       "total": 3058,
-      "failed": 1
+      "failed": 0
     },
     "functions": {
       "total": 1333,
@@ -60,11 +60,15 @@
     },
     "objects": {
       "total": 808,
-      "failed": 8
+      "failed": 6
     },
     "comparison": {
       "total": 393,
       "failed": 0
+    },
+    "templates": {
+      "total": 69,
+      "failed": 1
     },
     "modules": {
       "total": 5,
@@ -73,10 +77,6 @@
     "export-import": {
       "total": 8,
       "failed": 3
-    },
-    "templates": {
-      "total": 69,
-      "failed": 1
     },
     "punctuators": {
       "total": 1,
