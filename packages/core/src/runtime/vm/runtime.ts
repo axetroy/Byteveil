@@ -48,6 +48,1229 @@ const ASYNC_FUNCTION_PROTO = Object.getPrototypeOf(
 ) as object;
 
 /**
+ * 表驱动 Opcode 分发上下文。每次 while 循环迭代开始时刷新 frame / reader，
+ * 使所有 Opcode 处理器共享同一套状态，避免在 switch 分支中重复读取。
+ */
+interface OpDispatchContext {
+  rt: Runtime;
+  frame: VMFrame;
+  r: BytecodeReader;
+  module: BytecodeModule;
+  frames: VMFrame[];
+  /** 由 RETURN（op 21/23）处理器设置，表示要从 run() 返回的值。 */
+  returnValue: Value | undefined;
+}
+
+/** Opcode 处理器：返回 undefined 表示正常完成（继续下一次 while 迭代），
+ * 返回 'return' 表示从 run() 返回 ctx.returnValue。 */
+type OpDispatchHandler = (ctx: OpDispatchContext) => void | "return";
+
+/** 按 opcode 索引的处理器表。未定义的索引留空，由原来的 switch 兜底
+ *（涉及 yield 的 opcode 42/61/71 以及 default feature handler）。 */
+const OP_HANDLERS: (OpDispatchHandler | undefined)[] = [];
+
+// ── 表驱动 Opcode 处理器 ──
+// 按 opcode 索引，由 run() 的 while 循环优先调用。
+// 涉及 yield 的 opcode（42, 61, 71, 74）和 default 保留在 switch 中。
+
+OP_HANDLERS[0] = (_ctx) => {};
+
+OP_HANDLERS[1] = (ctx) => {
+  {
+    const idx = ctx.r.readOperand();
+    if (idx >= ctx.module.constants.length) {
+      throw new Error("constant index out of range");
+    }
+    ctx.frame.stack.push(ctx.module.constants[idx]);
+  }
+};
+
+OP_HANDLERS[2] = (ctx) => {
+  ctx.frame.stack.push(undefined);
+};
+
+OP_HANDLERS[3] = (ctx) => {
+  {
+    const s3 = ctx.r.readOperand();
+    const c3 = resolveCell(ctx.frame, 0, s3);
+    if (!c3.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    ctx.frame.stack.push(c3.value);
+  }
+};
+
+OP_HANDLERS[4] = (ctx) => {
+  {
+    const s4 = ctx.r.readOperand();
+    const c4 = resolveCell(ctx.frame, 0, s4);
+    if (c4.constant === true) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
+    if (c4.fnNameBinding === true) {
+      const v4 = pop(ctx.frame.stack);
+      if (ctx.frame.strict) {
+        throw new TypeError("Assignment to constant variable");
+      }
+      void v4;
+      return;
+    }
+    // TDZ：对 let/const/class 绑定赋值时，若尚未初始化则抛 ReferenceError。
+    if (c4.tdz === true && !c4.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    c4.value = pop(ctx.frame.stack);
+    c4.initialized = true;
+  }
+};
+
+OP_HANDLERS[5] = (ctx) => {
+  {
+    const ni = ctx.r.readOperand();
+    const gname = ctx.module.constants[ni];
+    if (typeof gname !== "string") {
+      throw new Error("invalid global name index");
+    }
+    if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, gname)) {
+      const fid5 = ctx.rt.nameToFunc[gname]!;
+      ctx.frame.stack.push(
+        ctx.rt.makeFunction(
+          fid5,
+          ctx.rt.funcEnvByFid[fid5] ?? ctx.frame.environment,
+        ),
+      );
+    } else if (gname in ctx.rt.globals) {
+      ctx.frame.stack.push(Reflect.get(ctx.rt.globals, gname));
+    } else {
+      // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
+      // 只在 realm 的全局词法环境里，用间接 eval 读取。
+      const lx5 = readHostLexical(gname);
+      if (lx5 === LEXICAL_NOT_FOUND) {
+        throw new ReferenceError(gname + " is not defined");
+      }
+      ctx.frame.stack.push(lx5 as Value);
+    }
+  }
+};
+
+OP_HANDLERS[118] = (ctx) => {
+  {
+    // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
+    const n118 = ctx.module.constants[ctx.r.readOperand()];
+    if (typeof n118 !== "string") {
+      throw new Error("invalid global name index");
+    }
+    Reflect.set(ctx.rt.globals, n118, pop(ctx.frame.stack));
+  }
+};
+
+OP_HANDLERS[117] = (ctx) => {
+  {
+    // DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明。
+    // 不存在时创建不可配置、可写、可枚举的属性；已存在且可配置时收紧为不可配置。
+    const n117 = ctx.module.constants[ctx.r.readOperand()];
+    if (typeof n117 !== "string") {
+      throw new Error("invalid global name index");
+    }
+    const desc117 = Object.getOwnPropertyDescriptor(ctx.rt.globals, n117);
+    if (desc117 === undefined) {
+      if (!Object.isExtensible(ctx.rt.globals)) {
+        throw new TypeError(
+          "Cannot declare global property on a non-extensible object",
+        );
+      }
+      Object.defineProperty(ctx.rt.globals, n117, {
+        value: undefined,
+        writable: true,
+        enumerable: true,
+        configurable: false,
+      });
+    } else if (desc117.configurable === true) {
+      // 保留既有值与可写 / 可枚举性，仅把属性收紧为不可配置。
+      Object.defineProperty(ctx.rt.globals, n117, { configurable: false });
+    }
+  }
+};
+
+OP_HANDLERS[77] = (ctx) => {
+  {
+    const tn = pop(ctx.frame.stack);
+    if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, tn)) {
+      ctx.frame.stack.push("function");
+    } else if (tn in ctx.rt.globals) {
+      ctx.frame.stack.push(typeof Reflect.get(ctx.rt.globals, tn));
+    } else {
+      const lx77 = readHostLexical(String(tn));
+      ctx.frame.stack.push(
+        lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77,
+      );
+    }
+  }
+};
+
+OP_HANDLERS[80] = (ctx) => {
+  {
+    ctx.frame.stack.push(ctx.rt.__byteveilDynamicHome);
+  }
+};
+
+OP_HANDLERS[88] = (ctx) => {
+  ctx.frame.stack.push(toPropertyKey(pop(ctx.frame.stack)));
+};
+
+OP_HANDLERS[93] = (ctx) => {
+  {
+    // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
+    // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时
+    // 抛 TypeError，否则优化会绕过运行时的常量检查。
+    const src = ctx.r.readOperand();
+    const dst = ctx.r.readOperand();
+    const srcCell = resolveCell(ctx.frame, 0, src);
+    if (!srcCell.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    const dstCell = resolveCell(ctx.frame, 0, dst);
+    if (dstCell.constant === true) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    if (dstCell.fnNameBinding === true) {
+      if (ctx.frame.strict) {
+        throw new TypeError("Assignment to constant variable");
+      }
+      return;
+    }
+    if (dstCell.tdz === true && !dstCell.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    dstCell.value = srcCell.value;
+    dstCell.initialized = true;
+  }
+};
+
+OP_HANDLERS[94] = (ctx) => {
+  {
+    // GET_PROP_CONST：以常量键取属性。
+    const idx94 = ctx.r.readOperand();
+    const key94 = ctx.module.constants[idx94] as PropertyKey;
+    const obj94 = pop(ctx.frame.stack);
+    if (obj94 === null || obj94 === undefined) {
+      throw new TypeError("cannot read property of " + obj94);
+    }
+    // 私有 mangled 成员（__bvP*）：品牌校验。
+    if (typeof key94 === "string" && key94.startsWith("__bvP")) {
+      const o94 = Object(obj94);
+      let owns94 = Object.prototype.hasOwnProperty.call(o94, key94);
+      let p94 = Object.getPrototypeOf(o94);
+      while (!owns94 && p94 !== null) {
+        owns94 = Object.prototype.hasOwnProperty.call(p94, key94);
+        p94 = Object.getPrototypeOf(p94);
+      }
+      if (!owns94) {
+        throw new TypeError(
+          "Byteveil VM: cannot access private member on non-instance",
+        );
+      }
+      ctx.frame.stack.push(getPrivateMember(obj94, key94));
+      return;
+    }
+    // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
+    ctx.frame.stack.push(Reflect.get(Object(obj94), key94, obj94));
+  }
+};
+
+OP_HANDLERS[95] = (ctx) => {
+  {
+    // LOAD_LOCAL2：一次读取两个槽位压栈。
+    const a95 = ctx.r.readOperand();
+    const b95 = ctx.r.readOperand();
+    const ca95 = resolveCell(ctx.frame, 0, a95);
+    const cb95 = resolveCell(ctx.frame, 0, b95);
+    if (!ca95.initialized || !cb95.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    ctx.frame.stack.push(ca95.value, cb95.value);
+  }
+};
+
+OP_HANDLERS[84] = (ctx) => {
+  {
+    const cr84 = pop(ctx.frame.stack);
+    ctx.frame.constructResult = cr84;
+    if (ctx.frame.derived && ctx.frame.brand !== undefined) {
+      addBrand(cr84, ctx.frame.brand);
+    }
+  }
+};
+
+OP_HANDLERS[85] = (ctx) => {
+  {
+    const csargs = pop(ctx.frame.stack);
+    const csfn = pop(ctx.frame.stack);
+    ctx.frame.stack.push(
+      Reflect.construct(csfn, csargs, ctx.frame.newTarget || csfn),
+    );
+  }
+};
+
+OP_HANDLERS[6] = (ctx) => {
+  {
+    const k6 = pop(ctx.frame.stack);
+    const o6 = pop(ctx.frame.stack);
+    if (o6 === null || o6 === undefined) {
+      throw new TypeError("cannot read property of " + o6);
+    }
+    // 私有 mangled 成员（__bvP*）：只有声明类的实例/类本身才能读取，
+    // 否则抛 TypeError（品牌校验），避免内层类访问外层静态私有成员时静默返回 undefined。
+    if (typeof k6 === "string" && k6.startsWith("__bvP")) {
+      const obj6 = Object(o6);
+      let owns6 = Object.prototype.hasOwnProperty.call(obj6, k6);
+      let proto6 = Object.getPrototypeOf(obj6);
+      while (!owns6 && proto6 !== null) {
+        owns6 = Object.prototype.hasOwnProperty.call(proto6, k6);
+        proto6 = Object.getPrototypeOf(proto6);
+      }
+      if (!owns6) {
+        throw new TypeError(
+          "Byteveil VM: cannot access private member on non-instance",
+        );
+      }
+      ctx.frame.stack.push(getPrivateMember(o6, k6));
+      return;
+    }
+    ctx.frame.stack.push(Reflect.get(Object(o6), k6, o6));
+  }
+};
+
+OP_HANDLERS[7] = (ctx) => {
+  {
+    const v7 = pop(ctx.frame.stack);
+    const k7 = pop(ctx.frame.stack);
+    const o7 = pop(ctx.frame.stack);
+    if (o7 === null || o7 === undefined) {
+      throw new TypeError("cannot set property of " + o7);
+    }
+    // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
+    if (typeof k7 === "string" && k7.startsWith("__bvP")) {
+      const obj7 = Object(o7);
+      let owns7 = Object.prototype.hasOwnProperty.call(obj7, k7);
+      let proto7 = Object.getPrototypeOf(obj7);
+      while (!owns7 && proto7 !== null) {
+        owns7 = Object.prototype.hasOwnProperty.call(proto7, k7);
+        proto7 = Object.getPrototypeOf(proto7);
+      }
+      if (!owns7) {
+        throw new TypeError(
+          "Byteveil VM: cannot access private member on non-instance",
+        );
+      }
+    }
+    if (!Reflect.set(Object(o7), k7, v7) && ctx.frame.strict) {
+      throw new TypeError(
+        "Cannot assign to read only property " +
+          String(k7) +
+          " of " +
+          typeof o7,
+      );
+    }
+  }
+};
+
+OP_HANDLERS[8] = (ctx) => {
+  ctx.frame.stack.push(ctx.frame.stack[ctx.frame.stack.length - 1]);
+};
+
+OP_HANDLERS[9] = (ctx) => {
+  pop(ctx.frame.stack);
+};
+
+OP_HANDLERS[10] = (ctx) => {
+  {
+    const r10 = pop(ctx.frame.stack);
+    const l10 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l10 + r10);
+  }
+};
+
+OP_HANDLERS[11] = (ctx) => {
+  {
+    const r11 = pop(ctx.frame.stack);
+    const l11 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l11 - r11);
+  }
+};
+
+OP_HANDLERS[12] = (ctx) => {
+  {
+    const r12 = pop(ctx.frame.stack);
+    const l12 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l12 * r12);
+  }
+};
+
+OP_HANDLERS[13] = (ctx) => {
+  {
+    const r13 = pop(ctx.frame.stack);
+    const l13 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l13 / r13);
+  }
+};
+
+OP_HANDLERS[14] = (ctx) => {
+  {
+    const r14 = pop(ctx.frame.stack);
+    const l14 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l14 === r14);
+  }
+};
+
+OP_HANDLERS[15] = (ctx) => {
+  {
+    const r15 = pop(ctx.frame.stack);
+    const l15 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l15 < r15);
+  }
+};
+
+OP_HANDLERS[16] = (ctx) => {
+  ctx.frame.stack.push(!pop(ctx.frame.stack));
+};
+
+OP_HANDLERS[17] = (ctx) => {
+  ctx.frame.stack.push(-pop(ctx.frame.stack));
+};
+
+OP_HANDLERS[18] = (ctx) => {
+  {
+    const t18 =
+      ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
+    ctx.r.pos = t18;
+  }
+};
+
+OP_HANDLERS[19] = (ctx) => {
+  {
+    const t19 =
+      ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
+    if (!pop(ctx.frame.stack)) {
+      ctx.r.pos = t19;
+    }
+  }
+};
+
+OP_HANDLERS[96] = (ctx) => {
+  {
+    // JUMP_SHORT：i8 相对操作数结束位置。
+    const rel96 = (ctx.r.readU8() << 24) >> 24;
+    ctx.r.pos = ctx.r.pos + rel96;
+  }
+};
+
+OP_HANDLERS[97] = (ctx) => {
+  {
+    const rel97 = (ctx.r.readU8() << 24) >> 24;
+    if (!pop(ctx.frame.stack)) {
+      ctx.r.pos = ctx.r.pos + rel97;
+    }
+  }
+};
+
+OP_HANDLERS[99] = (ctx) => {
+  {
+    // MAKE_CONST：把局部槽标记为不可变绑定。
+    resolveCell(ctx.frame, 0, ctx.r.readOperand()).constant = true;
+  }
+};
+
+OP_HANDLERS[103] = (ctx) => {
+  {
+    // REFRESH_BINDING：为 let/const 循环变量换一个新 Cell，并让当前帧
+    // 指向一张新的环境记录；此前创建的闭包仍持有旧记录，从而各自捕获
+    // 本轮迭代的绑定值（for-of / for-in 的 per-iteration binding）。
+    const idx = ctx.r.readOperand();
+    const oldEnv = ctx.frame.environment;
+    const oldCells = oldEnv.cells;
+    const oldCell = oldCells[idx];
+    const newCells = oldCells.slice();
+    // 同 pushFrame：避免触发 Object.prototype 上的用户 setter。
+    Object.defineProperty(newCells, String(idx), {
+      value: {
+        value: oldCell ? oldCell.value : undefined,
+        initialized: oldCell ? oldCell.initialized : false,
+        constant: oldCell?.constant,
+        tdz: oldCell?.tdz,
+        fnNameBinding: oldCell?.fnNameBinding,
+      },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    ctx.frame.environment = { parent: oldEnv.parent, cells: newCells };
+  }
+};
+
+OP_HANDLERS[104] = (ctx) => {
+  {
+    // MARK_TDZ：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
+    resolveCell(ctx.frame, 0, ctx.r.readOperand()).tdz = true;
+  }
+};
+
+OP_HANDLERS[105] = (ctx) => {
+  {
+    // INIT_BINDING：声明初始化，写入并清除 TDZ。
+    const c105 = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+    c105.value = pop(ctx.frame.stack);
+    c105.initialized = true;
+  }
+};
+
+OP_HANDLERS[20] = (ctx) => {
+  {
+    const argc = ctx.r.readOperand();
+    const argv = ctx.frame.stack.splice(ctx.frame.stack.length - argc, argc);
+    const callee = pop(ctx.frame.stack);
+    const thisArg = pop(ctx.frame.stack);
+    if (isHandle(callee)) {
+      if (isGenerator(ctx.module, callee.functionId)) {
+        ctx.frame.stack.push(
+          makeGeneratorObject(
+            ctx.rt,
+            callee.functionId,
+            callee.environment,
+            thisArg,
+            argv,
+            callee.brand,
+            callee,
+            callee.home,
+          ),
+        );
+      } else if (isAsync(ctx.module, callee.functionId)) {
+        ctx.frame.stack.push(
+          ctx.rt.spawn(
+            callee.functionId,
+            argv,
+            thisArg,
+            callee.environment,
+            callee.home,
+            undefined,
+            callee.brand,
+            callee,
+          ),
+        );
+      } else {
+        const fnMeta = ctx.module.functions[callee.functionId];
+        const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
+        const t20 =
+          isStrict && (thisArg === globalThis || thisArg === ctx.rt.globals)
+            ? undefined
+            : !isStrict && thisArg === undefined
+              ? ctx.rt.globals
+              : thisArg;
+        pushFrame(
+          ctx.frames,
+          ctx.module,
+          callee.functionId,
+          t20,
+          argv,
+          callee.environment,
+          callee.home,
+          undefined,
+          undefined,
+          undefined,
+          callee.brand,
+          callee,
+        );
+      }
+    } else {
+      const fnMeta20 = ctx.module.functions[ctx.frame.functionId];
+      const isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false;
+      if (
+        isStrict20 &&
+        callee === (ctx.rt.globals as Record<string, unknown>).eval &&
+        typeof argv[0] === "string"
+      ) {
+        checkStrictEval(argv[0]);
+      }
+      ctx.frame.stack.push(callHost(callee, thisArg, argv));
+    }
+  }
+};
+
+OP_HANDLERS[21] = (ctx) => {
+  {
+    let rv;
+    if (ctx.frame.derived) {
+      const exp =
+        ctx.frame.stack.length > 0 ? ctx.frame.stack.pop() : undefined;
+      if (exp === undefined) {
+        if (ctx.frame.constructResult === undefined) {
+          throw new ReferenceError(
+            "Byteveil VM: must call super() before returning from a derived constructor",
+          );
+        }
+        rv = ctx.frame.constructResult;
+      } else if (
+        exp === null ||
+        (typeof exp !== "object" && typeof exp !== "function")
+      ) {
+        // 不在此处抛错（会被构造器体内的 try/catch 误捕获），交由构造边界处理。
+        rv = makeDerivedReturn();
+      } else {
+        rv = exp;
+      }
+    } else {
+      const exp =
+        ctx.frame.stack.length > 0 ? ctx.frame.stack.pop() : undefined;
+      // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
+      rv =
+        exp !== null && (typeof exp === "object" || typeof exp === "function")
+          ? exp
+          : ctx.frame.constructResult !== undefined
+            ? ctx.frame.constructResult
+            : exp;
+    }
+    ctx.frames.pop();
+    // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
+    // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
+    if (ctx.frame.isConstruct === true && isDerivedReturn(rv)) {
+      throw new TypeError(
+        "Byteveil VM: derived constructor may only return an object or undefined",
+      );
+    }
+    if (ctx.frames.length > 0) {
+      const parent = ctx.frames[ctx.frames.length - 1]!;
+      parent.stack.push(rv);
+      // 超类构造器帧返回时，把其实例回写到父帧（派生构造器）的
+      // constructResult，避免在父帧无显式返回值时误判"未调用 super()"，
+      // 以及避免 super 属性访问误判"super() 尚未调用"。
+      // 普通函数在 super() 之前设置的 constructResult 会被 SUPER_CALL 重设，
+      // 故只在 constructResult 仍为 undefined 时回写是安全的。
+      if (parent.derived && parent.constructResult === undefined) {
+        parent.constructResult = rv;
+      }
+    } else {
+      ctx.returnValue = rv;
+      return "return";
+    }
+  }
+};
+
+OP_HANDLERS[22] = (ctx) => {
+  throw pop(ctx.frame.stack);
+};
+
+OP_HANDLERS[23] = (_ctx) => {
+  return "return";
+};
+
+OP_HANDLERS[24] = (ctx) => {
+  {
+    const r24 = pop(ctx.frame.stack);
+    const l24 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l24 % r24);
+  }
+};
+
+OP_HANDLERS[59] = (ctx) => {
+  {
+    const r59 = pop(ctx.frame.stack);
+    const l59 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l59 ** r59);
+  }
+};
+
+OP_HANDLERS[25] = (ctx) => {
+  {
+    const r25 = pop(ctx.frame.stack);
+    const l25 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l25 !== r25);
+  }
+};
+
+OP_HANDLERS[26] = (ctx) => {
+  {
+    const r26 = pop(ctx.frame.stack);
+    const l26 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l26 == r26);
+  }
+};
+
+OP_HANDLERS[27] = (ctx) => {
+  {
+    const r27 = pop(ctx.frame.stack);
+    const l27 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l27 != r27);
+  }
+};
+
+OP_HANDLERS[28] = (ctx) => {
+  {
+    const r28 = pop(ctx.frame.stack);
+    const l28 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l28 > r28);
+  }
+};
+
+OP_HANDLERS[29] = (ctx) => {
+  {
+    const r29 = pop(ctx.frame.stack);
+    const l29 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l29 <= r29);
+  }
+};
+
+OP_HANDLERS[30] = (ctx) => {
+  {
+    const r30 = pop(ctx.frame.stack);
+    const l30 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l30 >= r30);
+  }
+};
+
+OP_HANDLERS[31] = (ctx) => {
+  ctx.frame.stack.push(ctx.frame.thisValue);
+};
+
+OP_HANDLERS[32] = (ctx) => {
+  ctx.frame.stack.push({});
+};
+
+OP_HANDLERS[33] = (ctx) => {
+  {
+    const alen = ctx.r.readOperand();
+    ctx.frame.stack.push(new Array(alen));
+  }
+};
+
+OP_HANDLERS[34] = (ctx) => {
+  ctx.frame.stack.push(typeof pop(ctx.frame.stack));
+};
+
+OP_HANDLERS[35] = (ctx) => {
+  pop(ctx.frame.stack);
+  ctx.frame.stack.push(undefined);
+};
+
+OP_HANDLERS[36] = (ctx) => {
+  {
+    const d36 = ctx.r.readOperand();
+    const s36 = ctx.r.readOperand();
+    const c36 = resolveCell(ctx.frame, d36, s36);
+    if (!c36.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    ctx.frame.stack.push(c36.value);
+  }
+};
+
+OP_HANDLERS[37] = (ctx) => {
+  {
+    const d37 = ctx.r.readOperand();
+    const s37 = ctx.r.readOperand();
+    const c37 = resolveCell(ctx.frame, d37, s37);
+    if (c37.constant === true) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
+    if (c37.fnNameBinding === true) {
+      const v37 = pop(ctx.frame.stack);
+      if (ctx.frame.strict) {
+        throw new TypeError("Assignment to constant variable");
+      }
+      void v37;
+      return;
+    }
+    if (c37.tdz === true && !c37.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    c37.value = pop(ctx.frame.stack);
+    c37.initialized = true;
+  }
+};
+
+OP_HANDLERS[38] = (ctx) => {
+  {
+    const f38 = ctx.r.readOperand();
+    const isArrow38 = (ctx.module.functions[f38]!.flags & 8) !== 0;
+    ctx.rt.funcEnvByFid[f38] = ctx.frame.environment;
+    ctx.frame.stack.push(
+      ctx.rt.makeFunction(
+        f38,
+        ctx.frame.environment,
+        isArrow38 ? ctx.frame.homeObject : undefined,
+        ctx.frame.brand,
+      ),
+    );
+  }
+};
+
+OP_HANDLERS[39] = (ctx) => {
+  {
+    const rs = ctx.r.readOperand();
+    ctx.frame.stack.push(ctx.frame.args.slice(rs));
+  }
+};
+
+OP_HANDLERS[41] = (ctx) => {
+  {
+    const cc = ctx.r.readOperand();
+    const cargs = ctx.frame.stack.splice(ctx.frame.stack.length - cc, cc);
+    const ccallee = pop(ctx.frame.stack);
+    if (isClassHandle(ccallee)) {
+      const cmeta = ccallee[CLASS_META];
+      const inst = Object.create(ccallee.prototype);
+      const home = Object.getPrototypeOf(ccallee.prototype);
+      if (cmeta.ctor !== NO_NAME) {
+        if (isAsync(ctx.module, cmeta.ctor)) {
+          ctx.frame.stack.push(
+            ctx.rt.spawn(
+              cmeta.ctor,
+              cargs,
+              inst,
+              cmeta.ctorEnv,
+              home,
+              ccallee,
+              ccallee.prototype,
+            ),
+          );
+        } else {
+          pushFrame(
+            ctx.frames,
+            ctx.module,
+            cmeta.ctor,
+            inst,
+            cargs,
+            cmeta.ctorEnv,
+            home,
+            ccallee,
+            undefined,
+            undefined,
+            ccallee.prototype,
+            ccallee,
+          );
+          const ctorFrame = ctx.frames[ctx.frames.length - 1]!;
+          ctorFrame.isConstruct = true;
+          ctorFrame.constructResult =
+            (ctx.module.functions[cmeta.ctor]!.flags & 16) !== 0
+              ? undefined
+              : inst;
+        }
+      } else if (cmeta.superCtor !== undefined) {
+        const sp = cmeta.superCtor;
+        if (isClassHandle(sp) && sp[CLASS_META].ctor !== NO_NAME) {
+          const spmeta = sp[CLASS_META];
+          const sphome = Object.getPrototypeOf(sp.prototype);
+          const sres = ctx.rt.callSync(
+            spmeta.ctor,
+            spmeta.ctorEnv,
+            inst,
+            cargs,
+            sphome,
+            ccallee,
+            sp.prototype,
+          );
+          const sresObj =
+            (typeof sres === "object" && sres !== null) ||
+            typeof sres === "function"
+              ? sres
+              : inst;
+          addBrand(sresObj, ccallee.prototype);
+          ctx.frame.stack.push(sresObj);
+        } else {
+          const nativeRes = Reflect.construct(
+            sp as Function,
+            cargs,
+            ccallee as unknown as Function,
+          );
+          addBrand(nativeRes, ccallee.prototype);
+          ctx.frame.stack.push(nativeRes);
+        }
+      } else {
+        addBrand(inst, ccallee.prototype);
+        ctx.frame.stack.push(inst);
+      }
+    } else if (typeof ccallee === "function") {
+      // 生成器 / 异步函数不可作为构造器：new g() 抛 TypeError。
+      if (
+        isHandle(ccallee) &&
+        (isGenerator(ctx.module, ccallee.functionId) ||
+          isAsync(ctx.module, ccallee.functionId))
+      ) {
+        throw new TypeError("Byteveil VM: function is not a constructor");
+      }
+      ctx.frame.stack.push(Reflect.construct(ccallee, cargs));
+    } else {
+      throw new TypeError("Byteveil VM: construct target is not constructible");
+    }
+  }
+};
+
+OP_HANDLERS[72] = (ctx) => {
+  ctx.frame.stack.push(ctx.frame.newTarget);
+};
+
+OP_HANDLERS[75] = (ctx) => {
+  ctx.frame.stack.push(ctx.rt.importMeta);
+};
+
+OP_HANDLERS[76] = (ctx) => {
+  {
+    const a76 = ctx.r.readOperand();
+    const v76 = ctx.frame.stack.splice(ctx.frame.stack.length - a76, a76);
+    ctx.frame.stack.push(ctx.rt.importFn(v76[0], v76[1]));
+  }
+};
+
+OP_HANDLERS[73] = (ctx) => {
+  {
+    const scargc = ctx.r.readOperand();
+    const scargv = ctx.frame.stack.splice(
+      ctx.frame.stack.length - scargc,
+      scargc,
+    );
+    const sccallee = pop(ctx.frame.stack);
+    const scthis = pop(ctx.frame.stack);
+    // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
+    // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
+    const thisWasInitialized = ctx.frame.constructResult !== undefined;
+    if (isClassHandle(sccallee) && sccallee[CLASS_META].ctor !== NO_NAME) {
+      const smeta = sccallee[CLASS_META];
+      const schome = Object.getPrototypeOf(sccallee.prototype);
+      const scmeta = ctx.module.functions[smeta.ctor];
+      pushFrame(
+        ctx.frames,
+        ctx.module,
+        smeta.ctor,
+        scthis,
+        scargv,
+        smeta.ctorEnv,
+        schome,
+        ctx.frame.newTarget,
+        undefined,
+        undefined,
+        sccallee.prototype,
+        sccallee,
+      );
+      ctx.frames[ctx.frames.length - 1]!.constructResult =
+        (scmeta!.flags & 16) !== 0 ? undefined : scthis;
+    } else if (typeof sccallee === "function") {
+      const scres = Reflect.construct(
+        sccallee,
+        scargv,
+        ctx.frame.newTarget || sccallee,
+      );
+      ctx.frame.thisValue = scres;
+      ctx.frame.constructResult = scres;
+      ctx.frame.stack.push(scres);
+    } else {
+      ctx.frame.stack.push(callHost(sccallee, scthis, scargv));
+    }
+    if (thisWasInitialized) {
+      throw new ReferenceError(
+        "Byteveil VM: super() called after this was initialized",
+      );
+    }
+  }
+};
+
+OP_HANDLERS[60] = (ctx) => {
+  ctx.frame.stack.push(+pop(ctx.frame.stack));
+};
+
+OP_HANDLERS[109] = (ctx) => {
+  ctx.frame.stack.push(toNumeric(pop(ctx.frame.stack)));
+};
+
+OP_HANDLERS[110] = (ctx) => {
+  {
+    const v110 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(
+      typeof v110 === "bigint" ? v110 + 1n : (v110 as number) + 1,
+    );
+  }
+};
+
+OP_HANDLERS[111] = (ctx) => {
+  {
+    const v111 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(
+      typeof v111 === "bigint" ? v111 - 1n : (v111 as number) - 1,
+    );
+  }
+};
+
+OP_HANDLERS[112] = (ctx) => {
+  {
+    const site112 = ctx.r.readOperand();
+    ctx.frame.stack.push(ctx.rt.templateCache.get(site112));
+  }
+};
+
+OP_HANDLERS[113] = (ctx) => {
+  {
+    const site113 = ctx.r.readOperand();
+    const tmpl113 = pop(ctx.frame.stack);
+    ctx.rt.templateCache.set(site113, tmpl113);
+    ctx.frame.stack.push(tmpl113);
+  }
+};
+
+OP_HANDLERS[116] = (ctx) => {
+  {
+    const slot116 = ctx.r.readOperand();
+    const cell116 = ctx.frame.environment.cells[slot116];
+    ctx.frame.stack.push(
+      cell116 !== undefined && cell116.initialized ? cell116.value : undefined,
+    );
+  }
+};
+
+OP_HANDLERS[114] = (ctx) => {
+  {
+    const raw114 = pop(ctx.frame.stack) as unknown[];
+    const cooked114 = pop(ctx.frame.stack) as unknown[];
+    Object.freeze(raw114);
+    Object.defineProperty(cooked114, "raw", {
+      value: raw114,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+    Object.freeze(cooked114);
+    ctx.frame.stack.push(cooked114);
+  }
+};
+
+OP_HANDLERS[43] = (ctx) => {
+  {
+    const i43 = ctx.r.readOperand();
+    const l43 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l43 + (ctx.module.constants[i43] as number));
+  }
+};
+
+OP_HANDLERS[44] = (ctx) => {
+  {
+    const i44 = ctx.r.readOperand();
+    const l44 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l44 - (ctx.module.constants[i44] as number));
+  }
+};
+
+OP_HANDLERS[45] = (ctx) => {
+  {
+    const i45 = ctx.r.readOperand();
+    const l45 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l45 * (ctx.module.constants[i45] as number));
+  }
+};
+
+OP_HANDLERS[46] = (ctx) => {
+  {
+    const i46 = ctx.r.readOperand();
+    const l46 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l46 / (ctx.module.constants[i46] as number));
+  }
+};
+
+OP_HANDLERS[47] = (ctx) => {
+  {
+    const i47 = ctx.r.readOperand();
+    const l47 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l47 % (ctx.module.constants[i47] as number));
+  }
+};
+
+OP_HANDLERS[48] = (ctx) => {
+  {
+    const r48 = pop(ctx.frame.stack);
+    const l48 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l48 & r48);
+  }
+};
+
+OP_HANDLERS[49] = (ctx) => {
+  {
+    const r49 = pop(ctx.frame.stack);
+    const l49 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l49 | r49);
+  }
+};
+
+OP_HANDLERS[50] = (ctx) => {
+  {
+    const r50 = pop(ctx.frame.stack);
+    const l50 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l50 ^ r50);
+  }
+};
+
+OP_HANDLERS[51] = (ctx) => {
+  {
+    const r51 = pop(ctx.frame.stack);
+    const l51 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l51 << r51);
+  }
+};
+
+OP_HANDLERS[52] = (ctx) => {
+  {
+    const r52 = pop(ctx.frame.stack);
+    const l52 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l52 >> r52);
+  }
+};
+
+OP_HANDLERS[53] = (ctx) => {
+  {
+    const r53 = pop(ctx.frame.stack);
+    const l53 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l53 >>> r53);
+  }
+};
+
+OP_HANDLERS[54] = (ctx) => {
+  ctx.frame.stack.push(~pop(ctx.frame.stack));
+};
+
+OP_HANDLERS[55] = (ctx) => {
+  {
+    const r55 = pop(ctx.frame.stack);
+    const l55 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l55 instanceof r55);
+  }
+};
+
+OP_HANDLERS[56] = (ctx) => {
+  {
+    const r56 = pop(ctx.frame.stack);
+    const l56 = pop(ctx.frame.stack);
+    ctx.frame.stack.push(l56 in r56);
+  }
+};
+
+OP_HANDLERS[57] = (ctx) => {
+  {
+    const k57 = pop(ctx.frame.stack);
+    const o57 = pop(ctx.frame.stack);
+    // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
+    if (o57 === null || o57 === undefined) {
+      throw new TypeError("Cannot convert undefined or null to object");
+    }
+    const target57 = Object(o57);
+    const deleted57 = Reflect.deleteProperty(target57, k57);
+    if (ctx.frame.strict && !deleted57) {
+      throw new TypeError(
+        `Cannot delete property '${String(k57)}' of ${String(o57)}`,
+      );
+    }
+    ctx.frame.stack.push(deleted57);
+  }
+};
+
+OP_HANDLERS[70] = (ctx) => {
+  {
+    const isAsync70 = ctx.r.readOperand() === 1;
+    const res70 = pop(ctx.frame.stack);
+    if (res70 === null || res70 === undefined) {
+      // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
+      ctx.frame.stack.push(null);
+      return;
+    }
+    // 非对象原始值不能作为 using 资源：CreateDisposableResource 会抛 TypeError。
+    // 函数也是对象，允许通过。
+    if (typeof res70 !== "object" && typeof res70 !== "function") {
+      throw new TypeError(
+        "Byteveil VM: resource must be an object or null/undefined",
+      );
+    }
+    const dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose;
+    const disp70 = res70[dispKey70];
+    if (!isHandle(disp70) && typeof disp70 !== "function") {
+      throw new TypeError(
+        "Byteveil VM: resource has no " +
+          (isAsync70 ? "Symbol.asyncDispose" : "Symbol.dispose") +
+          " method",
+      );
+    }
+    ctx.frame.stack.push(disp70);
+  }
+};
+
+OP_HANDLERS[58] = (ctx) => {
+  {
+    let ai = ctx.frames.length - 1;
+    while (ai > 0 && ctx.frames[ai]!.isArrow) {
+      ai--;
+    }
+    const af = ctx.frames[ai]!;
+    if (!af.argumentsObject) {
+      const fn58 = ctx.module.functions[af.functionId];
+      const mapped58 = !!fn58 && (fn58.flags & 64) !== 0;
+      const cells58 = mapped58
+        ? af.environment.cells.slice(
+            0,
+            Math.min(fn58.paramCount, af.args.length),
+          )
+        : undefined;
+      af.argumentsObject = makeArgumentsObject(
+        af.args,
+        af.strict,
+        cells58,
+        af.callee,
+      );
+    }
+    ctx.frame.stack.push(af.argumentsObject);
+  }
+};
+
+OP_HANDLERS[102] = (ctx) => {
+  {
+    // CHECK_DISPOSE_ERROR：正常完成路径释放阶段若捕获到异常，按规范
+    // 折叠成 SuppressedError 链后抛出；body 正常完成（completion=undefined）
+    // 时首个异常直接成为最终异常，不会自抑制。
+    const pending = ctx.frame.disposeErrors;
+    if (pending !== undefined && pending.length > 0) {
+      ctx.frame.disposeErrors = undefined;
+      throw foldDisposeErrors(ctx.rt, undefined, pending);
+    }
+  }
+};
+
+OP_HANDLERS[107] = (ctx) => {
+  {
+    // for-in 键快照：自身 + 原型链的可枚举字符串键，null/undefined 为空。
+    ctx.frame.stack.push(forInKeys(pop(ctx.frame.stack)));
+  }
+};
+
+OP_HANDLERS[108] = (ctx) => {
+  {
+    // INIT_FN_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
+    const slot108 = ctx.r.readOperand();
+    const c108 = resolveCell(ctx.frame, 0, slot108);
+    c108.value = ctx.frame.callee;
+    c108.initialized = true;
+    c108.fnNameBinding = true;
+  }
+};
+
+/**
  * 读取宿主 realm 的全局词法绑定。
  *
  * VM 编译的脚本看不到在同一 realm 里用原生脚本声明的顶层 `let` / `const`
@@ -444,6 +1667,14 @@ function* run(
       callee,
     );
   }
+  const ctx: OpDispatchContext = {
+    rt,
+    frame: undefined as unknown as VMFrame,
+    r: undefined as unknown as BytecodeReader,
+    module,
+    frames,
+    returnValue: undefined,
+  };
   while (frames.length > 0) {
     const frame = frames[frames.length - 1]!;
     const r = frame.reader;
@@ -464,1228 +1695,206 @@ function* run(
       }
       continue;
     }
+    ctx.rt = rt;
+    ctx.frame = frame;
+    ctx.r = r;
+    ctx.module = module;
+    ctx.frames = frames;
+    ctx.returnValue = undefined;
     const op = r.readU8();
     try {
-      switch (op) {
-        case 0:
-          break;
-        case 1: {
-          const idx = r.readOperand();
-          if (idx >= module.constants.length) {
-            throw new Error("constant index out of range");
-          }
-          frame.stack.push(module.constants[idx]);
-          break;
-        }
-        case 2:
-          frame.stack.push(undefined);
-          break;
-        case 3: {
-          const s3 = r.readOperand();
-          const c3 = resolveCell(frame, 0, s3);
-          if (!c3.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          frame.stack.push(c3.value);
-          break;
-        }
-        case 4: {
-          const s4 = r.readOperand();
-          const c4 = resolveCell(frame, 0, s4);
-          if (c4.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
-          if (c4.fnNameBinding === true) {
-            const v4 = pop(frame.stack);
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            void v4;
+      const handler = OP_HANDLERS[op];
+      if (handler) {
+        const result = handler(ctx);
+        if (result === "return") return ctx.returnValue!;
+      } else {
+        switch (op) {
+          case 42: {
+            const av = pop(frame.stack);
+            const ar = yield av;
+            if (ar instanceof ReturnSignal) throw ar;
+            frame.stack.push(ar);
             break;
           }
-          // TDZ：对 let/const/class 绑定赋值时，若尚未初始化则抛 ReferenceError。
-          if (c4.tdz === true && !c4.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          c4.value = pop(frame.stack);
-          c4.initialized = true;
-          break;
-        }
-        case 5: {
-          const ni = r.readOperand();
-          const gname = module.constants[ni];
-          if (typeof gname !== "string") {
-            throw new Error("invalid global name index");
-          }
-          if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, gname)) {
-            const fid5 = rt.nameToFunc[gname]!;
-            frame.stack.push(
-              rt.makeFunction(fid5, rt.funcEnvByFid[fid5] ?? frame.environment),
-            );
-          } else if (gname in rt.globals) {
-            frame.stack.push(Reflect.get(rt.globals, gname));
-          } else {
-            // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
-            // 只在 realm 的全局词法环境里，用间接 eval 读取。
-            const lx5 = readHostLexical(gname);
-            if (lx5 === LEXICAL_NOT_FOUND) {
-              throw new ReferenceError(gname + " is not defined");
-            }
-            frame.stack.push(lx5 as Value);
-          }
-          break;
-        }
-        case 118: {
-          // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
-          const n118 = module.constants[r.readOperand()];
-          if (typeof n118 !== "string") {
-            throw new Error("invalid global name index");
-          }
-          Reflect.set(rt.globals, n118, pop(frame.stack));
-          break;
-        }
-        case 117: {
-          // DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明。
-          // 不存在时创建不可配置、可写、可枚举的属性；已存在且可配置时收紧为不可配置。
-          const n117 = module.constants[r.readOperand()];
-          if (typeof n117 !== "string") {
-            throw new Error("invalid global name index");
-          }
-          const desc117 = Object.getOwnPropertyDescriptor(rt.globals, n117);
-          if (desc117 === undefined) {
-            if (!Object.isExtensible(rt.globals)) {
-              throw new TypeError(
-                "Cannot declare global property on a non-extensible object",
-              );
-            }
-            Object.defineProperty(rt.globals, n117, {
-              value: undefined,
-              writable: true,
-              enumerable: true,
-              configurable: false,
-            });
-          } else if (desc117.configurable === true) {
-            // 保留既有值与可写 / 可枚举性，仅把属性收紧为不可配置。
-            Object.defineProperty(rt.globals, n117, { configurable: false });
-          }
-          break;
-        }
-        case 77: {
-          const tn = pop(frame.stack);
-          if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, tn)) {
-            frame.stack.push("function");
-          } else if (tn in rt.globals) {
-            frame.stack.push(typeof Reflect.get(rt.globals, tn));
-          } else {
-            const lx77 = readHostLexical(String(tn));
-            frame.stack.push(
-              lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77,
-            );
-          }
-          break;
-        }
-        case 80: {
-          frame.stack.push(rt.__byteveilDynamicHome);
-          break;
-        }
-        case 88:
-          frame.stack.push(toPropertyKey(pop(frame.stack)));
-          break;
-        case 93: {
-          // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
-          // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时
-          // 抛 TypeError，否则优化会绕过运行时的常量检查。
-          const src = r.readOperand();
-          const dst = r.readOperand();
-          const srcCell = resolveCell(frame, 0, src);
-          if (!srcCell.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const dstCell = resolveCell(frame, 0, dst);
-          if (dstCell.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (dstCell.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
+          case 61: {
+            const yv = pop(frame.stack);
+            const ys = yield { type: "yield", value: yv };
+            if (ys instanceof ReturnSignal) throw ys;
+            frame.stack.push(ys);
             break;
           }
-          if (dstCell.tdz === true && !dstCell.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          dstCell.value = srcCell.value;
-          dstCell.initialized = true;
-          break;
-        }
-        case 94: {
-          // GET_PROP_CONST：以常量键取属性。
-          const idx94 = r.readOperand();
-          const key94 = module.constants[idx94] as PropertyKey;
-          const obj94 = pop(frame.stack);
-          if (obj94 === null || obj94 === undefined) {
-            throw new TypeError("cannot read property of " + obj94);
-          }
-          // 私有 mangled 成员（__bvP*）：品牌校验。
-          if (typeof key94 === "string" && key94.startsWith("__bvP")) {
-            const o94 = Object(obj94);
-            let owns94 = Object.prototype.hasOwnProperty.call(o94, key94);
-            let p94 = Object.getPrototypeOf(o94);
-            while (!owns94 && p94 !== null) {
-              owns94 = Object.prototype.hasOwnProperty.call(p94, key94);
-              p94 = Object.getPrototypeOf(p94);
+          case 74: {
+            const ydi = pop(frame.stack);
+            const ydm = Reflect.get(Object(ydi), Symbol.iterator);
+            if (typeof ydm !== "function") {
+              throw new TypeError("Byteveil VM: value is not iterable");
             }
-            if (!owns94) {
-              throw new TypeError(
-                "Byteveil VM: cannot access private member on non-instance",
-              );
-            }
-            frame.stack.push(getPrivateMember(obj94, key94));
-            break;
-          }
-          // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
-          frame.stack.push(Reflect.get(Object(obj94), key94, obj94));
-          break;
-        }
-        case 95: {
-          // LOAD_LOCAL2：一次读取两个槽位压栈。
-          const a95 = r.readOperand();
-          const b95 = r.readOperand();
-          const ca95 = resolveCell(frame, 0, a95);
-          const cb95 = resolveCell(frame, 0, b95);
-          if (!ca95.initialized || !cb95.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          frame.stack.push(ca95.value, cb95.value);
-          break;
-        }
-        case 84: {
-          const cr84 = pop(frame.stack);
-          frame.constructResult = cr84;
-          if (frame.derived && frame.brand !== undefined) {
-            addBrand(cr84, frame.brand);
-          }
-          break;
-        }
-        case 85: {
-          const csargs = pop(frame.stack);
-          const csfn = pop(frame.stack);
-          frame.stack.push(
-            Reflect.construct(csfn, csargs, frame.newTarget || csfn),
-          );
-          break;
-        }
-        case 6: {
-          const k6 = pop(frame.stack);
-          const o6 = pop(frame.stack);
-          if (o6 === null || o6 === undefined) {
-            throw new TypeError("cannot read property of " + o6);
-          }
-          // 私有 mangled 成员（__bvP*）：只有声明类的实例/类本身才能读取，
-          // 否则抛 TypeError（品牌校验），避免内层类访问外层静态私有成员时静默返回 undefined。
-          if (typeof k6 === "string" && k6.startsWith("__bvP")) {
-            const obj6 = Object(o6);
-            let owns6 = Object.prototype.hasOwnProperty.call(obj6, k6);
-            let proto6 = Object.getPrototypeOf(obj6);
-            while (!owns6 && proto6 !== null) {
-              owns6 = Object.prototype.hasOwnProperty.call(proto6, k6);
-              proto6 = Object.getPrototypeOf(proto6);
-            }
-            if (!owns6) {
-              throw new TypeError(
-                "Byteveil VM: cannot access private member on non-instance",
-              );
-            }
-            frame.stack.push(getPrivateMember(o6, k6));
-            break;
-          }
-          frame.stack.push(Reflect.get(Object(o6), k6, o6));
-          break;
-        }
-        case 7: {
-          const v7 = pop(frame.stack);
-          const k7 = pop(frame.stack);
-          const o7 = pop(frame.stack);
-          if (o7 === null || o7 === undefined) {
-            throw new TypeError("cannot set property of " + o7);
-          }
-          // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
-          if (typeof k7 === "string" && k7.startsWith("__bvP")) {
-            const obj7 = Object(o7);
-            let owns7 = Object.prototype.hasOwnProperty.call(obj7, k7);
-            let proto7 = Object.getPrototypeOf(obj7);
-            while (!owns7 && proto7 !== null) {
-              owns7 = Object.prototype.hasOwnProperty.call(proto7, k7);
-              proto7 = Object.getPrototypeOf(proto7);
-            }
-            if (!owns7) {
-              throw new TypeError(
-                "Byteveil VM: cannot access private member on non-instance",
-              );
-            }
-          }
-          if (!Reflect.set(Object(o7), k7, v7) && frame.strict) {
-            throw new TypeError(
-              "Cannot assign to read only property " +
-                String(k7) +
-                " of " +
-                typeof o7,
-            );
-          }
-          break;
-        }
-        case 8:
-          frame.stack.push(frame.stack[frame.stack.length - 1]);
-          break;
-        case 9:
-          pop(frame.stack);
-          break;
-        case 10: {
-          const r10 = pop(frame.stack);
-          const l10 = pop(frame.stack);
-          frame.stack.push(l10 + r10);
-          break;
-        }
-        case 11: {
-          const r11 = pop(frame.stack);
-          const l11 = pop(frame.stack);
-          frame.stack.push(l11 - r11);
-          break;
-        }
-        case 12: {
-          const r12 = pop(frame.stack);
-          const l12 = pop(frame.stack);
-          frame.stack.push(l12 * r12);
-          break;
-        }
-        case 13: {
-          const r13 = pop(frame.stack);
-          const l13 = pop(frame.stack);
-          frame.stack.push(l13 / r13);
-          break;
-        }
-        case 14: {
-          const r14 = pop(frame.stack);
-          const l14 = pop(frame.stack);
-          frame.stack.push(l14 === r14);
-          break;
-        }
-        case 15: {
-          const r15 = pop(frame.stack);
-          const l15 = pop(frame.stack);
-          frame.stack.push(l15 < r15);
-          break;
-        }
-        case 16:
-          frame.stack.push(!pop(frame.stack));
-          break;
-        case 17:
-          frame.stack.push(-pop(frame.stack));
-          break;
-        case 18: {
-          const t18 = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          r.pos = t18;
-          break;
-        }
-        case 19: {
-          const t19 = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!pop(frame.stack)) {
-            r.pos = t19;
-          }
-          break;
-        }
-        case 96: {
-          // JUMP_SHORT：i8 相对操作数结束位置。
-          const rel96 = (r.readU8() << 24) >> 24;
-          r.pos = r.pos + rel96;
-          break;
-        }
-        case 97: {
-          const rel97 = (r.readU8() << 24) >> 24;
-          if (!pop(frame.stack)) {
-            r.pos = r.pos + rel97;
-          }
-          break;
-        }
-        case 99: {
-          // MAKE_CONST：把局部槽标记为不可变绑定。
-          resolveCell(frame, 0, r.readOperand()).constant = true;
-          break;
-        }
-        case 103: {
-          // REFRESH_BINDING：为 let/const 循环变量换一个新 Cell，并让当前帧
-          // 指向一张新的环境记录；此前创建的闭包仍持有旧记录，从而各自捕获
-          // 本轮迭代的绑定值（for-of / for-in 的 per-iteration binding）。
-          const idx = r.readOperand();
-          const oldEnv = frame.environment;
-          const oldCells = oldEnv.cells;
-          const oldCell = oldCells[idx];
-          const newCells = oldCells.slice();
-          // 同 pushFrame：避免触发 Object.prototype 上的用户 setter。
-          Object.defineProperty(newCells, String(idx), {
-            value: {
-              value: oldCell ? oldCell.value : undefined,
-              initialized: oldCell ? oldCell.initialized : false,
-              constant: oldCell?.constant,
-              tdz: oldCell?.tdz,
-              fnNameBinding: oldCell?.fnNameBinding,
-            },
-            writable: true,
-            enumerable: true,
-            configurable: true,
-          });
-          frame.environment = { parent: oldEnv.parent, cells: newCells };
-          break;
-        }
-        case 104: {
-          // MARK_TDZ：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
-          resolveCell(frame, 0, r.readOperand()).tdz = true;
-          break;
-        }
-        case 105: {
-          // INIT_BINDING：声明初始化，写入并清除 TDZ。
-          const c105 = resolveCell(frame, 0, r.readOperand());
-          c105.value = pop(frame.stack);
-          c105.initialized = true;
-          break;
-        }
-        case 20: {
-          const argc = r.readOperand();
-          const argv = frame.stack.splice(frame.stack.length - argc, argc);
-          const callee = pop(frame.stack);
-          const thisArg = pop(frame.stack);
-          if (isHandle(callee)) {
-            if (isGenerator(module, callee.functionId)) {
-              frame.stack.push(
-                makeGeneratorObject(
-                  rt,
-                  callee.functionId,
-                  callee.environment,
-                  thisArg,
-                  argv,
-                  callee.brand,
-                  callee,
-                  callee.home,
-                ),
-              );
-            } else if (isAsync(module, callee.functionId)) {
-              frame.stack.push(
-                rt.spawn(
-                  callee.functionId,
-                  argv,
-                  thisArg,
-                  callee.environment,
-                  callee.home,
-                  undefined,
-                  callee.brand,
-                  callee,
-                ),
-              );
-            } else {
-              const fnMeta = module.functions[callee.functionId];
-              const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
-              const t20 =
-                isStrict && (thisArg === globalThis || thisArg === rt.globals)
-                  ? undefined
-                  : !isStrict && thisArg === undefined
-                    ? rt.globals
-                    : thisArg;
-              pushFrame(
-                frames,
-                module,
-                callee.functionId,
-                t20,
-                argv,
-                callee.environment,
-                callee.home,
-                undefined,
-                undefined,
-                undefined,
-                callee.brand,
-                callee,
-              );
-            }
-          } else {
-            const fnMeta20 = module.functions[frame.functionId];
-            const isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false;
+            const ydit = Reflect.apply(ydm, ydi, []);
             if (
-              isStrict20 &&
-              callee === (rt.globals as Record<string, unknown>).eval &&
-              typeof argv[0] === "string"
+              ydit === null ||
+              (typeof ydit !== "object" && typeof ydit !== "function")
             ) {
-              checkStrictEval(argv[0]);
+              throw new TypeError("Byteveil VM: iterator is not an object");
             }
-            frame.stack.push(callHost(callee, thisArg, argv));
-          }
-          break;
-        }
-        case 21: {
-          let rv;
-          if (frame.derived) {
-            const exp = frame.stack.length > 0 ? frame.stack.pop() : undefined;
-            if (exp === undefined) {
-              if (frame.constructResult === undefined) {
-                throw new ReferenceError(
-                  "Byteveil VM: must call super() before returning from a derived constructor",
-                );
-              }
-              rv = frame.constructResult;
-            } else if (
-              exp === null ||
-              (typeof exp !== "object" && typeof exp !== "function")
-            ) {
-              // 不在此处抛错（会被构造器体内的 try/catch 误捕获），交由构造边界处理。
-              rv = makeDerivedReturn();
-            } else {
-              rv = exp;
+            const ydn = Reflect.get(Object(ydit), "next");
+            if (typeof ydn !== "function") {
+              throw new TypeError("Byteveil VM: iterator has no next method");
             }
-          } else {
-            const exp = frame.stack.length > 0 ? frame.stack.pop() : undefined;
-            // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
-            rv =
-              exp !== null &&
-              (typeof exp === "object" || typeof exp === "function")
-                ? exp
-                : frame.constructResult !== undefined
-                  ? frame.constructResult
-                  : exp;
-          }
-          frames.pop();
-          // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
-          // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
-          if (frame.isConstruct === true && isDerivedReturn(rv)) {
-            throw new TypeError(
-              "Byteveil VM: derived constructor may only return an object or undefined",
-            );
-          }
-          if (frames.length > 0) {
-            const parent = frames[frames.length - 1]!;
-            parent.stack.push(rv);
-            // 超类构造器帧返回时，把其实例回写到父帧（派生构造器）的
-            // constructResult，避免在父帧无显式返回值时误判"未调用 super()"，
-            // 以及避免 super 属性访问误判"super() 尚未调用"。
-            // 普通函数在 super() 之前设置的 constructResult 会被 SUPER_CALL 重设，
-            // 故只在 constructResult 仍为 undefined 时回写是安全的。
-            if (parent.derived && parent.constructResult === undefined) {
-              parent.constructResult = rv;
-            }
-          } else {
-            return rv;
-          }
-          break;
-        }
-        case 22:
-          throw pop(frame.stack);
-        case 23:
-          return undefined;
-        case 24: {
-          const r24 = pop(frame.stack);
-          const l24 = pop(frame.stack);
-          frame.stack.push(l24 % r24);
-          break;
-        }
-        case 59: {
-          const r59 = pop(frame.stack);
-          const l59 = pop(frame.stack);
-          frame.stack.push(l59 ** r59);
-          break;
-        }
-        case 25: {
-          const r25 = pop(frame.stack);
-          const l25 = pop(frame.stack);
-          frame.stack.push(l25 !== r25);
-          break;
-        }
-        case 26: {
-          const r26 = pop(frame.stack);
-          const l26 = pop(frame.stack);
-          frame.stack.push(l26 == r26);
-          break;
-        }
-        case 27: {
-          const r27 = pop(frame.stack);
-          const l27 = pop(frame.stack);
-          frame.stack.push(l27 != r27);
-          break;
-        }
-        case 28: {
-          const r28 = pop(frame.stack);
-          const l28 = pop(frame.stack);
-          frame.stack.push(l28 > r28);
-          break;
-        }
-        case 29: {
-          const r29 = pop(frame.stack);
-          const l29 = pop(frame.stack);
-          frame.stack.push(l29 <= r29);
-          break;
-        }
-        case 30: {
-          const r30 = pop(frame.stack);
-          const l30 = pop(frame.stack);
-          frame.stack.push(l30 >= r30);
-          break;
-        }
-        case 31:
-          frame.stack.push(frame.thisValue);
-          break;
-        case 32:
-          frame.stack.push({});
-          break;
-        case 33: {
-          const alen = r.readOperand();
-          frame.stack.push(new Array(alen));
-          break;
-        }
-        case 34:
-          frame.stack.push(typeof pop(frame.stack));
-          break;
-        case 35:
-          pop(frame.stack);
-          frame.stack.push(undefined);
-          break;
-        case 36: {
-          const d36 = r.readOperand();
-          const s36 = r.readOperand();
-          const c36 = resolveCell(frame, d36, s36);
-          if (!c36.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          frame.stack.push(c36.value);
-          break;
-        }
-        case 37: {
-          const d37 = r.readOperand();
-          const s37 = r.readOperand();
-          const c37 = resolveCell(frame, d37, s37);
-          if (c37.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
-          if (c37.fnNameBinding === true) {
-            const v37 = pop(frame.stack);
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            void v37;
-            break;
-          }
-          if (c37.tdz === true && !c37.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          c37.value = pop(frame.stack);
-          c37.initialized = true;
-          break;
-        }
-        case 38: {
-          const f38 = r.readOperand();
-          const isArrow38 = (module.functions[f38]!.flags & 8) !== 0;
-          rt.funcEnvByFid[f38] = frame.environment;
-          frame.stack.push(
-            rt.makeFunction(
-              f38,
-              frame.environment,
-              isArrow38 ? frame.homeObject : undefined,
-              frame.brand,
-            ),
-          );
-          break;
-        }
-        case 39: {
-          const rs = r.readOperand();
-          frame.stack.push(frame.args.slice(rs));
-          break;
-        }
-        case 41: {
-          const cc = r.readOperand();
-          const cargs = frame.stack.splice(frame.stack.length - cc, cc);
-          const ccallee = pop(frame.stack);
-          if (isClassHandle(ccallee)) {
-            const cmeta = ccallee[CLASS_META];
-            const inst = Object.create(ccallee.prototype);
-            const home = Object.getPrototypeOf(ccallee.prototype);
-            if (cmeta.ctor !== NO_NAME) {
-              if (isAsync(module, cmeta.ctor)) {
-                frame.stack.push(
-                  rt.spawn(
-                    cmeta.ctor,
-                    cargs,
-                    inst,
-                    cmeta.ctorEnv,
-                    home,
-                    ccallee,
-                    ccallee.prototype,
-                  ),
-                );
-              } else {
-                pushFrame(
-                  frames,
-                  module,
-                  cmeta.ctor,
-                  inst,
-                  cargs,
-                  cmeta.ctorEnv,
-                  home,
-                  ccallee,
-                  undefined,
-                  undefined,
-                  ccallee.prototype,
-                  ccallee,
-                );
-                const ctorFrame = frames[frames.length - 1]!;
-                ctorFrame.isConstruct = true;
-                ctorFrame.constructResult =
-                  (module.functions[cmeta.ctor]!.flags & 16) !== 0
-                    ? undefined
-                    : inst;
-              }
-            } else if (cmeta.superCtor !== undefined) {
-              const sp = cmeta.superCtor;
-              if (isClassHandle(sp) && sp[CLASS_META].ctor !== NO_NAME) {
-                const spmeta = sp[CLASS_META];
-                const sphome = Object.getPrototypeOf(sp.prototype);
-                const sres = rt.callSync(
-                  spmeta.ctor,
-                  spmeta.ctorEnv,
-                  inst,
-                  cargs,
-                  sphome,
-                  ccallee,
-                  sp.prototype,
-                );
-                const sresObj =
-                  (typeof sres === "object" && sres !== null) ||
-                  typeof sres === "function"
-                    ? sres
-                    : inst;
-                addBrand(sresObj, ccallee.prototype);
-                frame.stack.push(sresObj);
-              } else {
-                const nativeRes = Reflect.construct(
-                  sp as Function,
-                  cargs,
-                  ccallee as unknown as Function,
-                );
-                addBrand(nativeRes, ccallee.prototype);
-                frame.stack.push(nativeRes);
-              }
-            } else {
-              addBrand(inst, ccallee.prototype);
-              frame.stack.push(inst);
-            }
-          } else if (typeof ccallee === "function") {
-            // 生成器 / 异步函数不可作为构造器：new g() 抛 TypeError。
+            let yds: Value = undefined;
+            let nextYield: Value;
+            // 首轮 next() 的 resume 值为 undefined，与后续轮次分开，避免把
+            // 调用方传入的首个 next 值误当作迭代器的 resume 值。
+            const ydr0: Value = Reflect.apply(ydn, ydit, [yds]);
             if (
-              isHandle(ccallee) &&
-              (isGenerator(module, ccallee.functionId) ||
-                isAsync(module, ccallee.functionId))
-            ) {
-              throw new TypeError("Byteveil VM: function is not a constructor");
-            }
-            frame.stack.push(Reflect.construct(ccallee, cargs));
-          } else {
-            throw new TypeError(
-              "Byteveil VM: construct target is not constructible",
-            );
-          }
-          break;
-        }
-        case 42: {
-          const av = pop(frame.stack);
-          const ar = yield av;
-          if (ar instanceof ReturnSignal) throw ar;
-          frame.stack.push(ar);
-          break;
-        }
-        case 72:
-          frame.stack.push(frame.newTarget);
-          break;
-        case 75:
-          frame.stack.push(rt.importMeta);
-          break;
-        case 76: {
-          const a76 = r.readOperand();
-          const v76 = frame.stack.splice(frame.stack.length - a76, a76);
-          frame.stack.push(rt.importFn(v76[0], v76[1]));
-          break;
-        }
-        case 73: {
-          const scargc = r.readOperand();
-          const scargv = frame.stack.splice(
-            frame.stack.length - scargc,
-            scargc,
-          );
-          const sccallee = pop(frame.stack);
-          const scthis = pop(frame.stack);
-          // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
-          // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
-          const thisWasInitialized = frame.constructResult !== undefined;
-          if (
-            isClassHandle(sccallee) &&
-            sccallee[CLASS_META].ctor !== NO_NAME
-          ) {
-            const smeta = sccallee[CLASS_META];
-            const schome = Object.getPrototypeOf(sccallee.prototype);
-            const scmeta = module.functions[smeta.ctor];
-            pushFrame(
-              frames,
-              module,
-              smeta.ctor,
-              scthis,
-              scargv,
-              smeta.ctorEnv,
-              schome,
-              frame.newTarget,
-              undefined,
-              undefined,
-              sccallee.prototype,
-              sccallee,
-            );
-            frames[frames.length - 1]!.constructResult =
-              (scmeta!.flags & 16) !== 0 ? undefined : scthis;
-          } else if (typeof sccallee === "function") {
-            const scres = Reflect.construct(
-              sccallee,
-              scargv,
-              frame.newTarget || sccallee,
-            );
-            frame.thisValue = scres;
-            frame.constructResult = scres;
-            frame.stack.push(scres);
-          } else {
-            frame.stack.push(callHost(sccallee, scthis, scargv));
-          }
-          if (thisWasInitialized) {
-            throw new ReferenceError(
-              "Byteveil VM: super() called after this was initialized",
-            );
-          }
-          break;
-        }
-        case 60:
-          frame.stack.push(+pop(frame.stack));
-          break;
-        case 109:
-          frame.stack.push(toNumeric(pop(frame.stack)));
-          break;
-        case 110: {
-          const v110 = pop(frame.stack);
-          frame.stack.push(
-            typeof v110 === "bigint" ? v110 + 1n : (v110 as number) + 1,
-          );
-          break;
-        }
-        case 111: {
-          const v111 = pop(frame.stack);
-          frame.stack.push(
-            typeof v111 === "bigint" ? v111 - 1n : (v111 as number) - 1,
-          );
-          break;
-        }
-        case 112: {
-          const site112 = r.readOperand();
-          frame.stack.push(rt.templateCache.get(site112));
-          break;
-        }
-        case 113: {
-          const site113 = r.readOperand();
-          const tmpl113 = pop(frame.stack);
-          rt.templateCache.set(site113, tmpl113);
-          frame.stack.push(tmpl113);
-          break;
-        }
-        case 116: {
-          const slot116 = r.readOperand();
-          const cell116 = frame.environment.cells[slot116];
-          frame.stack.push(
-            cell116 !== undefined && cell116.initialized
-              ? cell116.value
-              : undefined,
-          );
-          break;
-        }
-        case 114: {
-          const raw114 = pop(frame.stack) as unknown[];
-          const cooked114 = pop(frame.stack) as unknown[];
-          Object.freeze(raw114);
-          Object.defineProperty(cooked114, "raw", {
-            value: raw114,
-            writable: false,
-            enumerable: false,
-            configurable: false,
-          });
-          Object.freeze(cooked114);
-          frame.stack.push(cooked114);
-          break;
-        }
-        case 61: {
-          const yv = pop(frame.stack);
-          const ys = yield { type: "yield", value: yv };
-          if (ys instanceof ReturnSignal) throw ys;
-          frame.stack.push(ys);
-          break;
-        }
-        case 74: {
-          const ydi = pop(frame.stack);
-          const ydm = Reflect.get(Object(ydi), Symbol.iterator);
-          if (typeof ydm !== "function") {
-            throw new TypeError("Byteveil VM: value is not iterable");
-          }
-          const ydit = Reflect.apply(ydm, ydi, []);
-          if (
-            ydit === null ||
-            (typeof ydit !== "object" && typeof ydit !== "function")
-          ) {
-            throw new TypeError("Byteveil VM: iterator is not an object");
-          }
-          const ydn = Reflect.get(Object(ydit), "next");
-          if (typeof ydn !== "function") {
-            throw new TypeError("Byteveil VM: iterator has no next method");
-          }
-          let yds: Value = undefined;
-          let nextYield: Value;
-          // 首轮 next() 的 resume 值为 undefined，与后续轮次分开，避免把
-          // 调用方传入的首个 next 值误当作迭代器的 resume 值。
-          const ydr0: Value = Reflect.apply(ydn, ydit, [yds]);
-          if (
-            ydr0 === null ||
-            (typeof ydr0 !== "object" && typeof ydr0 !== "function")
-          ) {
-            throw new TypeError(
-              "Byteveil VM: iterator next() did not return an object",
-            );
-          }
-          if (ydr0.done) {
-            frame.stack.push(ydr0.value);
-            break;
-          }
-          nextYield = ydr0;
-          for (;;) {
-            let resumed: Value;
-            try {
-              // yield* 原样透传内层结果对象（含 done 字段）。
-              resumed = yield { type: "yield-star", value: nextYield };
-            } catch (err) {
-              // throw 完成：优先委托内层迭代器的 throw()，让其结果继续驱动
-              // yield*；没有 throw 时才按 IteratorClose 关闭并抛出原异常。
-              const tm = Reflect.get(Object(ydit), "throw");
-              if (tm !== undefined && tm !== null) {
-                if (typeof tm !== "function") {
-                  throw new TypeError(
-                    "Byteveil VM: iterator throw method is not callable",
-                  );
-                }
-                const innerThrow: Value = Reflect.apply(tm, ydit, [err]);
-                if (
-                  innerThrow === null ||
-                  (typeof innerThrow !== "object" &&
-                    typeof innerThrow !== "function")
-                ) {
-                  throw new TypeError(
-                    "Byteveil VM: iterator throw did not return an object",
-                  );
-                }
-                if (Reflect.get(Object(innerThrow), "done")) {
-                  // 内层 throw 以 done 结束：yield* 表达式正常完成，其值为
-                  // 内层结果的 value，生成器体继续执行（不是 return 完成）。
-                  frame.stack.push(Reflect.get(Object(innerThrow), "value"));
-                  break;
-                }
-                nextYield = innerThrow;
-                continue;
-              }
-              // 内层没有 throw 方法：先关闭迭代器。关闭过程抛出的错误优先；
-              // 否则以 TypeError 完成（与主流引擎一致）。
-              let closeError: Value | undefined;
-              try {
-                const rm = Reflect.get(Object(ydit), "return");
-                if (
-                  rm !== undefined &&
-                  rm !== null &&
-                  typeof rm === "function"
-                ) {
-                  Reflect.apply(rm, ydit, []);
-                }
-              } catch (closeErr) {
-                closeError = closeErr as Value;
-              }
-              if (closeError !== undefined) throw closeError;
-              throw new TypeError(
-                "Byteveil VM: iterator does not provide a throw method",
-              );
-            }
-            if (resumed instanceof ReturnSignal) {
-              // return 完成：把 received 值交给内层 return()，用其结果决定
-              // 生成器的完成值（内层未完成则把结果继续 yield 出去）。
-              const rm = Reflect.get(Object(ydit), "return");
-              if (rm === undefined || rm === null) throw resumed;
-              if (typeof rm !== "function") {
-                throw new TypeError(
-                  "Byteveil VM: iterator return method is not callable",
-                );
-              }
-              const inner: Value = Reflect.apply(rm, ydit, [resumed.value]);
-              if (
-                inner === null ||
-                (typeof inner !== "object" && typeof inner !== "function")
-              ) {
-                throw new TypeError(
-                  "Byteveil VM: iterator return did not return an object",
-                );
-              }
-              if (Reflect.get(Object(inner), "done")) {
-                throw new ReturnSignal(Reflect.get(Object(inner), "value"));
-              }
-              nextYield = inner;
-              continue;
-            }
-            yds = resumed;
-            const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
-            if (
-              ydr === null ||
-              (typeof ydr !== "object" && typeof ydr !== "function")
+              ydr0 === null ||
+              (typeof ydr0 !== "object" && typeof ydr0 !== "function")
             ) {
               throw new TypeError(
                 "Byteveil VM: iterator next() did not return an object",
               );
             }
-            if (ydr.done) {
-              frame.stack.push(ydr.value);
+            if (ydr0.done) {
+              frame.stack.push(ydr0.value);
               break;
             }
-            nextYield = ydr;
-          }
-          break;
-        }
-        case 43: {
-          const i43 = r.readOperand();
-          const l43 = pop(frame.stack);
-          frame.stack.push(l43 + (module.constants[i43] as number));
-          break;
-        }
-        case 44: {
-          const i44 = r.readOperand();
-          const l44 = pop(frame.stack);
-          frame.stack.push(l44 - (module.constants[i44] as number));
-          break;
-        }
-        case 45: {
-          const i45 = r.readOperand();
-          const l45 = pop(frame.stack);
-          frame.stack.push(l45 * (module.constants[i45] as number));
-          break;
-        }
-        case 46: {
-          const i46 = r.readOperand();
-          const l46 = pop(frame.stack);
-          frame.stack.push(l46 / (module.constants[i46] as number));
-          break;
-        }
-        case 47: {
-          const i47 = r.readOperand();
-          const l47 = pop(frame.stack);
-          frame.stack.push(l47 % (module.constants[i47] as number));
-          break;
-        }
-        case 48: {
-          const r48 = pop(frame.stack);
-          const l48 = pop(frame.stack);
-          frame.stack.push(l48 & r48);
-          break;
-        }
-        case 49: {
-          const r49 = pop(frame.stack);
-          const l49 = pop(frame.stack);
-          frame.stack.push(l49 | r49);
-          break;
-        }
-        case 50: {
-          const r50 = pop(frame.stack);
-          const l50 = pop(frame.stack);
-          frame.stack.push(l50 ^ r50);
-          break;
-        }
-        case 51: {
-          const r51 = pop(frame.stack);
-          const l51 = pop(frame.stack);
-          frame.stack.push(l51 << r51);
-          break;
-        }
-        case 52: {
-          const r52 = pop(frame.stack);
-          const l52 = pop(frame.stack);
-          frame.stack.push(l52 >> r52);
-          break;
-        }
-        case 53: {
-          const r53 = pop(frame.stack);
-          const l53 = pop(frame.stack);
-          frame.stack.push(l53 >>> r53);
-          break;
-        }
-        case 54:
-          frame.stack.push(~pop(frame.stack));
-          break;
-        case 55: {
-          const r55 = pop(frame.stack);
-          const l55 = pop(frame.stack);
-          frame.stack.push(l55 instanceof r55);
-          break;
-        }
-        case 56: {
-          const r56 = pop(frame.stack);
-          const l56 = pop(frame.stack);
-          frame.stack.push(l56 in r56);
-          break;
-        }
-        case 57: {
-          const k57 = pop(frame.stack);
-          const o57 = pop(frame.stack);
-          // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
-          if (o57 === null || o57 === undefined) {
-            throw new TypeError("Cannot convert undefined or null to object");
-          }
-          const target57 = Object(o57);
-          const deleted57 = Reflect.deleteProperty(target57, k57);
-          if (frame.strict && !deleted57) {
-            throw new TypeError(
-              `Cannot delete property '${String(k57)}' of ${String(o57)}`,
-            );
-          }
-          frame.stack.push(deleted57);
-          break;
-        }
-        case 70: {
-          const isAsync70 = r.readOperand() === 1;
-          const res70 = pop(frame.stack);
-          if (res70 === null || res70 === undefined) {
-            // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
-            frame.stack.push(null);
+            nextYield = ydr0;
+            for (;;) {
+              let resumed: Value;
+              try {
+                // yield* 原样透传内层结果对象（含 done 字段）。
+                resumed = yield { type: "yield-star", value: nextYield };
+              } catch (err) {
+                // throw 完成：优先委托内层迭代器的 throw()，让其结果继续驱动
+                // yield*；没有 throw 时才按 IteratorClose 关闭并抛出原异常。
+                const tm = Reflect.get(Object(ydit), "throw");
+                if (tm !== undefined && tm !== null) {
+                  if (typeof tm !== "function") {
+                    throw new TypeError(
+                      "Byteveil VM: iterator throw method is not callable",
+                    );
+                  }
+                  const innerThrow: Value = Reflect.apply(tm, ydit, [err]);
+                  if (
+                    innerThrow === null ||
+                    (typeof innerThrow !== "object" &&
+                      typeof innerThrow !== "function")
+                  ) {
+                    throw new TypeError(
+                      "Byteveil VM: iterator throw did not return an object",
+                    );
+                  }
+                  if (Reflect.get(Object(innerThrow), "done")) {
+                    // 内层 throw 以 done 结束：yield* 表达式正常完成，其值为
+                    // 内层结果的 value，生成器体继续执行（不是 return 完成）。
+                    frame.stack.push(Reflect.get(Object(innerThrow), "value"));
+                    break;
+                  }
+                  nextYield = innerThrow;
+                  continue;
+                }
+                // 内层没有 throw 方法：先关闭迭代器。关闭过程抛出的错误优先；
+                // 否则以 TypeError 完成（与主流引擎一致）。
+                let closeError: Value | undefined;
+                try {
+                  const rm = Reflect.get(Object(ydit), "return");
+                  if (
+                    rm !== undefined &&
+                    rm !== null &&
+                    typeof rm === "function"
+                  ) {
+                    Reflect.apply(rm, ydit, []);
+                  }
+                } catch (closeErr) {
+                  closeError = closeErr as Value;
+                }
+                if (closeError !== undefined) throw closeError;
+                throw new TypeError(
+                  "Byteveil VM: iterator does not provide a throw method",
+                );
+              }
+              if (resumed instanceof ReturnSignal) {
+                // return 完成：把 received 值交给内层 return()，用其结果决定
+                // 生成器的完成值（内层未完成则把结果继续 yield 出去）。
+                const rm = Reflect.get(Object(ydit), "return");
+                if (rm === undefined || rm === null) throw resumed;
+                if (typeof rm !== "function") {
+                  throw new TypeError(
+                    "Byteveil VM: iterator return method is not callable",
+                  );
+                }
+                const inner: Value = Reflect.apply(rm, ydit, [resumed.value]);
+                if (
+                  inner === null ||
+                  (typeof inner !== "object" && typeof inner !== "function")
+                ) {
+                  throw new TypeError(
+                    "Byteveil VM: iterator return did not return an object",
+                  );
+                }
+                if (Reflect.get(Object(inner), "done")) {
+                  throw new ReturnSignal(Reflect.get(Object(inner), "value"));
+                }
+                nextYield = inner;
+                continue;
+              }
+              yds = resumed;
+              const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
+              if (
+                ydr === null ||
+                (typeof ydr !== "object" && typeof ydr !== "function")
+              ) {
+                throw new TypeError(
+                  "Byteveil VM: iterator next() did not return an object",
+                );
+              }
+              if (ydr.done) {
+                frame.stack.push(ydr.value);
+                break;
+              }
+              nextYield = ydr;
+            }
             break;
           }
-          // 非对象原始值不能作为 using 资源：CreateDisposableResource 会抛 TypeError。
-          // 函数也是对象，允许通过。
-          if (typeof res70 !== "object" && typeof res70 !== "function") {
-            throw new TypeError(
-              "Byteveil VM: resource must be an object or null/undefined",
-            );
+          case 71: {
+            const isAsync71 = r.readOperand() === 1;
+            const disp71 = pop(frame.stack);
+            const rec71 = pop(frame.stack);
+            // using 初始化失败时资源未登记，清理阶段直接跳过。
+            if (disp71 === undefined || disp71 === null) break;
+            let dres71;
+            try {
+              if (isHandle(disp71)) {
+                dres71 = rt.callSync(
+                  disp71.functionId,
+                  disp71.environment,
+                  rec71,
+                  [],
+                );
+              } else if (typeof disp71 === "function") {
+                dres71 = disp71.call(rec71);
+              } else {
+                break;
+              }
+              if (isAsync71) {
+                yield dres71;
+              }
+            } catch (disposeErr) {
+              // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
+              // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
+              if (frame.disposeErrors === undefined) frame.disposeErrors = [];
+              frame.disposeErrors.push(disposeErr);
+            }
+            break;
           }
-          const dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose;
-          const disp70 = res70[dispKey70];
-          if (!isHandle(disp70) && typeof disp70 !== "function") {
-            throw new TypeError(
-              "Byteveil VM: resource has no " +
-                (isAsync70 ? "Symbol.asyncDispose" : "Symbol.dispose") +
-                " method",
-            );
-          }
-          frame.stack.push(disp70);
-          break;
-        }
-        case 71: {
-          const isAsync71 = r.readOperand() === 1;
-          const disp71 = pop(frame.stack);
-          const rec71 = pop(frame.stack);
-          // using 初始化失败时资源未登记，清理阶段直接跳过。
-          if (disp71 === undefined || disp71 === null) break;
-          let dres71;
-          try {
-            if (isHandle(disp71)) {
-              dres71 = rt.callSync(
-                disp71.functionId,
-                disp71.environment,
-                rec71,
-                [],
-              );
-            } else if (typeof disp71 === "function") {
-              dres71 = disp71.call(rec71);
-            } else {
+          default: {
+            // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
+            const fh = rt.featureHandlers?.[op];
+            if (fh !== undefined) {
+              fh({ rt, frame, reader: r, module, frames });
               break;
             }
-            if (isAsync71) {
-              yield dres71;
-            }
-          } catch (disposeErr) {
-            // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
-            // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
-            if (frame.disposeErrors === undefined) frame.disposeErrors = [];
-            frame.disposeErrors.push(disposeErr);
+            throw new Error("invalid opcode: " + op);
           }
-          break;
-        }
-        case 58: {
-          let ai = frames.length - 1;
-          while (ai > 0 && frames[ai]!.isArrow) {
-            ai--;
-          }
-          const af = frames[ai]!;
-          if (!af.argumentsObject) {
-            const fn58 = module.functions[af.functionId];
-            const mapped58 = !!fn58 && (fn58.flags & 64) !== 0;
-            const cells58 = mapped58
-              ? af.environment.cells.slice(
-                  0,
-                  Math.min(fn58.paramCount, af.args.length),
-                )
-              : undefined;
-            af.argumentsObject = makeArgumentsObject(
-              af.args,
-              af.strict,
-              cells58,
-              af.callee,
-            );
-          }
-          frame.stack.push(af.argumentsObject);
-          break;
-        }
-        case 102: {
-          // CHECK_DISPOSE_ERROR：正常完成路径释放阶段若捕获到异常，按规范
-          // 折叠成 SuppressedError 链后抛出；body 正常完成（completion=undefined）
-          // 时首个异常直接成为最终异常，不会自抑制。
-          const pending = frame.disposeErrors;
-          if (pending !== undefined && pending.length > 0) {
-            frame.disposeErrors = undefined;
-            throw foldDisposeErrors(rt, undefined, pending);
-          }
-          break;
-        }
-        case 107: {
-          // for-in 键快照：自身 + 原型链的可枚举字符串键，null/undefined 为空。
-          frame.stack.push(forInKeys(pop(frame.stack)));
-          break;
-        }
-        case 108: {
-          // INIT_FN_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
-          const slot108 = r.readOperand();
-          const c108 = resolveCell(frame, 0, slot108);
-          c108.value = frame.callee;
-          c108.initialized = true;
-          c108.fnNameBinding = true;
-          break;
-        }
-        default: {
-          // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
-          const fh = rt.featureHandlers?.[op];
-          if (fh !== undefined) {
-            fh({ rt, frame, reader: r, module, frames });
-            break;
-          }
-          throw new Error("invalid opcode: " + op);
         }
       }
     } catch (err) {
