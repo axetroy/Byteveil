@@ -70,8 +70,6 @@ export const RUNTIME_FEATURES: readonly RuntimeFeatureDef[] = [
       OP.SUPER_GET,
       OP.SUPER_SET,
       OP.MAKE_ACCESSOR,
-      OP.DEFINE_FIELD,
-      OP.SET_PROTO_LITERAL,
     ],
     handlerExport: "methodsFeatureHandlers",
     modulePath: "features/methods",

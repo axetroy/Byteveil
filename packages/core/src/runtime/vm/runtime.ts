@@ -579,6 +579,34 @@ function* run(
         case 88:
           frame.stack.push(toPropertyKey(pop(frame.stack)));
           break;
+        case 89: {
+          // DEFINE_FIELD：CreateDataProperty（数组元素、对象字面量属性、类字段）。
+          // 普通字面量也会发射，因此留在核心；`__proto__:` 不走这里。
+          const fv89 = pop(frame.stack);
+          const fk89 = pop(frame.stack);
+          const fo89 = pop(frame.stack);
+          Object.defineProperty(fo89 as object, fk89 as PropertyKey, {
+            value: fv89,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+          break;
+        }
+        case 119: {
+          // SET_PROTO_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置
+          // 原型，其他原始值被忽略（也不创建同名自有属性）。
+          const pv119 = pop(frame.stack);
+          const po119 = pop(frame.stack);
+          if (
+            pv119 === null ||
+            typeof pv119 === "object" ||
+            typeof pv119 === "function"
+          ) {
+            Object.setPrototypeOf(po119 as object, pv119 as object | null);
+          }
+          break;
+        }
         case 93: {
           // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
           // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时

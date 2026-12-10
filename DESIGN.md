@@ -983,9 +983,12 @@ Build B:
 | --- | --- | --- |
 | `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIV*` / `INIT_PRIV` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
 | `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径 |
-| `methods` | `LOAD_HOME` / `MAKE_METHOD` / `GET_PROTO` / `SUPER_GET` / `SUPER_SET` / `MAKE_ACCESSOR` / `DEFINE_FIELD` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super`（含 `super.x = v`） |
+| `methods` | `LOAD_HOME` / `MAKE_METHOD` / `GET_PROTO` / `SUPER_GET` / `SUPER_SET` / `MAKE_ACCESSOR` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super`（含 `super.x = v`） |
 
-（`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。普通对象字面量方法/访问器由闭包 + 属性写入实现，不需要 `methods` 特性。）
+（`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。
+`DEFINE_FIELD`（CreateDataProperty）与 `SET_PROTO_LITERAL`（字面量 `__proto__:`）由普通
+数组 / 对象字面量发射，也在核心。普通对象字面量方法 / 访问器由闭包 + 属性写入实现，不需要
+`methods` 特性。）
 
 特性表本身是**机器可读的单一真源**（`packages/core/src/features.ts` 的
 `RUNTIME_FEATURES`）：每项的 Opcode 集合、处理器导出名与子路径由它统一描述，
