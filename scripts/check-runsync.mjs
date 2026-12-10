@@ -11,15 +11,27 @@ function transform(src) {
   t = t.replace("): Generator<unknown, unknown, unknown> {\n", "): Value {\n");
   t = t.replace(
     "    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {\n      return;\n    }",
-    "    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {\n      throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n    }",
+    "    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {\n      throw new Error(\n        \"Byteveil VM: synchronous function suspended unexpectedly\",\n      );\n    }",
   );
-  t = t.replace(/          case 42: \{\n[\s\S]*?          case 61: \{/, "          case 42: {\n            throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n          }\n          case 61: {");
-  t = t.replace(/          case 61: \{\n[\s\S]*?          case 74: \{/, "          case 61: {\n            throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n          }\n          case 74: {");
-  t = t.replace(/          case 74: \{\n[\s\S]*?          case 71: \{/, "          case 74: {\n            throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n          }\n          case 71: {");
-  t = t.replace("                yield dres71;\n", "                throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n");
   t = t.replace(
-    "              if (isAsync71) {\n                throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n              }\n",
-    "              if (isAsync71) {\n                throw new Error(\"Byteveil VM: synchronous function suspended unexpectedly\");\n              }\n              void dres71;\n",
+    /          case 42: \{\n[\s\S]*?          case 61: \{/,
+    "          case 42: {\n            throw new Error(\n              \"Byteveil VM: synchronous function suspended unexpectedly\",\n            );\n          }\n          case 61: {",
+  );
+  t = t.replace(
+    /          case 61: \{\n[\s\S]*?          case 74: \{/,
+    "          case 61: {\n            throw new Error(\n              \"Byteveil VM: synchronous function suspended unexpectedly\",\n            );\n          }\n          case 74: {",
+  );
+  t = t.replace(
+    /          case 74: \{\n[\s\S]*?          case 71: \{/,
+    "          case 74: {\n            throw new Error(\n              \"Byteveil VM: synchronous function suspended unexpectedly\",\n            );\n          }\n          case 71: {",
+  );
+  t = t.replace(
+    "                yield dres71;\n",
+    "                throw new Error(\n                  \"Byteveil VM: synchronous function suspended unexpectedly\",\n                );\n",
+  );
+  t = t.replace(
+    "              if (isAsync71) {\n                throw new Error(\n                  \"Byteveil VM: synchronous function suspended unexpectedly\",\n                );\n              }\n",
+    "              if (isAsync71) {\n                throw new Error(\n                  \"Byteveil VM: synchronous function suspended unexpectedly\",\n                );\n              }\n              void dres71;\n",
   );
   // update export keyword
   t = t.replace("export function* run(\n", "export function runSync(\n");
