@@ -52,6 +52,11 @@ export type IRInstruction =
       readonly second: BindingId;
     }
   | {
+      readonly op: "mul-locals";
+      readonly first: BindingId;
+      readonly second: BindingId;
+    }
+  | {
       readonly op: "load-local2";
       readonly first: BindingId;
       readonly second: BindingId;

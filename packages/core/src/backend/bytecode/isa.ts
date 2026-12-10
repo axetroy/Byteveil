@@ -169,6 +169,8 @@ export const OP = {
   SET_PROTO_LITERAL: 119,
   /** 读取两个局部槽并相减压栈：栈 [] → [a - b]。 */
   SUB_LOCALS: 120,
+  /** 读取两个局部槽并相乘压栈：栈 [] → [a * b]。 */
+  MUL_LOCALS: 121,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -331,6 +333,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.LOAD_LOCAL2]: { name: "LOAD_LOCAL2", operand: "depth-index" },
   [OP.ADD_LOCALS]: { name: "ADD_LOCALS", operand: "depth-index" },
   [OP.SUB_LOCALS]: { name: "SUB_LOCALS", operand: "depth-index" },
+  [OP.MUL_LOCALS]: { name: "MUL_LOCALS", operand: "depth-index" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

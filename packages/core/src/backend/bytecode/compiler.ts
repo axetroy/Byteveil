@@ -411,6 +411,12 @@ function emitInstruction(
         requireSlot(slotOf, instruction.second),
       );
       return;
+    case "mul-locals":
+      builder.mulLocals(
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+      );
+      return;
     case "set-property":
       builder.setProp();
       return;

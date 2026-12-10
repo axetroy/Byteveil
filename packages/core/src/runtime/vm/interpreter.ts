@@ -330,6 +330,24 @@ OP_HANDLERS[120] = (ctx) => {
   }
 };
 
+OP_HANDLERS[121] = (ctx) => {
+  {
+    // MUL_LOCALS：读取两个局部槽并相乘压栈。
+    const a121 = ctx.r.readOperand();
+    const b121 = ctx.r.readOperand();
+    const ca121 = resolveCell(ctx.frame, 0, a121);
+    const cb121 = resolveCell(ctx.frame, 0, b121);
+    if (!ca121.initialized || !cb121.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    const la121 = ca121.value as Value;
+    const lb121 = cb121.value as Value;
+    ctx.frame.stack.push(la121 * lb121);
+  }
+};
+
 OP_HANDLERS[84] = (ctx) => {
   {
     const cr84 = pop(ctx.frame.stack);
