@@ -2,8 +2,8 @@
 
 Test262 以**只读 git submodule** 固定在仓库根目录 `test262/`（提交 `380d42b73e4b386bdd4364655ca130b03c3ba735`）。
 本目录不复制、不修改子模块代码，也**不维护任何用例清单**；测试范围的唯一指导是 `features.yml`。
-完整套件有 54k 文件，但 `features.yml` 覆盖的 `test/language` 分组约 9k 文件，
-严格 / 非严格双模式单次运行约 2 分钟，已纳入 GitHub Actions 的 `test262` job 作为**诊断步骤（非门禁）**：全量 features.yml 分组，
+完整套件有 54k 文件，`features.yml` 覆盖的 `test/language` 分组约 1.7 万用例（含 `async` 用例），
+严格 / 非严格双模式单次运行约 10 分钟（异步用例需等待 `$DONE`），已纳入 GitHub Actions 的 `test262` job 作为**诊断步骤（非门禁）**：全量 features.yml 分组，
 退出码始终 0，报告作为 `test262-report` artifact 上传。日常回归仍由 Vitest 差分测试承担。
 
 ## 组成
@@ -40,6 +40,10 @@ node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json # �
 非严格模式，没有这两个 flag 的用例分别跑两种模式，只有两者都通过才记为 `pass`。
 失败信息带 `[strict]` / `[sloppy]` 前缀，便于定位模式相关差异。
 
+带 `async` flag 的用例也会执行：运行器向每个 realm 注入 `$DONE`，等待用例在
+1 秒内报告完成（超时记为失败）。`asyncTest` / `assert.throwsAsync` 等辅助函数
+由用例 frontmatter 的 includes 正常加载。
+
 输出按目录/标签跳过的数量、`pass / mismatch / unsupported / native-fail` 计数，
 以及三类失败汇总，便于按类修复：
 
@@ -73,9 +77,12 @@ frontmatter features 标签、原始错误与归一化签名，供后续排序�
 
 ## 排除范围
 
-- 明确不支持 / runner 无法承载：`module`、`async` 标志，`negative`、`raw`，
+- 明确不支持 / runner 无法承载：`module` 标志，`negative`、`raw`，
   `eval` / `with`、动态 import、`import-defer`、`module-code` / 顶层 await、
-  atomics、temporal、decorators、超大用例。
+  atomics、temporal，以及超大用例。
+- 原生执行自身失败、无法归因于 VM：装饰器语法、转义关键字字段、`toPropertyKey`
+  单次调用的新版语义、旧 S11.13.x 赋值顺序用例、module fixture、`arguments-label`
+  类字段早错用例。
 - 不匹配任何 `features.yml` 分组的文件记为 `out`，只计数不匹配、不执行。
 
 ## 为什么不复用 Test262 的 WEB_FEATURES.yml

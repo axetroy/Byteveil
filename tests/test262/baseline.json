@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T15:02:48.695Z",
+  "generatedAt": "2026-12-10T15:11:31.995Z",
   "feature": null,
   "filter": null,
   "counts": {
@@ -7,8 +7,8 @@
   },
   "byFeature": {
     "assignment": {
-      "total": 863,
-      "failed": 33
+      "total": 838,
+      "failed": 8
     },
     "destructuring": {
       "total": 6100,
@@ -19,8 +19,8 @@
       "failed": 97
     },
     "classes": {
-      "total": 7567,
-      "failed": 504
+      "total": 7523,
+      "failed": 460
     },
     "functions": {
       "total": 1541,
@@ -47,8 +47,8 @@
       "failed": 1206
     },
     "logical": {
-      "total": 308,
-      "failed": 11
+      "total": 305,
+      "failed": 8
     },
     "syntax-boundaries": {
       "total": 211,
@@ -71,12 +71,12 @@
       "failed": 0
     },
     "modules": {
-      "total": 5,
-      "failed": 1
+      "total": 4,
+      "failed": 0
     },
     "export-import": {
-      "total": 8,
-      "failed": 3
+      "total": 5,
+      "failed": 0
     },
     "templates": {
       "total": 69,
@@ -95,8 +95,8 @@
       "failed": 0
     },
     "resource-management": {
-      "total": 116,
-      "failed": 63
+      "total": 113,
+      "failed": 60
     }
   }
 }

@@ -95,8 +95,11 @@ function parseFeatureGroups() {
 // 因为某些用例散落在 arrow-function、class 等目录下，文件名不含 "with" 但体内使用了
 // with 语句（Byteveil 明确不支持），必须同样排除，否则会被当作可执行用例并报
 // "M4: unsupported statement type: WithStatement" 的 unsupported。
+// 另排除宿主与规范版本不一致导致的 native-fail：装饰器语法、转义关键字字段、
+// 新版 to-property-key 缓存语义、旧 S11.13.x 赋值顺序用例、module fixture 与
+// 类字段中的 arguments 早错。这些用例原生执行本身就失败，不能归因于 VM。
 const unsupportedPath =
-  /eval-code|\bwith\b|dynamic-import|import-defer|module-code|top-level-await|atomics|temporal|decorators/i;
+  /eval-code|\bwith\b|dynamic-import|import-defer|module-code|top-level-await|atomics|temporal|decorators?|class\/decorator\/|escaped-(get|set)-field-asi-before-(comment|computed-field|field|method|private-field)|grammar-field-accessor|topropertykey-once|S11\.13\.[12]_A6|import-attributes|imported-module_FIXTURE|distinct-for-each-module_FIXTURE|arguments-label/i;
 
 // 正文级检测：只在测试主体（frontmatter 之后）扫描，避免误伤 frontmatter 注释。
 // 针对 Byteveil 明确不支持的 with 语句；仅匹配语句位置（前置为起始 / ; / } / 换行
