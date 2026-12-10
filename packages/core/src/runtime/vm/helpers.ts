@@ -407,7 +407,7 @@ export function isClassHandle(v: Value): v is ClassHandle {
   return (
     (typeof v === "function" || typeof v === "object") &&
     v !== null &&
-    (v as Record<symbol, unknown>)[CLASS_META] !== undefined
+    CLASS_META.has(v)
   );
 }
 

@@ -86,9 +86,7 @@ export function buildClass(
       enumerable: false,
     });
   }
-  Object.defineProperty(C, CLASS_META, {
-    value: { ctor, ctorEnv, superCtor } satisfies ClassMeta,
-  });
+  CLASS_META.set(C, { ctor, ctorEnv, superCtor } satisfies ClassMeta);
   if (superCtor !== undefined && superCtor !== null) {
     Object.setPrototypeOf(C, superCtor as object);
   }

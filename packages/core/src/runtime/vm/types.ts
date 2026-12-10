@@ -31,8 +31,8 @@ export interface FunctionHandle {
   name: string;
 }
 
-/** 类实现的内部元数据（用 Symbol 存放，不暴露在 getOwnPropertyNames 中）。 */
-export const CLASS_META: unique symbol = Symbol("byteveil.classMeta");
+/** 类实现的内部元数据：WeakMap 不产生自有属性，避免污染 getOwnPropertySymbols。 */
+export const CLASS_META = new WeakMap<object, ClassMeta>();
 
 /** 类元数据内容。 */
 export interface ClassMeta {
@@ -41,10 +41,9 @@ export interface ClassMeta {
   readonly superCtor?: Value;
 }
 
-/** 类句柄：用 Symbol 标记存放元数据，可被构造。 */
+/** 类句柄：元数据存放在 CLASS_META WeakMap 中，句柄自身只暴露 prototype。 */
 export interface ClassHandle {
   readonly prototype: object;
-  readonly [CLASS_META]: ClassMeta;
 }
 
 /** VM 帧。 */

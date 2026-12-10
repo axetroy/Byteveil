@@ -877,7 +877,7 @@ OP_HANDLERS[41] = (ctx) => {
     const cargs = ctx.frame.stack.splice(ctx.frame.stack.length - cc, cc);
     const ccallee = pop(ctx.frame.stack);
     if (isClassHandle(ccallee)) {
-      const cmeta = ccallee[CLASS_META];
+      const cmeta = CLASS_META.get(ccallee)!;
       const inst = Object.create(ccallee.prototype);
       const home = Object.getPrototypeOf(ccallee.prototype);
       if (cmeta.ctor !== NO_NAME) {
@@ -917,8 +917,8 @@ OP_HANDLERS[41] = (ctx) => {
         }
       } else if (cmeta.superCtor !== undefined) {
         const sp = cmeta.superCtor;
-        if (isClassHandle(sp) && sp[CLASS_META].ctor !== NO_NAME) {
-          const spmeta = sp[CLASS_META];
+        if (isClassHandle(sp) && CLASS_META.get(sp)!.ctor !== NO_NAME) {
+          const spmeta = CLASS_META.get(sp)!;
           const sphome = Object.getPrototypeOf(sp.prototype);
           const sres = ctx.rt.callSync(
             spmeta.ctor,
@@ -993,8 +993,8 @@ OP_HANDLERS[73] = (ctx) => {
     // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
     // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
     const thisWasInitialized = ctx.frame.constructResult !== undefined;
-    if (isClassHandle(sccallee) && sccallee[CLASS_META].ctor !== NO_NAME) {
-      const smeta = sccallee[CLASS_META];
+    if (isClassHandle(sccallee) && CLASS_META.get(sccallee)!.ctor !== NO_NAME) {
+      const smeta = CLASS_META.get(sccallee)!;
       const schome = Object.getPrototypeOf(sccallee.prototype);
       const scmeta = ctx.module.functions[smeta.ctor];
       pushFrame(
