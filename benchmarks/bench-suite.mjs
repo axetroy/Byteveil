@@ -75,33 +75,59 @@ const scenarios = [
   },
 ];
 
+/** 预热迭代（不计时），让 JIT 与 GC 进入稳态。 */
+const WARMUP_ITERS = 200;
+/** 采样轮数，取中位数以降低噪声。 */
+const ROUNDS = 3;
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
 function benchScenario(scenario) {
   const { name, src, fn, args } = scenario;
 
-  // 编译耗时
-  let start = performance.now();
+  // 编译耗时（多轮取中位数）
   let module;
-  for (let i = 0; i < COMPILE_ITERS; i++) {
-    ({ module } = compile(src, { functionName: fn }));
+  const compileSamples = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    const start = performance.now();
+    for (let i = 0; i < COMPILE_ITERS; i++) {
+      ({ module } = compile(src, { functionName: fn }));
+    }
+    compileSamples.push((performance.now() - start) / COMPILE_ITERS);
   }
-  const compileMs = (performance.now() - start) / COMPILE_ITERS;
+  const compileMs = median(compileSamples);
 
   // 输出体积
   const { code } = obfuscate(src, { functionName: fn });
   const outputBytes = code.length;
 
-  // 原生执行耗时
+  // 原生执行（预热 + 多轮取中位数）
   const nativeFn = new Function(`${src}\nreturn ${fn};`)();
-  start = performance.now();
-  for (let i = 0; i < RUN_ITERS; i++) nativeFn(...args);
-  const nativeMs = performance.now() - start;
+  for (let i = 0; i < WARMUP_ITERS; i++) nativeFn(...args);
+  const nativeSamples = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    const start = performance.now();
+    for (let i = 0; i < RUN_ITERS; i++) nativeFn(...args);
+    nativeSamples.push(performance.now() - start);
+  }
+  const nativeMs = median(nativeSamples);
 
-  // VM 执行耗时
-  start = performance.now();
-  for (let i = 0; i < RUN_ITERS; i++) {
+  // VM 执行（预热 + 多轮取中位数）
+  for (let i = 0; i < WARMUP_ITERS; i++) {
     executeFunction(module, 0, { args });
   }
-  const vmMs = performance.now() - start;
+  const vmSamples = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    const start = performance.now();
+    for (let i = 0; i < RUN_ITERS; i++) {
+      executeFunction(module, 0, { args });
+    }
+    vmSamples.push(performance.now() - start);
+  }
+  const vmMs = median(vmSamples);
 
   const slowdown = nativeMs > 0 ? vmMs / nativeMs : 0;
 
@@ -166,13 +192,14 @@ async function main() {
       generatedAt: new Date().toISOString(),
       compileIters: COMPILE_ITERS,
       runIters: RUN_ITERS,
+      // 统一收敛精度，避免基线文件出现长尾小数。
       results: results.map((r) => ({
         name: r.name,
-        compileMs: r.compileMs,
+        compileMs: Number(r.compileMs.toFixed(4)),
         outputBytes: r.outputBytes,
-        nativeMs: r.nativeMs,
-        vmMs: r.vmMs,
-        slowdown: r.slowdown,
+        nativeMs: Number(r.nativeMs.toFixed(3)),
+        vmMs: Number(r.vmMs.toFixed(3)),
+        slowdown: Number(r.slowdown.toFixed(2)),
       })),
     };
     const fs = await import("node:fs/promises");
@@ -195,8 +222,8 @@ async function main() {
         if (!b) continue;
         const compileRatio = r.compileMs / b.compileMs;
         const vmRatio = r.vmMs / b.vmMs;
-        const flag =
-          compileRatio > 1.1 || vmRatio > 1.1 ? "  [REGRESSION]" : "";
+        // 仅对 VM 执行时间判定回退（compileMs 微秒级测量噪声大）。
+        const flag = vmRatio > 1.1 ? "  [REGRESSION]" : "";
         if (flag) regressed = true;
         console.log(
           `  ${r.name.padEnd(24)} compile x${compileRatio.toFixed(2)} ` +

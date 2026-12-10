@@ -549,22 +549,13 @@ export function obfuscate(
     : "";
 
   let inlinePrefix = "";
-  let createRuntimeRef = "createRuntime";
   if (options.inlineRuntime === true) {
     if (typeof options.runtimeSource !== "string") {
       throw new Error(
         "byteveil: inlineRuntime requires a runtimeSource string (bundled runtime script)",
       );
     }
-    // 运行时源码包含顶层声明（如 VM 执行器 `run`），直接前置会与产物中
-    // 生成的包装函数同名并导致覆盖 / 递归。将运行时封装在独立作用域中，
-    // 只把 createRuntime 暴露到产物作用域，避免名称冲突。
-    const stripped = stripExportStatements(options.runtimeSource);
-    inlinePrefix = `var __bv_createRuntime=(function(){
-${stripped}
-return createRuntime;
-})();\n`;
-    createRuntimeRef = "__bv_createRuntime";
+    inlinePrefix = stripExportStatements(options.runtimeSource) + "\n";
   }
 
   const runtimeSource =
@@ -581,7 +572,7 @@ return createRuntime;
           return `// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`;
         }
         return (
-          `var ${b.runtimeVar}=${createRuntimeRef}(${toBytecodeLiteral(b.bytes)}` +
+          `var ${b.runtimeVar}=createRuntime(${toBytecodeLiteral(b.bytes)}` +
           `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`
         );
       })

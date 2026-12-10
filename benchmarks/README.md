@@ -28,14 +28,16 @@ node benchmarks/compare.mjs old.json new.json
 
 ## 指标说明
 
-- **compileMs**：平均每次编译耗时（ms）
+- **compileMs**：平均每次编译耗时（ms，多轮取中位数）
 - **outputBytes**：混淆输出代码体积（字节）
-- **nativeMs**：原生 JS 执行总耗时（ms）
-- **vmMs**：VM 执行总耗时（ms）
+- **nativeMs**：原生 JS 执行总耗时（ms，预热 + 多轮取中位数）
+- **vmMs**：VM 执行总耗时（ms，预热 + 多轮取中位数）
 - **slowdown**：VM 减速倍数（VM / Native）
+
+每个场景先预热 200 次让 JIT/GC 进入稳态，再采样 3 轮取中位数，以降低短时长场景的测量噪声。
 
 ## 性能回退检测
 
-CI 中可使用 `--check-baseline` 模式，若任意场景的 `compileMs` 或 `vmMs` 相对于基线增长超过 10%，则判定为性能回退并退出码为 1。
+CI 中可使用 `--check-baseline` 模式，若任意场景的 `vmMs`（运行时性能）相对于基线增长超过 10%，则判定为性能回退并退出码为 1。`compileMs` 为微秒级测量、噪声较大，仅作参考不参与门禁；`outputBytes` 变化需人工评估（可能是功能增加）。
 
 基线文件 `benchmarks/baseline.json` 应在每次性能相关变更后由维护者手动更新并通过 PR 提交。

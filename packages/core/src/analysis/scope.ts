@@ -1280,6 +1280,7 @@ export class ScopeAnalyzer {
           true,
         );
         child.classInfo = info;
+        child.strict = true;
         info.staticInits.push({ type: "block", fnId: child.id });
         continue;
       }
@@ -1359,6 +1360,8 @@ export class ScopeAnalyzer {
         true,
       );
       const kind = String(field(method, "kind"));
+      // 类体始终处于严格模式（无论外层脚本是否严格）。
+      child.strict = true;
       // 类方法 / 访问器：匿名函数按方法键推断 name（getter/setter 带前缀）。
       if (computedIndex === undefined && child.name === "") {
         child.name =
@@ -1396,6 +1399,8 @@ export class ScopeAnalyzer {
       );
       // 派生类构造器在 super() 之前 this 未初始化，运行期据此做 TDZ 检查。
       child.isDerivedConstructor = isDerived;
+      // 类构造器同样处于严格模式。
+      child.strict = true;
       info.ctor = child.id;
     }
     return info;
@@ -1432,6 +1437,7 @@ export class ScopeAnalyzer {
       true,
     );
     child.classInfo = info;
+    child.strict = true;
     return child.id;
   }
 

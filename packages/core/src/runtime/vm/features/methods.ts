@@ -97,4 +97,27 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     // 访问器同样是非构造器（无 prototype），与方法一致创建。
     frame.stack.push(rt.makeMethod(fn79, frame.environment, h79));
   },
+  // DEFINE_FIELD：以 defineProperty 写入字段（类字段 / 静态字段）。
+  89: (ctx) => {
+    const { frame } = ctx;
+    const v89 = pop(frame.stack);
+    const k89 = pop(frame.stack);
+    const o89 = pop(frame.stack);
+    Object.defineProperty(Object(o89), k89, {
+      value: v89,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  },
+  // SET_PROTO_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置原型，
+  // 其他原始值被忽略（也不会创建同名自有属性）。
+  119: (ctx) => {
+    const { frame } = ctx;
+    const pv = pop(frame.stack);
+    const po = pop(frame.stack);
+    if (pv === null || typeof pv === "object" || typeof pv === "function") {
+      Object.setPrototypeOf(Object(po), pv as object | null);
+    }
+  },
 };

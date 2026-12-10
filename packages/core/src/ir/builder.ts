@@ -4227,6 +4227,9 @@ export class IRBuilder {
     const obj = this.newTemp();
     this.emit({ op: "new-object" });
     this.emit({ op: "store-local", binding: obj });
+    // 对象字面量里的访问器会创建自有访问器属性；后续同名数据属性必须用
+    // CreateDataProperty（defineProperty）覆盖，不能走 [[Set]] 触发 setter。
+    const accessorKeys = new Set<string>();
     const properties = field(node, "properties");
     if (Array.isArray(properties)) {
       for (const property of properties) {
@@ -4271,6 +4274,7 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding: key });
 
         if (kind !== "init") {
+          if (staticKeyName !== undefined) accessorKeys.add(staticKeyName);
           // getter / setter：构造访问器描述符后交给 Object.defineProperty。
           // 先创建描述符对象，再编译函数表达式（产生闭包/访问器），再设置描述符属性。
           this.emit({ op: "new-object" });
@@ -4315,17 +4319,69 @@ export class IRBuilder {
         }
         const valueNode = asNode(field(prop, "value"));
         const isMethod = field(prop, "method") === true;
-        // 字面量里的 `__proto__: v` 是设置原型，不是创建属性；简写 `{__proto__}`
-        // 与方法 `{__proto__(){}}` 都是普通数据属性。
-        const isProtoLiteral =
-          staticKeyName === "__proto__" &&
-          isMethod !== true &&
-          field(prop, "shorthand") !== true;
-        // 计算属性与普通属性走同一条 CreateDataProperty 路径：key 已存入临时槽。
-        if (!isProtoLiteral) {
+        const forceDefine =
+          staticKeyName !== undefined &&
+          staticKeyName !== "__proto__" &&
+          accessorKeys.has(staticKeyName);
+        if (field(prop, "computed") === true || forceDefine) {
+          // 计算属性：用 Object.defineProperty 创建自有属性，避免触发 __proto__ 设置器等。
+          // 先编译值并存入临时槽。
+          if (
+            valueNode &&
+            isMethod &&
+            valueNode.type === "FunctionExpression"
+          ) {
+            const fnId = this.compileFunctionExpression(valueNode);
+            const needsDynamicHome = functionContainsSuper(
+              valueNode as FunctionLikeNode,
+            );
+            if (needsDynamicHome) {
+              this.emit({ op: "load-dynamic-home" });
+            } else {
+              // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
+              this.emit({ op: "push-undefined" });
+            }
+            // 方法简写始终创建非构造器句柄（无自有 prototype）；
+            // 是否为它获取动态 home 取决于是否使用 super。
+            this.emit({ op: "make-method", function: fnId });
+          } else if (valueNode) {
+            this.compileExpression(valueNode);
+          }
+          if (valueNode && isAnonymousFunctionLike(valueNode)) {
+            this.emitSetFunctionNameFromKey(key);
+          }
+          const valTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: valTemp });
+          // Object.defineProperty(obj, key, {value: val, writable: true, enumerable: true, configurable: true})
+          this.emit({ op: "load-global", name: "Object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "defineProperty" });
+          this.emit({ op: "get-property" });
           this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "load-local", binding: key });
+          this.emit({ op: "new-object" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "value" });
+          this.emit({ op: "load-local", binding: valTemp });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "writable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "enumerable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "dup" });
+          this.emit({ op: "push-const", value: "configurable" });
+          this.emit({ op: "push-const", value: true });
+          this.emit({ op: "set-property" });
+          this.emit({ op: "call", argc: 3 });
+          this.emit({ op: "pop" });
+          continue;
         }
+        this.emit({ op: "load-local", binding: obj });
+        this.emit({ op: "load-local", binding: key });
         if (valueNode && isMethod && valueNode.type === "FunctionExpression") {
           // 对象字面量简写方法：检查是否包含 super。
           const fnId = this.compileFunctionExpression(valueNode);
@@ -4344,18 +4400,25 @@ export class IRBuilder {
           this.compileExpression(valueNode);
         }
         if (
-          !isProtoLiteral &&
+          staticKeyName !== "__proto__" &&
           valueNode &&
           isAnonymousFunctionLike(valueNode)
         ) {
           this.emitSetFunctionNameFromKey(key);
         }
-        if (isProtoLiteral) {
+        if (
+          staticKeyName === "__proto__" &&
+          isMethod !== true &&
+          field(prop, "shorthand") !== true
+        ) {
+          // 字面量里的 `__proto__: v` 是设置原型，不是创建属性；
+          // 简写 `{__proto__}` 与方法 `{__proto__(){}}` 都是普通属性。
           const vTemp = this.newTemp();
           this.emit({ op: "store-local", binding: vTemp });
+          this.emit({ op: "pop" });
           this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "load-local", binding: vTemp });
-          // 只有对象或 null 才设置原型；原始值被忽略，也不创建属性。
+          // 原始值不改变原型，也不创建属性。
           this.emit({ op: "set-proto-literal" });
         } else {
           // 数据属性用 CreateDataProperty，原型上的只读属性或 setter 不影响。

@@ -59,6 +59,7 @@ import {
   forInKeys,
   getPrivateMember,
   makeArgumentsObject,
+  pop,
   resolveCell,
   toNumeric,
   toPropertyKey,
@@ -481,7 +482,7 @@ function* run(
           }
           // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
           if (c4.fnNameBinding === true) {
-            const v4 = frame.stack.pop();
+            const v4 = pop(frame.stack);
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
@@ -494,7 +495,7 @@ function* run(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          c4.value = frame.stack.pop();
+          c4.value = pop(frame.stack);
           c4.initialized = true;
           break;
         }
@@ -528,7 +529,7 @@ function* run(
           if (typeof n118 !== "string") {
             throw new Error("invalid global name index");
           }
-          Reflect.set(rt.globals, n118, frame.stack.pop());
+          Reflect.set(rt.globals, n118, pop(frame.stack));
           break;
         }
         case 117: {
@@ -558,7 +559,7 @@ function* run(
           break;
         }
         case 77: {
-          const tn = frame.stack.pop();
+          const tn = pop(frame.stack);
           if (rt.nameToFunc && Object.hasOwn(rt.nameToFunc, tn)) {
             frame.stack.push("function");
           } else if (tn in rt.globals) {
@@ -576,36 +577,8 @@ function* run(
           break;
         }
         case 88:
-          frame.stack.push(toPropertyKey(frame.stack.pop()));
+          frame.stack.push(toPropertyKey(pop(frame.stack)));
           break;
-        case 89: {
-          // DEFINE_FIELD：CreateDataProperty（数组元素、对象字面量属性、类字段）。
-          // 普通字面量也会发射，因此留在核心；`__proto__:` 不走这里。
-          const fv89 = frame.stack.pop();
-          const fk89 = frame.stack.pop();
-          const fo89 = frame.stack.pop();
-          Object.defineProperty(fo89 as object, fk89 as PropertyKey, {
-            value: fv89,
-            writable: true,
-            enumerable: true,
-            configurable: true,
-          });
-          break;
-        }
-        case 119: {
-          // SET_PROTO_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置
-          // 原型，其他原始值被忽略（也不创建同名自有属性）。
-          const pv119 = frame.stack.pop();
-          const po119 = frame.stack.pop();
-          if (
-            pv119 === null ||
-            typeof pv119 === "object" ||
-            typeof pv119 === "function"
-          ) {
-            Object.setPrototypeOf(po119 as object, pv119 as object | null);
-          }
-          break;
-        }
         case 93: {
           // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
           // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时
@@ -641,7 +614,7 @@ function* run(
           // GET_PROP_CONST：以常量键取属性。
           const idx94 = r.readOperand();
           const key94 = module.constants[idx94] as PropertyKey;
-          const obj94 = frame.stack.pop();
+          const obj94 = pop(frame.stack);
           if (obj94 === null || obj94 === undefined) {
             throw new TypeError("cannot read property of " + obj94);
           }
@@ -681,7 +654,7 @@ function* run(
           break;
         }
         case 84: {
-          const cr84 = frame.stack.pop();
+          const cr84 = pop(frame.stack);
           frame.constructResult = cr84;
           if (frame.derived && frame.brand !== undefined) {
             addBrand(cr84, frame.brand);
@@ -689,16 +662,16 @@ function* run(
           break;
         }
         case 85: {
-          const csargs = frame.stack.pop();
-          const csfn = frame.stack.pop();
+          const csargs = pop(frame.stack);
+          const csfn = pop(frame.stack);
           frame.stack.push(
             Reflect.construct(csfn, csargs, frame.newTarget || csfn),
           );
           break;
         }
         case 6: {
-          const k6 = frame.stack.pop();
-          const o6 = frame.stack.pop();
+          const k6 = pop(frame.stack);
+          const o6 = pop(frame.stack);
           if (o6 === null || o6 === undefined) {
             throw new TypeError("cannot read property of " + o6);
           }
@@ -724,9 +697,9 @@ function* run(
           break;
         }
         case 7: {
-          const v7 = frame.stack.pop();
-          const k7 = frame.stack.pop();
-          const o7 = frame.stack.pop();
+          const v7 = pop(frame.stack);
+          const k7 = pop(frame.stack);
+          const o7 = pop(frame.stack);
           if (o7 === null || o7 === undefined) {
             throw new TypeError("cannot set property of " + o7);
           }
@@ -759,49 +732,49 @@ function* run(
           frame.stack.push(frame.stack[frame.stack.length - 1]);
           break;
         case 9:
-          frame.stack.pop();
+          pop(frame.stack);
           break;
         case 10: {
-          const r10 = frame.stack.pop();
-          const l10 = frame.stack.pop();
+          const r10 = pop(frame.stack);
+          const l10 = pop(frame.stack);
           frame.stack.push(l10 + r10);
           break;
         }
         case 11: {
-          const r11 = frame.stack.pop();
-          const l11 = frame.stack.pop();
+          const r11 = pop(frame.stack);
+          const l11 = pop(frame.stack);
           frame.stack.push(l11 - r11);
           break;
         }
         case 12: {
-          const r12 = frame.stack.pop();
-          const l12 = frame.stack.pop();
+          const r12 = pop(frame.stack);
+          const l12 = pop(frame.stack);
           frame.stack.push(l12 * r12);
           break;
         }
         case 13: {
-          const r13 = frame.stack.pop();
-          const l13 = frame.stack.pop();
+          const r13 = pop(frame.stack);
+          const l13 = pop(frame.stack);
           frame.stack.push(l13 / r13);
           break;
         }
         case 14: {
-          const r14 = frame.stack.pop();
-          const l14 = frame.stack.pop();
+          const r14 = pop(frame.stack);
+          const l14 = pop(frame.stack);
           frame.stack.push(l14 === r14);
           break;
         }
         case 15: {
-          const r15 = frame.stack.pop();
-          const l15 = frame.stack.pop();
+          const r15 = pop(frame.stack);
+          const l15 = pop(frame.stack);
           frame.stack.push(l15 < r15);
           break;
         }
         case 16:
-          frame.stack.push(!frame.stack.pop());
+          frame.stack.push(!pop(frame.stack));
           break;
         case 17:
-          frame.stack.push(-frame.stack.pop());
+          frame.stack.push(-pop(frame.stack));
           break;
         case 18: {
           const t18 = module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -810,7 +783,7 @@ function* run(
         }
         case 19: {
           const t19 = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!frame.stack.pop()) {
+          if (!pop(frame.stack)) {
             r.pos = t19;
           }
           break;
@@ -823,7 +796,7 @@ function* run(
         }
         case 97: {
           const rel97 = (r.readU8() << 24) >> 24;
-          if (!frame.stack.pop()) {
+          if (!pop(frame.stack)) {
             r.pos = r.pos + rel97;
           }
           break;
@@ -866,15 +839,15 @@ function* run(
         case 105: {
           // INIT_BINDING：声明初始化，写入并清除 TDZ。
           const c105 = resolveCell(frame, 0, r.readOperand());
-          c105.value = frame.stack.pop();
+          c105.value = pop(frame.stack);
           c105.initialized = true;
           break;
         }
         case 20: {
           const argc = r.readOperand();
           const argv = frame.stack.splice(frame.stack.length - argc, argc);
-          const callee = frame.stack.pop();
-          const thisArg = frame.stack.pop();
+          const callee = pop(frame.stack);
+          const thisArg = pop(frame.stack);
           if (isHandle(callee)) {
             if (isGenerator(module, callee.functionId)) {
               frame.stack.push(
@@ -996,54 +969,54 @@ function* run(
           break;
         }
         case 22:
-          throw frame.stack.pop();
+          throw pop(frame.stack);
         case 23:
           return undefined;
         case 24: {
-          const r24 = frame.stack.pop();
-          const l24 = frame.stack.pop();
+          const r24 = pop(frame.stack);
+          const l24 = pop(frame.stack);
           frame.stack.push(l24 % r24);
           break;
         }
         case 59: {
-          const r59 = frame.stack.pop();
-          const l59 = frame.stack.pop();
+          const r59 = pop(frame.stack);
+          const l59 = pop(frame.stack);
           frame.stack.push(l59 ** r59);
           break;
         }
         case 25: {
-          const r25 = frame.stack.pop();
-          const l25 = frame.stack.pop();
+          const r25 = pop(frame.stack);
+          const l25 = pop(frame.stack);
           frame.stack.push(l25 !== r25);
           break;
         }
         case 26: {
-          const r26 = frame.stack.pop();
-          const l26 = frame.stack.pop();
+          const r26 = pop(frame.stack);
+          const l26 = pop(frame.stack);
           frame.stack.push(l26 == r26);
           break;
         }
         case 27: {
-          const r27 = frame.stack.pop();
-          const l27 = frame.stack.pop();
+          const r27 = pop(frame.stack);
+          const l27 = pop(frame.stack);
           frame.stack.push(l27 != r27);
           break;
         }
         case 28: {
-          const r28 = frame.stack.pop();
-          const l28 = frame.stack.pop();
+          const r28 = pop(frame.stack);
+          const l28 = pop(frame.stack);
           frame.stack.push(l28 > r28);
           break;
         }
         case 29: {
-          const r29 = frame.stack.pop();
-          const l29 = frame.stack.pop();
+          const r29 = pop(frame.stack);
+          const l29 = pop(frame.stack);
           frame.stack.push(l29 <= r29);
           break;
         }
         case 30: {
-          const r30 = frame.stack.pop();
-          const l30 = frame.stack.pop();
+          const r30 = pop(frame.stack);
+          const l30 = pop(frame.stack);
           frame.stack.push(l30 >= r30);
           break;
         }
@@ -1059,10 +1032,10 @@ function* run(
           break;
         }
         case 34:
-          frame.stack.push(typeof frame.stack.pop());
+          frame.stack.push(typeof pop(frame.stack));
           break;
         case 35:
-          frame.stack.pop();
+          pop(frame.stack);
           frame.stack.push(undefined);
           break;
         case 36: {
@@ -1086,7 +1059,7 @@ function* run(
           }
           // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
           if (c37.fnNameBinding === true) {
-            const v37 = frame.stack.pop();
+            const v37 = pop(frame.stack);
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
@@ -1098,7 +1071,7 @@ function* run(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          c37.value = frame.stack.pop();
+          c37.value = pop(frame.stack);
           c37.initialized = true;
           break;
         }
@@ -1124,7 +1097,7 @@ function* run(
         case 41: {
           const cc = r.readOperand();
           const cargs = frame.stack.splice(frame.stack.length - cc, cc);
-          const ccallee = frame.stack.pop();
+          const ccallee = pop(frame.stack);
           if (isClassHandle(ccallee)) {
             const cmeta = ccallee[CLASS_META];
             const inst = Object.create(ccallee.prototype);
@@ -1216,7 +1189,7 @@ function* run(
           break;
         }
         case 42: {
-          const av = frame.stack.pop();
+          const av = pop(frame.stack);
           const ar = yield av;
           if (ar instanceof ReturnSignal) throw ar;
           frame.stack.push(ar);
@@ -1240,8 +1213,8 @@ function* run(
             frame.stack.length - scargc,
             scargc,
           );
-          const sccallee = frame.stack.pop();
-          const scthis = frame.stack.pop();
+          const sccallee = pop(frame.stack);
+          const scthis = pop(frame.stack);
           // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
           // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
           const thisWasInitialized = frame.constructResult !== undefined;
@@ -1288,20 +1261,20 @@ function* run(
           break;
         }
         case 60:
-          frame.stack.push(+frame.stack.pop());
+          frame.stack.push(+pop(frame.stack));
           break;
         case 109:
-          frame.stack.push(toNumeric(frame.stack.pop()));
+          frame.stack.push(toNumeric(pop(frame.stack)));
           break;
         case 110: {
-          const v110 = frame.stack.pop();
+          const v110 = pop(frame.stack);
           frame.stack.push(
             typeof v110 === "bigint" ? v110 + 1n : (v110 as number) + 1,
           );
           break;
         }
         case 111: {
-          const v111 = frame.stack.pop();
+          const v111 = pop(frame.stack);
           frame.stack.push(
             typeof v111 === "bigint" ? v111 - 1n : (v111 as number) - 1,
           );
@@ -1314,7 +1287,7 @@ function* run(
         }
         case 113: {
           const site113 = r.readOperand();
-          const tmpl113 = frame.stack.pop();
+          const tmpl113 = pop(frame.stack);
           rt.templateCache.set(site113, tmpl113);
           frame.stack.push(tmpl113);
           break;
@@ -1330,8 +1303,8 @@ function* run(
           break;
         }
         case 114: {
-          const raw114 = frame.stack.pop() as unknown[];
-          const cooked114 = frame.stack.pop() as unknown[];
+          const raw114 = pop(frame.stack) as unknown[];
+          const cooked114 = pop(frame.stack) as unknown[];
           Object.freeze(raw114);
           Object.defineProperty(cooked114, "raw", {
             value: raw114,
@@ -1344,14 +1317,14 @@ function* run(
           break;
         }
         case 61: {
-          const yv = frame.stack.pop();
+          const yv = pop(frame.stack);
           const ys = yield { type: "yield", value: yv };
           if (ys instanceof ReturnSignal) throw ys;
           frame.stack.push(ys);
           break;
         }
         case 74: {
-          const ydi = frame.stack.pop();
+          const ydi = pop(frame.stack);
           const ydm = Reflect.get(Object(ydi), Symbol.iterator);
           if (typeof ydm !== "function") {
             throw new TypeError("Byteveil VM: value is not iterable");
@@ -1484,88 +1457,88 @@ function* run(
         }
         case 43: {
           const i43 = r.readOperand();
-          const l43 = frame.stack.pop();
+          const l43 = pop(frame.stack);
           frame.stack.push(l43 + (module.constants[i43] as number));
           break;
         }
         case 44: {
           const i44 = r.readOperand();
-          const l44 = frame.stack.pop();
+          const l44 = pop(frame.stack);
           frame.stack.push(l44 - (module.constants[i44] as number));
           break;
         }
         case 45: {
           const i45 = r.readOperand();
-          const l45 = frame.stack.pop();
+          const l45 = pop(frame.stack);
           frame.stack.push(l45 * (module.constants[i45] as number));
           break;
         }
         case 46: {
           const i46 = r.readOperand();
-          const l46 = frame.stack.pop();
+          const l46 = pop(frame.stack);
           frame.stack.push(l46 / (module.constants[i46] as number));
           break;
         }
         case 47: {
           const i47 = r.readOperand();
-          const l47 = frame.stack.pop();
+          const l47 = pop(frame.stack);
           frame.stack.push(l47 % (module.constants[i47] as number));
           break;
         }
         case 48: {
-          const r48 = frame.stack.pop();
-          const l48 = frame.stack.pop();
+          const r48 = pop(frame.stack);
+          const l48 = pop(frame.stack);
           frame.stack.push(l48 & r48);
           break;
         }
         case 49: {
-          const r49 = frame.stack.pop();
-          const l49 = frame.stack.pop();
+          const r49 = pop(frame.stack);
+          const l49 = pop(frame.stack);
           frame.stack.push(l49 | r49);
           break;
         }
         case 50: {
-          const r50 = frame.stack.pop();
-          const l50 = frame.stack.pop();
+          const r50 = pop(frame.stack);
+          const l50 = pop(frame.stack);
           frame.stack.push(l50 ^ r50);
           break;
         }
         case 51: {
-          const r51 = frame.stack.pop();
-          const l51 = frame.stack.pop();
+          const r51 = pop(frame.stack);
+          const l51 = pop(frame.stack);
           frame.stack.push(l51 << r51);
           break;
         }
         case 52: {
-          const r52 = frame.stack.pop();
-          const l52 = frame.stack.pop();
+          const r52 = pop(frame.stack);
+          const l52 = pop(frame.stack);
           frame.stack.push(l52 >> r52);
           break;
         }
         case 53: {
-          const r53 = frame.stack.pop();
-          const l53 = frame.stack.pop();
+          const r53 = pop(frame.stack);
+          const l53 = pop(frame.stack);
           frame.stack.push(l53 >>> r53);
           break;
         }
         case 54:
-          frame.stack.push(~frame.stack.pop());
+          frame.stack.push(~pop(frame.stack));
           break;
         case 55: {
-          const r55 = frame.stack.pop();
-          const l55 = frame.stack.pop();
+          const r55 = pop(frame.stack);
+          const l55 = pop(frame.stack);
           frame.stack.push(l55 instanceof r55);
           break;
         }
         case 56: {
-          const r56 = frame.stack.pop();
-          const l56 = frame.stack.pop();
+          const r56 = pop(frame.stack);
+          const l56 = pop(frame.stack);
           frame.stack.push(l56 in r56);
           break;
         }
         case 57: {
-          const k57 = frame.stack.pop();
-          const o57 = frame.stack.pop();
+          const k57 = pop(frame.stack);
+          const o57 = pop(frame.stack);
           // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
           if (o57 === null || o57 === undefined) {
             throw new TypeError("Cannot convert undefined or null to object");
@@ -1582,7 +1555,7 @@ function* run(
         }
         case 70: {
           const isAsync70 = r.readOperand() === 1;
-          const res70 = frame.stack.pop();
+          const res70 = pop(frame.stack);
           if (res70 === null || res70 === undefined) {
             // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
             frame.stack.push(null);
@@ -1609,8 +1582,8 @@ function* run(
         }
         case 71: {
           const isAsync71 = r.readOperand() === 1;
-          const disp71 = frame.stack.pop();
-          const rec71 = frame.stack.pop();
+          const disp71 = pop(frame.stack);
+          const rec71 = pop(frame.stack);
           // using 初始化失败时资源未登记，清理阶段直接跳过。
           if (disp71 === undefined || disp71 === null) break;
           let dres71;
@@ -1676,7 +1649,7 @@ function* run(
         }
         case 107: {
           // for-in 键快照：自身 + 原型链的可枚举字符串键，null/undefined 为空。
-          frame.stack.push(forInKeys(frame.stack.pop()));
+          frame.stack.push(forInKeys(pop(frame.stack)));
           break;
         }
         case 108: {

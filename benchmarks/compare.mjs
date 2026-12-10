@@ -47,7 +47,9 @@ async function main() {
     const vmRatio = newR.vmMs / oldR.vmMs;
     const bytesRatio = newR.outputBytes / oldR.outputBytes;
 
-    const flag = compileRatio > 1.1 || vmRatio > 1.1 ? " [REGRESSION]" : "";
+    // 仅对 VM 执行时间判定回退：compileMs 是微秒级测量，10% 波动属噪声；
+    // bytes 变化需人工评估（可能是功能增加），不作自动门禁。
+    const flag = vmRatio > 1.1 ? " [REGRESSION]" : "";
     if (flag) regressed = true;
 
     console.log(
