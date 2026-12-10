@@ -167,6 +167,8 @@ export const OP = {
   SET_GLOBAL_VAR: 118,
   /** 对象字面量 `__proto__: v`：v 是对象或 null 时设置原型，否则忽略。 */
   SET_PROTO_LITERAL: 119,
+  /** 读取两个局部槽并相减压栈：栈 [] → [a - b]。 */
+  SUB_LOCALS: 120,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -328,6 +330,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.GET_PROP_CONST]: { name: "GET_PROP_CONST", operand: "const" },
   [OP.LOAD_LOCAL2]: { name: "LOAD_LOCAL2", operand: "depth-index" },
   [OP.ADD_LOCALS]: { name: "ADD_LOCALS", operand: "depth-index" },
+  [OP.SUB_LOCALS]: { name: "SUB_LOCALS", operand: "depth-index" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

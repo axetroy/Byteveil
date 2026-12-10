@@ -267,6 +267,25 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local a; load-local b; binary -` → `sub-locals a b`
+      if (
+        current.op === "load-local" &&
+        next?.op === "load-local" &&
+        third?.op === "binary" &&
+        third.operator === "-" &&
+        current.binding !== undefined &&
+        next.binding !== undefined
+      ) {
+        output.push({
+          op: "sub-locals",
+          first: current.binding,
+          second: next.binding,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+
       // `load-local a; load-local b; binary +` → `add-locals a b`
       if (
         current.op === "load-local" &&
@@ -297,6 +316,38 @@ function simplifyBlock(
           op: "load-local2",
           first: current.binding,
           second: next.binding,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
+      // `load-local2 a b; binary +` → `add-locals a b`
+      if (
+        current.op === "load-local2" &&
+        next?.op === "binary" &&
+        next.operator === "+"
+      ) {
+        output.push({
+          op: "add-locals",
+          first: current.first,
+          second: current.second,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
+      // `load-local2 a b; binary -` → `sub-locals a b`
+      if (
+        current.op === "load-local2" &&
+        next?.op === "binary" &&
+        next.operator === "-"
+      ) {
+        output.push({
+          op: "sub-locals",
+          first: current.first,
+          second: current.second,
         });
         i += 1;
         changed = true;

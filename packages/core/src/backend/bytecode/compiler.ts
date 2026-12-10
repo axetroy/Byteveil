@@ -405,6 +405,12 @@ function emitInstruction(
         requireSlot(slotOf, instruction.second),
       );
       return;
+    case "sub-locals":
+      builder.subLocals(
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+      );
+      return;
     case "set-property":
       builder.setProp();
       return;

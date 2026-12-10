@@ -34,6 +34,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "load-local2":
       return 2;
     case "add-locals":
+    case "sub-locals":
       return 1;
     case "make-class":
       return 0;
@@ -217,6 +218,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
       }
+      if (instruction.op === "sub-locals") {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        assertBinding(instruction.second, `块 ${block.id}`);
+      }
     }
     if (block.handler !== undefined) {
       requireBlock(block.handler, `块 ${block.id} 的处理器`);
@@ -375,6 +380,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             }
             break;
           case "add-locals":
+          case "sub-locals":
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
