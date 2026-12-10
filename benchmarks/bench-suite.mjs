@@ -128,12 +128,17 @@ function printResult(r) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const saveBaseline = args.includes("--save-baseline");
-  const checkBaseline = args.includes("--check-baseline");
+  const saveIdx = args.indexOf("--save-baseline");
+  const checkIdx = args.indexOf("--check-baseline");
   const baselineIdx = args.indexOf("--baseline");
+  const saveBaseline = saveIdx >= 0;
+  const checkBaseline = checkIdx >= 0;
+  // 支持 --save-baseline <path> / --check-baseline <path> / --baseline <path>
+  const pathIdx = saveIdx >= 0 ? saveIdx : checkIdx >= 0 ? checkIdx : baselineIdx;
+  const inlinePath = pathIdx >= 0 ? args[pathIdx + 1] : undefined;
   const baselinePath =
-    baselineIdx >= 0 && args[baselineIdx + 1]
-      ? args[baselineIdx + 1]
+    inlinePath && !inlinePath.startsWith("--")
+      ? inlinePath
       : "benchmarks/baseline.json";
 
   console.log("Byteveil 性能基准套件\n");
