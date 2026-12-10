@@ -37,6 +37,8 @@ features:
     paths:
       - expressions/typeof
       - expressions/logical-not
+      - expressions/logical-and
+      - expressions/logical-or
       - expressions/conditional
       - expressions/coalesce
       - expressions/optional-chaining
@@ -51,6 +53,7 @@ features:
   - name: assignment
     paths:
       - expressions/assignment
+      - expressions/assignmenttargettype
       - expressions/compound-assignment
       - expressions/postfix-increment
       - expressions/postfix-decrement
@@ -74,6 +77,7 @@ features:
       - statements/labeled
       - statements/empty
       - statements/block
+      - statements/debugger
       - block-scope
 
   - name: functions
@@ -81,6 +85,9 @@ features:
       - function-code
       - statements/function
       - expressions/function
+      - expressions/call
+      - expressions/new
+      - expressions/tco-pos.js
       - expressions/arrow-function
       - rest-parameters
       - arguments-object
@@ -103,7 +110,10 @@ features:
   - name: objects
     paths:
       - expressions/object
+      - expressions/property-accessors
       - computed-property-names/object
+      - computed-property-names/basics
+      - computed-property-names/to-name-side-effects
       - types/object
 
   - name: arrays
@@ -116,6 +126,13 @@ features:
       - literals/string
       - literals/regexp
       - literals/bigint
+      - literals/boolean
+      - literals/null
+      - types/number
+      - types/boolean
+      - types/null
+      - types/undefined
+      - types/list
     tags:
       - BigInt
       - numeric-separator-literal
@@ -136,6 +153,9 @@ features:
   - name: scope
     paths:
       - block-scope
+      - statements/variable
+      - statements/let
+      - statements/const
       - identifier-resolution
       - global-code
       - reserved-words
@@ -153,8 +173,10 @@ features:
   - name: async
     paths:
       - expressions/await
+      - expressions/async-function
       - expressions/async-arrow-function
       - expressions/async-generator
+      - statements/async-function
       - statements/async-generator
     tags:
       - async-functions
@@ -163,6 +185,7 @@ features:
   - name: resource-management
     paths:
       - statements/using
+      - statements/await-using
     tags:
       - explicit-resource-management
 
@@ -200,3 +223,13 @@ features:
       - export
       - import
       - expressions/import.meta
+
+  # 表达式语法中不归属上面任何专用分组的目录，避免被计入 out。
+  - name: expression-misc
+    paths:
+      - expressions/grouping
+      - expressions/comma
+      - expressions/concatenation
+      - expressions/relational
+      - expressions/member-expression
+      - statements/expression

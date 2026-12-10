@@ -8,6 +8,10 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { build } from "esbuild";
 
+// 用例可能留下未处理的 rejection（如 async 函数体内的同步异常），
+// 与 runner.mjs 一致地吞掉，避免单个用例击穿整个 worker。
+process.on("unhandledRejection", () => {});
+
 const repo = join(import.meta.dirname, "..", "..");
 
 const { obfuscate } = await import(
