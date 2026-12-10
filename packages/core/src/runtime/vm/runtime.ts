@@ -30,6 +30,23 @@ export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 /** 宿主全局词法绑定不存在时的哨兵值。 */
 const LEXICAL_NOT_FOUND: unique symbol = Symbol("byteveil.lexicalNotFound");
 
+// 内建函数原型在模块加载时解析一次，避免每次创建 Runtime 都构造临时函数。
+const GENERATOR_FUNCTION_PROTO = Object.getPrototypeOf(
+  function* () {},
+) as object;
+const GENERATOR_OBJECT_PROTO = (
+  GENERATOR_FUNCTION_PROTO as { prototype: object }
+).prototype;
+const ASYNC_GENERATOR_FUNCTION_PROTO = Object.getPrototypeOf(
+  async function* () {},
+) as object;
+const ASYNC_GENERATOR_OBJECT_PROTO = (
+  ASYNC_GENERATOR_FUNCTION_PROTO as { prototype: object }
+).prototype;
+const ASYNC_FUNCTION_PROTO = Object.getPrototypeOf(
+  async function () {},
+) as object;
+
 /**
  * 读取宿主 realm 的全局词法绑定。
  *
@@ -1758,20 +1775,12 @@ class Runtime {
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     // 复用宿主的 %GeneratorFunction% / %AsyncFunction% 内建原型，使 VM 内
     // 的函数对象与 (async function(){}).constructor.prototype 等反射结果一致。
-    const genFnProto = Object.getPrototypeOf(function* () {}) as object;
-    const genObjProto = (genFnProto as { prototype: object }).prototype;
-    this.generatorObjectProto = genObjProto;
-    this.generatorFunctionProto = genFnProto;
-    const asyncGenFnProto = Object.getPrototypeOf(
-      async function* () {},
-    ) as object;
-    const asyncGenObjProto = (asyncGenFnProto as { prototype: object })
-      .prototype;
-    this.asyncGeneratorObjectProto = asyncGenObjProto;
-    this.asyncGeneratorFunctionProto = asyncGenFnProto;
-    this.asyncFunctionProto = Object.getPrototypeOf(
-      async function () {},
-    ) as object;
+    // 这些原型在模块加载时计算一次即可，避免每次创建 Runtime 都构造临时函数。
+    this.generatorObjectProto = GENERATOR_OBJECT_PROTO;
+    this.generatorFunctionProto = GENERATOR_FUNCTION_PROTO;
+    this.asyncGeneratorObjectProto = ASYNC_GENERATOR_OBJECT_PROTO;
+    this.asyncGeneratorFunctionProto = ASYNC_GENERATOR_FUNCTION_PROTO;
+    this.asyncFunctionProto = ASYNC_FUNCTION_PROTO;
     // 只把模块入口函数注册为全局可解析名称，用于入口函数的递归调用。
     // 嵌套闭包（含块级函数声明）属于外层函数的局部绑定，不能按名字当作全局：
     // 否则 `{ function g(){} }` 之后的 `typeof g` 会错误地返回 "function"，
