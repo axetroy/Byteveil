@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-10T02:22:32.508Z",
+  "compileIters": 100,
+  "runIters": 5000,
+  "results": [
+    {
+      "name": "arithmetic-sum",
+      "compileMs": 0.25206875000000006,
+      "outputBytes": 214,
+      "nativeMs": 3.2787500000000023,
+      "vmMs": 2808.816375,
+      "slowdown": 856.6729317575289
+    },
+    {
+      "name": "object-property-access",
+      "compileMs": 0.066415420000003,
+      "outputBytes": 212,
+      "nativeMs": 0.1970409999998992,
+      "vmMs": 38.869166999999834,
+      "slowdown": 197.2643612244138
+    },
+    {
+      "name": "array-sum",
+      "compileMs": 0.11354917000000114,
+      "outputBytes": 239,
+      "nativeMs": 1.2590420000001359,
+      "vmMs": 401.8273750000003,
+      "slowdown": 319.153272885223
+    },
+    {
+      "name": "nested-loop",
+      "compileMs": 0.10248999999999796,
+      "outputBytes": 253,
+      "nativeMs": 9.219374999999673,
+      "vmMs": 7707.603292,
+      "slowdown": 836.022321686695
+    },
+    {
+      "name": "string-concat",
+      "compileMs": 0.07494582999999694,
+      "outputBytes": 229,
+      "nativeMs": 2.000208000001294,
+      "vmMs": 282.35491600000023,
+      "slowdown": 141.1627770710934
+    },
+    {
+      "name": "recursive-fib",
+      "compileMs": 0.06046500000000379,
+      "outputBytes": 210,
+      "nativeMs": 4.891209000001254,
+      "vmMs": 4424.505667000001,
+      "slowdown": 904.5832363734338
+    },
+    {
+      "name": "conditional-branch",
+      "compileMs": 0.03405457999999271,
+      "outputBytes": 186,
+      "nativeMs": 0.07462499999928696,
+      "vmMs": 29.72125000000051,
+      "slowdown": 398.27470687148406
+    },
+    {
+      "name": "logical-ops",
+      "compileMs": 0.04664875000000393,
+      "outputBytes": 211,
+      "nativeMs": 0.08970899999985704,
+      "vmMs": 35.10583300000144,
+      "slowdown": 391.33011180659
+    }
+  ]
+}
