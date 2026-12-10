@@ -26,8 +26,13 @@ import {
   forInKeys,
   getPrivateMember,
   makeArgumentsObject,
-  pop,
+  createOperandStack,
   resolveCell,
+  stPeek,
+  stPop,
+  stPush,
+  stPush2,
+  stTakeTop,
   toNumeric,
   toPropertyKey,
 } from "./helpers.js";
@@ -72,12 +77,12 @@ OP_HANDLERS[1] = (ctx) => {
     if (idx >= ctx.module.constants.length) {
       throw new Error("constant index out of range");
     }
-    ctx.frame.stack.push(ctx.module.constants[idx]);
+    stPush(ctx.frame, ctx.module.constants[idx]);
   }
 };
 
 OP_HANDLERS[2] = (ctx) => {
-  ctx.frame.stack.push(undefined);
+  stPush(ctx.frame, undefined);
 };
 
 OP_HANDLERS[3] = (ctx) => {
@@ -89,7 +94,7 @@ OP_HANDLERS[3] = (ctx) => {
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    ctx.frame.stack.push(c3.value);
+    stPush(ctx.frame, c3.value);
   }
 };
 
@@ -102,7 +107,7 @@ OP_HANDLERS[4] = (ctx) => {
     }
     // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
     if (c4.fnNameBinding === true) {
-      const v4 = pop(ctx.frame.stack);
+      const v4 = stPop(ctx.frame);
       if (ctx.frame.strict) {
         throw new TypeError("Assignment to constant variable");
       }
@@ -115,7 +120,7 @@ OP_HANDLERS[4] = (ctx) => {
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    c4.value = pop(ctx.frame.stack);
+    c4.value = stPop(ctx.frame);
     c4.initialized = true;
   }
 };
@@ -129,14 +134,15 @@ OP_HANDLERS[5] = (ctx) => {
     }
     if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, gname)) {
       const fid5 = ctx.rt.nameToFunc[gname]!;
-      ctx.frame.stack.push(
+      stPush(
+        ctx.frame,
         ctx.rt.makeFunction(
           fid5,
           ctx.rt.funcEnvByFid[fid5] ?? ctx.frame.environment,
         ),
       );
     } else if (gname in ctx.rt.globals) {
-      ctx.frame.stack.push(Reflect.get(ctx.rt.globals, gname));
+      stPush(ctx.frame, Reflect.get(ctx.rt.globals, gname));
     } else {
       // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
       // 只在 realm 的全局词法环境里，用间接 eval 读取。
@@ -144,7 +150,7 @@ OP_HANDLERS[5] = (ctx) => {
       if (lx5 === LEXICAL_NOT_FOUND) {
         throw new ReferenceError(gname + " is not defined");
       }
-      ctx.frame.stack.push(lx5 as Value);
+      stPush(ctx.frame, lx5 as Value);
     }
   }
 };
@@ -156,7 +162,7 @@ OP_HANDLERS[118] = (ctx) => {
     if (typeof n118 !== "string") {
       throw new Error("invalid global name index");
     }
-    Reflect.set(ctx.rt.globals, n118, pop(ctx.frame.stack));
+    Reflect.set(ctx.rt.globals, n118, stPop(ctx.frame));
   }
 };
 
@@ -190,28 +196,26 @@ OP_HANDLERS[117] = (ctx) => {
 
 OP_HANDLERS[77] = (ctx) => {
   {
-    const tn = pop(ctx.frame.stack);
+    const tn = stPop(ctx.frame);
     if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, tn)) {
-      ctx.frame.stack.push("function");
+      stPush(ctx.frame, "function");
     } else if (tn in ctx.rt.globals) {
-      ctx.frame.stack.push(typeof Reflect.get(ctx.rt.globals, tn));
+      stPush(ctx.frame, typeof Reflect.get(ctx.rt.globals, tn));
     } else {
       const lx77 = readHostLexical(String(tn));
-      ctx.frame.stack.push(
-        lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77,
-      );
+      stPush(ctx.frame, lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77);
     }
   }
 };
 
 OP_HANDLERS[80] = (ctx) => {
   {
-    ctx.frame.stack.push(ctx.rt.__byteveilDynamicHome);
+    stPush(ctx.frame, ctx.rt.__byteveilDynamicHome);
   }
 };
 
 OP_HANDLERS[88] = (ctx) => {
-  ctx.frame.stack.push(toPropertyKey(pop(ctx.frame.stack)));
+  stPush(ctx.frame, toPropertyKey(stPop(ctx.frame)));
 };
 
 OP_HANDLERS[93] = (ctx) => {
@@ -252,7 +256,7 @@ OP_HANDLERS[94] = (ctx) => {
     // GET_PROP_CONST：以常量键取属性。
     const idx94 = ctx.r.readOperand();
     const key94 = ctx.module.constants[idx94] as PropertyKey;
-    const obj94 = pop(ctx.frame.stack);
+    const obj94 = stPop(ctx.frame);
     if (obj94 === null || obj94 === undefined) {
       throw new TypeError("cannot read property of " + obj94);
     }
@@ -270,11 +274,11 @@ OP_HANDLERS[94] = (ctx) => {
           "Byteveil VM: cannot access private member on non-instance",
         );
       }
-      ctx.frame.stack.push(getPrivateMember(obj94, key94));
+      stPush(ctx.frame, getPrivateMember(obj94, key94));
       return;
     }
     // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
-    ctx.frame.stack.push(Reflect.get(Object(obj94), key94, obj94));
+    stPush(ctx.frame, Reflect.get(Object(obj94), key94, obj94));
   }
 };
 
@@ -290,7 +294,7 @@ OP_HANDLERS[95] = (ctx) => {
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    ctx.frame.stack.push(ca95.value, cb95.value);
+    stPush2(ctx.frame, ca95.value, cb95.value);
   }
 };
 
@@ -308,7 +312,7 @@ OP_HANDLERS[115] = (ctx) => {
     }
     const la115 = ca115.value as Value;
     const lb115 = cb115.value as Value;
-    ctx.frame.stack.push(la115 + lb115);
+    stPush(ctx.frame, la115 + lb115);
   }
 };
 
@@ -326,7 +330,7 @@ OP_HANDLERS[120] = (ctx) => {
     }
     const la120 = ca120.value as Value;
     const lb120 = cb120.value as Value;
-    ctx.frame.stack.push(la120 - lb120);
+    stPush(ctx.frame, la120 - lb120);
   }
 };
 
@@ -344,13 +348,13 @@ OP_HANDLERS[121] = (ctx) => {
     }
     const la121 = ca121.value as Value;
     const lb121 = cb121.value as Value;
-    ctx.frame.stack.push(la121 * lb121);
+    stPush(ctx.frame, la121 * lb121);
   }
 };
 
 OP_HANDLERS[84] = (ctx) => {
   {
-    const cr84 = pop(ctx.frame.stack);
+    const cr84 = stPop(ctx.frame);
     ctx.frame.constructResult = cr84;
     if (ctx.frame.derived && ctx.frame.brand !== undefined) {
       addBrand(cr84, ctx.frame.brand);
@@ -360,9 +364,10 @@ OP_HANDLERS[84] = (ctx) => {
 
 OP_HANDLERS[85] = (ctx) => {
   {
-    const csargs = pop(ctx.frame.stack);
-    const csfn = pop(ctx.frame.stack);
-    ctx.frame.stack.push(
+    const csargs = stPop(ctx.frame);
+    const csfn = stPop(ctx.frame);
+    stPush(
+      ctx.frame,
       Reflect.construct(csfn, csargs, ctx.frame.newTarget || csfn),
     );
   }
@@ -370,8 +375,8 @@ OP_HANDLERS[85] = (ctx) => {
 
 OP_HANDLERS[6] = (ctx) => {
   {
-    const k6 = pop(ctx.frame.stack);
-    const o6 = pop(ctx.frame.stack);
+    const k6 = stPop(ctx.frame);
+    const o6 = stPop(ctx.frame);
     if (o6 === null || o6 === undefined) {
       throw new TypeError("cannot read property of " + o6);
     }
@@ -390,18 +395,18 @@ OP_HANDLERS[6] = (ctx) => {
           "Byteveil VM: cannot access private member on non-instance",
         );
       }
-      ctx.frame.stack.push(getPrivateMember(o6, k6));
+      stPush(ctx.frame, getPrivateMember(o6, k6));
       return;
     }
-    ctx.frame.stack.push(Reflect.get(Object(o6), k6, o6));
+    stPush(ctx.frame, Reflect.get(Object(o6), k6, o6));
   }
 };
 
 OP_HANDLERS[7] = (ctx) => {
   {
-    const v7 = pop(ctx.frame.stack);
-    const k7 = pop(ctx.frame.stack);
-    const o7 = pop(ctx.frame.stack);
+    const v7 = stPop(ctx.frame);
+    const k7 = stPop(ctx.frame);
+    const o7 = stPop(ctx.frame);
     if (o7 === null || o7 === undefined) {
       throw new TypeError("cannot set property of " + o7);
     }
@@ -432,67 +437,67 @@ OP_HANDLERS[7] = (ctx) => {
 };
 
 OP_HANDLERS[8] = (ctx) => {
-  ctx.frame.stack.push(ctx.frame.stack[ctx.frame.stack.length - 1]);
+  stPush(ctx.frame, stPeek(ctx.frame));
 };
 
 OP_HANDLERS[9] = (ctx) => {
-  pop(ctx.frame.stack);
+  stPop(ctx.frame);
 };
 
 OP_HANDLERS[10] = (ctx) => {
   {
-    const r10 = pop(ctx.frame.stack);
-    const l10 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l10 + r10);
+    const r10 = stPop(ctx.frame);
+    const l10 = stPop(ctx.frame);
+    stPush(ctx.frame, l10 + r10);
   }
 };
 
 OP_HANDLERS[11] = (ctx) => {
   {
-    const r11 = pop(ctx.frame.stack);
-    const l11 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l11 - r11);
+    const r11 = stPop(ctx.frame);
+    const l11 = stPop(ctx.frame);
+    stPush(ctx.frame, l11 - r11);
   }
 };
 
 OP_HANDLERS[12] = (ctx) => {
   {
-    const r12 = pop(ctx.frame.stack);
-    const l12 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l12 * r12);
+    const r12 = stPop(ctx.frame);
+    const l12 = stPop(ctx.frame);
+    stPush(ctx.frame, l12 * r12);
   }
 };
 
 OP_HANDLERS[13] = (ctx) => {
   {
-    const r13 = pop(ctx.frame.stack);
-    const l13 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l13 / r13);
+    const r13 = stPop(ctx.frame);
+    const l13 = stPop(ctx.frame);
+    stPush(ctx.frame, l13 / r13);
   }
 };
 
 OP_HANDLERS[14] = (ctx) => {
   {
-    const r14 = pop(ctx.frame.stack);
-    const l14 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l14 === r14);
+    const r14 = stPop(ctx.frame);
+    const l14 = stPop(ctx.frame);
+    stPush(ctx.frame, l14 === r14);
   }
 };
 
 OP_HANDLERS[15] = (ctx) => {
   {
-    const r15 = pop(ctx.frame.stack);
-    const l15 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l15 < r15);
+    const r15 = stPop(ctx.frame);
+    const l15 = stPop(ctx.frame);
+    stPush(ctx.frame, l15 < r15);
   }
 };
 
 OP_HANDLERS[16] = (ctx) => {
-  ctx.frame.stack.push(!pop(ctx.frame.stack));
+  stPush(ctx.frame, !stPop(ctx.frame));
 };
 
 OP_HANDLERS[17] = (ctx) => {
-  ctx.frame.stack.push(-pop(ctx.frame.stack));
+  stPush(ctx.frame, -stPop(ctx.frame));
 };
 
 OP_HANDLERS[18] = (ctx) => {
@@ -507,7 +512,7 @@ OP_HANDLERS[19] = (ctx) => {
   {
     const t19 =
       ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
-    if (!pop(ctx.frame.stack)) {
+    if (!stPop(ctx.frame)) {
       ctx.r.pos = t19;
     }
   }
@@ -524,7 +529,7 @@ OP_HANDLERS[96] = (ctx) => {
 OP_HANDLERS[97] = (ctx) => {
   {
     const rel97 = (ctx.r.readU8() << 24) >> 24;
-    if (!pop(ctx.frame.stack)) {
+    if (!stPop(ctx.frame)) {
       ctx.r.pos = ctx.r.pos + rel97;
     }
   }
@@ -575,7 +580,7 @@ OP_HANDLERS[105] = (ctx) => {
   {
     // INIT_BINDING：声明初始化，写入并清除 TDZ。
     const c105 = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-    c105.value = pop(ctx.frame.stack);
+    c105.value = stPop(ctx.frame);
     c105.initialized = true;
   }
 };
@@ -583,12 +588,13 @@ OP_HANDLERS[105] = (ctx) => {
 OP_HANDLERS[20] = (ctx) => {
   {
     const argc = ctx.r.readOperand();
-    const argv = ctx.frame.stack.splice(ctx.frame.stack.length - argc, argc);
-    const callee = pop(ctx.frame.stack);
-    const thisArg = pop(ctx.frame.stack);
+    const argv = stTakeTop(ctx.frame, argc);
+    const callee = stPop(ctx.frame);
+    const thisArg = stPop(ctx.frame);
     if (isHandle(callee)) {
       if (isGenerator(ctx.module, callee.functionId)) {
-        ctx.frame.stack.push(
+        stPush(
+          ctx.frame,
           makeGeneratorObject(
             ctx.rt,
             callee.functionId,
@@ -601,7 +607,8 @@ OP_HANDLERS[20] = (ctx) => {
           ),
         );
       } else if (isAsync(ctx.module, callee.functionId)) {
-        ctx.frame.stack.push(
+        stPush(
+          ctx.frame,
           ctx.rt.spawn(
             callee.functionId,
             argv,
@@ -647,7 +654,7 @@ OP_HANDLERS[20] = (ctx) => {
       ) {
         checkStrictEval(argv[0]);
       }
-      ctx.frame.stack.push(callHost(callee, thisArg, argv));
+      stPush(ctx.frame, callHost(callee, thisArg, argv));
     }
   }
 };
@@ -656,8 +663,7 @@ OP_HANDLERS[21] = (ctx) => {
   {
     let rv;
     if (ctx.frame.derived) {
-      const exp =
-        ctx.frame.stack.length > 0 ? ctx.frame.stack.pop() : undefined;
+      const exp = ctx.frame.sp > 0 ? stPop(ctx.frame) : undefined;
       if (exp === undefined) {
         if (ctx.frame.constructResult === undefined) {
           throw new ReferenceError(
@@ -675,8 +681,7 @@ OP_HANDLERS[21] = (ctx) => {
         rv = exp;
       }
     } else {
-      const exp =
-        ctx.frame.stack.length > 0 ? ctx.frame.stack.pop() : undefined;
+      const exp = ctx.frame.sp > 0 ? stPop(ctx.frame) : undefined;
       // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
       rv =
         exp !== null && (typeof exp === "object" || typeof exp === "function")
@@ -695,7 +700,7 @@ OP_HANDLERS[21] = (ctx) => {
     }
     if (ctx.frames.length > 0) {
       const parent = ctx.frames[ctx.frames.length - 1]!;
-      parent.stack.push(rv);
+      stPush(parent, rv);
       // 超类构造器帧返回时，把其实例回写到父帧（派生构造器）的
       // constructResult，避免在父帧无显式返回值时误判"未调用 super()"，
       // 以及避免 super 属性访问误判"super() 尚未调用"。
@@ -712,7 +717,7 @@ OP_HANDLERS[21] = (ctx) => {
 };
 
 OP_HANDLERS[22] = (ctx) => {
-  throw pop(ctx.frame.stack);
+  throw stPop(ctx.frame);
 };
 
 OP_HANDLERS[23] = (_ctx) => {
@@ -721,90 +726,90 @@ OP_HANDLERS[23] = (_ctx) => {
 
 OP_HANDLERS[24] = (ctx) => {
   {
-    const r24 = pop(ctx.frame.stack);
-    const l24 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l24 % r24);
+    const r24 = stPop(ctx.frame);
+    const l24 = stPop(ctx.frame);
+    stPush(ctx.frame, l24 % r24);
   }
 };
 
 OP_HANDLERS[59] = (ctx) => {
   {
-    const r59 = pop(ctx.frame.stack);
-    const l59 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l59 ** r59);
+    const r59 = stPop(ctx.frame);
+    const l59 = stPop(ctx.frame);
+    stPush(ctx.frame, l59 ** r59);
   }
 };
 
 OP_HANDLERS[25] = (ctx) => {
   {
-    const r25 = pop(ctx.frame.stack);
-    const l25 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l25 !== r25);
+    const r25 = stPop(ctx.frame);
+    const l25 = stPop(ctx.frame);
+    stPush(ctx.frame, l25 !== r25);
   }
 };
 
 OP_HANDLERS[26] = (ctx) => {
   {
-    const r26 = pop(ctx.frame.stack);
-    const l26 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l26 == r26);
+    const r26 = stPop(ctx.frame);
+    const l26 = stPop(ctx.frame);
+    stPush(ctx.frame, l26 == r26);
   }
 };
 
 OP_HANDLERS[27] = (ctx) => {
   {
-    const r27 = pop(ctx.frame.stack);
-    const l27 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l27 != r27);
+    const r27 = stPop(ctx.frame);
+    const l27 = stPop(ctx.frame);
+    stPush(ctx.frame, l27 != r27);
   }
 };
 
 OP_HANDLERS[28] = (ctx) => {
   {
-    const r28 = pop(ctx.frame.stack);
-    const l28 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l28 > r28);
+    const r28 = stPop(ctx.frame);
+    const l28 = stPop(ctx.frame);
+    stPush(ctx.frame, l28 > r28);
   }
 };
 
 OP_HANDLERS[29] = (ctx) => {
   {
-    const r29 = pop(ctx.frame.stack);
-    const l29 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l29 <= r29);
+    const r29 = stPop(ctx.frame);
+    const l29 = stPop(ctx.frame);
+    stPush(ctx.frame, l29 <= r29);
   }
 };
 
 OP_HANDLERS[30] = (ctx) => {
   {
-    const r30 = pop(ctx.frame.stack);
-    const l30 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l30 >= r30);
+    const r30 = stPop(ctx.frame);
+    const l30 = stPop(ctx.frame);
+    stPush(ctx.frame, l30 >= r30);
   }
 };
 
 OP_HANDLERS[31] = (ctx) => {
-  ctx.frame.stack.push(ctx.frame.thisValue);
+  stPush(ctx.frame, ctx.frame.thisValue);
 };
 
 OP_HANDLERS[32] = (ctx) => {
-  ctx.frame.stack.push({});
+  stPush(ctx.frame, {});
 };
 
 OP_HANDLERS[33] = (ctx) => {
   {
     const alen = ctx.r.readOperand();
-    ctx.frame.stack.push(new Array(alen));
+    stPush(ctx.frame, new Array(alen));
   }
 };
 
 OP_HANDLERS[34] = (ctx) => {
-  ctx.frame.stack.push(typeof pop(ctx.frame.stack));
+  stPush(ctx.frame, typeof stPop(ctx.frame));
 };
 
 OP_HANDLERS[35] = (ctx) => {
-  pop(ctx.frame.stack);
-  ctx.frame.stack.push(undefined);
+  stPop(ctx.frame);
+  stPush(ctx.frame, undefined);
 };
 
 OP_HANDLERS[36] = (ctx) => {
@@ -817,7 +822,7 @@ OP_HANDLERS[36] = (ctx) => {
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    ctx.frame.stack.push(c36.value);
+    stPush(ctx.frame, c36.value);
   }
 };
 
@@ -831,7 +836,7 @@ OP_HANDLERS[37] = (ctx) => {
     }
     // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
     if (c37.fnNameBinding === true) {
-      const v37 = pop(ctx.frame.stack);
+      const v37 = stPop(ctx.frame);
       if (ctx.frame.strict) {
         throw new TypeError("Assignment to constant variable");
       }
@@ -843,7 +848,7 @@ OP_HANDLERS[37] = (ctx) => {
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    c37.value = pop(ctx.frame.stack);
+    c37.value = stPop(ctx.frame);
     c37.initialized = true;
   }
 };
@@ -853,7 +858,8 @@ OP_HANDLERS[38] = (ctx) => {
     const f38 = ctx.r.readOperand();
     const isArrow38 = (ctx.module.functions[f38]!.flags & 8) !== 0;
     ctx.rt.funcEnvByFid[f38] = ctx.frame.environment;
-    ctx.frame.stack.push(
+    stPush(
+      ctx.frame,
       ctx.rt.makeFunction(
         f38,
         ctx.frame.environment,
@@ -867,22 +873,23 @@ OP_HANDLERS[38] = (ctx) => {
 OP_HANDLERS[39] = (ctx) => {
   {
     const rs = ctx.r.readOperand();
-    ctx.frame.stack.push(ctx.frame.args.slice(rs));
+    stPush(ctx.frame, ctx.frame.args.slice(rs));
   }
 };
 
 OP_HANDLERS[41] = (ctx) => {
   {
     const cc = ctx.r.readOperand();
-    const cargs = ctx.frame.stack.splice(ctx.frame.stack.length - cc, cc);
-    const ccallee = pop(ctx.frame.stack);
+    const cargs = stTakeTop(ctx.frame, cc);
+    const ccallee = stPop(ctx.frame);
     if (isClassHandle(ccallee)) {
       const cmeta = CLASS_META.get(ccallee)!;
       const inst = Object.create(ccallee.prototype);
       const home = Object.getPrototypeOf(ccallee.prototype);
       if (cmeta.ctor !== NO_NAME) {
         if (isAsync(ctx.module, cmeta.ctor)) {
-          ctx.frame.stack.push(
+          stPush(
+            ctx.frame,
             ctx.rt.spawn(
               cmeta.ctor,
               cargs,
@@ -935,7 +942,7 @@ OP_HANDLERS[41] = (ctx) => {
               ? sres
               : inst;
           addBrand(sresObj, ccallee.prototype);
-          ctx.frame.stack.push(sresObj);
+          stPush(ctx.frame, sresObj);
         } else {
           const nativeRes = Reflect.construct(
             sp as Function,
@@ -943,11 +950,11 @@ OP_HANDLERS[41] = (ctx) => {
             ccallee as unknown as Function,
           );
           addBrand(nativeRes, ccallee.prototype);
-          ctx.frame.stack.push(nativeRes);
+          stPush(ctx.frame, nativeRes);
         }
       } else {
         addBrand(inst, ccallee.prototype);
-        ctx.frame.stack.push(inst);
+        stPush(ctx.frame, inst);
       }
     } else if (typeof ccallee === "function") {
       // 生成器 / 异步函数不可作为构造器：new g() 抛 TypeError。
@@ -958,7 +965,7 @@ OP_HANDLERS[41] = (ctx) => {
       ) {
         throw new TypeError("Byteveil VM: function is not a constructor");
       }
-      ctx.frame.stack.push(Reflect.construct(ccallee, cargs));
+      stPush(ctx.frame, Reflect.construct(ccallee, cargs));
     } else {
       throw new TypeError("Byteveil VM: construct target is not constructible");
     }
@@ -966,30 +973,27 @@ OP_HANDLERS[41] = (ctx) => {
 };
 
 OP_HANDLERS[72] = (ctx) => {
-  ctx.frame.stack.push(ctx.frame.newTarget);
+  stPush(ctx.frame, ctx.frame.newTarget);
 };
 
 OP_HANDLERS[75] = (ctx) => {
-  ctx.frame.stack.push(ctx.rt.importMeta);
+  stPush(ctx.frame, ctx.rt.importMeta);
 };
 
 OP_HANDLERS[76] = (ctx) => {
   {
     const a76 = ctx.r.readOperand();
-    const v76 = ctx.frame.stack.splice(ctx.frame.stack.length - a76, a76);
-    ctx.frame.stack.push(ctx.rt.importFn(v76[0], v76[1]));
+    const v76 = stTakeTop(ctx.frame, a76);
+    stPush(ctx.frame, ctx.rt.importFn(v76[0], v76[1]));
   }
 };
 
 OP_HANDLERS[73] = (ctx) => {
   {
     const scargc = ctx.r.readOperand();
-    const scargv = ctx.frame.stack.splice(
-      ctx.frame.stack.length - scargc,
-      scargc,
-    );
-    const sccallee = pop(ctx.frame.stack);
-    const scthis = pop(ctx.frame.stack);
+    const scargv = stTakeTop(ctx.frame, scargc);
+    const sccallee = stPop(ctx.frame);
+    const scthis = stPop(ctx.frame);
     // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
     // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
     const thisWasInitialized = ctx.frame.constructResult !== undefined;
@@ -1021,9 +1025,9 @@ OP_HANDLERS[73] = (ctx) => {
       );
       ctx.frame.thisValue = scres;
       ctx.frame.constructResult = scres;
-      ctx.frame.stack.push(scres);
+      stPush(ctx.frame, scres);
     } else {
-      ctx.frame.stack.push(callHost(sccallee, scthis, scargv));
+      stPush(ctx.frame, callHost(sccallee, scthis, scargv));
     }
     if (thisWasInitialized) {
       throw new ReferenceError(
@@ -1034,17 +1038,18 @@ OP_HANDLERS[73] = (ctx) => {
 };
 
 OP_HANDLERS[60] = (ctx) => {
-  ctx.frame.stack.push(+pop(ctx.frame.stack));
+  stPush(ctx.frame, +stPop(ctx.frame));
 };
 
 OP_HANDLERS[109] = (ctx) => {
-  ctx.frame.stack.push(toNumeric(pop(ctx.frame.stack)));
+  stPush(ctx.frame, toNumeric(stPop(ctx.frame)));
 };
 
 OP_HANDLERS[110] = (ctx) => {
   {
-    const v110 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(
+    const v110 = stPop(ctx.frame);
+    stPush(
+      ctx.frame,
       typeof v110 === "bigint" ? v110 + 1n : (v110 as number) + 1,
     );
   }
@@ -1052,8 +1057,9 @@ OP_HANDLERS[110] = (ctx) => {
 
 OP_HANDLERS[111] = (ctx) => {
   {
-    const v111 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(
+    const v111 = stPop(ctx.frame);
+    stPush(
+      ctx.frame,
       typeof v111 === "bigint" ? v111 - 1n : (v111 as number) - 1,
     );
   }
@@ -1062,16 +1068,16 @@ OP_HANDLERS[111] = (ctx) => {
 OP_HANDLERS[112] = (ctx) => {
   {
     const site112 = ctx.r.readOperand();
-    ctx.frame.stack.push(ctx.rt.templateCache.get(site112));
+    stPush(ctx.frame, ctx.rt.templateCache.get(site112));
   }
 };
 
 OP_HANDLERS[113] = (ctx) => {
   {
     const site113 = ctx.r.readOperand();
-    const tmpl113 = pop(ctx.frame.stack);
+    const tmpl113 = stPop(ctx.frame);
     ctx.rt.templateCache.set(site113, tmpl113);
-    ctx.frame.stack.push(tmpl113);
+    stPush(ctx.frame, tmpl113);
   }
 };
 
@@ -1079,7 +1085,8 @@ OP_HANDLERS[116] = (ctx) => {
   {
     const slot116 = ctx.r.readOperand();
     const cell116 = ctx.frame.environment.cells[slot116];
-    ctx.frame.stack.push(
+    stPush(
+      ctx.frame,
       cell116 !== undefined && cell116.initialized ? cell116.value : undefined,
     );
   }
@@ -1087,8 +1094,8 @@ OP_HANDLERS[116] = (ctx) => {
 
 OP_HANDLERS[114] = (ctx) => {
   {
-    const raw114 = pop(ctx.frame.stack) as unknown[];
-    const cooked114 = pop(ctx.frame.stack) as unknown[];
+    const raw114 = stPop(ctx.frame) as unknown[];
+    const cooked114 = stPop(ctx.frame) as unknown[];
     Object.freeze(raw114);
     Object.defineProperty(cooked114, "raw", {
       value: raw114,
@@ -1097,122 +1104,122 @@ OP_HANDLERS[114] = (ctx) => {
       configurable: false,
     });
     Object.freeze(cooked114);
-    ctx.frame.stack.push(cooked114);
+    stPush(ctx.frame, cooked114);
   }
 };
 
 OP_HANDLERS[43] = (ctx) => {
   {
     const i43 = ctx.r.readOperand();
-    const l43 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l43 + (ctx.module.constants[i43] as number));
+    const l43 = stPop(ctx.frame);
+    stPush(ctx.frame, l43 + (ctx.module.constants[i43] as number));
   }
 };
 
 OP_HANDLERS[44] = (ctx) => {
   {
     const i44 = ctx.r.readOperand();
-    const l44 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l44 - (ctx.module.constants[i44] as number));
+    const l44 = stPop(ctx.frame);
+    stPush(ctx.frame, l44 - (ctx.module.constants[i44] as number));
   }
 };
 
 OP_HANDLERS[45] = (ctx) => {
   {
     const i45 = ctx.r.readOperand();
-    const l45 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l45 * (ctx.module.constants[i45] as number));
+    const l45 = stPop(ctx.frame);
+    stPush(ctx.frame, l45 * (ctx.module.constants[i45] as number));
   }
 };
 
 OP_HANDLERS[46] = (ctx) => {
   {
     const i46 = ctx.r.readOperand();
-    const l46 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l46 / (ctx.module.constants[i46] as number));
+    const l46 = stPop(ctx.frame);
+    stPush(ctx.frame, l46 / (ctx.module.constants[i46] as number));
   }
 };
 
 OP_HANDLERS[47] = (ctx) => {
   {
     const i47 = ctx.r.readOperand();
-    const l47 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l47 % (ctx.module.constants[i47] as number));
+    const l47 = stPop(ctx.frame);
+    stPush(ctx.frame, l47 % (ctx.module.constants[i47] as number));
   }
 };
 
 OP_HANDLERS[48] = (ctx) => {
   {
-    const r48 = pop(ctx.frame.stack);
-    const l48 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l48 & r48);
+    const r48 = stPop(ctx.frame);
+    const l48 = stPop(ctx.frame);
+    stPush(ctx.frame, l48 & r48);
   }
 };
 
 OP_HANDLERS[49] = (ctx) => {
   {
-    const r49 = pop(ctx.frame.stack);
-    const l49 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l49 | r49);
+    const r49 = stPop(ctx.frame);
+    const l49 = stPop(ctx.frame);
+    stPush(ctx.frame, l49 | r49);
   }
 };
 
 OP_HANDLERS[50] = (ctx) => {
   {
-    const r50 = pop(ctx.frame.stack);
-    const l50 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l50 ^ r50);
+    const r50 = stPop(ctx.frame);
+    const l50 = stPop(ctx.frame);
+    stPush(ctx.frame, l50 ^ r50);
   }
 };
 
 OP_HANDLERS[51] = (ctx) => {
   {
-    const r51 = pop(ctx.frame.stack);
-    const l51 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l51 << r51);
+    const r51 = stPop(ctx.frame);
+    const l51 = stPop(ctx.frame);
+    stPush(ctx.frame, l51 << r51);
   }
 };
 
 OP_HANDLERS[52] = (ctx) => {
   {
-    const r52 = pop(ctx.frame.stack);
-    const l52 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l52 >> r52);
+    const r52 = stPop(ctx.frame);
+    const l52 = stPop(ctx.frame);
+    stPush(ctx.frame, l52 >> r52);
   }
 };
 
 OP_HANDLERS[53] = (ctx) => {
   {
-    const r53 = pop(ctx.frame.stack);
-    const l53 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l53 >>> r53);
+    const r53 = stPop(ctx.frame);
+    const l53 = stPop(ctx.frame);
+    stPush(ctx.frame, l53 >>> r53);
   }
 };
 
 OP_HANDLERS[54] = (ctx) => {
-  ctx.frame.stack.push(~pop(ctx.frame.stack));
+  stPush(ctx.frame, ~stPop(ctx.frame));
 };
 
 OP_HANDLERS[55] = (ctx) => {
   {
-    const r55 = pop(ctx.frame.stack);
-    const l55 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l55 instanceof r55);
+    const r55 = stPop(ctx.frame);
+    const l55 = stPop(ctx.frame);
+    stPush(ctx.frame, l55 instanceof r55);
   }
 };
 
 OP_HANDLERS[56] = (ctx) => {
   {
-    const r56 = pop(ctx.frame.stack);
-    const l56 = pop(ctx.frame.stack);
-    ctx.frame.stack.push(l56 in r56);
+    const r56 = stPop(ctx.frame);
+    const l56 = stPop(ctx.frame);
+    stPush(ctx.frame, l56 in r56);
   }
 };
 
 OP_HANDLERS[57] = (ctx) => {
   {
-    const k57 = pop(ctx.frame.stack);
-    const o57 = pop(ctx.frame.stack);
+    const k57 = stPop(ctx.frame);
+    const o57 = stPop(ctx.frame);
     // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
     if (o57 === null || o57 === undefined) {
       throw new TypeError("Cannot convert undefined or null to object");
@@ -1224,17 +1231,17 @@ OP_HANDLERS[57] = (ctx) => {
         `Cannot delete property '${String(k57)}' of ${String(o57)}`,
       );
     }
-    ctx.frame.stack.push(deleted57);
+    stPush(ctx.frame, deleted57);
   }
 };
 
 OP_HANDLERS[70] = (ctx) => {
   {
     const isAsync70 = ctx.r.readOperand() === 1;
-    const res70 = pop(ctx.frame.stack);
+    const res70 = stPop(ctx.frame);
     if (res70 === null || res70 === undefined) {
       // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
-      ctx.frame.stack.push(null);
+      stPush(ctx.frame, null);
       return;
     }
     // 非对象原始值不能作为 using 资源：CreateDisposableResource 会抛 TypeError。
@@ -1253,7 +1260,7 @@ OP_HANDLERS[70] = (ctx) => {
           " method",
       );
     }
-    ctx.frame.stack.push(disp70);
+    stPush(ctx.frame, disp70);
   }
 };
 
@@ -1280,7 +1287,7 @@ OP_HANDLERS[58] = (ctx) => {
         af.callee,
       );
     }
-    ctx.frame.stack.push(af.argumentsObject);
+    stPush(ctx.frame, af.argumentsObject);
   }
 };
 
@@ -1300,7 +1307,7 @@ OP_HANDLERS[102] = (ctx) => {
 OP_HANDLERS[107] = (ctx) => {
   {
     // for-in 键快照：自身 + 原型链的可枚举字符串键，null/undefined 为空。
-    ctx.frame.stack.push(forInKeys(pop(ctx.frame.stack)));
+    stPush(ctx.frame, forInKeys(stPop(ctx.frame)));
   }
 };
 
@@ -1606,19 +1613,8 @@ export function pushFrame(
   frames.push({
     reader,
     environment: { parent: captured, cells: cells },
-    stack: (function () {
-      const s = [] as Value[];
-      Object.setPrototypeOf(s, null);
-      s.length = 0;
-      s.push = Array.prototype.push;
-      s.pop = Array.prototype.pop;
-      s.slice = Array.prototype.slice;
-      s.splice = Array.prototype.splice;
-      s.indexOf = Array.prototype.indexOf;
-      s.shift = Array.prototype.shift;
-      s.unshift = Array.prototype.unshift;
-      return s;
-    })(),
+    stack: createOperandStack(),
+    sp: 0,
     thisValue: thisArg,
     args: argv,
     constructResult: undefined,
@@ -1715,7 +1711,7 @@ export function* run(
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
-        frames[frames.length - 1]!.stack.push(ev);
+        stPush(frames[frames.length - 1]!, ev);
       } else {
         return ev;
       }
@@ -1736,21 +1732,21 @@ export function* run(
       } else {
         switch (op) {
           case 42: {
-            const av = pop(frame.stack);
+            const av = stPop(frame);
             const ar = yield av;
             if (ar instanceof ReturnSignal) throw ar;
-            frame.stack.push(ar);
+            stPush(frame, ar);
             break;
           }
           case 61: {
-            const yv = pop(frame.stack);
+            const yv = stPop(frame);
             const ys = yield { type: "yield", value: yv };
             if (ys instanceof ReturnSignal) throw ys;
-            frame.stack.push(ys);
+            stPush(frame, ys);
             break;
           }
           case 74: {
-            const ydi = pop(frame.stack);
+            const ydi = stPop(frame);
             const ydm = Reflect.get(Object(ydi), Symbol.iterator);
             if (typeof ydm !== "function") {
               throw new TypeError("Byteveil VM: value is not iterable");
@@ -1780,7 +1776,7 @@ export function* run(
               );
             }
             if (ydr0.done) {
-              frame.stack.push(ydr0.value);
+              stPush(frame, ydr0.value);
               break;
             }
             nextYield = ydr0;
@@ -1812,7 +1808,7 @@ export function* run(
                   if (Reflect.get(Object(innerThrow), "done")) {
                     // 内层 throw 以 done 结束：yield* 表达式正常完成，其值为
                     // 内层结果的 value，生成器体继续执行（不是 return 完成）。
-                    frame.stack.push(Reflect.get(Object(innerThrow), "value"));
+                    stPush(frame, Reflect.get(Object(innerThrow), "value"));
                     break;
                   }
                   nextYield = innerThrow;
@@ -1874,7 +1870,7 @@ export function* run(
                 );
               }
               if (ydr.done) {
-                frame.stack.push(ydr.value);
+                stPush(frame, ydr.value);
                 break;
               }
               nextYield = ydr;
@@ -1883,8 +1879,8 @@ export function* run(
           }
           case 71: {
             const isAsync71 = r.readOperand() === 1;
-            const disp71 = pop(frame.stack);
-            const rec71 = pop(frame.stack);
+            const disp71 = stPop(frame);
+            const rec71 = stPop(frame);
             // using 初始化失败时资源未登记，清理阶段直接跳过。
             if (disp71 === undefined || disp71 === null) break;
             let dres71;
@@ -1944,7 +1940,7 @@ export function* run(
             fr.disposeErrors = undefined;
             completedErr = foldDisposeErrors(rt, err, pending) ?? err;
           }
-          fr.stack.push(completedErr);
+          stPush(fr, completedErr);
           fr.reader.pos = entry.handler;
           handled = true;
           break;
@@ -2020,7 +2016,7 @@ export function runSync(
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
-        frames[frames.length - 1]!.stack.push(ev);
+        stPush(frames[frames.length - 1]!, ev);
       } else {
         return ev;
       }
@@ -2057,8 +2053,8 @@ export function runSync(
           }
           case 71: {
             const isAsync71 = r.readOperand() === 1;
-            const disp71 = pop(frame.stack);
-            const rec71 = pop(frame.stack);
+            const disp71 = stPop(frame);
+            const rec71 = stPop(frame);
             // using 初始化失败时资源未登记，清理阶段直接跳过。
             if (disp71 === undefined || disp71 === null) break;
             let dres71;
@@ -2121,7 +2117,7 @@ export function runSync(
             fr.disposeErrors = undefined;
             completedErr = foldDisposeErrors(rt, err, pending) ?? err;
           }
-          fr.stack.push(completedErr);
+          stPush(fr, completedErr);
           fr.reader.pos = entry.handler;
           handled = true;
           break;

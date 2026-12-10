@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { runVM } from "./helpers.js";
+
+/**
+ * 操作数栈的原型安全回归测试。
+ *
+ * 栈用「零原型数组 + 栈指针」实现：下标写入只产生自有属性，不会沿原型链触发
+ * Array.prototype 上的同名属性。Test262 的 expressions/array/11.1.4_4-5-1.js
+ * 就在 Array.prototype 上装了只读的 "0"，若栈退化成普通数组，帧内压栈会抛
+ * TypeError；此处固化该行为，避免后续优化重新引入。
+ *
+ * 注意：污染必须由 VM 脚本自身在编译之后制造——宿主的 acorn 解析器同样会被
+ * 污染的 Array.prototype 影响，因此不能在测试进程里提前改写。
+ */
+describe("操作数栈不受原型上的数字属性影响", () => {
+  it("Array.prototype 存在只读数字属性时，嵌套调用仍正常", () => {
+    const src = `
+      function f(n) {
+        function add(a, b) { return a + b; }
+        Object.defineProperty(Array.prototype, "0", {
+          value: 100, writable: false, configurable: true,
+        });
+        let s = 0;
+        for (let i = 0; i < n; i++) s = add(s, i);
+        return s;
+      }
+    `;
+    try {
+      // 10 次嵌套调用：每个新帧的操作数栈都在污染之后创建。
+      expect(runVM(src, "f", [10])).toBe(45);
+    } finally {
+      // 清理，避免污染同进程内的其他用例。
+      delete (Array.prototype as unknown as Record<string, unknown>)["0"];
+    }
+  });
+
+  it("Object.prototype 存在数字 setter 时，嵌套调用不会触发它", () => {
+    const src = `
+      function f(n) {
+        function twice(x) { return x * 2; }
+        Object.defineProperty(Object.prototype, "0", {
+          set() { throw new Error("prototype setter should not run"); },
+          configurable: true,
+        });
+        return twice(n);
+      }
+    `;
+    try {
+      expect(runVM(src, "f", [21])).toBe(42);
+    } finally {
+      delete (Object.prototype as unknown as Record<string, unknown>)["0"];
+    }
+  });
+});

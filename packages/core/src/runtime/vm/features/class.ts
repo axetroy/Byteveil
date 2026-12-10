@@ -7,7 +7,14 @@
  */
 
 import { buildClass } from "../class.js";
-import { addBrand, hasBrand, isClassHandle, pop } from "../helpers.js";
+import {
+  addBrand,
+  hasBrand,
+  isClassHandle,
+  stPeek,
+  stPop,
+  stPush,
+} from "../helpers.js";
 import type { OpcodeHandler, Value } from "../types.js";
 
 /**
@@ -42,8 +49,9 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   40: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const mc = r.readU32();
-    const proto = pop(frame.stack);
-    frame.stack.push(
+    const proto = stPop(frame);
+    stPush(
+      frame,
       buildClass(rt, proto, mc, undefined, frame.environment, proto),
     );
   },
@@ -51,14 +59,14 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   65: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const c65 = r.readU32();
-    const sc65 = pop(frame.stack);
-    const pr65 = pop(frame.stack);
-    frame.stack.push(buildClass(rt, pr65, c65, sc65, frame.environment, pr65));
+    const sc65 = stPop(frame);
+    const pr65 = stPop(frame);
+    stPush(frame, buildClass(rt, pr65, c65, sc65, frame.environment, pr65));
   },
   // CHECK_CONSTRUCTOR：类继承值必须是构造器或 null，否则抛 TypeError。
   106: (ctx) => {
     const { frame } = ctx;
-    const v106 = pop(frame.stack);
+    const v106 = stPop(frame);
     if (v106 !== null && !isConstructor(v106)) {
       throw new TypeError("Class extends value is not a constructor or null");
     }
@@ -67,7 +75,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   66: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p66 = r.readOperand();
-    const rec66 = pop(frame.stack);
+    const rec66 = stPop(frame);
     const sl66 = rt.privMap(p66).get(rec66);
     if (sl66 === undefined || !(p66 in sl66)) {
       throw new TypeError(
@@ -83,17 +91,17 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
       "get" in val66 &&
       typeof val66.get === "function"
     ) {
-      frame.stack.push(val66.get.call(rec66));
+      stPush(frame, val66.get.call(rec66));
     } else {
-      frame.stack.push(val66);
+      stPush(frame, val66);
     }
   },
   // SET_PRIV：写入实例私有字段 / 访问器。
   67: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p67 = r.readOperand();
-    const v67 = pop(frame.stack);
-    const rec67 = pop(frame.stack);
+    const v67 = stPop(frame);
+    const rec67 = stPop(frame);
     const m67 = rt.privMap(p67);
     const sl67 = m67.get(rec67);
     if (sl67 === undefined || !(p67 in sl67)) {
@@ -131,20 +139,20 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: cannot read private static field without the declaring class",
       );
     }
-    frame.stack.push(rt.privStatic[p68]);
+    stPush(frame, rt.privStatic[p68]);
   },
   // SET_PRIV_STATIC
   69: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p69 = r.readOperand();
-    rt.privStatic[p69] = pop(frame.stack);
+    rt.privStatic[p69] = stPop(frame);
   },
   // INIT_PRIV：初始化实例私有字段槽。
   86: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p86 = r.readOperand();
-    const v86 = pop(frame.stack);
-    const rec86 = pop(frame.stack);
+    const v86 = stPop(frame);
+    const rec86 = stPop(frame);
     const m86 = rt.privMap(p86);
     let sl86 = m86.get(rec86);
     if (sl86 !== undefined && p86 in sl86) {
@@ -159,8 +167,8 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // SET_HANDLE_BRAND：把品牌装到类句柄 / 实例上。
   90: (ctx) => {
     const { frame } = ctx;
-    const b90 = pop(frame.stack);
-    const h90 = frame.stack[frame.stack.length - 1];
+    const b90 = stPop(frame);
+    const h90 = stPeek(frame);
     h90.brand = b90;
   },
   // INIT_BRAND：把当前帧品牌打到 this 上。
@@ -172,7 +180,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   92: (ctx) => {
     const { frame, reader: r } = ctx;
     const st92 = r.readOperand() === 1;
-    const r92 = pop(frame.stack);
+    const r92 = stPop(frame);
     const bd92 = frame.brand;
     if (bd92 !== undefined) {
       const ex92 =
@@ -194,7 +202,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   100: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const privId = r.readOperand();
-    const obj = pop(frame.stack);
+    const obj = stPop(frame);
     if (
       obj === null ||
       (typeof obj !== "object" && typeof obj !== "function")
@@ -210,6 +218,6 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
         typeof frame.brand === "function" ? frame.brand.prototype : frame.brand;
       present = hasBrand(obj, expected);
     }
-    frame.stack.push(present);
+    stPush(frame, present);
   },
 };

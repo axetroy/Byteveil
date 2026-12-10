@@ -10,12 +10,77 @@ import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
 
 export const NO_NAME = 4294967295;
 
-/** 弹出栈顶（未知类型则报栈下溢）。 */
-export function pop(stack: Value[]): Value {
-  if (stack.length === 0) {
+// ── 操作数栈 ──
+// 帧的操作数栈用「零原型数组 + 栈指针（frame.sp）+ 下标访问」表示。
+//
+// 为什么不是普通数组的 push/pop：早先的实现给每个栈实例装了 null 原型，同时把
+// push/pop/slice 等挂成自有属性（本意是隔离用户对 Array.prototype 的改写）。
+// 代价是每次栈操作都要在字典属性上查找再间接调用，实测比下标访问慢 60~110 倍。
+//
+// 为什么仍然保留 null 原型：数组字面量/空洞数组的 [[Set]] 会沿原型链查找，
+// 若测试在 Array.prototype 上装了只读的数字属性（如 Test262 的
+// expressions/array/11.1.4_4-5-1.js），`s[i] = v` 会命中它并抛 TypeError。
+// 去掉原型链后下标写入只产生自有属性，既不会被拦截，也保持 V8 的元素快路径。
+// 实测零原型下标栈与普通数组下标栈的吞吐相同，因此不需要为此付性能代价。
+
+/** 创建帧的操作数栈：零原型空数组，按下标写入时由 V8 自动扩容。 */
+export function createOperandStack(): Value[] {
+  const stack: Value[] = [];
+  Object.setPrototypeOf(stack, null);
+  return stack;
+}
+
+/** 压栈。 */
+export function stPush(f: VMFrame, v: Value): void {
+  f.stack[f.sp++] = v;
+}
+
+/** 一次压入两个值（LOAD_LOCAL2 等）。 */
+export function stPush2(f: VMFrame, a: Value, b: Value): void {
+  const sp = f.sp;
+  f.stack[sp] = a;
+  f.stack[sp + 1] = b;
+  f.sp = sp + 2;
+}
+
+/** 弹出栈顶（空栈则报下溢）。 */
+export function stPop(f: VMFrame): Value {
+  const sp = f.sp - 1;
+  if (sp < 0) {
     throw new Error("Byteveil VM: operand stack underflow");
   }
-  return stack.pop();
+  f.sp = sp;
+  return f.stack[sp];
+}
+
+/** 读取栈顶但不弹出（DUP 等）。空栈返回 undefined，与下标语义一致。 */
+export function stPeek(f: VMFrame): Value {
+  return f.stack[f.sp - 1];
+}
+
+/**
+ * 取走栈顶 n 个值（保持原顺序），等价于旧实现的 stack.splice(sp - n, n)。
+ *
+ * 返回值必须是普通数组（后续 frame.args.slice / arguments 构造依赖它），
+ * 因此不能沿用零原型栈；索引用 defineProperty 安装，保持 CreateDataProperty
+ * 语义——直接用下标写入空洞数组会命中 Array.prototype 上的同名只读属性。
+ */
+export function stTakeTop(f: VMFrame, n: number): Value[] {
+  const base = f.sp - n;
+  if (base < 0) {
+    throw new Error("Byteveil VM: operand stack underflow");
+  }
+  const out: Value[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    Object.defineProperty(out, String(i), {
+      value: f.stack[base + i],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  f.sp = base;
+  return out;
 }
 
 // 内部复制实参：不能用 Array.from —— 它会读取元素的 Symbol.iterator，

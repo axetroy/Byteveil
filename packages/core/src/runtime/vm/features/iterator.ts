@@ -7,7 +7,7 @@
  */
 
 import { ReturnSignal } from "../completion.js";
-import { pop } from "../helpers.js";
+import { stPop, stPush } from "../helpers.js";
 import type { OpcodeHandler } from "../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的迭代器分支）。 */
@@ -15,26 +15,26 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   // GET_ITERATOR：取 [Symbol.iterator] 并调用，得到迭代器对象。
   81: (ctx) => {
     const { frame } = ctx;
-    const v81 = pop(frame.stack);
+    const v81 = stPop(frame);
     const m81 = Reflect.get(Object(v81), Symbol.iterator);
-    frame.stack.push(Reflect.apply(m81, v81, []));
+    stPush(frame, Reflect.apply(m81, v81, []));
   },
   // ITERATOR_STEP：调用迭代器的 next()。
   // next() 抛错属于“迭代产生 abrupt completion”，此时不能触发 IteratorClose；
   // 用帧标记告知关闭处理器跳过（成功后立即清除，避免影响后续完成）。
   82: (ctx) => {
     const { frame } = ctx;
-    const it82 = pop(frame.stack);
+    const it82 = stPop(frame);
     const nm82 = Reflect.get(Object(it82), "next");
     frame.skipIteratorClose = true;
     const result82 = Reflect.apply(nm82, it82, []);
     frame.skipIteratorClose = false;
-    frame.stack.push(result82);
+    stPush(frame, result82);
   },
   // ITERATOR_CLOSE：调用迭代器的 return() 关闭（无 return 时无操作）。
   83: (ctx) => {
     const { frame } = ctx;
-    const it83 = pop(frame.stack);
+    const it83 = stPop(frame);
     const rm83 = Reflect.get(Object(it83), "return");
     if (rm83 === undefined || rm83 === null) {
       return;
@@ -60,9 +60,8 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     const { frame } = ctx;
     // 栈序为 [completion, iterator]，完成信号在迭代器下方。
     const isReturnCompletion =
-      frame.stack.length > 1 &&
-      frame.stack[frame.stack.length - 2] instanceof ReturnSignal;
-    const it87 = pop(frame.stack);
+      frame.sp > 1 && frame.stack[frame.sp - 2] instanceof ReturnSignal;
+    const it87 = stPop(frame);
     if (frame.skipIteratorClose === true) {
       frame.skipIteratorClose = false;
       return; // next() 自身抛错：不关闭迭代器，交回原异常

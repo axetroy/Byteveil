@@ -51,7 +51,10 @@ export interface VMFrame {
   functionId: number;
   reader: BytecodeReader;
   environment: EnvironmentRecord;
+  /** 预分配的 PACKED 操作数栈（容量可增长）；有效区间为 [0, sp)。 */
   stack: Value[];
+  /** 操作数栈指针：栈顶下标 + 1。 */
+  sp: number;
   thisValue: Value;
   homeObject?: Value;
   args: Value[];

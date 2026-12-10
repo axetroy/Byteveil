@@ -8,7 +8,7 @@
  * 只是压入一个标记，亦留在核心。
  */
 
-import { pop } from "../helpers.js";
+import { stPop, stPush } from "../helpers.js";
 import type { OpcodeHandler, Value } from "../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
@@ -24,9 +24,9 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
   },
   98: (ctx) => {
     const { frame } = ctx;
-    const value = pop(frame.stack);
-    const key = pop(frame.stack);
-    const home = pop(frame.stack);
+    const value = stPop(frame);
+    const key = stPop(frame);
+    const home = stPop(frame);
     if (frame.derived && frame.constructResult === undefined) {
       throw new ReferenceError(
         "Byteveil VM: super property access before super() in derived constructor",
@@ -45,32 +45,32 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
   // LOAD_HOME：压入当前方法的 home 对象（super 解析用）。
   62: (ctx) => {
     const { frame } = ctx;
-    frame.stack.push(frame.homeObject);
+    stPush(frame, frame.homeObject);
   },
   // MAKE_METHOD：以 home 创建方法句柄。
   63: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const f63 = r.readOperand();
-    let home63 = pop(frame.stack);
+    let home63 = stPop(frame);
     if (home63 === rt.__byteveilDynamicHome) {
       home63 = function (thisArg: Value) {
         return Object.getPrototypeOf(thisArg);
       };
       home63.__byteveilDynamicHome = true;
     }
-    frame.stack.push(rt.makeMethod(f63, frame.environment, home63));
+    stPush(frame, rt.makeMethod(f63, frame.environment, home63));
   },
   // GET_PROTO：取对象的原型。
   64: (ctx) => {
     const { frame } = ctx;
-    const o64 = pop(frame.stack);
-    frame.stack.push(Object.getPrototypeOf(Object(o64)));
+    const o64 = stPop(frame);
+    stPush(frame, Object.getPrototypeOf(Object(o64)));
   },
   // SUPER_GET：以 this 为接收者读 super 属性。
   78: (ctx) => {
     const { frame } = ctx;
-    const k78 = pop(frame.stack);
-    const h78 = pop(frame.stack);
+    const k78 = stPop(frame);
+    const h78 = stPop(frame);
     if (h78 === null || h78 === undefined) {
       throw new TypeError("Byteveil VM: cannot read super property of null");
     }
@@ -81,13 +81,13 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: super property access before super() in derived constructor",
       );
     }
-    frame.stack.push(Reflect.get(Object(h78), k78, frame.thisValue));
+    stPush(frame, Reflect.get(Object(h78), k78, frame.thisValue));
   },
   // MAKE_ACCESSOR：以 home 创建访问器函数句柄。
   79: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const fn79 = r.readOperand();
-    let h79 = pop(frame.stack);
+    let h79 = stPop(frame);
     if (h79 === rt.__byteveilDynamicHome) {
       h79 = function (thisArg: Value) {
         return Object.getPrototypeOf(thisArg);
@@ -95,14 +95,14 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       h79.__byteveilDynamicHome = true;
     }
     // 访问器同样是非构造器（无 prototype），与方法一致创建。
-    frame.stack.push(rt.makeMethod(fn79, frame.environment, h79));
+    stPush(frame, rt.makeMethod(fn79, frame.environment, h79));
   },
   // DEFINE_FIELD：以 defineProperty 写入字段（类字段 / 静态字段）。
   89: (ctx) => {
     const { frame } = ctx;
-    const v89 = pop(frame.stack);
-    const k89 = pop(frame.stack);
-    const o89 = pop(frame.stack);
+    const v89 = stPop(frame);
+    const k89 = stPop(frame);
+    const o89 = stPop(frame);
     Object.defineProperty(Object(o89), k89, {
       value: v89,
       writable: true,
@@ -114,8 +114,8 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
   // 其他原始值被忽略（也不会创建同名自有属性）。
   119: (ctx) => {
     const { frame } = ctx;
-    const pv = pop(frame.stack);
-    const po = pop(frame.stack);
+    const pv = stPop(frame);
+    const po = stPop(frame);
     if (pv === null || typeof pv === "object" || typeof pv === "function") {
       Object.setPrototypeOf(Object(po), pv as object | null);
     }
