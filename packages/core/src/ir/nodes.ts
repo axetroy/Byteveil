@@ -42,6 +42,11 @@ export type IRInstruction =
   | { readonly op: "push-undefined" }
   | { readonly op: "load-local"; readonly binding: BindingId }
   | {
+      readonly op: "add-locals";
+      readonly first: BindingId;
+      readonly second: BindingId;
+    }
+  | {
       readonly op: "load-local2";
       readonly first: BindingId;
       readonly second: BindingId;

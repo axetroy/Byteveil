@@ -267,6 +267,25 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local a; load-local b; binary +` → `add-locals a b`
+      if (
+        current.op === "load-local" &&
+        next?.op === "load-local" &&
+        third?.op === "binary" &&
+        third.operator === "+" &&
+        current.binding !== undefined &&
+        next.binding !== undefined
+      ) {
+        output.push({
+          op: "add-locals",
+          first: current.binding,
+          second: next.binding,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+
       // `load-local a; load-local b` → `load-local2 a b`
       if (
         current.op === "load-local" &&

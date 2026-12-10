@@ -157,6 +157,8 @@ export const OP = {
   STORE_TEMPLATE_CACHE: 113,
   /** 用 cooked/raw 数组构造冻结的模板对象（raw 为不可枚举/不可写/不可配置）。 */
   MAKE_TEMPLATE_OBJECT: 114,
+  /** 读取两个局部槽并相加压栈：栈 [] → [a + b]。 */
+  ADD_LOCALS: 115,
   /** 读取局部槽；未初始化 / 越界时压入 undefined（using 清理用）。 */
   LOAD_LOCAL_OPTIONAL: 116,
   /** 全局代码模式：把顶层 var / 函数名声明为全局对象属性（不可配置）。 */
@@ -325,6 +327,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.COPY_LOCAL]: { name: "COPY_LOCAL", operand: "depth-index" },
   [OP.GET_PROP_CONST]: { name: "GET_PROP_CONST", operand: "const" },
   [OP.LOAD_LOCAL2]: { name: "LOAD_LOCAL2", operand: "depth-index" },
+  [OP.ADD_LOCALS]: { name: "ADD_LOCALS", operand: "depth-index" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

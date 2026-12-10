@@ -265,6 +265,12 @@ export class BytecodeBuilder {
     this.emitOperand(second);
     return this;
   }
+  addLocals(first: number, second: number): this {
+    this.emit(OP.ADD_LOCALS);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    return this;
+  }
   setProp(): this {
     this.emit(OP.SET_PROP);
     return this;
