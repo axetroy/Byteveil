@@ -144,8 +144,6 @@ export class Runtime {
       const frames = [] as VMFrame[];
       Object.setPrototypeOf(frames, null);
       frames.length = 0;
-      frames.push = Array.prototype.push;
-      frames.pop = Array.prototype.pop;
       const calleeToUse =
         callee ?? this.makeFunction(fid, captured, home, brand);
       pushFrame(

@@ -14,7 +14,13 @@ export class BytecodeFormatError extends Error {
 }
 
 export class BytecodeReader {
-  private readonly view: DataView;
+  /**
+   * 延迟创建的视图：只有 `readF64` 需要它。
+   * 早先是构造函数里无条件 new DataView，而每帧都要新建一个读取器
+   * （微基准约 58ns/帧），对调用密集的代码是纯浪费。u8/u16/u32 改为直读
+   * 字节数组后，DataView 只在常量解码这类冷路径上才创建。
+   */
+  private view: DataView | undefined;
   /** 当前读取位置（绝对偏移）。解释器会直接修改它以完成跳转。 */
   pos: number;
   /** 读取区间终点（不含）。生成器 prologue 执行后可扩展。 */
@@ -37,7 +43,6 @@ export class BytecodeReader {
         `非法的读取区间: start=${start}, end=${end}, length=${bytes.length}`,
       );
     }
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.pos = start;
     this.end = end;
   }
@@ -47,25 +52,32 @@ export class BytecodeReader {
     return this.end - this.pos;
   }
 
+  private fail(n: number): never {
+    throw new BytecodeFormatError(
+      `bytecode truncated: 需要 ${n} 字节, 位置 ${this.pos}, 区间 [${this.start}, ${this.end})`,
+    );
+  }
+
   private ensure(n: number): void {
     if (n < 0 || this.pos + n > this.end) {
-      throw new BytecodeFormatError(
-        `bytecode truncated: 需要 ${n} 字节, 位置 ${this.pos}, 区间 [${this.start}, ${this.end})`,
-      );
+      this.fail(n);
     }
   }
 
   readU8(): number {
-    this.ensure(1);
-    return this.view.getUint8(this.pos++);
+    const pos = this.pos;
+    if (pos >= this.end) this.fail(1);
+    this.pos = pos + 1;
+    return this.bytes[pos]!;
   }
 
   /** 读取 u16 小端无符号整数。 */
   readU16(): number {
-    this.ensure(2);
-    const value = this.view.getUint16(this.pos, true);
-    this.pos += 2;
-    return value;
+    const pos = this.pos;
+    if (pos + 1 >= this.end) this.fail(2);
+    const bytes = this.bytes;
+    this.pos = pos + 2;
+    return bytes[pos]! | (bytes[pos + 1]! << 8);
   }
 
   /** 按容器声明的操作数位宽读取（slot / const / name / argc / 环境深度等）。 */
@@ -75,10 +87,17 @@ export class BytecodeReader {
 
   /** 读取 u32 小端无符号整数。 */
   readU32(): number {
-    this.ensure(4);
-    const value = this.view.getUint32(this.pos, true);
-    this.pos += 4;
-    return value;
+    const pos = this.pos;
+    if (pos + 3 >= this.end) this.fail(4);
+    const bytes = this.bytes;
+    this.pos = pos + 4;
+    return (
+      (bytes[pos]! |
+        (bytes[pos + 1]! << 8) |
+        (bytes[pos + 2]! << 16) |
+        (bytes[pos + 3]! << 24)) >>>
+      0
+    );
   }
 
   /** 读取无符号变长整数（LEB128），最多 5 字节（u32 范围）。 */
@@ -98,9 +117,14 @@ export class BytecodeReader {
   /** 读取 f64 小端双精度浮点。 */
   readF64(): number {
     this.ensure(8);
-    const value = this.view.getFloat64(this.pos, true);
-    this.pos += 8;
-    return value;
+    const pos = this.pos;
+    this.pos = pos + 8;
+    const view = (this.view ??= new DataView(
+      this.bytes.buffer,
+      this.bytes.byteOffset,
+      this.bytes.byteLength,
+    ));
+    return view.getFloat64(pos, true);
   }
 
   /** 读取指定长度的原始字节（返回子数组视图）。 */

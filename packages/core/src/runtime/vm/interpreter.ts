@@ -5,7 +5,7 @@
 
 import { BytecodeReader } from "../../backend/bytecode/reader.js";
 import type { BytecodeModule } from "../../backend/bytecode/container.js";
-import type { EnvironmentRecord } from "../frame.js";
+import type { Cell, EnvironmentRecord } from "../frame.js";
 import type { Value, VMFrame } from "./types.js";
 import { CLASS_META } from "./types.js";
 import {
@@ -551,20 +551,18 @@ OP_HANDLERS[103] = (ctx) => {
     const oldEnv = ctx.frame.environment;
     const oldCells = oldEnv.cells;
     const oldCell = oldCells[idx];
-    const newCells = oldCells.slice();
-    // 同 pushFrame：避免触发 Object.prototype 上的用户 setter。
-    Object.defineProperty(newCells, String(idx), {
-      value: {
-        value: oldCell ? oldCell.value : undefined,
-        initialized: oldCell ? oldCell.initialized : false,
-        constant: oldCell?.constant,
-        tdz: oldCell?.tdz,
-        fnNameBinding: oldCell?.fnNameBinding,
-      },
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
+    // cells 是零原型数组（见 pushFrame），没有 slice 可用，手动复制并保持零原型。
+    const newCells: Cell[] = new Array(oldCells.length);
+    Object.setPrototypeOf(newCells, null);
+    for (let i = 0; i < oldCells.length; i++) newCells[i] = oldCells[i]!;
+    // 同 pushFrame：零原型下不存在原型链，直接赋值不会被用户 setter 拦截。
+    newCells[idx] = {
+      value: oldCell ? oldCell.value : undefined,
+      initialized: oldCell ? oldCell.initialized : false,
+      constant: oldCell?.constant,
+      tdz: oldCell?.tdz,
+      fnNameBinding: oldCell?.fnNameBinding,
+    };
     ctx.frame.environment = { parent: oldEnv.parent, cells: newCells };
   }
 };
@@ -690,7 +688,7 @@ OP_HANDLERS[21] = (ctx) => {
             ? ctx.frame.constructResult
             : exp;
     }
-    ctx.frames.pop();
+    ctx.frames.length--;
     // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
     // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
     if (ctx.frame.isConstruct === true && isDerivedReturn(rv)) {
@@ -1274,12 +1272,17 @@ OP_HANDLERS[58] = (ctx) => {
     if (!af.argumentsObject) {
       const fn58 = ctx.module.functions[af.functionId];
       const mapped58 = !!fn58 && (fn58.flags & 64) !== 0;
-      const cells58 = mapped58
-        ? af.environment.cells.slice(
-            0,
-            Math.min(fn58.paramCount, af.args.length),
-          )
-        : undefined;
+      let cells58: Cell[] | undefined;
+      if (mapped58) {
+        // cells 是零原型数组（见 pushFrame），没有 slice 可用，手动复制前 n 个
+        // Cell 引用；这里只是把映射关系交给 makeArgumentsObject，不需要原型。
+        const count58 = Math.min(fn58.paramCount, af.args.length);
+        cells58 = new Array(count58);
+        Object.setPrototypeOf(cells58, null);
+        for (let i58 = 0; i58 < count58; i58++) {
+          cells58[i58] = af.environment.cells[i58]!;
+        }
+      }
       af.argumentsObject = makeArgumentsObject(
         af.args,
         af.strict,
@@ -1362,8 +1365,6 @@ export function makeGeneratorObject(
     const frames = [] as VMFrame[];
     Object.setPrototypeOf(frames, null);
     frames.length = 0;
-    frames.push = Array.prototype.push;
-    frames.pop = Array.prototype.pop;
     const actualCallee = callee ?? rt.makeFunction(fid, env, undefined, brand);
     pushFrame(
       frames,
@@ -1583,21 +1584,24 @@ export function pushFrame(
   if (!fn) {
     throw new Error("Byteveil VM: invalid function index " + fid);
   }
-  const cells = new Array(fn.localCount);
-  for (let i = 0; i < fn.localCount; i++) {
-    // 用 defineProperty 而非下标赋值：避免触发 Object.prototype 上用户安装的
-    // 同名 setter（如 arguments-object 测试在 Object.prototype[0] 上装 setter），
-    // 否则 VM 内部数组赋值会递归调用用户函数并栈溢出。
-    Object.defineProperty(cells, String(i), {
-      value: { value: undefined, initialized: false },
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
+  // 槽位数组用「零原型 + 直接下标赋值」构造。
+  // 1) 不能用 defineProperty 逐槽建：3e5 帧 × 10 槽的微基准是 539ms vs 25ms。
+  // 2) 也不能用 fill() 或普通原型下的下标赋值：两者在 HOLEY 数组上都走
+  //    [[Set]] 并沿原型链查找，会被 Test262 在 Array.prototype/ Object.prototype
+  //    上安装的只读数字属性或 setter 拦截（实测抛 TypeError / 栈溢出）。
+  //    零原型下没有原型链可查，下标写入直接创建自有属性，语义安全。
+  // 3) 代价是 cells 上不再有数组方法，因此内部唯一两处数组操作
+  //    （arguments 映射的 slice、REFRESH_BINDING 的复制）改为手动复制。
+  const localCount = fn.localCount;
+  const paramCount = fn.paramCount;
+  const cells: Cell[] = new Array(localCount);
+  Object.setPrototypeOf(cells, null);
+  for (let i = 0; i < paramCount; i++) {
+    // 参数槽直接以初值建 Cell，省掉「先建空 Cell 再回填」的一次写。
+    cells[i] = { value: argv[i], initialized: true };
   }
-  for (let j = 0; j < fn.paramCount; j++) {
-    cells[j]!.value = argv[j];
-    cells[j]!.initialized = true;
+  for (let i = paramCount; i < localCount; i++) {
+    cells[i] = { value: undefined, initialized: false };
   }
   const dynamicHome = home as { __byteveilDynamicHome?: unknown } | undefined;
   const actualHome =
@@ -1610,7 +1614,8 @@ export function pushFrame(
     fn.codeOffset + (endOverride || fn.codeLength),
   );
   reader.operandWidth = module.operandWidth;
-  frames.push({
+  // frames 是零原型数组，下标写入同样安全，且省掉一次自带 push 的字典属性查找。
+  frames[frames.length] = {
     reader,
     environment: { parent: captured, cells: cells },
     stack: createOperandStack(),
@@ -1627,7 +1632,7 @@ export function pushFrame(
     brand: brand !== undefined ? brand : captured,
     callee: callee,
     disposeErrors: undefined,
-  });
+  };
 }
 
 /**
@@ -1672,8 +1677,6 @@ export function* run(
   if (!existingFrames) {
     Object.setPrototypeOf(frames, null);
     frames.length = 0;
-    frames.push = Array.prototype.push;
-    frames.pop = Array.prototype.pop;
     pushFrame(
       frames,
       module,
@@ -1706,8 +1709,8 @@ export function* run(
     if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {
       return;
     }
-    if (r.remaining() === 0) {
-      frames.pop();
+    if (r.pos >= r.end) {
+      frames.length--;
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
@@ -1945,7 +1948,7 @@ export function* run(
           handled = true;
           break;
         }
-        frames.pop();
+        frames.length--;
       }
       if (!handled) {
         throw err;
@@ -1975,8 +1978,6 @@ export function runSync(
   if (!existingFrames) {
     Object.setPrototypeOf(frames, null);
     frames.length = 0;
-    frames.push = Array.prototype.push;
-    frames.pop = Array.prototype.pop;
     pushFrame(
       frames,
       module,
@@ -2011,8 +2012,8 @@ export function runSync(
         "Byteveil VM: synchronous function suspended unexpectedly",
       );
     }
-    if (r.remaining() === 0) {
-      frames.pop();
+    if (r.pos >= r.end) {
+      frames.length--;
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
@@ -2122,7 +2123,7 @@ export function runSync(
           handled = true;
           break;
         }
-        frames.pop();
+        frames.length--;
       }
       if (!handled) {
         throw err;
