@@ -106,7 +106,6 @@ const unsupportedBody =
 
 function shouldSkip(rel, raw, info) {
   if (info.flags.includes("module")) return "module";
-  if (info.flags.includes("async")) return "async";
   if (/\bnegative\s*:/.test(info.yaml)) return "negative";
   if (info.flags.includes("raw")) return "raw";
   if (unsupportedPath.test(rel)) return "unsupported-path";
@@ -156,7 +155,12 @@ for await (const file of walk(languageRoot)) {
   }
   if (filter && !rel.includes(filter)) continue;
   // 一个用例可能属于多个分组；全部记录，便于按特性汇总失败。
-  cases.push({ rel, info, groups: matchedGroups.map((g) => g.name) });
+  cases.push({
+    rel,
+    info,
+    groups: matchedGroups.map((g) => g.name),
+    async: info.flags.includes("async"),
+  });
 }
 cases.sort((a, b) => a.rel.localeCompare(b.rel));
 const selected = limit > 0
@@ -208,11 +212,12 @@ function strictModes(flags) {
 const batches = [];
 for (let i = 0; i < selected.length; i += batchSize) {
   batches.push(
-    selected.slice(i, i + batchSize).map(({ rel, info }) => ({
+    selected.slice(i, i + batchSize).map(({ rel, info, async }) => ({
       rel,
       body: info.body,
       includes: loadHarness(info.includes),
       modes: strictModes(info.flags),
+      async,
     })),
   );
 }

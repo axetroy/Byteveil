@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-10T14:39:25.000Z",
+  "generatedAt": "2026-12-10T15:02:48.695Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 12891
+    "pass": 15880
   },
   "byFeature": {
     "assignment": {
@@ -11,24 +11,24 @@
       "failed": 33
     },
     "destructuring": {
-      "total": 4972,
-      "failed": 1
-    },
-    "classes": {
-      "total": 5467,
-      "failed": 60
+      "total": 6100,
+      "failed": 559
     },
     "generators": {
-      "total": 3058,
-      "failed": 0
+      "total": 3533,
+      "failed": 97
+    },
+    "classes": {
+      "total": 7567,
+      "failed": 504
     },
     "functions": {
-      "total": 1480,
-      "failed": 9
+      "total": 1541,
+      "failed": 10
     },
-    "async": {
-      "total": 486,
-      "failed": 0
+    "objects": {
+      "total": 1058,
+      "failed": 52
     },
     "arithmetic": {
       "total": 512,
@@ -42,32 +42,32 @@
       "total": 51,
       "failed": 0
     },
+    "async": {
+      "total": 4623,
+      "failed": 1206
+    },
     "logical": {
-      "total": 302,
-      "failed": 5
+      "total": 308,
+      "failed": 11
     },
     "syntax-boundaries": {
       "total": 211,
       "failed": 0
     },
     "control-flow": {
-      "total": 1411,
-      "failed": 3
+      "total": 1412,
+      "failed": 4
     },
     "scope": {
       "total": 615,
       "failed": 20
     },
-    "objects": {
-      "total": 835,
-      "failed": 2
+    "comparison": {
+      "total": 394,
+      "failed": 1
     },
     "expression-misc": {
       "total": 24,
-      "failed": 0
-    },
-    "comparison": {
-      "total": 393,
       "failed": 0
     },
     "modules": {
@@ -82,10 +82,6 @@
       "total": 69,
       "failed": 1
     },
-    "resource-management": {
-      "total": 51,
-      "failed": 4
-    },
     "punctuators": {
       "total": 1,
       "failed": 0
@@ -97,6 +93,10 @@
     "statement-list": {
       "total": 48,
       "failed": 0
+    },
+    "resource-management": {
+      "total": 116,
+      "failed": 63
     }
   }
 }

@@ -115,8 +115,29 @@ function createContext() {
   return ctx;
 }
 
-function runInFreshRealm(prelude, source) {
+const failResult = (err) => ({
+  ok: false,
+  error: String((err && err.stack) || err).slice(0, 400),
+  message: String((err && err.message) || err).slice(0, 300),
+});
+
+async function runInFreshRealm(prelude, source, waitForDone = false) {
   const context = createContext();
+  let finish;
+  const donePromise = new Promise((resolve) => {
+    finish = resolve;
+  });
+  if (waitForDone) {
+    // Test262 的 async 用例通过宿主注入的 $DONE 报告完成 / 失败。
+    context.__bvDone = (err) => {
+      finish(
+        err === undefined || err === null
+          ? { ok: true, error: "", message: "" }
+          : failResult(err),
+      );
+    };
+    prelude += "\nvar $DONE = function(err){ __bvDone(err); };\n";
+  }
   // 并行 worker 下 CPU 竞争会让长循环用例接近 3s 上限；5s 仍能拦住死循环，
   // 又不会把正常的重计算用例误判为超时。
   try {
@@ -126,26 +147,38 @@ function runInFreshRealm(prelude, source) {
     });
     vm.runInContext(prelude, context, { timeout: 5000, filename: "harness.js" });
     vm.runInContext(source, context, { timeout: 5000, filename: "test262.js" });
-    return { ok: true, error: "" };
+    if (!waitForDone) return { ok: true, error: "", message: "" };
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(
+        () => resolve(failResult("async test timed out")),
+        1000,
+      );
+    });
+    try {
+      return await Promise.race([donePromise, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   } catch (err) {
-    return {
-      ok: false,
-      error: String((err && err.stack) || err).slice(0, 400),
-      message: String((err && err.message) || err).slice(0, 300),
-    };
+    return failResult(err);
   }
 }
 
-parentPort.on("message", (batch) => {
+parentPort.on("message", async (batch) => {
   const results = [];
-  for (const { rel, body, includes, modes } of batch) {
+  for (const { rel, body, includes, modes, async: isAsync } of batch) {
     const prelude = hostStub + includes;
     // 每个测试可能要在严格 / 非严格两种模式下各执行一次；只有全部模式通过
     // 才记为 pass，任一模式失败则把该模式的失败信息带回报告。
     let failed = null;
     for (const mode of modes) {
       const strictPrefix = mode === "strict" ? '"use strict";\n' : "";
-      const native = runInFreshRealm(prelude, strictPrefix + body);
+      const native = await runInFreshRealm(
+        prelude,
+        strictPrefix + body,
+        isAsync,
+      );
 
       const isTco = /\/tco-/.test(rel) || (body || "").includes("$MAX_ITERATIONS");
 
@@ -167,7 +200,7 @@ parentPort.on("message", (batch) => {
             // 顶层 var / 函数声明要成为全局对象属性。
             globalCode: true,
           });
-          vmResult = runInFreshRealm(prelude, code);
+          vmResult = await runInFreshRealm(prelude, code, isAsync);
         } catch (err) {
           compileError = String((err && err.message) || err).slice(0, 400);
         }
