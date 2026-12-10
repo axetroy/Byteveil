@@ -9,6 +9,8 @@ dist/
 # VitePress
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+# 文档站内嵌运行时（由 pnpm run bundle:runtime 生成）
+docs/.vitepress/theme/components/runtime-inline.js
 
 # Test / coverage
 coverage/

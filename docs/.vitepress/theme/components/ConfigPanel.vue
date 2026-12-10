@@ -10,6 +10,7 @@ interface Labels {
   format: string;
   compression: string;
   constantPool: string;
+  inlineRuntime: string;
   example: string;
   run: string;
   running: string;
@@ -27,6 +28,7 @@ interface Emits {
   (e: "update:fallbackNative", value: boolean): void;
   (e: "update:compression", value: boolean): void;
   (e: "update:constantPoolShuffle", value: boolean): void;
+  (e: "update:inlineRuntime", value: boolean): void;
   (e: "run"): void;
   (e: "copy"): void;
   (e: "reset"): void;
@@ -41,6 +43,7 @@ const props = defineProps<{
   fallbackNative: boolean;
   compression: boolean;
   constantPoolShuffle: boolean;
+  inlineRuntime: boolean;
   busy: boolean;
   ready: boolean;
   copied: boolean;
@@ -172,6 +175,19 @@ const selectedExampleLabel = computed(
           "
         />
         <span>{{ labels.constantPool }}</span>
+      </label>
+      <label class="bv-pg-check">
+        <input
+          :checked="inlineRuntime"
+          type="checkbox"
+          @change="
+            $emit(
+              'update:inlineRuntime',
+              ($event.target as HTMLInputElement).checked,
+            )
+          "
+        />
+        <span>{{ labels.inlineRuntime }}</span>
       </label>
     </div>
     <div class="bv-pg-actions">

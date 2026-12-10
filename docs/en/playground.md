@@ -14,6 +14,7 @@ The playground below runs `byteveil` locally in your browser: edit JavaScript, g
 - **Source type / output format**: `module` / `script` selects the parse mode; `iife` output runs in an isolated function while `module` output runs as a Blob module, so code with `import` / `export` still executes (bare module imports remain subject to browser resolution).
 - **Fallback**: with “Keep native” enabled, candidates that cannot compile keep their original implementation instead of failing.
 - **Compression / constant-pool shuffle**: control bytecode container compression and constant-pool layout, making output size and reproducibility observable.
+- **Inline runtime**: when enabled, the runtime source is bundled and prepended to the output, making the product self-contained so it can be copied to any JavaScript runtime and run without installing `byteveil`.
 - **Size comparison**: the output panel shows the UTF-8 byte size before and after compilation, plus the change relative to the source; the comparison uses the source from the latest compilation.
 
 ## Output Panel Sub-tabs

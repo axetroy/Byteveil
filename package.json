@@ -21,14 +21,15 @@
     "test:262": "node tests/test262/runner.mjs",
     "test:262:vm": "node tests/test262/runner.mjs --mode vm",
     "bench": "node benchmarks/bench.mjs",
-    "docs:dev": "pnpm run build && pnpm --filter @byteveil/docs dev",
-    "docs:build": "pnpm run build && pnpm --filter @byteveil/docs build:site",
+    "docs:dev": "pnpm run build && pnpm run bundle:runtime && pnpm --filter @byteveil/docs dev",
+    "docs:build": "pnpm run build && pnpm run bundle:runtime && pnpm --filter @byteveil/docs build:site",
     "docs:preview": "pnpm --filter @byteveil/docs preview",
     "clean": "pnpm -r run clean && rimraf node_modules",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "pnpm run build && changeset publish",
-    "prepare": "husky"
+    "prepare": "husky",
+    "bundle:runtime": "node scripts/bundle-runtime.mjs"
   },
   "devDependencies": {
     "@byteveil/plugin": "workspace:*",

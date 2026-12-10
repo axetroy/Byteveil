@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -104,6 +104,53 @@ describe("可导入运行时", () => {
     const base64 = Buffer.from(bytes).toString("base64");
     const rt = createRuntime(base64);
     expect(rt.call(0, [21], undefined)).toBe(42);
+  });
+});
+
+describe("内联运行时 (inlineRuntime)", () => {
+  const source = `/* @virtualize */ function run(){ return 6 * 7; }\nconsole.log(run());`;
+
+  it("未提供 runtimeSource 时抛错", () => {
+    expect(() => obfuscate(source, { inlineRuntime: true })).toThrow(
+      /runtimeSource/,
+    );
+  });
+
+  it("前置运行时源码，不再写入外部 import，createRuntime 由产物自身定义", () => {
+    const runtimeSource = `function createRuntime(bytes) {
+      return { call: () => 42 };
+    }`;
+    const { code } = obfuscate(source, {
+      inlineRuntime: true,
+      runtimeSource,
+    });
+    expect(code).toContain("__bv_createRuntime");
+    expect(code).toContain("__bv_createRuntime(");
+    expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
+  });
+
+  it("产物自包含，可在不安装 byteveil 的 Node 进程中独立运行", () => {
+    const root = join(import.meta.dirname, "..", "..", "..");
+    const inlineRuntimePath = join(
+      root,
+      "docs/.vitepress/theme/components/runtime-inline.js",
+    );
+    // 内嵌运行时是文档站构建产物，不入库；缺失时就地生成，保证干净检出可测。
+    if (!existsSync(inlineRuntimePath)) {
+      execFileSync(process.execPath, ["scripts/bundle-runtime.mjs"], {
+        cwd: root,
+        stdio: "ignore",
+      });
+    }
+    const runtimeSource = readFileSync(inlineRuntimePath, "utf8");
+    const { code } = obfuscate(source, {
+      format: "iife",
+      inlineRuntime: true,
+      runtimeSource,
+    });
+    expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
+    const out = runInNode(code);
+    expect(out).toContain("42");
   });
 });
 

@@ -11,6 +11,7 @@ import { useData } from "vitepress";
 import { compile, disassemble, serialize } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
+import inlineRuntimeSource from "./runtime-inline.js?raw";
 
 interface DiagnosticLike {
   code?: string;
@@ -53,6 +54,7 @@ const labels = computed(() =>
         format: "输出格式",
         compression: "压缩字节码",
         constantPool: "常量池扰动",
+        inlineRuntime: "内嵌运行时",
         sizeBefore: "编译前",
         sizeAfter: "编译后",
         sizeDelta: "相对编译前大小",
@@ -111,6 +113,7 @@ const labels = computed(() =>
         format: "Output format",
         compression: "Compress bytecode",
         constantPool: "Shuffle constant pool",
+        inlineRuntime: "Inline runtime",
         sizeBefore: "Before",
         sizeAfter: "After",
         sizeDelta: "relative to source size",
@@ -357,6 +360,7 @@ const sourceType = ref<"module" | "script">("module");
 const outputFormat = ref<"module" | "iife">("module");
 const compression = ref(false);
 const constantPoolShuffle = ref(false);
+const inlineRuntime = ref(false);
 const compiledSourceSize = ref(0);
 const copied = ref(false);
 const busy = ref(false);
@@ -632,6 +636,8 @@ function loadStateFromHash(): void {
       compression.value = params.get("compression") === "1";
     if (params.has("constantPool"))
       constantPoolShuffle.value = params.get("constantPool") === "1";
+    if (params.has("inlineRuntime"))
+      inlineRuntime.value = params.get("inlineRuntime") === "1";
     if (params.has("example"))
       selectedExample.value = params.get("example") ?? examples[0]!.name;
   } catch {
@@ -649,6 +655,7 @@ function saveStateToHash(): void {
   params.set("fallback", fallbackNative.value ? "1" : "0");
   params.set("compression", compression.value ? "1" : "0");
   params.set("constantPool", constantPoolShuffle.value ? "1" : "0");
+  params.set("inlineRuntime", inlineRuntime.value ? "1" : "0");
   params.set("example", selectedExample.value);
   window.location.replace(`#${params.toString()}`);
 }
@@ -687,6 +694,8 @@ async function run(): Promise<void> {
       functionName: functionName.value.trim() || undefined,
       compression: compression.value,
       obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
+      inlineRuntime: inlineRuntime.value,
+      runtimeSource: inlineRuntime.value ? inlineRuntimeSource : undefined,
     });
     compiledSourceSize.value = sourceSize.value;
     output.value = result.code;
@@ -900,6 +909,7 @@ function reset(): void {
   diffItems.value = [];
   nativeOutput.value = "";
   vmOutput.value = "";
+  inlineRuntime.value = false;
 }
 
 function loadExample(name: string): void {
@@ -927,6 +937,7 @@ function loadExample(name: string): void {
   diffItems.value = [];
   nativeOutput.value = "";
   vmOutput.value = "";
+  inlineRuntime.value = false;
   // 示例切换后同步 URL 中的 example 选中状态
   saveStateToHash();
   setTimeout(() => {
@@ -1207,6 +1218,7 @@ onMounted(() => {
       v-model:fallbackNative="fallbackNative"
       v-model:compression="compression"
       v-model:constantPoolShuffle="constantPoolShuffle"
+      v-model:inlineRuntime="inlineRuntime"
       :busy="busy"
       :ready="ready"
       :copied="copied"
