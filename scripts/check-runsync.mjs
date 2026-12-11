@@ -11,7 +11,7 @@ function transform(src) {
   t = t.replace("): Generator<unknown, unknown, unknown> {\n", "): Value {\n");
   t = t.replace(
     "    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {\n      return;\n    }",
-    "    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {\n      throw new Error(\n        \"Byteveil VM: synchronous function suspended unexpectedly\",\n      );\n    }",
+    '    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {\n      throw new Error(\n        "Byteveil VM: synchronous function suspended unexpectedly",\n      );\n    }',
   );
   t = t.replace(
     /              case 42: \{\n[\s\S]*?              case 61: \{/,
@@ -30,7 +30,7 @@ function transform(src) {
     '                    throw new Error(\n                      "Byteveil VM: synchronous function suspended unexpectedly",\n                    );\n',
   );
   t = t.replace(
-    "                  if (isAsync71) {\n                    throw new Error(\n                      \"Byteveil VM: synchronous function suspended unexpectedly\",\n                    );\n                  }\n",
+    '                  if (isAsync71) {\n                    throw new Error(\n                      "Byteveil VM: synchronous function suspended unexpectedly",\n                    );\n                  }\n',
     '                  if (isAsync71) {\n                    throw new Error(\n                      "Byteveil VM: synchronous function suspended unexpectedly",\n                    );\n                  }\n                  void dres71;\n',
   );
   // update export keyword
@@ -43,8 +43,14 @@ const content = rawContent.replace(/\r\n/g, "\n");
 
 const runStart = content.indexOf("export function* run(");
 const syncStart = content.indexOf("export function runSync(");
-if (runStart < 0) { console.error("run not found"); process.exit(2); }
-if (syncStart < 0) { console.error("runSync not found"); process.exit(2); }
+if (runStart < 0) {
+  console.error("run not found");
+  process.exit(2);
+}
+if (syncStart < 0) {
+  console.error("runSync not found");
+  process.exit(2);
+}
 
 const runMatch = [content.slice(runStart, syncStart).trimEnd() + "\n"];
 const syncMatch = [content.slice(syncStart).trimEnd() + "\n"];
