@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { compile } from "@byteveil/core";
+
 import { native, runVM } from "./helpers.js";
 
 describe("模板字面量 / 标签模板", () => {
@@ -38,5 +40,34 @@ describe("模板字面量 / 标签模板", () => {
       },
     };
     expect(runVM(src, "f", [obj, 3])).toBe(native(src, "f", [obj, 3]));
+  });
+
+  it("多段标签模板的 cooked / raw 与缓存一致", () => {
+    const src =
+      "function f(a,b,c,d){ function tag(s,...v){ return [s.join('|'), s.raw.join('|'), v.join(',')]; } " +
+      "var first = tag`x${a}y${b}z${c}w${d}`; var second = tag`x${a}y${b}z${c}w${d}`; " +
+      "return [first, second, first[0] === second[0]]; }";
+    expect(runVM(src, "f", [1, 2, 3, 4])).toEqual(
+      native(src, "f", [1, 2, 3, 4]),
+    );
+  });
+
+  it("非法转义的 cooked 为 undefined、raw 保留原文", () => {
+    const src =
+      "function f(){ function tag(s){ return [s[0], s.raw[0], 0 in s]; } return tag`\\unicode`; }";
+    expect(runVM(src, "f")).toEqual(native(src, "f"));
+  });
+
+  it("标签模板数组不再使用索引常量", () => {
+    const src = "function f(t,a){ return t`a${a}b${a}c${a}d${a}e${a}`; }";
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(module.constants).not.toContain(0);
+    expect(module.constants).not.toContain(1);
+    expect(module.constants).not.toContain(2);
+    expect(module.constants).not.toContain(3);
+    expect(module.constants).not.toContain(4);
   });
 });

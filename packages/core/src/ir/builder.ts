@@ -4514,24 +4514,20 @@ export class IRBuilder {
     this.emit({ op: "pop" }); // 丢弃缓存未命中的 undefined
     const quasis = field(quasi, "quasis");
     const qs = Array.isArray(quasis) ? quasis : [];
-    this.emit({ op: "new-array", length: qs.length });
-    qs.forEach((item, index) => {
+    // cooked / raw 都是定长稠密数组：文本直接压栈后由 MAKE_ARRAY 一次成型，
+    // 省掉逐元素的索引常量与 dup / set-property 往返。
+    for (const item of qs) {
       const q = asNode(item);
-      this.emit({ op: "dup" });
-      this.emit({ op: "push-const", value: index });
       const cooked = q ? this.quasiCooked(q) : "";
       if (cooked === undefined) this.emit({ op: "push-undefined" });
       else this.emit({ op: "push-const", value: cooked });
-      this.emit({ op: "set-property" });
-    });
-    this.emit({ op: "new-array", length: qs.length });
-    qs.forEach((item, index) => {
+    }
+    this.emit({ op: "make-array", count: qs.length });
+    for (const item of qs) {
       const q = asNode(item);
-      this.emit({ op: "dup" });
-      this.emit({ op: "push-const", value: index });
       this.emit({ op: "push-const", value: q ? this.quasiText(q, true) : "" });
-      this.emit({ op: "set-property" });
-    });
+    }
+    this.emit({ op: "make-array", count: qs.length });
     this.emit({ op: "make-template-object" });
     this.emit({ op: "store-template-cache", site });
     const templateEnd = this.newBlock();
