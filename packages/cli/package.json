@@ -4,6 +4,10 @@
   "description": "Byteveil — JavaScript Bytecode Virtualization & Obfuscation Engine (CLI & public API).",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axetroy/Byteveil.git"
+  },
   "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
