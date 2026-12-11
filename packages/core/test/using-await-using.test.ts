@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM, runVMAsync, expectVM } from "./helpers.js";
+import {
+  expectVM,
+  expectVMAsync,
+  native,
+  runVM,
+  runVMAsync,
+} from "./helpers.js";
 
 describe("显式资源管理 using / await using", () => {
   it("基本 using 语句", () => {
@@ -147,5 +153,20 @@ describe("显式资源管理 using / await using", () => {
         return log;
       }`;
     expectVM(src, "f", ["b", "a"]);
+  });
+
+  it("await using 没有 Symbol.asyncDispose 时回退到 Symbol.dispose", async () => {
+    const src = `
+      async function f() {
+        const log = [];
+        {
+          await using x = {
+            [Symbol.dispose]() { log.push("disposed"); }
+          };
+          log.push("body");
+        }
+        return log;
+      }`;
+    await expectVMAsync(src, "f", ["body", "disposed"]);
   });
 });

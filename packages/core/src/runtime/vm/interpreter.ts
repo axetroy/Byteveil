@@ -662,6 +662,27 @@ OP_HANDLERS[20] = (ctx) => {
   }
 };
 
+/** 箭头函数内的 super()：把返回的实例回写到最近的派生构造器帧。 */
+function propagateArrowSuperResult(
+  frames: VMFrame[],
+  parent: VMFrame,
+  rv: Value,
+): void {
+  if (!parent.superCallPending) return;
+  parent.superCallPending = false;
+  parent.constructResult = rv;
+  for (let ai = frames.length - 2; ai >= 0; ai--) {
+    const ancestor = frames[ai]!;
+    if (ancestor.derived) {
+      if (ancestor.constructResult === undefined) {
+        ancestor.constructResult = rv;
+      }
+      break;
+    }
+    if (!ancestor.isArrow) break;
+  }
+}
+
 OP_HANDLERS[21] = (ctx) => {
   {
     let rv;
@@ -712,6 +733,7 @@ OP_HANDLERS[21] = (ctx) => {
       if (parent.derived && parent.constructResult === undefined) {
         parent.constructResult = rv;
       }
+      propagateArrowSuperResult(ctx.frames, parent, rv);
     } else {
       ctx.returnValue = rv;
       return "return";
@@ -1065,10 +1087,24 @@ OP_HANDLERS[76] = (ctx) => {
 
 OP_HANDLERS[73] = (ctx) => {
   {
+    // 箭头函数本身没有 derived 环境，super() 初始化的是词法外层的派生构造器。
+    if (ctx.frame.isArrow) ctx.frame.superCallPending = true;
     const scargc = ctx.r.readOperand();
     const scargv = stTakeTop(ctx.frame, scargc);
     const sccallee = stPop(ctx.frame);
-    const scthis = stPop(ctx.frame);
+    let scthis = stPop(ctx.frame);
+    // 箭头函数没有自己的 this：编译期把它当作 undefined 传入，super() 需要
+    // 沿词法链取派生构造器的 this，否则超类构造器拿不到新建的实例。
+    if ((scthis === undefined || scthis === null) && ctx.frame.isArrow) {
+      for (let ai = ctx.frames.length - 2; ai >= 0; ai--) {
+        const ancestor = ctx.frames[ai]!;
+        if (ancestor.derived) {
+          scthis = ancestor.thisValue;
+          break;
+        }
+        if (!ancestor.isArrow) break;
+      }
+    }
     // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
     // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
     const thisWasInitialized = ctx.frame.constructResult !== undefined;
@@ -1327,7 +1363,12 @@ OP_HANDLERS[70] = (ctx) => {
       );
     }
     const dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose;
-    const disp70 = res70[dispKey70];
+    let disp70 = res70[dispKey70];
+    // await using 在缺少 Symbol.asyncDispose 时回退到 Symbol.dispose，
+    // 同步释放方法也满足异步释放协议。
+    if (isAsync70 && (disp70 === undefined || disp70 === null)) {
+      disp70 = res70[Symbol.dispose];
+    }
     if (!isHandle(disp70) && typeof disp70 !== "function") {
       throw new TypeError(
         "Byteveil VM: resource has no " +
@@ -1791,7 +1832,9 @@ export function* run(
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
-        stPush(frames[frames.length - 1]!, ev);
+        const parent = frames[frames.length - 1]!;
+        stPush(parent, ev);
+        propagateArrowSuperResult(frames, parent, ev);
       } else {
         return ev;
       }
@@ -1979,7 +2022,19 @@ export function* run(
               }
               case 74: {
                 const ydi = stPop(frame);
-                const ydm = Reflect.get(Object(ydi), Symbol.iterator);
+                // yield* 必须按当前生成器的种类选择迭代器协议：异步生成器优先取
+                // Symbol.asyncIterator，只有不存在时才回退到 Symbol.iterator。
+                // 若异步迭代器键存在但不可调用，GetMethod 会直接抛 TypeError，
+                // 不能误触 Symbol.iterator 的 getter。
+                let ydm: Value = Reflect.get(
+                  Object(ydi),
+                  isAsync(module, frame.functionId)
+                    ? Symbol.asyncIterator
+                    : Symbol.iterator,
+                );
+                if (ydm === undefined || ydm === null) {
+                  ydm = Reflect.get(Object(ydi), Symbol.iterator);
+                }
                 if (typeof ydm !== "function") {
                   throw new TypeError("Byteveil VM: value is not iterable");
                 }
@@ -2255,7 +2310,9 @@ export function runSync(
       const ev =
         frame.constructResult !== undefined ? frame.constructResult : undefined;
       if (frames.length > 0) {
-        stPush(frames[frames.length - 1]!, ev);
+        const parent = frames[frames.length - 1]!;
+        stPush(parent, ev);
+        propagateArrowSuperResult(frames, parent, ev);
       } else {
         return ev;
       }

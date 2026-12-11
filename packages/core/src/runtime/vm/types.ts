@@ -71,6 +71,8 @@ export interface VMFrame {
   argumentsObject?: Value;
   /** IteratorStep 失败时为真：next() 抛错不应触发 IteratorClose。 */
   skipIteratorClose?: boolean;
+  /** 箭头函数内正在执行 super()：构造器返回时要把实例回写到派生构造器帧。 */
+  superCallPending?: boolean;
   /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */
   pauseAt?: number;
   /**

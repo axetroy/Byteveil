@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { native, runVM } from "./helpers.js";
+import { expectVM, native, runVM } from "./helpers.js";
 
 describe("super.x 属性读取", () => {
   it("super 读取父类 getter", () => {
@@ -71,5 +71,29 @@ describe("箭头函数 new.target（词法）", () => {
         return C() === undefined;
       }`;
     expect(runVM(src, "f")).toBe(native(src, "f"));
+  });
+});
+
+describe("super() 调用", () => {
+  it("箭头函数内 super() 初始化派生构造器", () => {
+    const src = `
+      function f() {
+        let count = 0;
+        class A { constructor() { count++; } }
+        class B extends A { constructor() { (_ => super())(); } }
+        const b = new B();
+        return count + (b instanceof A ? 1 : 0);
+      }`;
+    expectVM(src, "f", 2);
+  });
+
+  it("派生构造器重复 super() 抛 ReferenceError", () => {
+    const src = `
+      function f() {
+        class A {}
+        class B extends A { constructor() { super(); super(); } }
+        return new B();
+      }`;
+    expect(() => runVM(src, "f")).toThrow(ReferenceError);
   });
 });
