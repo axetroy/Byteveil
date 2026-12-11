@@ -32,3 +32,4 @@
 - 含直接 eval 的对象字面量方法一律取动态 home：方法体本身没有 Super 节点时，内联的 eval 体仍需 home
 - 移除运行期按「被调值等于全局 eval」推断的直接 eval 严格性启发式：间接 eval 不继承调用方严格模式，直接 eval 的字面量体在编译期内联时已按调用方严格性解析
 - 新增 EVAL_ENTER 指令：内联 eval 每次执行分配独立作用域编号，闭包随创建时的编号继承，模板对象缓存按其隔离（同一次 eval 内共享、跨执行新建）
+- 对象 rest 改为真正的 CopyDataProperties：先 [[OwnPropertyKeys]] 再按顺序只对未被排除的键取 [[GetOwnProperty]]（被排除键不再触发 Proxy 的 gopd / Get，顺序也不再被排除集打乱）

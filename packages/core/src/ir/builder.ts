@@ -565,6 +565,8 @@ export class IRBuilder {
         this.emit({ op: "construct", argc: 1 });
         this.terminate({ op: "throw" });
         this.start(continueBlock.id);
+        // 已消费属性键：静态键在编译期确定，计算键在求值时暂存，供 rest 时排除。
+        const excludedKeys: { name?: string; binding?: BindingId }[] = [];
         for (const prop of pattern.properties) {
           if (prop.computed) {
             // 计算键必须先于源对象求值，与规范求值顺序一致。
@@ -573,6 +575,7 @@ export class IRBuilder {
             this.emit({ op: "to-property-key" });
             const keyTemp = this.newTemp();
             this.emit({ op: "store-local", binding: keyTemp });
+            if (pattern.rest) excludedKeys.push({ binding: keyTemp });
             this.prepareMemberRef(prop.value);
             this.emit({ op: "load-local", binding: objTemp });
             this.emit({ op: "load-local", binding: keyTemp });
@@ -590,39 +593,28 @@ export class IRBuilder {
             // 非计算键直接用 GET_PROP_CONST，省掉每个属性的键临时槽与
             // PUSH_CONST / STORE_LOCAL / LOAD_LOCAL 往返。
             this.emit({ op: "get-property-const", key: name });
+            // 排除集合按字符串比较：数字字面量键（`{0: x, ...r}`）要转成 "0"，
+            // 否则与 [[OwnPropertyKeys]] 给出的字符串键对不上。
+            if (pattern.rest) excludedKeys.push({ name: String(name) });
           }
           this.initPattern(prop.value, isDeclaration);
         }
-        // 对象 rest：复制所有自有可枚举属性，再删除已消费键。
+        // 对象 rest：CopyDataProperties(target, source, excludedNames)。
+        // 必须先 [[OwnPropertyKeys]] 再按顺序对「未被排除」的键取
+        // [[GetOwnProperty]]：用 Object.assign 再 delete 会对排除键也调用
+        // gopd / Get（Proxy 陷阱次数与顺序都不符合规范）。
         if (pattern.rest) {
           const restTemp = this.newTemp();
-          // rest = Object.assign({}, obj)
-          this.emit({ op: "load-global", name: "Object" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "assign" });
-          this.emit({ op: "get-property" });
-          this.emit({ op: "new-object" });
           this.emit({ op: "load-local", binding: objTemp });
-          this.emit({ op: "call", argc: 2 });
-          this.emit({ op: "store-local", binding: restTemp });
-          // 删除已消费键
-          for (const prop of pattern.properties) {
-            this.emit({ op: "load-local", binding: restTemp });
-            if (prop.computed) {
-              // 计算键：重新求值（可能有副作用，但 spec 要求删除）。
-              this.compileExpression(prop.key);
+          for (const key of excludedKeys) {
+            if (key.binding !== undefined) {
+              this.emit({ op: "load-local", binding: key.binding });
             } else {
-              const key = prop.key;
-              const name =
-                key.type === "Identifier"
-                  ? String(field(key, "name"))
-                  : (field(key, "value") as string);
-              this.emit({ op: "push-const", value: name });
+              this.emit({ op: "push-const", value: key.name! });
             }
-            this.emit({ op: "delete" });
-            // delete 会压入布尔结果，这里仅用于删除已消费键，丢弃结果。
-            this.emit({ op: "pop" });
           }
+          this.emit({ op: "copy-data-excluded", count: excludedKeys.length });
+          this.emit({ op: "store-local", binding: restTemp });
           this.emit({ op: "load-local", binding: restTemp });
           this.initPattern(pattern.rest, isDeclaration);
         }

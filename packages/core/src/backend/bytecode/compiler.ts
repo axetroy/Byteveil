@@ -186,6 +186,9 @@ function emitInstruction(
     case "eval-enter":
       builder.evalEnter();
       return;
+    case "copy-data-excluded":
+      builder.copyDataExcluded(instruction.count);
+      return;
     case "set-proto-literal":
       builder.setProtoLiteral();
       return;

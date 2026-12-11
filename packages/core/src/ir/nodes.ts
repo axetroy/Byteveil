@@ -93,6 +93,8 @@ export type IRInstruction =
   | { readonly op: "declare-global-var"; readonly name: string }
   /** 进入一次内联 eval 的执行：运行时分配独立作用域（模板对象缓存按实例隔离）。 */
   | { readonly op: "eval-enter" }
+  /** CopyDataProperties：栈上为 [源对象, 排除键…]，弹出后压入新对象。 */
+  | { readonly op: "copy-data-excluded"; readonly count: number }
   | { readonly op: "set-global-var"; readonly name: string }
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }

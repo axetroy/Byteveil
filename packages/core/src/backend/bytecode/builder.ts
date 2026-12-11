@@ -235,6 +235,12 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  /** CopyDataProperties：弹出 count 个排除键与源对象，压入新对象。 */
+  copyDataExcluded(count: number): this {
+    this.emit(OP.COPY_DATA_EXCLUDED);
+    this.emitOperand(count);
+    return this;
+  }
   /** 标记进入一次内联 eval 的执行：运行时为其分配独立的 eval 作用域。 */
   evalEnter(): this {
     this.emit(OP.EVAL_ENTER);

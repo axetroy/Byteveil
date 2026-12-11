@@ -1105,6 +1105,44 @@ OP_HANDLERS[127] = (ctx) => {
   ctx.frame.evalScope = ++ctx.rt.evalScopeSeq;
 };
 
+// COPY_DATA_EXCLUDED：CopyDataProperties(target = {}, source, excludedNames)。
+// 规范顺序是「先 [[OwnPropertyKeys]]，再按列表顺序只对未被排除的键取
+// [[GetOwnProperty]]」。被排除的键不触发 gopd / Get，所以不能用
+// Object.assign 再 delete 的方式实现（Proxy 上陷阱次数与顺序都会错）。
+OP_HANDLERS[128] = (ctx) => {
+  {
+    const count128 = ctx.r.readOperand();
+    const excluded128 = stTakeTop(ctx.frame, count128);
+    const source128 = stPop(ctx.frame);
+    const target128: Record<PropertyKey, Value> = {};
+    if (source128 !== null && source128 !== undefined) {
+      const from128 = Object(source128);
+      const keys128 = Reflect.ownKeys(from128);
+      for (let i = 0; i < keys128.length; i++) {
+        const key128 = keys128[i]!;
+        let excluded128Flag = false;
+        for (let j = 0; j < excluded128.length; j++) {
+          if (excluded128[j] === key128) {
+            excluded128Flag = true;
+            break;
+          }
+        }
+        if (excluded128Flag) continue;
+        const desc128 = Reflect.getOwnPropertyDescriptor(from128, key128);
+        if (desc128 === undefined || desc128.enumerable !== true) continue;
+        // Get + CreateDataProperty：绕过 target 原型上的 setter，按数据属性写入。
+        Object.defineProperty(target128, key128, {
+          value: Reflect.get(from128, key128),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      }
+    }
+    stPush(ctx.frame, target128);
+  }
+};
+
 OP_HANDLERS[39] = (ctx) => {
   {
     const rs = ctx.r.readOperand();
