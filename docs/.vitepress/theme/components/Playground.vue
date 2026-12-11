@@ -108,6 +108,7 @@ const labels = computed(() =>
           class: "类与私有字段",
           esm: "ESM 导入与导出",
         },
+        unsavedChanges: "您有未保存的更改，确定要切换示例吗？",
       }
     : {
         seed: "Seed",
@@ -174,6 +175,7 @@ const labels = computed(() =>
           class: "Class & private fields",
           esm: "ESM import & export",
         },
+        unsavedChanges: "You have unsaved changes. Are you sure you want to switch examples?",
       },
 );
 
@@ -427,6 +429,7 @@ let handleKeyDown: ((e: KeyboardEvent) => void) | null = null;
 let updatingFromEditor = false;
 let updatingFromSource = false;
 const selectedExample = ref(examples[0]!.name);
+const originalSource = ref(examples[0]!.code);
 const output = ref("");
 const irText = ref("");
 const irError = ref("");
@@ -879,6 +882,8 @@ async function run(): Promise<void> {
       err instanceof Error ? (err.stack ?? err.message) : String(err);
     error.value = errMsg;
     output.value = `// 编译或执行失败:\n// ${errMsg}`;
+    // 自动切换到输出面板，让用户立即看到错误
+    activeTab.value = "output";
   } finally {
     busy.value = false;
   }
@@ -997,7 +1002,11 @@ async function retryLoad(): Promise<void> {
 
 function reset(): void {
   const ex = examples.find((e) => e.name === selectedExample.value);
-  if (ex) source.value = ex.code;
+  if (!ex) return;
+  if (source.value.trim() !== originalSource.value.trim()) {
+    if (!window.confirm(t.value.unsavedChanges)) return;
+  }
+  source.value = ex.code;
   output.value = "";
   irText.value = "";
   irError.value = "";
@@ -1022,9 +1031,14 @@ function reset(): void {
 function loadExample(name: string): void {
   const ex = examples.find((e) => e.name === name);
   if (!ex) return;
+  // 检查未保存更改
+  if (source.value.trim() !== originalSource.value.trim()) {
+    if (!window.confirm(t.value.unsavedChanges)) return;
+  }
   isLoadingExample = true;
   selectedExample.value = name;
   source.value = ex.code;
+  originalSource.value = ex.code;
   output.value = "";
   irText.value = "";
   irError.value = "";
@@ -1221,6 +1235,7 @@ async function ensureOutputEditor() {
     theme: monacoTheme.value,
     automaticLayout: true,
     minimap: { enabled: false },
+    lineNumbers: "on",
     fontSize: 13,
     scrollBeyondLastLine: false,
   });
