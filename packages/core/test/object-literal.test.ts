@@ -8,7 +8,7 @@ import {
   serialize,
 } from "@byteveil/core";
 
-import { expectVM, expectVMThrows } from "./helpers.js";
+import { expectVM, expectVMThrows, native, runVM } from "./helpers.js";
 
 describe("对象与数组字面量", () => {
   it("对象字面量", () => {
@@ -113,5 +113,54 @@ describe("静态键对象字面量的紧凑编码", () => {
       },
     );
     expect(execute(decode(serialize({ ...module, seed: 2026 })))).toBe(3);
+  });
+});
+
+describe("计算键数据属性的紧凑写入", () => {
+  it("不再拼装描述符对象", () => {
+    const src = `function f(k){ return {${Array.from(
+      { length: 10 },
+      (_, i) => `[k+${i}]:${i}`,
+    ).join(",")}}; }`;
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(module.code.length).toBeLessThan(200);
+    expect(module.constants).not.toContain("defineProperty");
+    expect(module.constants).not.toContain("writable");
+    expect(disassemble(module)).toContain("DEFINE_DATA_PROPERTY");
+  });
+
+  it("symbol 计算键与求值顺序", () => {
+    const src = `
+      function f(s, log){
+        var o = { [s]: 1, [(log.push("k2"), "k2")]: 2 };
+        return [o[s], o.k2, log.length];
+      }`;
+    // 两次执行必须各用全新的 log 数组，否则第二次会看到第一次的副作用。
+    expect(runVM(src, "f", [Symbol("s"), []])).toEqual([1, 2, 1]);
+    expect(native(src, "f", [Symbol("s"), []])).toEqual([1, 2, 1]);
+  });
+
+  it("访问器之后的计算键数据属性不触发 setter", () => {
+    const src = `
+      function f(k){
+        var hit = false;
+        var o = { get [k](){ hit = true; return 1; }, [k]: 2 };
+        return [o[k], hit];
+      }`;
+    expectVM(src, "f", [2, false], ["x"]);
+  });
+
+  it("Opcode 随机化后 DEFINE_DATA_PROPERTY 仍可执行", () => {
+    const { module } = compile(`function f(k){ return {[k]:7}.x; }`, {
+      functionName: "f",
+    });
+    expect(
+      execute(decode(serialize({ ...module, seed: 2026 })), {
+        args: ["x"],
+      }),
+    ).toBe(7);
   });
 });

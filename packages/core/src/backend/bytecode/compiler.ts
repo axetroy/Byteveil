@@ -387,6 +387,9 @@ function emitInstruction(
     case "make-object":
       builder.makeObject(instruction.count);
       return;
+    case "define-data-property":
+      builder.defineDataProperty();
+      return;
     case "get-property":
       builder.getProp();
       return;

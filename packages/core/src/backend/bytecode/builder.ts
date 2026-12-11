@@ -430,6 +430,12 @@ export class BytecodeBuilder {
     this.emitOperand(count);
     return this;
   }
+
+  /** 以固定数据属性描述符写入栈顶 [obj, key, value]。 */
+  defineDataProperty(): this {
+    this.emit(OP.DEFINE_DATA_PROPERTY);
+    return this;
+  }
   typeof_(): this {
     this.emit(OP.TYPEOF);
     return this;

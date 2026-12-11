@@ -831,6 +831,20 @@ OP_HANDLERS[123] = (ctx) => {
   stPush(ctx.frame, obj);
 };
 
+// DEFINE_DATA_PROPERTY：计算键 / 同键访问器覆盖等场景的数据属性写入。
+// 直接走内部 defineProperty，避免逐字段拼装描述符对象与被改写的全局 Object。
+OP_HANDLERS[124] = (ctx) => {
+  const value = stPop(ctx.frame);
+  const key = stPop(ctx.frame);
+  const obj = stPop(ctx.frame);
+  Object.defineProperty(Object(obj), key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+};
+
 OP_HANDLERS[34] = (ctx) => {
   stPush(ctx.frame, typeof stPop(ctx.frame));
 };

@@ -4396,34 +4396,14 @@ export class IRBuilder {
           if (valueNode && isAnonymousFunctionLike(valueNode)) {
             this.emitSetFunctionNameFromKey(key);
           }
+          // 先收起值，再按 [obj, key, value] 顺序压栈交给专用指令，
+          // 省掉逐字段拼装描述符对象与被改写的全局 Object。
           const valTemp = this.newTemp();
           this.emit({ op: "store-local", binding: valTemp });
-          // Object.defineProperty(obj, key, {value: val, writable: true, enumerable: true, configurable: true})
-          this.emit({ op: "load-global", name: "Object" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "defineProperty" });
-          this.emit({ op: "get-property" });
           this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "load-local", binding: key });
-          this.emit({ op: "new-object" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "value" });
           this.emit({ op: "load-local", binding: valTemp });
-          this.emit({ op: "set-property" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "writable" });
-          this.emit({ op: "push-const", value: true });
-          this.emit({ op: "set-property" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "enumerable" });
-          this.emit({ op: "push-const", value: true });
-          this.emit({ op: "set-property" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "configurable" });
-          this.emit({ op: "push-const", value: true });
-          this.emit({ op: "set-property" });
-          this.emit({ op: "call", argc: 3 });
-          this.emit({ op: "pop" });
+          this.emit({ op: "define-data-property" });
           continue;
         }
         this.emit({ op: "load-local", binding: obj });

@@ -777,6 +777,8 @@ UTF-16 码元以精确保留孤立代理项。
 静态键的纯数据属性对象字面量由 `MAKE_OBJECT count` 一次成型：key/value
 成对压栈后逐对 `defineProperty`，避免为每个静态键分配临时槽；计算键、
 访问器、方法、展开、`__proto__` 与需要名称推断的匿名函数值仍走原路径。
+计算键与「访问器后同名数据属性」等需要 `defineProperty` 的场景改用
+`DEFINE_DATA_PROPERTY`（栈上取 obj/key/value），省掉逐字段拼装描述符对象。
 
 编译器默认发短跳转，`build()` 做**跳转松弛**：凡是相对偏移超出 i8 的，逐级升格为
 绝对长跳转，并同步平移标签、其余 fixup、异常表区间与 `bodyOffset`（机制同经典

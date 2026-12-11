@@ -99,6 +99,8 @@ export type IRInstruction =
   | { readonly op: "make-array"; readonly count: number }
   /** 弹出栈顶 count 对 key/value，构造对象并压回。 */
   | { readonly op: "make-object"; readonly count: number }
+  /** 弹出 [obj, key, value]，写入可写 / 可枚举 / 可配置的数据属性。 */
+  | { readonly op: "define-data-property" }
   | { readonly op: "get-property" }
   | { readonly op: "get-property-const"; readonly key: Constant }
   | {
