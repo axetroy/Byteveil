@@ -21,7 +21,8 @@
   "files": [
     "dist",
     "loader.cjs",
-    "README.md"
+    "README.md",
+    "README.zh.md"
   ],
   "engines": {
     "node": ">=20"

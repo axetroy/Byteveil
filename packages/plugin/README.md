@@ -1,16 +1,18 @@
 # @byteveil/plugin
 
-Byteveil 的构建插件包，为 Vite、Rollup、Webpack 提供打包时自动虚拟化的能力。插件按 `RuntimeFeatureSet` 选择运行时入口，按函数做选择性虚拟化，未命中 `@virtualize` 的函数保持原生或回退。
+English | [简体中文](./README.zh.md)
 
-## 安装
+The build plugin package of Byteveil, providing automatic virtualization at bundle time for Vite, Rollup, and Webpack. Plugins choose the runtime entry based on `RuntimeFeatureSet`, virtualize functions selectively, and leave functions without `@virtualize` native or falling back.
+
+## Installation
 
 ```bash
 pnpm add -D @byteveil/plugin
-# 或
+# or
 npm install -D @byteveil/plugin
 ```
 
-## 基本用法
+## Basic Usage
 
 ### Vite
 
@@ -66,17 +68,17 @@ module.exports = {
 };
 ```
 
-## 插件选项
+## Plugin Options
 
-| 选项                | 说明                                         | 默认值     |
-| ------------------- | -------------------------------------------- | ---------- |
-| `format`            | 产物模块格式：`module` / `esm` / `iife`      | `"module"` |
-| `emitRuntimeImport` | 是否在产物中插入运行时 import                | `true`     |
-| `fallback`          | 不支持语法的回退策略：`"native"` / `"error"` | `"native"` |
-| `seed`              | Opcode 随机化种子，用于可复现构建            | 随机       |
+| Option              | Description                                                      | Default    |
+| ------------------- | ---------------------------------------------------------------- | ---------- |
+| `format`            | Output module format: `module` / `esm` / `iife`                  | `"module"` |
+| `emitRuntimeImport` | Whether to insert a runtime import into the output               | `true`     |
+| `fallback`          | Fallback strategy for unsupported syntax: `"native"` / `"error"` | `"native"` |
+| `seed`              | Opcode randomization seed for reproducible builds                | random     |
 
-## 更多
+## More
 
-- [根 README](../../README.md)：快速开始与 CLI 用法
-- [@byteveil/core](../core/)：编译器核心与公共 API
-- [构建插件文档](./guide/plugin.md)：插件选项与集成细节
+- [Root README](../../README.md): quick start and CLI usage
+- [@byteveil/core](../core/): compiler core and public API
+- [Plugin guide](./guide/plugin.md): plugin options and integration details

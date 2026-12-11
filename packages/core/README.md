@@ -1,25 +1,27 @@
 # @byteveil/core
 
-Byteveil 的核心编译器流水线与公共 API：Parser 适配器 → 作用域 / 绑定 / 资格分析 → 中间表示（IR）→ 字节码 → 产物，以及与 VM Runtime 的执行桥接。
+English | [简体中文](./README.zh.md)
 
-> 编译器与运行时已解耦：运行时只执行 `Uint8Array` 字节码，不内嵌、不参与编译；产物通过 `createRuntime` 引用运行时。
+The core compiler pipeline and public API of Byteveil: parser adapter → scope / binding / eligibility analysis → intermediate representation (IR) → bytecode → output, together with the execution bridge to the VM Runtime.
 
-## 用途
+> The compiler and runtime are decoupled: the runtime only executes `Uint8Array` bytecode. It is neither embedded in nor involved in compilation; output references the runtime through `createRuntime`.
 
-- **程序化构建**：在 Node 脚本中调用 `obfuscate()` 把受限的 JS 函数编译为字节码产物。
-- **函数发现**：`findVirtualizationCandidates()` 扫描源码，找出可虚拟化的函数候选。
-- **资格分析**：在编译期判断目标语法是否受 VM 支持，不支持的语法会拒绝或回退到原生。
-- **字节码产物**：输出自包含的 `.js` 文件，嵌入固定或按需裁剪的 VM Runtime。
+## Use Cases
 
-## 安装
+- **Programmatic builds**: call `obfuscate()` in a Node script to compile a restricted JS function into a bytecode artifact.
+- **Function discovery**: `findVirtualizationCandidates()` scans source code for functions that can be virtualized.
+- **Eligibility analysis**: determine at compile time whether the target syntax is supported by the VM. Unsupported syntax is rejected or falls back to native code.
+- **Bytecode artifacts**: emit self-contained `.js` files with a fixed or on-demand trimmed VM Runtime embedded.
+
+## Installation
 
 ```bash
 pnpm add -D @byteveil/core
-# 或
+# or
 npm install -D @byteveil/core
 ```
 
-## 基本用法
+## Basic Usage
 
 ```ts
 import { obfuscate, findVirtualizationCandidates } from "@byteveil/core";
@@ -35,13 +37,13 @@ function checksum(input) {
 }
 `;
 
-// 1. 找出可虚拟化的函数候选
+// 1. Find candidate functions that can be virtualized
 const candidates = findVirtualizationCandidates(source, {
   sourceType: "module",
 });
 console.log(candidates.map((c) => c.name));
 
-// 2. 编译为字节码产物
+// 2. Compile to a bytecode artifact
 const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
@@ -49,17 +51,16 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
   seed: 2026,
 });
 
-console.log(code); // 完整可运行的源码
-console.log(diagnostics); // 诊断列表
-console.log(runtimeFeatures); // 产物实际需要的可选运行时特性
+console.log(code); // complete, runnable source
+console.log(diagnostics); // diagnostics list
+console.log(runtimeFeatures); // optional runtime features required by the artifact
 ```
 
-## 支持语法
+## Supported Syntax
 
-按 ECMAScript 版本的支持矩阵见
-[语法支持矩阵](../../docs/guide/supported-syntax.md)。
+See the [syntax support matrix](../../docs/guide/supported-syntax.md) for support by ECMAScript version.
 
-## 更多
+## More
 
-- [根 README](../../README.md)：快速开始与 CLI 用法
-- [架构设计](../../DESIGN.md)：编译器流水线、IR、VM Runtime 全貌
+- [Root README](../../README.md): quick start and CLI usage
+- [Architecture design](../../DESIGN.md): compiler pipeline, IR, and VM Runtime overview

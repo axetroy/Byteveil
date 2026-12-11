@@ -1,34 +1,36 @@
 # byteveil
 
-Byteveil 的命令行工具与公共 API 再导出包。提供 `byteveil` 可执行命令，并把 `@byteveil/core` 的公共 API 再导出，方便在构建脚本或 Node.js 中直接调用。
+English | [简体中文](./README.zh.md)
 
-## 安装
+The CLI and public API re-export package of Byteveil. It provides the `byteveil` executable and re-exports the public API of `@byteveil/core`, so it can be called directly from build scripts or Node.js.
+
+## Installation
 
 ```bash
 pnpm add -D byteveil
-# 或
+# or
 npm install -D byteveil
 ```
 
-## 基本用法
+## Basic Usage
 
-### 命令行
+### CLI
 
 ```bash
-# 列出可虚拟化的函数候选
+# List functions that can be virtualized
 byteveil list src.js
 
-# 只打印候选名（用于脚本解析）
+# Only print candidate names (useful for script parsing)
 byteveil list src.js --quiet
 
-# 构建产物（默认 module 格式，插入 byteveil/runtime import）
+# Build an artifact (module format by default, inserts a byteveil/runtime import)
 byteveil build src.js -o protected.js
 
-# 不插入 import，产物为 IIFE（需自行提供全局 createRuntime）
+# No import: the artifact is an IIFE (provide a global createRuntime yourself)
 byteveil build src.js -o protected.js --format iife
 ```
 
-### 编程式 API
+### Programmatic API
 
 ```ts
 import { obfuscate } from "byteveil";
@@ -40,10 +42,10 @@ const { code } = obfuscate(source, {
 });
 ```
 
-`byteveil` 包本身不包含编译逻辑，所有编译能力都再导出自 `@byteveil/core`。
+The `byteveil` package contains no compilation logic itself; all compilation capabilities are re-exported from `@byteveil/core`.
 
-## 更多
+## More
 
-- [根 README](../../README.md)：快速开始与构建脚本示例
-- [@byteveil/core](../core/)：编译器核心与公共 API 细节
-- [架构设计](../../DESIGN.md)：产物格式与 Runtime 裁剪
+- [Root README](../../README.md): quick start and build script examples
+- [@byteveil/core](../core/): compiler core and public API details
+- [Architecture design](../../DESIGN.md): artifact formats and Runtime trimming
