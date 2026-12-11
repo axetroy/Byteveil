@@ -136,7 +136,7 @@ OP_HANDLERS[5] = (ctx) => {
       const fid5 = ctx.rt.nameToFunc[gname]!;
       stPush(
         ctx.frame,
-        ctx.rt.makeFunction(
+        ctx.rt.getGlobalFunction(
           fid5,
           ctx.rt.funcEnvByFid[fid5] ?? ctx.frame.environment,
         ),

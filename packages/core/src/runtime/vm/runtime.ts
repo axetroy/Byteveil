@@ -52,6 +52,16 @@ export class Runtime {
   templateCache = new Map<number, Value>();
   // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。
   funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
+  /**
+   * 全局函数引用缓存：`LOAD_GLOBAL` 命中函数名时，同一 (环境, 函数体) 只建一个
+   * 句柄。原实现每次都走 makeFunction（新建闭包 + 两次 defineProperty），递归
+   * 调用时这是最大的单点开销。缓存也让 `f === f` 与原生语义一致。
+   */
+  private readonly globalHandleCache = new WeakMap<
+    EnvironmentRecord,
+    Map<number, FunctionHandle>
+  >();
+  private readonly globalHandlesNoEnv = new Map<number, FunctionHandle>();
   privMaps: WeakMap<object, Record<number, Value>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
@@ -262,6 +272,34 @@ export class Runtime {
     fn.__byteveilMethod = true;
     return fn;
   }
+  /**
+   * 取全局函数引用，按 (环境, 函数编号) 复用句柄。
+   *
+   * 只用于 `LOAD_GLOBAL` 命中的函数名：语义上全局绑定本来就返回同一个函数对象，
+   * 复用句柄比每次重建更接近原生。闭包（带 home/brand 的方法句柄）不走这里，
+   * 因为它们的品牌字段可能被 `SET_HANDLE_BRAND` 就地修改。
+   */
+  getGlobalFunction(fid: number, env?: EnvironmentRecord): FunctionHandle {
+    if (env === undefined) {
+      const cached = this.globalHandlesNoEnv.get(fid);
+      if (cached !== undefined) return cached;
+      const created = this.makeFunction(fid);
+      this.globalHandlesNoEnv.set(fid, created);
+      return created;
+    }
+    let bucket = this.globalHandleCache.get(env);
+    if (bucket !== undefined) {
+      const cached = bucket.get(fid);
+      if (cached !== undefined) return cached;
+    } else {
+      bucket = new Map();
+      this.globalHandleCache.set(env, bucket);
+    }
+    const created = this.makeFunction(fid, env);
+    bucket.set(fid, created);
+    return created;
+  }
+
   makeFunction(
     fid: number,
     env?: EnvironmentRecord,
