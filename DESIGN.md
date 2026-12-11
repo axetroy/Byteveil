@@ -790,6 +790,10 @@ Symbol 检查），运行时按 SetFunctionName 语义仅在 name 缺失或 writ
 arr/value，以 `arr.length` 为键写入）追加，省掉每次读取 `length` 属性
 与 `set-property` 往返；展开元素仍走迭代器协议。
 
+对象解构的非计算键属性由 `GET_PROP_CONST` 直接读取：对象已在栈上，
+操作数为常量池索引，省掉每个属性的键临时槽与 `PUSH_CONST /
+STORE_LOCAL / LOAD_LOCAL` 往返；计算键保留原路径。
+
 编译器默认发短跳转，`build()` 做**跳转松弛**：凡是相对偏移超出 i8 的，逐级升格为
 绝对长跳转，并同步平移标签、其余 fixup、异常表区间与 `bodyOffset`（机制同经典
 分支松弛）。典型函数的所有跳转都落在 ±127 内，故几乎全部使用 2 字节短跳转。
