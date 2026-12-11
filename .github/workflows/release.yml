@@ -4,65 +4,104 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  # 检查是否有待发布的 changeset，没有则安全跳过。
+  # 有待发布的 changeset 时走“创建版本 PR”，否则走“发布到 npm”。
+  # 步骤输出必须提升为 job 输出，下游 needs 才能读到（否则永远为空，if 被判 false）。
   check-changeset:
     name: Check for changesets
     runs-on: ubuntu-latest
+    outputs:
+      has_changesets: ${{ steps.check.outputs.has_changesets }}
     steps:
       - uses: actions/checkout@v7.0.1
 
       - name: Detect pending changesets
-        id: detect
+        id: check
         run: |
-          # .changeset/ 下的 .md 文件（不含 README）即为待发布的 changeset
-          COUNT=$(find .changeset -maxdepth 1 -name '*.md' ! -name 'README.md' 2>/dev/null | wc -l)
-          echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
-          echo "找到 ${COUNT} 个待发布 changeset"
+          if find .changeset -maxdepth 1 -type f -name '*.md' ! -name README.md -print -quit | grep -q .; then
+            echo "has_changesets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changesets=false" >> "$GITHUB_OUTPUT"
+          fi
 
-  release:
-    name: Release
-    runs-on: ubuntu-latest
+  version:
+    name: Create or update version PR
     needs: check-changeset
-    if: needs.check-changeset.outputs.count != '0'
+    if: needs.check-changeset.outputs.has_changesets == 'true'
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
 
       - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.4.1
+          cache: true
 
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: pnpm
-          # 可信发布（OIDC）：由 GitHub Actions 直接向 npm 请求 token，无需 NPM_TOKEN
-          registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm run build
-
-      - name: Create Release Pull Request or Publish
-        uses: changesets/action@v2
+      - name: Create or update version PR
+        # 本仓库 @changesets/cli 仍是 v2，必须用 action v1；v2 只兼容 CLI v3。
+        # 固定到 v1.9.0 的 commit，与 lograil 的可用配置保持一致。
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
-          # 可信发布：changesets 通过 GITHUB_TOKEN 的 OIDC 身份向 npm 申请
-          # short-lived publish token，无需在 secrets 中配置 NPM_TOKEN。
-          # 前提：npm 账号在 Account → Publishing Access → Trusted
-          # Publishers 中添加 "GitHub Actions (axetroy/Byteveil)"，
-          # 并为 @byteveil/* 与 byteveil 授予发布权限。
-          publish: pnpm run release
-          version: pnpm run version-packages
+          commitMode: github-api
           commit: "chore(release): version packages"
           title: "chore(release): version packages"
+
+  publish:
+    name: Publish to npm
+    needs: check-changeset
+    if: needs.check-changeset.outputs.has_changesets != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.4.1
+          cache: true
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # 可信发布（OIDC）要求 npm >= 11.5.1，Node 22 自带的 npm 版本过低。
+      - name: Ensure npm supports trusted publishing
+        run: npm install --global npm@11.21.1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and publish with npm trusted publishing
+        id: changesets
+        # 同 version 作业：CLI v2 必须用 action v1。
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+        with:
+          publish: pnpm run release
+          commitMode: github-api
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
