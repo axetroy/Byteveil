@@ -173,6 +173,8 @@ export const OP = {
   MUL_LOCALS: 121,
   /** 由栈顶连续 count 个值构造稠密数组（保持原顺序）。 */
   MAKE_ARRAY: 122,
+  /** 由栈顶连续 count 对 key/value 构造对象（键按 ToPropertyKey 转换）。 */
+  MAKE_OBJECT: 123,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -337,6 +339,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SUB_LOCALS]: { name: "SUB_LOCALS", operand: "depth-index" },
   [OP.MUL_LOCALS]: { name: "MUL_LOCALS", operand: "depth-index" },
   [OP.MAKE_ARRAY]: { name: "MAKE_ARRAY", operand: "argc" },
+  [OP.MAKE_OBJECT]: { name: "MAKE_OBJECT", operand: "argc" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

@@ -423,6 +423,13 @@ export class BytecodeBuilder {
     this.emitOperand(count);
     return this;
   }
+
+  /** 由栈顶 count 对 key/value 构造对象。 */
+  makeObject(count: number): this {
+    this.emit(OP.MAKE_OBJECT);
+    this.emitOperand(count);
+    return this;
+  }
   typeof_(): this {
     this.emit(OP.TYPEOF);
     return this;

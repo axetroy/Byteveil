@@ -33,6 +33,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1;
     case "make-array":
       return 1 - instruction.count; // 弹出 count 个值，压入一个数组
+    case "make-object":
+      return 1 - 2 * instruction.count; // 弹出 count 对 key/value，压入一个对象
     case "load-local2":
       return 2;
     case "add-locals":

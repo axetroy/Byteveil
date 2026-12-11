@@ -814,6 +814,23 @@ OP_HANDLERS[122] = (ctx) => {
   stPush(ctx.frame, stTakeTop(ctx.frame, count));
 };
 
+// MAKE_OBJECT：栈顶是成对的 key/value。逐对 defineProperty 创建自有属性，
+// 与对象字面量数据属性的 CreateDataProperty 语义一致，也不会触发原型 setter。
+OP_HANDLERS[123] = (ctx) => {
+  const pairs = ctx.r.readOperand();
+  const items = stTakeTop(ctx.frame, pairs * 2);
+  const obj: Record<PropertyKey, Value> = {};
+  for (let i = 0; i < items.length; i += 2) {
+    Object.defineProperty(obj, items[i], {
+      value: items[i + 1],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  stPush(ctx.frame, obj);
+};
+
 OP_HANDLERS[34] = (ctx) => {
   stPush(ctx.frame, typeof stPop(ctx.frame));
 };

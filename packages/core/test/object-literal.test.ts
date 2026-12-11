@@ -1,4 +1,12 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
+
+import {
+  compile,
+  decode,
+  disassemble,
+  execute,
+  serialize,
+} from "@byteveil/core";
 
 import { expectVM, expectVMThrows } from "./helpers.js";
 
@@ -54,5 +62,56 @@ describe("对象与数组字面量", () => {
         return o.x === 2 && hit === false;
       }`;
     expectVM(src, "f", true);
+  });
+});
+
+describe("静态键对象字面量的紧凑编码", () => {
+  it("静态属性成对压栈，不再分配键临时槽", () => {
+    const src = `function f(a){ return {p0:a,p1:a,p2:a,p3:a,p4:a,p5:a,p6:a,p7:a,p8:a,p9:a}; }`;
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(module.code.length).toBeLessThan(50);
+    expect(module.functions[0]!.localCount).toBeLessThan(6);
+    expect(disassemble(module)).toContain("MAKE_OBJECT 10");
+    for (let i = 0; i < 5; i++) expect(module.constants).not.toContain(i);
+  });
+
+  it("重复键后者覆盖前者，数字键转为字符串键", () => {
+    expectVM(
+      `function f(){ var o = {a:1, 2:3, a:4}; return [o.a, o[2]]; }`,
+      "f",
+      [4, 3],
+    );
+  });
+
+  it("不触发 Object.prototype 上的 setter", () => {
+    const src = `
+      function f(){
+        try {
+          Object.defineProperty(Object.prototype, "x", {
+            set: function(){ throw new Error("原型 setter 不应被调用"); },
+            configurable: true
+          });
+          return {x: 7};
+        } finally { delete Object.prototype.x; }
+      }`;
+    expectVM(src, "f", { x: 7 });
+  });
+
+  it("匿名函数值仍保留由键推断的 name", () => {
+    const src = `function f(){ var o = {named: function(){}, arrow: () => {}}; return [o.named.name, o.arrow.name]; }`;
+    expectVM(src, "f", ["named", "arrow"]);
+  });
+
+  it("Opcode 随机化后 MAKE_OBJECT 仍可执行", () => {
+    const { module } = compile(
+      `function f(){ return {a:1,b:2}.a + {a:1,b:2}.b; }`,
+      {
+        functionName: "f",
+      },
+    );
+    expect(execute(decode(serialize({ ...module, seed: 2026 })))).toBe(3);
   });
 });

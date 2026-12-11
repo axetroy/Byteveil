@@ -4235,13 +4235,48 @@ export class IRBuilder {
   }
 
   private compileObject(node: Node): void {
+    const properties = field(node, "properties");
+    const props = Array.isArray(properties) ? properties : [];
+    // 静态键的纯数据属性：key/value 成对压栈后由 MAKE_OBJECT 一次成型。
+    // 省掉每个属性的键临时槽与 define-field 往返；计算键、访问器、方法、
+    // 展开、匿名函数名称推断和 __proto__ 仍需走下面的逐属性路径。
+    const compact = props.every((property) => {
+      const p = asNode(property);
+      if (!p || p.type !== "Property") return false;
+      if (field(p, "computed") === true) return false;
+      if (String(field(p, "kind")) !== "init") return false;
+      const keyNode = asNode(field(p, "key"));
+      const keyName = keyNode
+        ? keyNode.type === "Identifier"
+          ? String(field(keyNode, "name"))
+          : String(field(keyNode, "value"))
+        : undefined;
+      if (keyName === undefined || keyName === "__proto__") return false;
+      const valueNode = asNode(field(p, "value"));
+      return !(valueNode && isAnonymousFunctionLike(valueNode));
+    });
+    if (compact) {
+      for (const property of props) {
+        const p = asNode(property)!;
+        const keyNode = asNode(field(p, "key"))!;
+        const key =
+          keyNode.type === "Identifier"
+            ? String(field(keyNode, "name"))
+            : (field(keyNode, "value") as never);
+        this.emit({ op: "push-const", value: key });
+        const valueNode = asNode(field(p, "value"));
+        if (valueNode) this.compileExpression(valueNode);
+        else this.emit({ op: "push-undefined" });
+      }
+      this.emit({ op: "make-object", count: props.length });
+      return;
+    }
     const obj = this.newTemp();
     this.emit({ op: "new-object" });
     this.emit({ op: "store-local", binding: obj });
     // 对象字面量里的访问器会创建自有访问器属性；后续同名数据属性必须用
     // CreateDataProperty（defineProperty）覆盖，不能走 [[Set]] 触发 setter。
     const accessorKeys = new Set<string>();
-    const properties = field(node, "properties");
     if (Array.isArray(properties)) {
       for (const property of properties) {
         const prop = asNode(property);
