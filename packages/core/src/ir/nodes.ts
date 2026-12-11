@@ -101,6 +101,8 @@ export type IRInstruction =
   | { readonly op: "make-object"; readonly count: number }
   /** 弹出 [obj, key, value]，写入可写 / 可枚举 / 可配置的数据属性。 */
   | { readonly op: "define-data-property" }
+  /** 弹出 [arr, value]，以 arr.length 为键追加元素。 */
+  | { readonly op: "array-push" }
   | { readonly op: "get-property" }
   | { readonly op: "get-property-const"; readonly key: Constant }
   | {

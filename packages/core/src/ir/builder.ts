@@ -3471,12 +3471,9 @@ export class IRBuilder {
         this.start(endBlock.id);
       } else {
         this.emit({ op: "load-local", binding: arr });
-        this.emit({ op: "load-local", binding: arr });
-        this.emit({ op: "push-const", value: "length" });
-        this.emit({ op: "get-property" });
         if (node) this.compileExpression(node);
         else this.emit({ op: "push-undefined" });
-        this.emit({ op: "set-property" });
+        this.emit({ op: "array-push" });
       }
     }
     this.emit({ op: "load-local", binding: arr });

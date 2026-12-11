@@ -845,6 +845,19 @@ OP_HANDLERS[124] = (ctx) => {
   });
 };
 
+// ARRAY_PUSH：以 arr.length 为键将栈顶值追加到数组：[arr, value] → []。
+// [[Set]] 会调用 length 的 setter，保证与原生 push / 索引赋值一致。
+OP_HANDLERS[125] = (ctx) => {
+  const value = stPop(ctx.frame);
+  const arr = stPop(ctx.frame);
+  Object.defineProperty(Object(arr), arr.length, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+};
+
 OP_HANDLERS[34] = (ctx) => {
   stPush(ctx.frame, typeof stPop(ctx.frame));
 };

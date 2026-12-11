@@ -390,6 +390,9 @@ function emitInstruction(
     case "define-data-property":
       builder.defineDataProperty();
       return;
+    case "array-push":
+      builder.arrayPush();
+      return;
     case "get-property":
       builder.getProp();
       return;

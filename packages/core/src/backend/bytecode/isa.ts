@@ -177,6 +177,8 @@ export const OP = {
   MAKE_OBJECT: 123,
   /** 弹出 [obj, key, value]，以固定数据属性描述符写入 obj。 */
   DEFINE_DATA_PROPERTY: 124,
+  /** 弹出 [arr, value]，以 arr.length 为键追加元素（保留 [[Set]] 语义）。 */
+  ARRAY_PUSH: 125,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -346,6 +348,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "DEFINE_DATA_PROPERTY",
     operand: "none",
   },
+  [OP.ARRAY_PUSH]: { name: "ARRAY_PUSH", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

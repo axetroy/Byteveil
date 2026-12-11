@@ -436,6 +436,12 @@ export class BytecodeBuilder {
     this.emit(OP.DEFINE_DATA_PROPERTY);
     return this;
   }
+
+  /** 以 arr.length 为键将栈顶值追加到数组：[arr, value] → [arr]。 */
+  arrayPush(): this {
+    this.emit(OP.ARRAY_PUSH);
+    return this;
+  }
   typeof_(): this {
     this.emit(OP.TYPEOF);
     return this;
