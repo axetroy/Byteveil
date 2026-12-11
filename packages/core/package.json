@@ -1,6 +1,6 @@
 {
   "name": "@byteveil/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Core compiler pipeline for Byteveil: parser adapter, analysis, IR, bytecode and VM runtime.",
   "type": "module",
   "license": "MIT",
