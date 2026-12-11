@@ -426,9 +426,13 @@ export function getPrivateMember(target: Value, key: PropertyKey): Value {
 }
 
 export function isHandle(v: Value): v is FunctionHandle {
+  // 必须判定自有属性：句柄的标记是可继承的普通属性，若用属性读取，任何以句柄
+  // 为原型的对象（new F() 且 F.prototype = 某个函数）都会被误判成句柄，进而沿
+  // 原型链读到 functionId 去执行一个不相干的函数。
   return (
     v != null &&
     (typeof v === "function" || typeof v === "object") &&
+    Object.hasOwn(v, "__byteveilVM") &&
     (v as { __byteveilVM?: unknown }).__byteveilVM === true
   );
 }

@@ -1859,7 +1859,9 @@ export function pushFrame(
   }
   const dynamicHome = home as { __byteveilDynamicHome?: unknown } | undefined;
   const actualHome =
-    typeof home === "function" && dynamicHome?.__byteveilDynamicHome === true
+    typeof home === "function" &&
+    Object.hasOwn(home, "__byteveilDynamicHome") &&
+    dynamicHome?.__byteveilDynamicHome === true
       ? (home as unknown as (thisArg: Value) => Value)(thisArg)
       : home;
   const reader = new BytecodeReader(

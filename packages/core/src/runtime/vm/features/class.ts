@@ -22,10 +22,12 @@ import type { OpcodeHandler, Value } from "../types.js";
 function isConstructor(v: Value): boolean {
   if (typeof v !== "function") return false;
   try {
-    // 标记读取也放在 try 里：Proxy 的 get 陷阱可以抛错。
+    // 标记读取也放在 try 里：Proxy 的 get 陷阱可以抛错；同样只看自有属性，
+    // 否则把原型链上挂着生成器函数的普通函数误判成不可构造。
     if (
+      Object.hasOwn(v, "__byteveilNonConstructor") &&
       (v as { __byteveilNonConstructor?: boolean }).__byteveilNonConstructor ===
-      true
+        true
     ) {
       return false;
     }

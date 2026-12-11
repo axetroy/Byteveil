@@ -39,6 +39,8 @@ export function isVMFunctionHandle(value: unknown): value is VMFunctionHandle {
   return (
     typeof value === "object" &&
     value !== null &&
+    // 与运行时 isHandle 一致：只看自有属性，避免把「原型是句柄」的对象误判。
+    Object.hasOwn(value, "__byteveilVM") &&
     (value as { __byteveilVM?: unknown }).__byteveilVM === true
   );
 }

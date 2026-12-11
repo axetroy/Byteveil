@@ -18,3 +18,4 @@
 - 生成器函数句柄改用「方法简写」创建，天然没有 [[Construct]]：`class X extends genFn {}`、`genFn.bind() {}` 之后再用作构造目标都按原生抛 TypeError
 - 静态私有字段的接收者必须是声明类本身：经 Proxy（外部 handler 下 CLASS_META 查不到）访问时不再放行
 - 命名类的内部类名绑定在整段类定义求值期间处于 TDZ：heritage 中的同名标识符解析到该绑定（`class x extends x {}` 抛 ReferenceError），heritage 里创建的闭包也在初始化后读到类句柄
+- 函数句柄标记改为自有属性判定（`Object.hasOwn`）：以句柄为原型的普通对象不再被误判为 VM 句柄，`new F()` 且 `F.prototype = 函数` 的实例调用时按原生抛 TypeError
