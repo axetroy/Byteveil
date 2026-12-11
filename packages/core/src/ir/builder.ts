@@ -29,6 +29,17 @@ import type {
   Terminator,
 } from "./nodes.js";
 
+/**
+ * 子表达式是否被括号包裹。
+ *
+ * 括号不产生 AST 节点，只能靠源偏移差判断：`(fn) = f` 的 AssignmentExpression
+ * 起点是 `(`，而 left 的起点是 `fn`。规范里括号包裹的 LeftHandSideExpression
+ * 不是 IdentifierReference，因此不做命名推断（`(fn) = function(){}` 的名字为 ""）。
+ */
+function isParenthesized(child: Node, parent: Node): boolean {
+  return child.start > parent.start;
+}
+
 /** 匿名函数 / 箭头函数 / 类表达式才会获得 NameInference 推导的名字。 */
 function isAnonymousFunctionLike(node: Node | undefined): boolean {
   if (!node) return false;
@@ -114,6 +125,14 @@ export class IRBuilder {
   private prologueInstructionCount = 0;
   /** 正在内联的 eval 体：表达式语句的完成值写入该槽（eval 返回最后完成值）。 */
   private evalCompletionTemp?: BindingId;
+  /**
+   * NamedEvaluation 为下一个匿名类表达式推断出的名字。
+   *
+   * 匿名类的 name 必须在静态字段 / 静态块求值之前就位（规范在 MakeClassConstructor
+   * 之后、静态元素之前 SetFunctionName），而赋值 / 声明处的命名发生在类求值之后，
+   * 因此把推断名提前带给 compileClass。
+   */
+  private classNameInfer?: string;
   /** 数组解构元素提前求值的成员引用：pattern → 已求值的 obj / key / value 槽。 */
   private readonly preparedMemberRefs = new Map<
     ParamPattern,
@@ -492,14 +511,14 @@ export class IRBuilder {
         });
         this.start(defaultBlock.id);
         this.emit({ op: "pop" }); // 丢弃条件
-        this.compileExpression(pattern.defaultExpr);
-        if (
+        this.compileNamedExpression(
+          pattern.defaultExpr,
           pattern.left.kind === "identifier" &&
-          pattern.left.name !== undefined &&
-          isAnonymousFunctionLike(pattern.defaultExpr)
-        ) {
-          this.emitSetFunctionName(pattern.left.name);
-        }
+            pattern.left.name !== undefined &&
+            isAnonymousFunctionLike(pattern.defaultExpr)
+            ? pattern.left.name
+            : undefined,
+        );
         this.terminate({ op: "jump", target: endBlock.id });
         this.start(endBlock.id);
         this.initPattern(pattern.left, isDeclaration);
@@ -1073,15 +1092,15 @@ export class IRBuilder {
           if (isUsing) {
             // using / await using：求值资源 → 暂存 → 取释放方法 → 绑定变量，
             // 并登记到当前 using 作用域，块结束时逆序释放。
-            if (init) this.compileExpression(init);
-            else this.emit({ op: "push-undefined" });
             // using 声明的匿名函数 / 类表达式按绑定名推断 name。
-            if (
-              init &&
-              idNode.type === "Identifier" &&
-              isAnonymousFunctionLike(init)
-            ) {
-              this.emitSetFunctionName(String(field(idNode, "name")));
+            if (init) {
+              const usingName =
+                idNode.type === "Identifier" && isAnonymousFunctionLike(init)
+                  ? String(field(idNode, "name"))
+                  : undefined;
+              this.compileNamedExpression(init, usingName);
+            } else {
+              this.emit({ op: "push-undefined" });
             }
             const resourceTemp = this.newTemp();
             this.emit({ op: "store-local", binding: resourceTemp });
@@ -1108,13 +1127,11 @@ export class IRBuilder {
           // 普通变量声明（var / let / const）。
           const initNode = asNode(field(declarator, "init"));
           if (initNode) {
-            this.compileExpression(initNode);
-            if (
-              idNode.type === "Identifier" &&
-              isAnonymousFunctionLike(initNode)
-            ) {
-              this.emitSetFunctionName(String(field(idNode, "name")));
-            }
+            const initName =
+              idNode.type === "Identifier" && isAnonymousFunctionLike(initNode)
+                ? String(field(idNode, "name"))
+                : undefined;
+            this.compileNamedExpression(initNode, initName);
           } else if (kind === "var") {
             // var 已提升；无初始化器的 var 声明不产生赋值（不会覆盖已有值）。
             continue;
@@ -2646,7 +2663,7 @@ export class IRBuilder {
         );
         return;
       }
-      this.compileLogicalAssignment(left, right, operator);
+      this.compileLogicalAssignment(left, right, operator, node);
       return;
     }
 
@@ -2659,11 +2676,14 @@ export class IRBuilder {
         return;
       }
       if (operator === "=") {
-        this.compileExpression(right);
         // 命名求值：匿名函数 / 类表达式赋值给标识符时推断 name。
-        if (isAnonymousFunctionLike(right)) {
-          this.emitSetFunctionName(name);
-        }
+        // `(fn) = f` 的赋值目标是括号覆盖语法，不是 IdentifierReference，不推断。
+        this.compileNamedExpression(
+          right,
+          isAnonymousFunctionLike(right) && !isParenthesized(left, node)
+            ? name
+            : undefined,
+        );
       } else {
         this.loadBinding(ref.binding, ref.depth);
         this.compileExpression(right);
@@ -2814,6 +2834,7 @@ export class IRBuilder {
     left: Node,
     right: Node,
     operator: string,
+    whole: Node,
   ): void {
     const current = this.newTemp();
     const result = this.newTemp();
@@ -2913,11 +2934,15 @@ export class IRBuilder {
     }
 
     this.start(assignBlock.id);
-    this.compileExpression(right);
-    // 命名求值：匿名函数赋值给标识符时推断函数名。
-    if (left.type === "Identifier" && isAnonymousFunctionLike(right)) {
-      this.emitSetFunctionName(String(field(left, "name")));
-    }
+    // 命名求值：匿名函数赋值给标识符时推断函数名（括号包裹的目标不推断）。
+    this.compileNamedExpression(
+      right,
+      left.type === "Identifier" &&
+        !isParenthesized(left, whole) &&
+        isAnonymousFunctionLike(right)
+        ? String(field(left, "name"))
+        : undefined,
+    );
     this.emit({ op: "store-local", binding: result });
     let threw = false;
     if (left.type === "Identifier") {
@@ -3542,9 +3567,13 @@ export class IRBuilder {
     if (!info) throw new Error("IR build error: missing class info");
     // 类体内（静态块 / 静态字段 / 计算键）需要本类的私有名上下文。
     const prevClassInfo = this.analyzed.classInfo;
+    // 推断名属于本类，必须在入口取走：heritage / 计算键 / 方法体里还可能
+    // 出现其它匿名类表达式，留给它们就会把名字错配给内层类。
+    const inferredName = this.classNameInfer;
+    this.classNameInfer = undefined;
     this.analyzed.classInfo = info;
     try {
-      this.compileClassBody(node, info, binding, depth);
+      this.compileClassBody(node, info, binding, depth, inferredName);
     } finally {
       this.analyzed.classInfo = prevClassInfo;
     }
@@ -3555,6 +3584,7 @@ export class IRBuilder {
     info: ClassInfo,
     binding: BindingId | undefined,
     depth: number,
+    inferredName: string | undefined,
   ): void {
     const superNode = info.superClass;
     const hasSuper = superNode !== undefined;
@@ -3730,13 +3760,15 @@ export class IRBuilder {
     const classTemp = this.newTemp();
     this.emit({ op: "store-local", binding: classTemp });
 
-    // 类的 name：命名类用类名，匿名类为空串（赋值上下文再由 NamedEvaluation 覆盖）。
+    // 类的 name：命名类用类名，匿名类用 NamedEvaluation 推断出的名字，都没有
+    // 则为空串。必须在静态元素求值之前设置：静态字段初始化器里的 `this.name`
+    // 已经能看到推断名（`var C = class { static f = this.name }`）。
     {
       const idNode = asNode(field(node, "id"));
       const className =
         idNode && typeof field(idNode, "name") === "string"
           ? String(field(idNode, "name"))
-          : "";
+          : (inferredName ?? "");
       this.emit({ op: "load-local", binding: classTemp });
       this.emitSetFunctionName(className);
       this.emit({ op: "pop" });
@@ -3919,6 +3951,26 @@ export class IRBuilder {
    * 类表达式可能自带静态 name 方法 / 字段 / 访问器，规范要求 HasOwnProperty
    * 时不再推断名称；只覆盖自动生成、writable=false 的 name 描述符。
    */
+  /**
+   * 编译会做 NamedEvaluation 的匿名函数 / 类表达式。
+   *
+   * 匿名类表达式与匿名函数不同：它的 name 在类定义求值期间就要可见（静态字段
+   * 初始化器读 `this.name`），所以推断名必须提前交给 compileClass；函数 / 箭头
+   * 函数在求值结束后补名即可。name 为 undefined 表示不推断（保持空名）。
+   */
+  private compileNamedExpression(node: Node, name: string | undefined): void {
+    if (name === undefined) {
+      this.compileExpression(node);
+      return;
+    }
+    if (node.type === "ClassExpression" && isAnonymousFunctionLike(node)) {
+      this.classNameInfer = name;
+    }
+    this.compileExpression(node);
+    this.classNameInfer = undefined;
+    if (isAnonymousFunctionLike(node)) this.emitSetFunctionName(name);
+  }
+
   private emitSetFunctionName(name: string): void {
     const fn = this.newTemp();
     this.emit({ op: "store-local", binding: fn });

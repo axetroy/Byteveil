@@ -893,8 +893,13 @@ export class ScopeAnalyzer {
     node: Node | undefined,
     name: string,
     ctx: FuncContext,
+    target?: Node,
   ): void {
     if (!node || name === "" || name === "<anonymous>") return;
+    // 括号包裹的赋值目标不是 IdentifierReference，不做命名推断
+    // （`(fn) = function(){}` 的名字为空串）。括号不产生 AST 节点，
+    // 只能比较源偏移。
+    if (target !== undefined && node.start > target.start) return;
     const child = ctx.analyzed.childByNode.get(node);
     if (child && child.name === "") child.name = name;
   }
@@ -2415,7 +2420,12 @@ export class ScopeAnalyzer {
           // 标识符直接赋值：匿名函数按 NamedEvaluation 取名（成员赋值不推断）。
           const left = asNode(field(node, "left"));
           if (field(node, "operator") === "=" && left?.type === "Identifier") {
-            this.inferFunctionName(right, String(field(left, "name")), ctx);
+            this.inferFunctionName(
+              right,
+              String(field(left, "name")),
+              ctx,
+              node,
+            );
           }
         }
         return;

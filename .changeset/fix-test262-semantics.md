@@ -26,3 +26,5 @@
 - 二次 `super()` 改为父构造器确实执行、再抛 ReferenceError（BindThisValue 在构造之后失败），错误可被派生构造器体内的 try/catch 捕获；派生构造器与捕获其环境的箭头闭包共享 [[thisBindingStatus]] 盒子，箭头逃逸后调用 `super()` 也能正确判定 this 是否已绑定
 - 只有 super() 压入的父构造器帧返回时才标记 this 已绑定：派生构造器体内任意函数（如 for-of 的 next()）返回不再把 this 误判为已绑定
 - 异常展开到处理器入口时清空操作数栈：表达式求值中途抛错残留的操作数不再被后续 return 当成返回值（严格模式下 `try { f(1, boom()) } catch {}` 曾让函数返回 `1`）
+- NamedEvaluation 为匿名类表达式推断的名字提前到类定义阶段：静态字段 / 静态块求值时 `this.name` 已经是推断名（`var C = class { static f = this.name }`）
+- 括号包裹的赋值目标不做命名推断：`(fn) = function(){}` 的函数名为空串（括号覆盖语法不是 IdentifierReference）
