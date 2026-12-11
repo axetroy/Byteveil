@@ -102,6 +102,15 @@ byteveilPlugin({ selection: "auto" });
 
 因此打包器可以通过 tree-shaking 去掉未使用的特性处理器。如果显式设置 `runtimeSpecifier`，插件会尊重该值而不做自动组合。
 
+## 执行顺序
+
+插件以「后置」方式接入构建流程，确保拿到的是已转译完成的 ESM 代码：
+
+- Vite / Rollup：插件对象带 `enforce: "post"`，`transform` 排在 esbuild 等其它插件的转换之后。
+- Webpack：注册的 module rule 带 `enforce: "post"`，loader 在 babel / ts-loader 等普通 loader 之后执行，并且声明了 `cacheable`，源码未变时不会重复编译。
+
+因此前置 loader 需要保持 ESM 输出（例如 babel 的 `modules: false`）；如果前置 loader 已经把模块转成 CommonJS，注入的运行时 `import` 会变成非法语法。直接使用 Rollup 时，请把插件放在 `plugins` 数组末尾。
+
 ## 注意
 
 - 插件默认 `selection: "annotated"`：只虚拟化被 `@virtualize` 标注的函数，未标注的模块不会被改写。若确需在无标注时全量候选，显式设置 `selection: "auto"`。

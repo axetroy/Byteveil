@@ -102,6 +102,15 @@ The plugin picks a runtime entry from the opcodes the output actually uses:
 
 This lets the bundler tree-shake unused handlers. If `runtimeSpecifier` is set explicitly, the plugin respects it and skips automatic composition.
 
+## Execution order
+
+The plugin joins the build pipeline late, so it always sees transpiled ES module code:
+
+- Vite / Rollup: the plugin object carries `enforce: "post"`, so `transform` runs after esbuild and other plugins.
+- Webpack: the registered module rule carries `enforce: "post"`, so the loader runs after normal loaders such as babel / ts-loader; it also declares `cacheable`, so unchanged sources are not recompiled.
+
+Preceding loaders must therefore keep their output as ESM (for example babel's `modules: false`). If a loader has already converted the module to CommonJS, the injected runtime `import` becomes invalid syntax. When using Rollup directly, put the plugin last in the `plugins` array.
+
 ## Notes
 
 - The plugin defaults to `selection: "annotated"`: only `@virtualize`-annotated functions are virtualized and unannotated modules are left untouched. Set `selection: "auto"` only if you really want the all-candidates fallback.
