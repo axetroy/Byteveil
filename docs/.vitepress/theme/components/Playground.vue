@@ -760,18 +760,8 @@ async function run(): Promise<void> {
   sizeBreakdown.value = [];
 
   try {
-    if (!obfuscateFn) throw new Error(t.value.loadFailed);
-    const result = obfuscateFn(source.value, {
-      format: outputFormat.value,
-      fallback: fallbackNative.value ? "native" : "error",
-      seed: Number(seed.value) || 0,
-      sourceType: sourceType.value,
-      functionName: functionName.value.trim() || undefined,
-      compression: compression.value,
-      obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
-      inlineRuntime: inlineRuntime.value,
-      runtimeSource: inlineRuntime.value ? inlineRuntimeSource : undefined,
-    });
+    // P0：编译源码为虚拟化产物
+    const result = await compileProduct();
     compiledSourceSize.value = sourceSize.value;
     output.value = result.code;
     diagnostics.value = result.diagnostics;
@@ -779,101 +769,23 @@ async function run(): Promise<void> {
     // 编译 IR 并反汇编（用于 IR 标签页展示）
     await compileIr();
 
-    // P0：执行虚拟化产物（已在 execute 内部记录 stackFrames）
-    const vmStart = performance.now();
-    await execute(result.code, outputFormat.value);
-    const vmEnd = performance.now();
-    vmTime.value = vmEnd - vmStart;
-    const vmLogsSnapshot = [...logs.value];
+    // 执行虚拟化产物
+    const vmResult = await runVMExecution(result.code);
 
-    // P1：原生对比执行（去掉 @virtualize 注释后直接跑）
-    nativeLogs.value = [];
-    const nativeStart = performance.now();
-    try {
-      const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
-      const runNative = new Function(
-        "console",
-        "return (async () => { " + nativeSource + " })();",
-      );
-      const nativeConsole = {
-        log: (...args: unknown[]) =>
-          nativeLogs.value.push(args.map(formatValue).join(" ")),
-        info: (...args: unknown[]) =>
-          nativeLogs.value.push(args.map(formatValue).join(" ")),
-        debug: (...args: unknown[]) =>
-          nativeLogs.value.push(args.map(formatValue).join(" ")),
-        warn: (...args: unknown[]) =>
-          nativeLogs.value.push("[warn] " + args.map(formatValue).join(" ")),
-        error: (...args: unknown[]) =>
-          nativeLogs.value.push("[error] " + args.map(formatValue).join(" ")),
-      };
-      await runNative(nativeConsole);
-      const nativeEnd = performance.now();
-      nativeTime.value = nativeEnd - nativeStart;
-    } catch (err) {
-      nativeLogs.value.push(
-        `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
-      );
-    }
+    // 执行原生代码对比
+    const nativeResult = await runNativeExecution();
 
     // 构建结构化 diff 数据
-    const n = Math.max(nativeLogs.value.length, vmLogsSnapshot.length);
-    const items: {
-      index: number;
-      native: string;
-      vm: string;
-      match: boolean;
-    }[] = [];
-    for (let i = 0; i < n; i++) {
-      const nativeLine = nativeLogs.value[i] ?? "";
-      const vmLine = vmLogsSnapshot[i] ?? "";
-      items.push({
-        index: i + 1,
-        native: nativeLine,
-        vm: vmLine,
-        match: nativeLine === vmLine,
-      });
-    }
-    diffItems.value = items;
-    nativeOutput.value = nativeLogs.value.join("\n");
-    vmOutput.value = vmLogsSnapshot.join("\n");
+    buildDiffData(nativeResult.logs, vmResult.logs);
 
-    // 恢复 VM logs 显示（P0 的 console 输出）
-    logs.value = vmLogsSnapshot;
-    try {
-      const { module } = compile(source.value, {
-        sourceType: sourceType.value,
-      });
-      const bytes = serialize(module);
-      const lines: string[] = [];
-      for (let i = 0; i < bytes.length; i += 16) {
-        const chunk = bytes.slice(i, i + 16);
-        const hexParts: string[] = [];
-        const asciiParts: string[] = [];
-        for (let j = 0; j < chunk.length; j++) {
-          const b = chunk[j]!;
-          hexParts.push(b.toString(16).padStart(2, "0"));
-          asciiParts.push(b >= 32 && b < 127 ? String.fromCharCode(b) : ".");
-        }
-        const addr = i.toString(16).padStart(6, "0");
-        lines.push(
-          `${addr}  ${hexParts.join(" ").padEnd(49)}  ${asciiParts.join("")}`,
-        );
-      }
-      bytecodeHex.value = lines.join("\n") || "(empty)";
-      bytecodeDisasm.value = disassemble(module);
-    } catch (err) {
-      bytecodeHex.value = "";
-      bytecodeDisasm.value = String(
-        err instanceof Error ? (err.stack ?? err.message) : err,
-      );
-    }
+    // 生成字节码显示
+    await generateBytecodeDisplay();
 
-    // P3：体积分解
+    // 体积分解
     sizeBreakdown.value = computeSizeBreakdown(result.code);
 
     // 恢复 VM logs 显示（P0 的 console 输出）
-    logs.value = vmLogsSnapshot;
+    logs.value = vmResult.logs;
 
     // 配置变更后同步到 URL
     saveStateToHash();
@@ -886,6 +798,120 @@ async function run(): Promise<void> {
     activeTab.value = "output";
   } finally {
     busy.value = false;
+  }
+}
+
+/** 编译源码为虚拟化产物。 */
+async function compileProduct() {
+  if (!obfuscateFn) throw new Error(t.value.loadFailed);
+  return obfuscateFn(source.value, {
+    format: outputFormat.value,
+    fallback: fallbackNative.value ? "native" : "error",
+    seed: Number(seed.value) || 0,
+    sourceType: sourceType.value,
+    functionName: functionName.value.trim() || undefined,
+    compression: compression.value,
+    obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
+    inlineRuntime: inlineRuntime.value,
+    runtimeSource: inlineRuntime.value ? inlineRuntimeSource : undefined,
+  });
+}
+
+/** 执行虚拟化产物，返回执行时间和日志。 */
+async function runVMExecution(code: string) {
+  const vmStart = performance.now();
+  await execute(code, outputFormat.value);
+  const vmEnd = performance.now();
+  vmTime.value = vmEnd - vmStart;
+  return { time: vmTime.value, logs: [...logs.value] };
+}
+
+/** 执行原生代码对比，返回执行时间和日志。 */
+async function runNativeExecution() {
+  nativeLogs.value = [];
+  const nativeStart = performance.now();
+  try {
+    const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
+    const runNative = new Function(
+      "console",
+      "return (async () => { " + nativeSource + " })();",
+    );
+    const nativeConsole = {
+      log: (...args: unknown[]) =>
+        nativeLogs.value.push(args.map(formatValue).join(" ")),
+      info: (...args: unknown[]) =>
+        nativeLogs.value.push(args.map(formatValue).join(" ")),
+      debug: (...args: unknown[]) =>
+        nativeLogs.value.push(args.map(formatValue).join(" ")),
+      warn: (...args: unknown[]) =>
+        nativeLogs.value.push("[warn] " + args.map(formatValue).join(" ")),
+      error: (...args: unknown[]) =>
+        nativeLogs.value.push("[error] " + args.map(formatValue).join(" ")),
+    };
+    await runNative(nativeConsole);
+    const nativeEnd = performance.now();
+    nativeTime.value = nativeEnd - nativeStart;
+  } catch (err) {
+    nativeLogs.value.push(
+      `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+    );
+  }
+  return { time: nativeTime.value, logs: [...nativeLogs.value] };
+}
+
+/** 从原生日志和 VM 日志构建 diff 数据。 */
+function buildDiffData(nativeLogs: string[], vmLogs: string[]) {
+  const n = Math.max(nativeLogs.length, vmLogs.length);
+  const items: {
+    index: number;
+    native: string;
+    vm: string;
+    match: boolean;
+  }[] = [];
+  for (let i = 0; i < n; i++) {
+    const nativeLine = nativeLogs[i] ?? "";
+    const vmLine = vmLogs[i] ?? "";
+    items.push({
+      index: i + 1,
+      native: nativeLine,
+      vm: vmLine,
+      match: nativeLine === vmLine,
+    });
+  }
+  diffItems.value = items;
+  nativeOutput.value = nativeLogs.join("\n");
+  vmOutput.value = vmLogs.join("\n");
+}
+
+/** 生成字节码十六进制和反汇编显示。 */
+async function generateBytecodeDisplay() {
+  try {
+    const { module } = compile(source.value, {
+      sourceType: sourceType.value,
+    });
+    const bytes = serialize(module);
+    const lines: string[] = [];
+    for (let i = 0; i < bytes.length; i += 16) {
+      const chunk = bytes.slice(i, i + 16);
+      const hexParts: string[] = [];
+      const asciiParts: string[] = [];
+      for (let j = 0; j < chunk.length; j++) {
+        const b = chunk[j]!;
+        hexParts.push(b.toString(16).padStart(2, "0"));
+        asciiParts.push(b >= 32 && b < 127 ? String.fromCharCode(b) : ".");
+      }
+      const addr = i.toString(16).padStart(6, "0");
+      lines.push(
+        `${addr}  ${hexParts.join(" ").padEnd(49)}  ${asciiParts.join("")}`,
+      );
+    }
+    bytecodeHex.value = lines.join("\n") || "(empty)";
+    bytecodeDisasm.value = disassemble(module);
+  } catch (err) {
+    bytecodeHex.value = "";
+    bytecodeDisasm.value = String(
+      err instanceof Error ? (err.stack ?? err.message) : err,
+    );
   }
 }
 
