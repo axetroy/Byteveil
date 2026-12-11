@@ -1,0 +1,33 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`ESM 模块边界 > import 绑定通过 __bv_globals 传递给 VM 执行 1`] = `
+"import { createRuntime } from "byteveil/runtime/core";
+var __bv_globals = Object.create(globalThis);
+__bv_globals["helper"] = helper;
+var __bv_opts={globals:__bv_globals};
+var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAwkBZgkGaGVscGVyCAIBAQEBBAAKQAAAAgUBAwAUASsCFQ==", __bv_opts);
+
+
+      import { helper } from "./h.js";
+      /* @virtualize */
+      function f(x) { return __byteveil.call(0, Array.prototype.slice.call(arguments), this); }
+    "
+`;
+
+exports[`ESM 模块边界 > obfuscate 注入导入全局初始化 1`] = `
+"var __bv_globals = Object.create(globalThis);
+__bv_globals["helper"] = helper;
+var __bv_opts={globals:__bv_globals};
+var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAgkBZgkGaGVscGVyAQEBAQQACEAAAAIFAQMAFAEV", __bv_opts);
+
+import { helper } from "./h.js";
+/* @virtualize */
+function f(x) { return __byteveil.call(0, Array.prototype.slice.call(arguments), this); }"
+`;
+
+exports[`ESM 模块边界 > 保留 export 声明 1`] = `
+"var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAgkBZggCAQEBAQQABUAAAAMAKwEV");
+
+/* @virtualize */
+export function f(x) { return __byteveil.call(0, Array.prototype.slice.call(arguments), this); }"
+`;

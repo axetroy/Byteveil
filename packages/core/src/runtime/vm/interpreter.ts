@@ -1601,59 +1601,178 @@ export function makeGeneratorObject(
     }
     return { value: res.value, done: false };
   }
-  // 异步生成器：返回 async 迭代器（next/return/throw 返回 Promise，自身为
-  // Symbol.asyncIterator）。支持内层 await：驱动时遇 await 标记则等待 settle 后恢复。
   if (isAsync(rt.module, fid)) {
-    async function asyncStep(type: "next" | "return" | "throw", value: Value) {
+    type Request = {
+      type: "next" | "return" | "throw";
+      value: Value;
+      resolve(result: { value: Value; done: boolean }): void;
+      reject(error: Value): void;
+    };
+    const queue: Request[] = [];
+    let pumping = false;
+    const isSuspend = (v: Value): boolean => {
+      const t = v && (v as { type?: string }).type;
+      return t === "yield" || t === "yield-raw" || t === "yield-star";
+    };
+    /**
+     * 驱动一次请求，并在挂起 / 完成的那一刻直接 settle 请求。
+     * settle 不放回调度层是为了少一次 microtask：tick 顺序与规范中
+     * AsyncGeneratorResolve 同步完成 PromiseCapability 的行为一致。
+     */
+    async function drive(req: Request): Promise<void> {
+      const type = req.type;
+      let value = req.value;
       if (done) {
-        return { value: undefined, done: true };
+        if (type === "throw") {
+          req.reject(value);
+          return;
+        }
+        req.resolve({
+          value: type === "return" ? value : undefined,
+          done: true,
+        });
+        return;
       }
-      if (!started && type === "return") {
+      // 首次 next 之前生成器停在 prologue：return 直接完成，throw 直接拒绝，
+      // 两者都不执行函数体。
+      if (!started && type !== "next") {
         done = true;
-        return { value, done: true };
+        if (type === "throw") {
+          req.reject(value);
+          return;
+        }
+        try {
+          req.resolve({ value: await value, done: true });
+        } catch (err) {
+          req.reject(err);
+        }
+        return;
       }
       started = true;
+      // .return(v) 的 v 先 await 再作为 return 完成送入生成器
+      // （AsyncGeneratorAwaitReturn）；await 被拒绝时生成器直接完成并拒绝。
+      if (type === "return") {
+        try {
+          value = await value;
+        } catch (err) {
+          done = true;
+          req.reject(err);
+          return;
+        }
+      }
       let res;
       try {
         if (type === "throw") {
           res = gen.throw(value);
         } else if (type === "return") {
+          // 用普通 resume 送入完成信号，让 VM 的挂起点自己发起 finally 展开。
           res = gen.next(new ReturnSignal(value));
         } else {
           res = gen.next(value);
         }
       } catch (err) {
-        if (err instanceof ReturnSignal) {
-          done = true;
-          return { value: err.value, done: true };
-        }
-        throw err;
-      }
-      const isSuspend = (v: Value): boolean => {
-        const t = v && (v as { type?: string }).type;
-        return t === "yield" || t === "yield-star";
-      };
-      while (!res.done && !isSuspend(res.value)) {
-        const resolved: Value = await res.value;
-        res = gen.next(resolved);
-      }
-      if (res.done) {
         done = true;
-        return { value: res.value, done: true };
+        if (err instanceof ReturnSignal) {
+          req.resolve({ value: err.value, done: true });
+        } else {
+          req.reject(err);
+        }
+        return;
       }
-      const marker = res.value as { type?: string; value?: Value };
-      if (marker.type === "yield-star") return marker.value;
-      return { value: marker.value, done: false };
+      const settleThrow = (err: Value): void => {
+        done = true;
+        if (err instanceof ReturnSignal) {
+          req.resolve({ value: err.value, done: true });
+        } else {
+          req.reject(err);
+        }
+      };
+      // 统一驱动循环：
+      //  - 非标记产出 = 内层 await，settle 后恢复生成器；
+      //  - yield 标记 = 交付给调用方，值本身要先 await（AsyncGeneratorYield
+      //    第 8 步）；await 被拒绝时按 throw 完成送回生成器内部再继续驱动；
+      //  - yield-raw / yield-star = 值已按规范处理完毕，原样交付。
+      for (;;) {
+        if (res.done) {
+          done = true;
+          req.resolve({ value: res.value, done: true });
+          return;
+        }
+        const marker = res.value as { type?: string; value?: Value };
+        if (isSuspend(marker)) {
+          if (marker.type === "yield-star") {
+            req.resolve(marker.value);
+            return;
+          }
+          if (marker.type === "yield-raw") {
+            req.resolve({ value: marker.value, done: false });
+            return;
+          }
+          let yielded: Value;
+          try {
+            yielded = await marker.value;
+          } catch (err) {
+            try {
+              res = gen.throw(err);
+            } catch (thrown) {
+              settleThrow(thrown);
+              return;
+            }
+            continue;
+          }
+          req.resolve({ value: yielded, done: false });
+          return;
+        }
+        let settled: Value;
+        let rejected = false;
+        try {
+          settled = await res.value;
+        } catch (err) {
+          rejected = true;
+          settled = err;
+        }
+        try {
+          res = rejected ? gen.throw(settled) : gen.next(settled);
+        } catch (err) {
+          settleThrow(err);
+          return;
+        }
+      }
     }
+    // 串行驱动队列：当前请求 settle 后才开始下一个，避免并发 next() 在生成器
+    // 仍挂起于内层 await 时交错恢复。
+    function pump(): void {
+      const req = queue.shift();
+      if (req === undefined) {
+        pumping = false;
+        return;
+      }
+      pumping = true;
+      void drive(req).finally(() => {
+        if (queue.length > 0) pump();
+        else pumping = false;
+      });
+    }
+    const request = (
+      type: "next" | "return" | "throw",
+      value: Value,
+    ): Promise<{ value: Value; done: boolean }> =>
+      new Promise((resolve, reject) => {
+        queue.push({ type, value, resolve, reject });
+        if (!pumping) {
+          pumping = true;
+          pump();
+        }
+      });
     const ait = {
       next: function (v: Value) {
-        return asyncStep("next", v);
+        return request("next", v);
       },
       return: function (v: Value) {
-        return asyncStep("return", v);
+        return request("return", v);
       },
       throw: function (v: Value) {
-        return asyncStep("throw", v);
+        return request("throw", v);
       },
     };
     const aitIter = ait as unknown as Record<PropertyKey, Value>;
@@ -2022,110 +2141,312 @@ export function* run(
               }
               case 74: {
                 const ydi = stPop(frame);
-                // yield* 必须按当前生成器的种类选择迭代器协议：异步生成器优先取
-                // Symbol.asyncIterator，只有不存在时才回退到 Symbol.iterator。
-                // 若异步迭代器键存在但不可调用，GetMethod 会直接抛 TypeError，
-                // 不能误触 Symbol.iterator 的 getter。
-                let ydm: Value = Reflect.get(
-                  Object(ydi),
-                  isAsync(module, frame.functionId)
-                    ? Symbol.asyncIterator
-                    : Symbol.iterator,
-                );
-                if (ydm === undefined || ydm === null) {
-                  ydm = Reflect.get(Object(ydi), Symbol.iterator);
+                const asyncGen = isAsync(module, frame.functionId);
+                const isObjValue = (v: Value): boolean =>
+                  v !== null &&
+                  (typeof v === "object" || typeof v === "function");
+                // GetMethod：undefined / null 视作不存在；其余非函数值抛 TypeError。
+                const getMethod = (obj: Value, key: symbol): Value => {
+                  const fn = Reflect.get(Object(obj), key);
+                  if (fn === undefined || fn === null) return undefined;
+                  if (typeof fn !== "function") {
+                    throw new TypeError(
+                      "Byteveil VM: iterator method is not callable",
+                    );
+                  }
+                  return fn;
+                };
+
+                // ── 取迭代器记录 ──
+                // 同步生成器：只认 Symbol.iterator。
+                // 异步生成器：hint 为 async —— 优先 Symbol.asyncIterator，缺失时回退
+                // Symbol.iterator 并包进 AsyncFromSyncIterator。后者的可观察语义是
+                // 「同步 next/throw/return + await 结果中的 value」，因此这里直接持有
+                // 内层同步迭代器，按 fromSync 模式逐次补 await。
+                let delegateMode: "sync" | "async" | "fromSync" = "sync";
+                let ydit: Value;
+                let ydn: Value;
+                // 异步委托时，throw/return 的结果值也要 await 后才能读取 done/value，
+                // 这里把「调用同步方法 + await 值 + 组装结果对象」收敛成一个函数，
+                // 供 throw / return 委托复用。
+                if (asyncGen) {
+                  const asyncMethod = getMethod(ydi, Symbol.asyncIterator);
+                  if (asyncMethod === undefined) {
+                    const syncMethod = getMethod(ydi, Symbol.iterator);
+                    if (syncMethod === undefined) {
+                      throw new TypeError(
+                        "Byteveil VM: value is not async iterable",
+                      );
+                    }
+                    ydit = Reflect.apply(syncMethod, ydi, []);
+                    if (!isObjValue(ydit)) {
+                      throw new TypeError(
+                        "Byteveil VM: iterator is not an object",
+                      );
+                    }
+                    delegateMode = "fromSync";
+                  } else {
+                    ydit = Reflect.apply(asyncMethod, ydi, []);
+                    if (!isObjValue(ydit)) {
+                      throw new TypeError(
+                        "Byteveil VM: iterator is not an object",
+                      );
+                    }
+                    delegateMode = "async";
+                  }
+                  ydn = Reflect.get(Object(ydit), "next");
+                  if (typeof ydn !== "function") {
+                    throw new TypeError(
+                      "Byteveil VM: iterator has no next method",
+                    );
+                  }
+                } else {
+                  const ydm = getMethod(ydi, Symbol.iterator);
+                  if (ydm === undefined) {
+                    throw new TypeError("Byteveil VM: value is not iterable");
+                  }
+                  ydit = Reflect.apply(ydm, ydi, []);
+                  if (!isObjValue(ydit)) {
+                    throw new TypeError(
+                      "Byteveil VM: iterator is not an object",
+                    );
+                  }
+                  ydn = Reflect.get(Object(ydit), "next");
+                  if (typeof ydn !== "function") {
+                    throw new TypeError(
+                      "Byteveil VM: iterator has no next method",
+                    );
+                  }
                 }
-                if (typeof ydm !== "function") {
-                  throw new TypeError("Byteveil VM: value is not iterable");
-                }
-                const ydit = Reflect.apply(ydm, ydi, []);
-                if (
-                  ydit === null ||
-                  (typeof ydit !== "object" && typeof ydit !== "function")
-                ) {
-                  throw new TypeError("Byteveil VM: iterator is not an object");
-                }
-                const ydn = Reflect.get(Object(ydit), "next");
-                if (typeof ydn !== "function") {
-                  throw new TypeError(
-                    "Byteveil VM: iterator has no next method",
-                  );
-                }
-                let yds: Value = undefined;
-                let nextYield: Value;
-                // 首轮 next() 的 resume 值为 undefined，与后续轮次分开，避免把
-                // 调用方传入的首个 next 值误当作迭代器的 resume 值。
-                const ydr0: Value = Reflect.apply(ydn, ydit, [yds]);
-                if (
-                  ydr0 === null ||
-                  (typeof ydr0 !== "object" && typeof ydr0 !== "function")
-                ) {
-                  throw new TypeError(
-                    "Byteveil VM: iterator next() did not return an object",
-                  );
-                }
-                if (ydr0.done) {
-                  stPush(frame, ydr0.value);
-                  break;
-                }
-                nextYield = ydr0;
-                for (;;) {
-                  let resumed: Value;
-                  try {
-                    // yield* 原样透传内层结果对象（含 done 字段）。
-                    resumed = yield { type: "yield-star", value: nextYield };
-                  } catch (err) {
-                    // throw 完成：优先委托内层迭代器的 throw()，让其结果继续驱动
-                    // yield*；没有 throw 时才按 IteratorClose 关闭并抛出原异常。
-                    const tm = Reflect.get(Object(ydit), "throw");
-                    if (tm !== undefined && tm !== null) {
+
+                if (!asyncGen) {
+                  // ── 同步委托（GeneratorYield）──
+                  const ydr0: Value = Reflect.apply(ydn, ydit, [undefined]);
+                  if (!isObjValue(ydr0)) {
+                    throw new TypeError(
+                      "Byteveil VM: iterator next() did not return an object",
+                    );
+                  }
+                  // IteratorComplete 先于 IteratorValue。
+                  if (Reflect.get(Object(ydr0), "done")) {
+                    stPush(frame, Reflect.get(Object(ydr0), "value"));
+                    break;
+                  }
+                  // 同步 GeneratorYield 直接透传内层结果对象（身份与 getter 可观察）。
+                  let nextYield: Value = ydr0;
+                  let yds: Value = undefined;
+                  for (;;) {
+                    let resumed: Value;
+                    try {
+                      resumed = yield { type: "yield-star", value: nextYield };
+                    } catch (err) {
+                      // throw 完成：优先委托内层 throw()。
+                      const tm = Reflect.get(Object(ydit), "throw");
+                      if (tm === undefined || tm === null) {
+                        // 没有 throw：IteratorClose 后抛 TypeError（关闭错误优先）。
+                        let closeError: Value | undefined;
+                        try {
+                          const rm = Reflect.get(Object(ydit), "return");
+                          if (rm !== undefined && rm !== null) {
+                            if (typeof rm !== "function") {
+                              throw new TypeError(
+                                "Byteveil VM: iterator return method is not callable",
+                              );
+                            }
+                            const rr = Reflect.apply(rm, ydit, []);
+                            if (!isObjValue(rr)) {
+                              throw new TypeError(
+                                "Byteveil VM: iterator return did not return an object",
+                              );
+                            }
+                          }
+                        } catch (closeErr) {
+                          closeError = closeErr;
+                        }
+                        if (closeError !== undefined) throw closeError;
+                        throw new TypeError(
+                          "Byteveil VM: iterator does not provide a throw method",
+                        );
+                      }
                       if (typeof tm !== "function") {
                         throw new TypeError(
                           "Byteveil VM: iterator throw method is not callable",
                         );
                       }
-                      const innerThrow: Value = Reflect.apply(tm, ydit, [err]);
-                      if (
-                        innerThrow === null ||
-                        (typeof innerThrow !== "object" &&
-                          typeof innerThrow !== "function")
-                      ) {
+                      const inner: Value = Reflect.apply(tm, ydit, [err]);
+                      if (!isObjValue(inner)) {
                         throw new TypeError(
                           "Byteveil VM: iterator throw did not return an object",
                         );
                       }
-                      if (Reflect.get(Object(innerThrow), "done")) {
-                        // 内层 throw 以 done 结束：yield* 表达式正常完成，其值为
-                        // 内层结果的 value，生成器体继续执行（不是 return 完成）。
-                        stPush(frame, Reflect.get(Object(innerThrow), "value"));
+                      if (Reflect.get(Object(inner), "done")) {
+                        // 内层 throw 以 done 结束：yield* 正常完成。
+                        stPush(frame, Reflect.get(Object(inner), "value"));
                         break;
                       }
-                      nextYield = innerThrow;
+                      nextYield = inner;
                       continue;
                     }
-                    // 内层没有 throw 方法：先关闭迭代器。关闭过程抛出的错误优先；
-                    // 否则以 TypeError 完成（与主流引擎一致）。
-                    let closeError: Value | undefined;
-                    try {
+                    if (resumed instanceof ReturnSignal) {
+                      // return 完成：用内层 return() 的结果决定后续；内层未完成时
+                      // 继续把结果 yield 出去，完成后以原始 received 值结束。
                       const rm = Reflect.get(Object(ydit), "return");
-                      if (
-                        rm !== undefined &&
-                        rm !== null &&
-                        typeof rm === "function"
-                      ) {
-                        Reflect.apply(rm, ydit, []);
+                      if (rm === undefined || rm === null) throw resumed;
+                      if (typeof rm !== "function") {
+                        throw new TypeError(
+                          "Byteveil VM: iterator return method is not callable",
+                        );
                       }
-                    } catch (closeErr) {
-                      closeError = closeErr as Value;
+                      const inner: Value = Reflect.apply(rm, ydit, [
+                        resumed.value,
+                      ]);
+                      if (!isObjValue(inner)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator return did not return an object",
+                        );
+                      }
+                      if (Reflect.get(Object(inner), "done")) {
+                        // 规范：内层 return 完成时用内层结果的 value 结束 yield*。
+                        throw new ReturnSignal(
+                          Reflect.get(Object(inner), "value"),
+                        );
+                      }
+                      nextYield = inner;
+                      continue;
                     }
-                    if (closeError !== undefined) throw closeError;
-                    throw new TypeError(
-                      "Byteveil VM: iterator does not provide a throw method",
-                    );
+                    yds = resumed;
+                    const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
+                    if (!isObjValue(ydr)) {
+                      throw new TypeError(
+                        "Byteveil VM: iterator next() did not return an object",
+                      );
+                    }
+                    if (Reflect.get(Object(ydr), "done")) {
+                      stPush(frame, Reflect.get(Object(ydr), "value"));
+                      break;
+                    }
+                    nextYield = ydr;
+                  }
+                  break;
+                }
+
+                // ── 异步委托（AsyncGeneratorYield / AsyncFromSyncIterator）──
+                // 两阶段循环：phase="next" 时驱动内层 next(received)，phase="yield"
+                // 时把值 yield 给调用方；throw / return 委托可能直接产出新的待
+                // yield 值，此时保持在 yield 阶段继续。
+                let phase: "next" | "yield" = "next";
+                let received: Value = undefined;
+                let yieldValue: Value = undefined;
+                for (;;) {
+                  if (phase === "next") {
+                    if (delegateMode === "async") {
+                      // 异步迭代器：next() 返回 promise，await 后再看结果对象。
+                      let r: Value = Reflect.apply(ydn, ydit, [received]);
+                      r = yield r;
+                      if (r instanceof ReturnSignal) throw r;
+                      if (!isObjValue(r)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator next() did not return an object",
+                        );
+                      }
+                      if (Reflect.get(Object(r), "done")) {
+                        stPush(frame, Reflect.get(Object(r), "value"));
+                        break;
+                      }
+                      yieldValue = Reflect.get(Object(r), "value");
+                    } else {
+                      // AsyncFromSyncIterator.next：同步调用，done 先于 value，
+                      // 值要 await 一次（PromiseResolve + unwrap）。
+                      const r: Value = Reflect.apply(ydn, ydit, [received]);
+                      if (!isObjValue(r)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator next() did not return an object",
+                        );
+                      }
+                      const done = Reflect.get(Object(r), "done");
+                      let v: Value = Reflect.get(Object(r), "value");
+                      v = yield v;
+                      if (v instanceof ReturnSignal) throw v;
+                      if (done) {
+                        stPush(frame, v);
+                        break;
+                      }
+                      yieldValue = v;
+                    }
+                    phase = "yield";
+                  }
+                  let resumed: Value;
+                  try {
+                    // yield* 传送给调用方的值不再 await（AsyncGeneratorYield 的
+                    // await 只存在于普通 yield 表达式）；AsyncFromSync 的值已经
+                    // 在上面 await 过一次。
+                    resumed = yield { type: "yield-raw", value: yieldValue };
+                  } catch (err) {
+                    // throw 委托
+                    const tm = Reflect.get(Object(ydit), "throw");
+                    if (tm === undefined || tm === null) {
+                      // 无 throw 方法：AsyncIteratorClose（return 结果需 await），
+                      // 关闭错误优先，否则抛 TypeError。
+                      let closeError: Value | undefined;
+                      try {
+                        const rm = Reflect.get(Object(ydit), "return");
+                        if (rm !== undefined && rm !== null) {
+                          if (typeof rm !== "function") {
+                            throw new TypeError(
+                              "Byteveil VM: iterator return method is not callable",
+                            );
+                          }
+                          const rr: Value = yield Reflect.apply(rm, ydit, []);
+                          if (rr instanceof ReturnSignal) throw rr;
+                          if (!isObjValue(rr)) {
+                            throw new TypeError(
+                              "Byteveil VM: iterator return did not return an object",
+                            );
+                          }
+                        }
+                      } catch (closeErr) {
+                        closeError = closeErr;
+                      }
+                      if (closeError !== undefined) throw closeError;
+                      throw new TypeError(
+                        "Byteveil VM: iterator does not provide a throw method",
+                      );
+                    }
+                    if (typeof tm !== "function") {
+                      throw new TypeError(
+                        "Byteveil VM: iterator throw method is not callable",
+                      );
+                    }
+                    let inner: Value = Reflect.apply(tm, ydit, [err]);
+                    if (delegateMode === "async") {
+                      inner = yield inner;
+                      if (inner instanceof ReturnSignal) throw inner;
+                      if (!isObjValue(inner)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator throw did not return an object",
+                        );
+                      }
+                    } else {
+                      if (!isObjValue(inner)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator throw did not return an object",
+                        );
+                      }
+                      const done = Reflect.get(Object(inner), "done");
+                      let v: Value = Reflect.get(Object(inner), "value");
+                      v = yield v;
+                      if (v instanceof ReturnSignal) throw v;
+                      inner = { done, value: v };
+                    }
+                    if (Reflect.get(Object(inner), "done")) {
+                      stPush(frame, Reflect.get(Object(inner), "value"));
+                      break;
+                    }
+                    yieldValue = Reflect.get(Object(inner), "value");
+                    continue; // phase 仍为 "yield"
                   }
                   if (resumed instanceof ReturnSignal) {
-                    // return 完成：把 received 值交给内层 return()，用其结果决定
-                    // 生成器的完成值（内层未完成则把结果继续 yield 出去）。
+                    // return 委托
                     const rm = Reflect.get(Object(ydit), "return");
                     if (rm === undefined || rm === null) throw resumed;
                     if (typeof rm !== "function") {
@@ -2133,40 +2454,37 @@ export function* run(
                         "Byteveil VM: iterator return method is not callable",
                       );
                     }
-                    const inner: Value = Reflect.apply(rm, ydit, [
-                      resumed.value,
-                    ]);
-                    if (
-                      inner === null ||
-                      (typeof inner !== "object" && typeof inner !== "function")
-                    ) {
-                      throw new TypeError(
-                        "Byteveil VM: iterator return did not return an object",
-                      );
+                    let inner: Value = Reflect.apply(rm, ydit, [resumed.value]);
+                    if (delegateMode === "async") {
+                      inner = yield inner;
+                      if (inner instanceof ReturnSignal) throw inner;
+                      if (!isObjValue(inner)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator return did not return an object",
+                        );
+                      }
+                    } else {
+                      if (!isObjValue(inner)) {
+                        throw new TypeError(
+                          "Byteveil VM: iterator return did not return an object",
+                        );
+                      }
+                      const done = Reflect.get(Object(inner), "done");
+                      let v: Value = Reflect.get(Object(inner), "value");
+                      v = yield v;
+                      if (v instanceof ReturnSignal) throw v;
+                      inner = { done, value: v };
                     }
                     if (Reflect.get(Object(inner), "done")) {
                       throw new ReturnSignal(
                         Reflect.get(Object(inner), "value"),
                       );
                     }
-                    nextYield = inner;
-                    continue;
+                    yieldValue = Reflect.get(Object(inner), "value");
+                    continue; // phase 仍为 "yield"
                   }
-                  yds = resumed;
-                  const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
-                  if (
-                    ydr === null ||
-                    (typeof ydr !== "object" && typeof ydr !== "function")
-                  ) {
-                    throw new TypeError(
-                      "Byteveil VM: iterator next() did not return an object",
-                    );
-                  }
-                  if (ydr.done) {
-                    stPush(frame, ydr.value);
-                    break;
-                  }
-                  nextYield = ydr;
+                  received = resumed;
+                  phase = "next";
                 }
                 break;
               }

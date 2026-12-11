@@ -1146,8 +1146,14 @@ export class IRBuilder {
 
       case "ReturnStatement": {
         const argument = asNode(field(node, "argument"));
-        if (argument) this.compileExpression(argument);
-        else this.emit({ op: "push-undefined" });
+        if (argument) {
+          this.compileExpression(argument);
+          // async 函数的 return 表达式隐含 Await（规范 13.10.1）：thenable 在
+          // 返回前被展开，且 tick 顺序可观察。`return;` 不经过这条路径。
+          if (this.analyzed.async) this.emit({ op: "await" });
+        } else {
+          this.emit({ op: "push-undefined" });
+        }
         this.compileReturn();
         return;
       }
