@@ -8,7 +8,7 @@ import {
   watch,
 } from "vue";
 import { useData } from "vitepress";
-import { compile, disassemble, serialize } from "byteveil";
+import { compile, decode, disassemble } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
 import inlineRuntimeSource from "./runtime-inline.js?raw";
@@ -515,6 +515,19 @@ function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
+/** 将产物代码中嵌入的 base64 字节码解码为 Uint8Array，避免重新编译源码。 */
+function decodeBase64FromProduct(code: string): Uint8Array | null {
+  const match = code.match(/createRuntime\("([A-Za-z0-9+/=]+)"/);
+  if (!match) return null;
+  const base64 = match[1]!;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 const sizeDeltaLabel = computed(() => {
   const difference = sizeDifference.value;
   if (difference === null || displayedSourceSize.value === 0) return "";
@@ -883,13 +896,18 @@ function buildDiffData(nativeLogs: string[], vmLogs: string[]) {
   vmOutput.value = vmLogs.join("\n");
 }
 
-/** 生成字节码十六进制和反汇编显示。 */
+/** 生成字节码十六进制和反汇编显示。
+ *
+ * 从产物代码中嵌入的 base64 字节码提取，避免重新编译源码。
+ */
 async function generateBytecodeDisplay() {
   try {
-    const { module } = compile(source.value, {
-      sourceType: sourceType.value,
-    });
-    const bytes = serialize(module);
+    const bytes = decodeBase64FromProduct(output.value);
+    if (!bytes) {
+      bytecodeHex.value = "";
+      bytecodeDisasm.value = "";
+      return;
+    }
     const lines: string[] = [];
     for (let i = 0; i < bytes.length; i += 16) {
       const chunk = bytes.slice(i, i + 16);
@@ -906,7 +924,14 @@ async function generateBytecodeDisplay() {
       );
     }
     bytecodeHex.value = lines.join("\n") || "(empty)";
-    bytecodeDisasm.value = disassemble(module);
+
+    // 尝试从字节码反汇编（部分产物可能无法解析）
+    try {
+      const module = decode(bytes);
+      bytecodeDisasm.value = disassemble(module);
+    } catch {
+      bytecodeDisasm.value = "";
+    }
   } catch (err) {
     bytecodeHex.value = "";
     bytecodeDisasm.value = String(
