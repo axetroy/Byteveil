@@ -5,6 +5,9 @@
  *
  * 之所以用 CJS 包装并动态 import ESM 转换模块：webpack 仍按 CommonJS 方式
  * 加载 loader，而包本身是 ESM。
+ *
+ * loader 选项由 `ByteveilWebpackPlugin` 写入（已收敛为 `ObfuscateOptions`），
+ * 默认 `selection: "annotated"`、`format: "module"`；未标注的模块原样透传。
  */
 module.exports = function byteveilLoader(source) {
   const callback = this.async();

@@ -45,60 +45,121 @@ import {
   type SourceType,
 } from "./frontend/parser/ast-types.js";
 
+/**
+ * 单文件虚拟化选项，`obfuscate()`、CLI 与 `@byteveil/plugin` 共用。
+ *
+ * 每项都标注了生效默认值。构建插件会在其上层覆盖少数默认值
+ * （如 `selection`、`format`），并接管运行时 import 的注入。
+ */
 export interface ObfuscateOptions {
+  /**
+   * 源码解析类型：`"module"` 允许顶层 import/export，`"script"` 不允许。
+   * @default "module"
+   */
   sourceType?: SourceType;
+  /**
+   * ECMAScript 解析版本；`"latest"` 跟随内置 acorn 支持的最高版本。
+   * @default "latest"
+   */
   ecmaVersion?: ParseOptions["ecmaVersion"];
+  /**
+   * 只虚拟化同名函数，优先级高于 {@link ObfuscateOptions.selection}，
+   * 此时 `@virtualize` 注释被忽略。适合单文件精确指定目标。
+   * @default undefined（按 selection 选择候选）
+   */
   functionName?: string;
   /**
-   * 虚拟化选择模式（默认 `auto`）：
-   * - `auto`：模块内存在 `@virtualize` 时只虚拟化被标注的函数，否则所有函数成为候选；
-   * - `annotated`：只虚拟化被 `@virtualize` 标注的函数，未标注的一律保持原生。
-   *   构建插件使用该模式，保证未标注模块完全不改动。
+   * 候选选择模式。
+   * - `"auto"`：模块内存在 `@virtualize` 时只选被标注的函数，否则全部函数成为候选；
+   * - `"annotated"`：只选被 `@virtualize` 标注的函数，未标注的一律保持原生，
+   *   适合构建插件等「不应越权改写」的场景。
+   * @default "auto"
    */
   selection?: "auto" | "annotated";
+  /**
+   * 产物模块格式：`"module"` 保留顶层 import/export，`"iife"` / `"script"`
+   * 会把代码包进函数作用域。打包器场景只能用 `"module"`。
+   * @default "module"
+   */
   format?: OutputFormat;
+  /**
+   * 混淆种子：决定 opcode 物理编号与常量池置换，同一种子可复现同一份字节码。
+   * 省略时等价于 `0`。
+   * @default undefined（等价于 0）
+   */
   seed?: number;
-  /** 回退策略：native=保留原生；error=报错（默认）。 */
+  /**
+   * 候选函数无法编译时的回退策略。
+   * - `"error"`：立即抛错中断构建；
+   * - `"native"`：跳过该函数、保留原生实现，并给出 `BYV101` 诊断。
+   * @default "error"
+   */
   fallback?: "native" | "error";
   /**
-   * 运行时模块标识符（默认 "byteveil/runtime"）。
-   * 仅用于 `output: "runtimeImport"` 或在插件中自动插入 import 时。
+   * 运行时模块标识符，仅用于 `emitRuntimeImport` 与构建插件自动插入 import。
+   * 设置后不再按特性集合推导入口。
+   * @default undefined（按产物特性选择 `byteveil/runtime` 或 `byteveil/runtime/core`）
    */
   runtimeSpecifier?: string;
   /**
-   * 是否在产物中写入运行时 import（默认 false：由使用方 import 或插件自动插入）。
+   * 是否在产物头部写入 `import { createRuntime } from …`。
+   * 构建插件自行注入 import，会忽略该选项。
+   * @default false
    */
   emitRuntimeImport?: boolean;
   /**
-   * 是否在产物中内联运行时源码，使产物自包含，可拷贝到任意 JS 运行时执行。
-   * 开启后必须同时提供 `runtimeSource`（已打包为单文件的运行时脚本源码）。
-   * 运行时源码会被原样前置到产物中，产物中的 `createRuntime` 引用即可解析。
+   * 是否把打包后的运行时源码内联进产物（产物自包含，无外部依赖）。
+   * 开启时必须同时提供 {@link ObfuscateOptions.runtimeSource}；构建插件会忽略该选项。
+   * @default false
    */
   inlineRuntime?: boolean;
   /**
-   * 已打包为单文件的运行时脚本源码（含 `createRuntime`）。
-   * `inlineRuntime` 为 true 时必填；源码中的 `export` 语句会被剔除，
-   * 其余按原样前置到产物中。
+   * 已打包为单文件的运行时脚本源码（需包含 `createRuntime`）。
+   * `inlineRuntime: true` 时必填；其中的 `export` 语句会被剔除后前置到产物。
+   * 构建插件会忽略该选项。
+   * @default undefined
    */
   runtimeSource?: string;
-  /** 直接提供已序列化字节码（插件 / 编程式），跳过源码编译。 */
+  /**
+   * 直接提供已序列化字节码，跳过源码编译（编程式场景）。
+   * 提供后只处理一个函数，`@virtualize` 选择逻辑不再适用；构建插件不使用。
+   * @default undefined
+   */
   bytecode?: Uint8Array;
-  /** 虚拟化入口函数编号（配合 bytecode 使用，默认 0）。 */
+  /**
+   * 虚拟化入口函数编号，配合 {@link ObfuscateOptions.bytecode} 使用。
+   * 构建插件不使用。
+   * @default 0
+   */
   functionId?: number;
-  /** 是否对容器载荷使用 LZSS 压缩（默认关闭；仅在确实变小时采用）。 */
+  /**
+   * 是否对字节码容器载荷做 LZSS 压缩；仅在压缩后确实更小时采用。
+   * @default false
+   */
   compression?: boolean;
   /**
-   * 目标函数是否代表脚本的全局代码（如测试运行器把脚本体包进函数）。
-   * 开启后顶层 var / 函数声明会同步为全局对象属性。
+   * 目标函数是否代表脚本全局代码（测试运行器把脚本体包进函数时使用）。
+   * 开启后顶层 `var` / 函数声明会同步为全局对象属性。构建插件不使用。
+   * @default false
    */
   globalCode?: boolean;
+  /** 字节码层的可选混淆项。 */
   obfuscation?: {
+    /**
+     * 打乱常量池顺序；需要同时提供 {@link ObfuscateOptions.seed} 才能稳定复现。
+     * @default false
+     */
     constantPoolShuffle?: boolean;
   };
 }
 
 export interface ObfuscateResult {
+  /**
+   * 产物源码；没有候选函数时原样返回输入源码。
+   * 是否注入了运行时 import 取决于 `emitRuntimeImport` / `inlineRuntime`。
+   */
   readonly code: string;
+  /** 编译诊断：`BYV100` 汇总成功数量，`BYV101` 回退原生，`BYV102` 无候选。 */
   readonly diagnostics: Diagnostic[];
   /** 产物实际需要的运行时特性（供插件选择精简运行时入口）。 */
   readonly runtimeFeatures: RuntimeFeatureSet;
@@ -443,7 +504,17 @@ function unionFeatures(builds: readonly TargetBuild[]): RuntimeFeatureSet {
   return result;
 }
 
-/** 混淆入口。 */
+/**
+ * 混淆入口：把受限 JS 源码编译为依赖运行时的产物。
+ *
+ * 默认按 `selection: "auto"` 选择候选：无 `@virtualize` 时全部函数参与编译；
+ * 任一函数编译失败时按 `fallback` 决定中断（默认）还是回退原生。
+ *
+ * @param source 源码文本
+ * @param options 编译选项，默认值见 {@link ObfuscateOptions}
+ * @returns 产物源码、诊断与实际用到的运行时特性
+ * @throws 当候选编译失败且 `fallback` 为 `"error"`（默认）时，抛出底层编译错误
+ */
 export function obfuscate(
   source: string,
   options: ObfuscateOptions = {},

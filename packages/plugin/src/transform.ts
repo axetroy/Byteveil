@@ -17,13 +17,49 @@ import {
   type RuntimeFeatureSet,
 } from "byteveil";
 
+/**
+ * 构建插件配置，继承 `ObfuscateOptions`。
+ *
+ * 插件层的默认值与直接调用 `obfuscate()` 不同，以下为生效值：
+ *
+ * | 选项 | 插件默认值 | 说明 |
+ * | --- | --- | --- |
+ * | `selection` | `"annotated"` | 只虚拟化带 `@virtualize` 的函数 |
+ * | `format` | `"module"` | 打包器只接受 ES 模块产物 |
+ * | `sourceType` | `"module"` | 源模块按 ES 模块解析 |
+ * | `ecmaVersion` | `"latest"` | 跟随内置 acorn |
+ * | `fallback` | `"error"` | 标注了但编译失败会中断构建 |
+ * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定 |
+ * | `compression` | `false` | 载荷不压缩 |
+ *
+ * 以下选项由插件接管，传入不会生效：`emitRuntimeImport`（插件自动注入）、
+ * `inlineRuntime` / `runtimeSource`（内联会与自动注入冲突）、`bytecode` /
+ * `functionId` / `globalCode`（属于编程式与测试运行器场景）。
+ */
 export interface ByteveilPluginOptions extends ObfuscateOptions {
-  /** 匹配的 id 正则（默认 .js/.mjs）。 */
+  /**
+   * 参与虚拟化的模块 id 正则，任一条匹配即处理。
+   * @default [/\.(m?js)$/]（只处理 .js / .mjs，不含 .cjs / .ts）
+   */
   include?: RegExp[];
-  /** 排除的 id 正则（默认 node_modules）。 */
+  /**
+   * 排除的模块 id 正则，任一条匹配即跳过。
+   * 默认排除 `node_modules`；此外引擎总会跳过 Rollup 内部 `\0` 虚拟模块与
+   * Byteveil 运行时自身目录，避免重复虚拟化。
+   * @default [/node_modules/]
+   */
   exclude?: RegExp[];
-  /** 自定义匹配函数（优先于 include/exclude）。 */
+  /**
+   * 完全自定义的匹配函数，设置后忽略 {@link ByteveilPluginOptions.include}
+   * 与 {@link ByteveilPluginOptions.exclude}（运行时目录与 `\0` 模块仍会被跳过）。
+   * @default undefined
+   */
   test?: (id: string) => boolean;
+  /**
+   * 候选选择模式，插件默认只处理显式标注的函数。
+   * @default "annotated"
+   */
+  selection?: "auto" | "annotated";
 }
 
 /**
@@ -90,6 +126,15 @@ const FEATURE_MODULES: readonly {
   path: f.modulePath,
 }));
 
+/**
+ * 生成模块匹配函数。
+ *
+ * @param options 插件配置，只读取 `test` / `include` / `exclude`。
+ *   未提供 `test` 时按 include 与 exclude 求交集，默认 include 为
+ *   `[/\.(m?js)$/]`、exclude 为 `[/node_modules/]`。
+ * @returns 判定某个模块 id 是否需要虚拟化；Rollup 内部 `\0` 模块与
+ *   Byteveil 运行时目录始终返回 `false`。
+ */
 export function createMatcher(
   options: ByteveilPluginOptions,
 ): (id: string) => boolean {
@@ -104,6 +149,15 @@ export function createMatcher(
     include.some((re) => re.test(id));
 }
 
+/**
+ * 把插件配置收敛成 `obfuscate()` 的入参。
+ *
+ * 只挑选插件真正支持的字段，并为打包场景写入更安全的默认值：
+ * `selection` → `"annotated"`、`format` → `"module"`。
+ *
+ * @param options 插件配置
+ * @returns 传给 `obfuscate()` 的选项对象
+ */
 export function toObfuscateOptions(
   options: ByteveilPluginOptions,
 ): ObfuscateOptions {
@@ -128,6 +182,14 @@ export function toObfuscateOptions(
  * - 无特性 → `byteveil/runtime/core`（仅核心）；
  * - 全部特性 → `byteveil/runtime`（预组合，向后兼容）；
  * - 部分特性 → 组合核心 + 用到的特性模块（打包器摇树剔除其余特性）。
+ *
+ * 若源码未调用 `createRuntime`、已自带该绑定，或显式设置了
+ * {@link ByteveilPluginOptions.runtimeSpecifier}，则按对应分支直接返回。
+ *
+ * @param code `obfuscate()` 产出的模块源码
+ * @param options 插件配置，只读取 `runtimeSpecifier`
+ * @param runtimeFeatures 产物实际用到的运行时特性集合
+ * @returns 注入了运行时 import 的源码
  */
 function injectRuntimeImport(
   code: string,
@@ -178,15 +240,23 @@ function injectRuntimeImport(
 }
 
 export interface TransformResult {
+  /** 改写后的模块源码（含自动注入的运行时 import）。 */
   readonly code: string;
+  /** 固定为 `null`：虚拟化发生在 transform 阶段，不产出 sourcemap。 */
   readonly map: null;
 }
 
 /**
- * 对单个模块执行虚拟化并注入运行时导入。
+ * 对单个模块执行虚拟化并注入运行时导入，Vite/Rollup 的 `transform` 钩子与
+ * Webpack loader 共用。
  *
  * 返回 `null` 表示该模块无需改写（未出现 `@virtualize`，或标注均未命中
  * 可虚拟化的函数），由调用方原样透传源码。
+ *
+ * @param code 模块源码（应为 ES 模块，与 {@link ByteveilPluginOptions.format} 匹配）
+ * @param options 插件配置；`selection` 默认 `"annotated"`，`format` 默认 `"module"`
+ * @returns 改写后的源码与 `null` 的 sourcemap；无需改写时为 `null`
+ * @throws 当被标注的函数编译失败且 `fallback` 为默认的 `"error"` 时抛出
  */
 export function transformSource(
   code: string,
