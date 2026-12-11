@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh.md)
 
-The build plugin package of Byteveil, providing automatic virtualization at bundle time for Vite, Rollup, and Webpack. Plugins choose the runtime entry based on `RuntimeFeatureSet`, virtualize functions selectively, and leave functions without `@virtualize` native or falling back.
+The build plugin package of Byteveil, providing automatic virtualization at bundle time for Vite, Rollup, and Webpack. Plugins choose the runtime entry based on `RuntimeFeatureSet` and **virtualize only functions annotated with `@virtualize`** (`selection: "annotated"`): unannotated modules pass through untouched, and unannotated functions in an annotated module keep their native implementation.
 
 ## Installation
 

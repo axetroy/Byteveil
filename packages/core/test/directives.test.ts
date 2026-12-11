@@ -33,6 +33,17 @@ describe("resolveDirective", () => {
     expect(resolveDirective(fn, comments, source)).toBe("native");
   });
 
+  it("attaches across an `export` modifier", () => {
+    for (const source of [
+      "/* @virtualize */\nexport function add(a) { return a; }",
+      "/* @virtualize */ export default function add(a) { return a; }",
+    ]) {
+      const fn = firstFunction(source).fn;
+      const { comments } = firstFunction(source);
+      expect(resolveDirective(fn, comments, source)).toBe("virtualize");
+    }
+  });
+
   it("returns null when no directive is present", () => {
     const { fn, comments, source } = firstFunction(
       "function add(a, b) { return a; }",

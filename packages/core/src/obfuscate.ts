@@ -49,6 +49,13 @@ export interface ObfuscateOptions {
   sourceType?: SourceType;
   ecmaVersion?: ParseOptions["ecmaVersion"];
   functionName?: string;
+  /**
+   * 虚拟化选择模式（默认 `auto`）：
+   * - `auto`：模块内存在 `@virtualize` 时只虚拟化被标注的函数，否则所有函数成为候选；
+   * - `annotated`：只虚拟化被 `@virtualize` 标注的函数，未标注的一律保持原生。
+   *   构建插件使用该模式，保证未标注模块完全不改动。
+   */
+  selection?: "auto" | "annotated";
   format?: OutputFormat;
   seed?: number;
   /** 回退策略：native=保留原生；error=报错（默认）。 */
@@ -458,9 +465,10 @@ export function obfuscate(
     (fn) => resolveDirective(fn, comments, source) === "virtualize",
   );
 
+  const selection = options.selection ?? "auto";
   let candidates = options.functionName
     ? functions.filter((fn) => functionName(fn) === options.functionName)
-    : annotated.length > 0
+    : selection === "annotated" || annotated.length > 0
       ? annotated
       : functions;
   // 外部字节码只有一份，不能给多个函数复用。
@@ -494,7 +502,14 @@ export function obfuscate(
   }
 
   if (builds.length === 0) {
-    diagnostics.push(warning("BYV102", "没有可虚拟化的函数，已回退为原生代码"));
+    diagnostics.push(
+      warning(
+        "BYV102",
+        selection === "annotated"
+          ? "没有 @virtualize 标注的函数，已保持原生"
+          : "没有可虚拟化的函数，已回退为原生代码",
+      ),
+    );
     return {
       code: source,
       diagnostics,

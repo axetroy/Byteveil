@@ -39,7 +39,7 @@ function checksum(input) {
 }
 ```
 
-Without `// @virtualize`, all compilable top-level functions become candidates; uncompilable candidates cause build failure by default, or you can use `fallback: "native"` to keep the original implementation.
+Without `// @virtualize`, all compilable top-level functions become candidates; uncompilable candidates cause build failure by default, or you can use `fallback: "native"` to keep the original implementation. The build plugin is the exception: it defaults to `selection: "annotated"`, virtualizing only annotated functions and passing unannotated modules through untouched.
 
 ### 2. Build (CLI)
 

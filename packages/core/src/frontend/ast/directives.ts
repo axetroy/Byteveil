@@ -42,10 +42,20 @@ function findLeadingComment(
   for (const comment of comments) {
     if (comment.end > fn.start) continue;
     if (fn.start - comment.end > MAX_GAP) continue;
-    // Only whitespace may separate the comment from the function.
-    if (source.slice(comment.end, fn.start).trim() !== "") continue;
+    // Only whitespace (or a transparent `export` modifier) may separate the
+    // comment from the function.
+    if (!isTransparentGap(source.slice(comment.end, fn.start))) continue;
     if (!best || comment.end > best.end) best = comment;
   }
 
   return best;
+}
+
+/**
+ * `export function …` 的 AST 起点在 `function` 关键字上，注释与函数之间会多出
+ * `export`（或 `export default`）。这类修饰符不影响注释归属，视为透明间隙。
+ */
+function isTransparentGap(gap: string): boolean {
+  const trimmed = gap.trim();
+  return trimmed === "" || trimmed === "export" || trimmed === "export default";
 }

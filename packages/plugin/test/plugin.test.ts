@@ -80,3 +80,46 @@ describe("byteveil 插件：按特性选择运行时入口", () => {
     expect(result?.code).toContain('from "custom/runtime"');
   });
 });
+
+describe("byteveil 插件：默认只虚拟化 @virtualize 标注的函数", () => {
+  it("没有标注时不改写模块", () => {
+    const source = "export function add(a, b) { return a + b; }";
+    expect(byteveilPlugin().transform(source, "/src/plain.js")).toBeNull();
+  });
+
+  it("未标注的箭头函数不会导致构建失败", () => {
+    const source = "export const mul = (a, b) => a * b;";
+    expect(byteveilPlugin().transform(source, "/src/arrow.js")).toBeNull();
+  });
+
+  it("只替换被标注的函数，其余保持原生", () => {
+    const source =
+      "/* @virtualize */ function f(a) { return a + 1; }\n" +
+      "function g(b) { return b * 2; }\n";
+    const result = byteveilPlugin().transform(source, "/src/mixed.js");
+
+    expect(result?.code).toContain("function g(b) { return b * 2; }");
+    expect(result?.code).toContain("createRuntime");
+    expect(result?.code).not.toContain("return a + 1;");
+  });
+
+  it("未紧邻函数的标记不会触发改写", () => {
+    const source =
+      "// 这里的 @virtualize 只是文档说明\n\nconst a = 1;\nfunction f(x) { return x; }\n";
+    expect(byteveilPlugin().transform(source, "/src/stray.js")).toBeNull();
+  });
+
+  it("只有 @native 标注时保持原生", () => {
+    const source = "/* @native */ function f(a) { return a + 1; }";
+    expect(byteveilPlugin().transform(source, "/src/native.js")).toBeNull();
+  });
+
+  it("显式 selection: auto 可恢复全量候选", () => {
+    const source = "function f(a) { return a + 1; }";
+    const result = byteveilPlugin({ selection: "auto" }).transform(
+      source,
+      "/src/auto.js",
+    );
+    expect(result?.code).toContain("createRuntime");
+  });
+});

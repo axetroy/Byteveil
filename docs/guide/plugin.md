@@ -69,6 +69,27 @@ byteveilPlugin({
 });
 ```
 
+## 虚拟化范围
+
+插件默认 `selection: "annotated"`：**只虚拟化被 `@virtualize` 标注的函数**。没有标注的模块原样透传，不会进入编译流程；同一模块里未被标注的函数也保持原生实现。
+
+```js
+/* @virtualize */ // ← 只有这个函数会被虚拟化
+export function verify(token) {
+  return token.length === 32;
+}
+
+export function helper(value) {
+  return value * 2; // 无标注 → 保持原生
+}
+```
+
+需要恢复编译器的「无标注时全量候选」行为时，显式设置 `selection: "auto"`：
+
+```ts
+byteveilPlugin({ selection: "auto" });
+```
+
 ## 运行时按需注入
 
 插件根据产物实际使用的指令选择运行时入口：
@@ -81,7 +102,7 @@ byteveilPlugin({
 
 ## 注意
 
-- 插件不改变源码中的 `@virtualize` 选择逻辑；请给需要保护的目标函数加注释。
+- 插件默认 `selection: "annotated"`：只虚拟化被 `@virtualize` 标注的函数，未标注的模块不会被改写。若确需在无标注时全量候选，显式设置 `selection: "auto"`。
 - 插件默认以 `module` 格式输出，保留顶层 `import` / `export`；Vite、Rollup 与 Webpack 的源模块都应为 ES 模块。
 - 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
 - `fallback: "native"` 适合渐进式接入；严格模式（默认 `error`）会让无法编译的候选直接构建失败。

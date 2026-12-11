@@ -14,7 +14,12 @@ module.exports = function byteveilLoader(source) {
     ({ transformSource }) => {
       try {
         const result = transformSource(String(source), options);
-        callback(null, result.code, result.map);
+        // null：未标注的函数无需虚拟化，原样透传源码。
+        callback(
+          null,
+          result ? result.code : source,
+          result ? result.map : null,
+        );
       } catch (error) {
         callback(error);
       }

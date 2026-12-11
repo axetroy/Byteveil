@@ -2,7 +2,7 @@
 
 [English](./README.md) | 中文
 
-Byteveil 的构建插件包，为 Vite、Rollup、Webpack 提供打包时自动虚拟化的能力。插件按 `RuntimeFeatureSet` 选择运行时入口，按函数做选择性虚拟化，未命中 `@virtualize` 的函数保持原生或回退。
+Byteveil 的构建插件包，为 Vite、Rollup、Webpack 提供打包时自动虚拟化的能力。插件按 `RuntimeFeatureSet` 选择运行时入口，**默认只虚拟化被 `@virtualize` 标注的函数**（`selection: "annotated"`）：未标注的模块原样透传，同模块内未被标注的函数保持原生。
 
 ## 安装
 

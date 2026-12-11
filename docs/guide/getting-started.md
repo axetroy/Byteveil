@@ -97,7 +97,7 @@ function checksum(input) {
 console.log(checksum("byteveil"));
 ```
 
-没有 `@virtualize` 注释时，源码中所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可以通过 `fallback: "native"` 保留原生实现。
+没有 `@virtualize` 注释时，源码中所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可以通过 `fallback: "native"` 保留原生实现。构建插件默认使用 `selection: "annotated"`，只虚拟化被标注的函数，未标注的模块不会被改写。
 
 ## 用 CLI 构建
 

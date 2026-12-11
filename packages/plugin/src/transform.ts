@@ -27,6 +27,12 @@ export interface ByteveilPluginOptions extends ObfuscateOptions {
 }
 
 /**
+ * 插件只虚拟化被 `@virtualize` 标注的函数（`selection: "annotated"`）。
+ * 未出现该标记的模块一律不改写，避免打包器把整个依赖图都送进编译器。
+ */
+const DIRECTIVE = "@virtualize";
+
+/**
  * 打包器默认会把 workspace 软链解析成真实路径，此时运行时文件不再位于
  * node_modules 下。解析运行时入口目录并在默认匹配中排除，避免把字节码
  * 运行时自身再次虚拟化。
@@ -104,6 +110,8 @@ export function toObfuscateOptions(
   return {
     sourceType: options.sourceType ?? "module",
     ecmaVersion: options.ecmaVersion,
+    // 插件默认不越权：只有显式标注的函数才会被虚拟化。
+    selection: options.selection ?? "annotated",
     format: options.format ?? "module",
     seed: options.seed,
     functionName: options.functionName,
@@ -174,12 +182,28 @@ export interface TransformResult {
   readonly map: null;
 }
 
-/** 对单个模块执行虚拟化并注入运行时导入。 */
+/**
+ * 对单个模块执行虚拟化并注入运行时导入。
+ *
+ * 返回 `null` 表示该模块无需改写（未出现 `@virtualize`，或标注均未命中
+ * 可虚拟化的函数），由调用方原样透传源码。
+ */
 export function transformSource(
   code: string,
   options: ByteveilPluginOptions,
-): TransformResult {
+): TransformResult | null {
+  // 快速路径：默认的 annotated 模式下，没有指令标记的模块不必进入解析 / 编译。
+  if (
+    (options.selection ?? "annotated") === "annotated" &&
+    !code.includes(DIRECTIVE)
+  ) {
+    return null;
+  }
+
   const result = obfuscate(code, toObfuscateOptions(options));
+  // 选择 `annotated` 但标记未被任何函数命中时，产物与源码一致。
+  if (result.code === code) return null;
+
   return {
     code: injectRuntimeImport(result.code, options, result.runtimeFeatures),
     map: null,

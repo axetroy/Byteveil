@@ -69,6 +69,27 @@ byteveilPlugin({
 });
 ```
 
+## Virtualization scope
+
+The plugin defaults to `selection: "annotated"`: **only functions annotated with `@virtualize` are virtualized**. Modules without the marker pass through unchanged and never enter the compiler; unannotated functions in the same module keep their native implementation.
+
+```js
+/* @virtualize */ // ← only this function is virtualized
+export function verify(token) {
+  return token.length === 32;
+}
+
+export function helper(value) {
+  return value * 2; // no marker → stays native
+}
+```
+
+Set `selection: "auto"` explicitly to restore the compiler's "all functions become candidates when nothing is annotated" behavior:
+
+```ts
+byteveilPlugin({ selection: "auto" });
+```
+
 ## Runtime injection
 
 The plugin picks a runtime entry from the opcodes the output actually uses:
@@ -81,7 +102,7 @@ This lets the bundler tree-shake unused handlers. If `runtimeSpecifier` is set e
 
 ## Notes
 
-- The plugin does not change `@virtualize` selection; annotate the functions you want to protect.
+- The plugin defaults to `selection: "annotated"`: only `@virtualize`-annotated functions are virtualized and unannotated modules are left untouched. Set `selection: "auto"` only if you really want the all-candidates fallback.
 - The plugin emits `module` format by default, preserving top-level `import` / `export`; source modules for Vite, Rollup and Webpack should be ES modules.
 - Virtualization happens in the `transform` / loader stage, so the source map is `null`. Verify the output in a test environment before release.
 - `fallback: "native"` is useful for gradual adoption; the strict default (`error`) fails the build when a candidate cannot compile.

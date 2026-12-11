@@ -39,7 +39,7 @@ function checksum(input) {
 }
 ```
 
-没有 `// @virtualize` 时，所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可用 `fallback: "native"` 保留原生实现。
+没有 `// @virtualize` 时，所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可用 `fallback: "native"` 保留原生实现。构建插件是例外：它默认 `selection: "annotated"`，只虚拟化被标注的函数，未标注的模块原样透传。
 
 ### 2. 构建（CLI）
 
