@@ -1066,19 +1066,26 @@ function loadExample(name: string): void {
   }, 100);
 }
 
-/** 分割条拖拽：mousedown 开始，mousemove 调整，mouseup 结束。 */
-function startSplitterDrag(event: MouseEvent): void {
+/** 分割条拖拽：mousedown/touchstart 开始，mousemove/touchmove 调整，mouseup/touchend 结束。 */
+function startSplitterDrag(event: MouseEvent | TouchEvent): void {
   splitterDragging.value = true;
   document.addEventListener("mousemove", onSplitterMove);
+  document.addEventListener("touchmove", onSplitterMove, { passive: false });
   document.addEventListener("mouseup", stopSplitterDrag);
+  document.addEventListener("touchend", stopSplitterDrag);
 }
 
-function onSplitterMove(event: MouseEvent): void {
+function onSplitterMove(event: MouseEvent | TouchEvent): void {
   if (!splitterDragging.value) return;
+  event.preventDefault();
   const main = document.querySelector(".bv-pg-main") as HTMLElement | null;
   if (!main) return;
   const rect = main.getBoundingClientRect();
-  let percent = ((event.clientX - rect.left) / rect.width) * 100;
+  const clientX =
+    event instanceof TouchEvent
+      ? event.touches[0]!.clientX
+      : (event as MouseEvent).clientX;
+  let percent = ((clientX - rect.left) / rect.width) * 100;
   percent = Math.max(25, Math.min(75, percent));
   inputFlex.value = percent;
 }
@@ -1086,7 +1093,9 @@ function onSplitterMove(event: MouseEvent): void {
 function stopSplitterDrag(): void {
   splitterDragging.value = false;
   document.removeEventListener("mousemove", onSplitterMove);
+  document.removeEventListener("touchmove", onSplitterMove);
   document.removeEventListener("mouseup", stopSplitterDrag);
+  document.removeEventListener("touchend", stopSplitterDrag);
 }
 
 async function loadMonaco(): Promise<any> {
@@ -1345,6 +1354,7 @@ onMounted(() => {
         class="bv-pg-splitter"
         :class="{ dragging: splitterDragging }"
         @mousedown="startSplitterDrag"
+        @touchstart="startSplitterDrag"
       ></div>
 
       <section
