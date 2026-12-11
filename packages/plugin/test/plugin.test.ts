@@ -123,3 +123,102 @@ describe("byteveil 插件：默认只虚拟化 @virtualize 标注的函数", () 
     expect(result?.code).toContain("createRuntime");
   });
 });
+
+const VIRTUALIZE = "/* @virtualize */ export function f(a) { return a + 1; }";
+
+describe("byteveil 插件：模块匹配", () => {
+  it("剥离 Vite 缓存参数后仍然处理", () => {
+    for (const id of [
+      "/src/a.js?v=1712",
+      "/src/a.js?t=1712345678",
+      "/src/a.js?import",
+    ]) {
+      expect(byteveilPlugin().transform(VIRTUALIZE, id)).not.toBeNull();
+    }
+  });
+
+  it("跳过非 JS 的资源查询", () => {
+    for (const id of [
+      "/src/a.js?raw",
+      "/src/a.js?url",
+      "/src/a.js?worker",
+      "/src/a.js?commonjs-proxy",
+    ]) {
+      expect(byteveilPlugin().transform(VIRTUALIZE, id)).toBeNull();
+    }
+  });
+
+  it("默认不处理 .cjs / .ts", () => {
+    expect(byteveilPlugin().transform(VIRTUALIZE, "/src/a.cjs")).toBeNull();
+    expect(byteveilPlugin().transform(VIRTUALIZE, "/src/a.ts")).toBeNull();
+  });
+
+  it("应用侧另一份运行时同样被排除", () => {
+    const id = "/p/node_modules/byteveil/dist/runtime-entry.js";
+    expect(
+      byteveilPlugin({ test: () => true }).transform(PLAIN, id),
+    ).toBeNull();
+  });
+});
+
+describe("byteveil 插件：产物约束", () => {
+  it("非 module 格式直接报错", () => {
+    expect(() =>
+      byteveilPlugin({ format: "iife" }).transform(VIRTUALIZE, "/src/a.js"),
+    ).toThrow(/format "module"/);
+  });
+
+  it("保留 shebang 在首行", () => {
+    const source =
+      "#!/usr/bin/env node\n/* @virtualize */ function f(a) { return a + 1; }\n";
+    const code = byteveilPlugin().transform(source, "/bin/cli.js")?.code ?? "";
+
+    expect(code.startsWith("#!/usr/bin/env node\n")).toBe(true);
+    expect(code).toContain("import { createCoreRuntime as createRuntime }");
+  });
+
+  it("重复处理同一模块时不再改写（幂等）", () => {
+    const once = byteveilPlugin().transform(VIRTUALIZE, "/src/a.js")?.code;
+    expect(once).toBeTruthy();
+    expect(byteveilPlugin().transform(once ?? "", "/src/a.js")).toBeNull();
+  });
+});
+
+describe("byteveil 插件：诊断与错误上下文", () => {
+  it("把 warning 透传给打包器", () => {
+    const warnings: { code?: string; message?: string }[] = [];
+    const plugin = byteveilPlugin({ functionName: "missing" });
+    const ctx = { warn: (warning: unknown) => warnings.push(warning ?? {}) };
+
+    const result = plugin.transform.call(ctx, VIRTUALIZE, "/src/warn.js");
+
+    expect(result).toBeNull();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.code).toBe("BYV102");
+  });
+
+  it("正常虚拟化不产生 warning", () => {
+    const warnings: unknown[] = [];
+    const ctx = { warn: (warning: unknown) => warnings.push(warning) };
+
+    byteveilPlugin().transform.call(ctx, VIRTUALIZE, "/src/ok.js");
+
+    expect(warnings).toHaveLength(0);
+  });
+
+  it("编译失败时错误信息带上模块路径", () => {
+    const source = "/* @virtualize */ function f(o) { with (o) { return 1; } }";
+    expect(() => byteveilPlugin().transform(source, "/src/bad.js")).toThrow(
+      /\/src\/bad\.js/,
+    );
+  });
+
+  it("源码自带 createRuntime 时报错而不是产出坏代码", () => {
+    const source =
+      "/* @virtualize */ export function f(a) { return a + 1; }\n" +
+      "const createRuntime = () => ({ call() {} });\n";
+    expect(() => byteveilPlugin().transform(source, "/src/own.js")).toThrow(
+      /createRuntime/,
+    );
+  });
+});

@@ -16,13 +16,23 @@ module.exports = function byteveilLoader(source) {
   import("./dist/transform.js").then(
     ({ transformSource }) => {
       try {
-        const result = transformSource(String(source), options);
-        // null：未标注的函数无需虚拟化，原样透传源码。
-        callback(
-          null,
-          result ? result.code : source,
-          result ? result.map : null,
+        const result = transformSource(
+          String(source),
+          options,
+          this.resourcePath || "<unknown>",
         );
+
+        // null：未标注或已处理过，原样透传源码。
+        if (!result) return callback(null, source, null);
+
+        for (const diagnostic of result.diagnostics) {
+          if (diagnostic.severity === "info") continue;
+          this.emitWarning?.(
+            new Error(`[${diagnostic.code}] ${diagnostic.message}`),
+          );
+        }
+
+        callback(null, result.code, result.map);
       } catch (error) {
         callback(error);
       }

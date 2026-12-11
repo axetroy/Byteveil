@@ -45,13 +45,33 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
   return {
     name: "byteveil",
     /**
+     * @param this Rollup / Vite 的插件上下文（只用到 `warn`）
      * @param code 模块源码
-     * @param id 模块绝对路径
-     * @returns 改写结果；不匹配或无需改写时返回 `null`，表示源码不变
+     * @param id 模块绝对路径（可能带查询串）
+     * @returns 改写结果；不匹配模块或无需改写时返回 `null`，表示源码不变
      */
-    transform(code: string, id: string): { code: string; map: null } | null {
+    transform(
+      this: { warn?: (warning: unknown) => void },
+      code: string,
+      id: string,
+    ): { code: string; map: null } | null {
       if (!matches(id)) return null;
-      return transformSource(code, options);
+
+      const result = transformSource(code, options, id);
+      if (!result) return null;
+
+      // info 只是统计（BYV100），只有 warning 需要出现在构建日志里。
+      for (const diagnostic of result.diagnostics) {
+        if (diagnostic.severity === "info") continue;
+        this?.warn?.({
+          code: diagnostic.code,
+          message: diagnostic.message,
+          id,
+        });
+      }
+
+      if (result.code === code) return null;
+      return { code: result.code, map: result.map };
     },
   };
 }
