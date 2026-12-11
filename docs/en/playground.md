@@ -23,7 +23,6 @@ The output area provides the following sub-tabs for deeper inspection of virtual
 
 - **Virtualized output**: the final JS source, ready to copy for production use.
 - **IR (intermediate representation)**: disassembled IR text from the compiler, for instruction-level logic inspection.
-- **Full context**: shows how the product is embedded with the runtime (IIFE closure wrapping, or Module format with runtime import).
 - **Call stack**: VM call stack frames recorded at runtime, showing function names, arguments, return values, and nesting levels. Useful for debugging recursion and closures.
 - **Native vs VM**: runs the original source and virtualized product in parallel, comparing console output side by side to verify semantic equivalence.
 - **Bytecode**: hex dump of the serialized bytecode alongside logical disassembly, for inspecting physical opcodes and operands.

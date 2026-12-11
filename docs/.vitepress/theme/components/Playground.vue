@@ -66,7 +66,6 @@ const labels = computed(() =>
         input: "输入（JavaScript）",
         output: "虚拟化产物",
         ir: "IR 中间产物",
-        context: "完整上下文",
         stack: "调用栈",
         diff: "原生 vs VM",
         bytecode: "字节码",
@@ -125,7 +124,6 @@ const labels = computed(() =>
         input: "Input (JavaScript)",
         output: "Virtualized output",
         ir: "IR (intermediate representation)",
-        context: "Full context",
         stack: "Call stack",
         diff: "Native vs VM",
         bytecode: "Bytecode",
@@ -335,13 +333,11 @@ const source = ref(examples[0]!.code);
 const inputEditorEl = ref<HTMLElement | null>(null);
 const diffEditorEl = ref<HTMLElement | null>(null);
 const outputEditorEl = ref<HTMLElement | null>(null);
-const contextEditorEl = ref<HTMLElement | null>(null);
 const nativeOutput = ref("");
 const vmOutput = ref("");
 let inputEditor: any = null;
 let diffEditor: any = null;
 let outputEditor: any = null;
-let contextEditor: any = null;
 let monacoModule: any = null;
 let updatingFromEditor = false;
 let updatingFromSource = false;
@@ -349,7 +345,6 @@ const selectedExample = ref(examples[0]!.name);
 const output = ref("");
 const irText = ref("");
 const irError = ref("");
-const context = ref("");
 const logs = ref<string[]>([]);
 const error = ref("");
 const diagnostics = ref<DiagnosticLike[]>([]);
@@ -366,7 +361,7 @@ const copied = ref(false);
 const busy = ref(false);
 const ready = ref(false);
 const loadError = ref("");
-type TabId = "output" | "ir" | "context" | "stack" | "bytecode" | "size";
+type TabId = "output" | "ir" | "stack" | "bytecode" | "size";
 
 const activeTab = ref<TabId>("output");
 const monacoTheme = computed(() => (isDark.value ? "vs-dark" : "vs"));
@@ -591,14 +586,6 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
   }
 }
 
-/** 构建“完整上下文”预览：展示产物如何嵌入运行时。 */
-function buildContext(code: string, format: "iife" | "module"): string {
-  if (format === "iife") {
-    return `// IIFE 格式：产物被包装在立即执行函数中，createRuntime 作为参数注入\n(function (createRuntime) {\n${code}\n})(createRuntime);`;
-  }
-  return `// Module 格式：通过 import 引入运行时，再执行产物\nimport { createRuntime } from "byteveil/runtime";\n\n${code}`;
-}
-
 /** 编译源码为 IR，并反汇编为可读文本。失败时记录错误但不中断主流程。 */
 async function compileIr(): Promise<void> {
   irText.value = "";
@@ -699,7 +686,6 @@ async function run(): Promise<void> {
     });
     compiledSourceSize.value = sourceSize.value;
     output.value = result.code;
-    context.value = buildContext(result.code, outputFormat.value);
     diagnostics.value = result.diagnostics;
 
     // 编译 IR 并反汇编（用于 IR 标签页展示）
@@ -865,8 +851,7 @@ function computeSizeBreakdown(code: string): SizePart[] {
 
 async function copyOutput(): Promise<void> {
   let text: string;
-  if (activeTab.value === "context") text = context.value;
-  else if (activeTab.value === "ir") text = irText.value || irError.value || "";
+  if (activeTab.value === "ir") text = irText.value || irError.value || "";
   else if (activeTab.value === "bytecode") text = bytecodeHex.value || "";
   else if (activeTab.value === "size") {
     text = sizeBreakdown.value
@@ -893,7 +878,6 @@ function reset(): void {
   output.value = "";
   irText.value = "";
   irError.value = "";
-  context.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
@@ -921,7 +905,6 @@ function loadExample(name: string): void {
   output.value = "";
   irText.value = "";
   irError.value = "";
-  context.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
@@ -1042,7 +1025,6 @@ onBeforeUnmount(() => {
   if (inputEditor) inputEditor.dispose();
   if (diffEditor) diffEditor.dispose();
   if (outputEditor) outputEditor.dispose();
-  if (contextEditor) contextEditor.dispose();
 });
 
 function updateDiffEditor(): void {
@@ -1111,28 +1093,6 @@ async function ensureOutputEditor() {
   });
 }
 
-async function ensureContextEditor() {
-  if (activeTab.value !== "context" || !context.value) return;
-  await nextTick();
-  if (!contextEditorEl.value) return;
-  if (contextEditor) {
-    contextEditor.setValue(context.value);
-    return;
-  }
-  const m = await loadMonaco();
-  if (!contextEditorEl.value) return;
-  contextEditor = m.editor.create(contextEditorEl.value, {
-    value: context.value,
-    language: "javascript",
-    readOnly: true,
-    theme: monacoTheme.value,
-    automaticLayout: true,
-    minimap: { enabled: false },
-    fontSize: 13,
-    scrollBeyondLastLine: false,
-  });
-}
-
 watch(output, () => {
   if (!output.value) {
     if (outputEditor) {
@@ -1145,29 +1105,12 @@ watch(output, () => {
   void ensureOutputEditor();
 });
 
-watch(context, () => {
-  if (!context.value) {
-    if (contextEditor) {
-      contextEditor.dispose();
-      contextEditor = null;
-    }
-    return;
-  }
-  if (contextEditor) contextEditor.setValue(context.value);
-  void ensureContextEditor();
-});
-
 watch(activeTab, (tab) => {
   if (tab !== "output" && outputEditor) {
     outputEditor.dispose();
     outputEditor = null;
   }
-  if (tab !== "context" && contextEditor) {
-    contextEditor.dispose();
-    contextEditor = null;
-  }
   void ensureOutputEditor();
-  void ensureContextEditor();
 });
 
 watch(monacoTheme, (theme) => {
@@ -1275,13 +1218,6 @@ onMounted(() => {
             </button>
             <button
               class="bv-pg-tab"
-              :class="{ active: activeTab === 'context' }"
-              @click="activeTab = 'context'"
-            >
-              {{ t.context }}
-            </button>
-            <button
-              class="bv-pg-tab"
               :class="{ active: activeTab === 'stack' }"
               @click="activeTab = 'stack'"
             >
@@ -1330,12 +1266,6 @@ onMounted(() => {
             v-if="activeTab === 'ir'"
             class="bv-pg-code bv-pg-output"
           ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code></pre>
-
-          <div
-            v-if="activeTab === 'context' && context"
-            ref="contextEditorEl"
-            class="bv-pg-monaco bv-pg-output-editor"
-          ></div>
 
           <pre
             v-if="activeTab === 'stack'"
