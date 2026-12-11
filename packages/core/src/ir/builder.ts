@@ -3288,6 +3288,11 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding });
       }
       this.evalCompletionTemp = completion;
+      // 每次执行内联 eval 都是一次独立的 Parse Node 实例：分配独立作用域，
+      // 让模板对象缓存与 eval 之外的代码、以及其它 eval 执行互不共享。
+      if (evalBody.length > 0 || this.analyzed.evalVars?.has(node)) {
+        this.emit({ op: "eval-enter" });
+      }
       // eval 顶层函数声明在 eval 开始时创建（提升），先于任何语句执行。
       for (const stmt of evalBody) {
         const s = asNode(stmt);

@@ -183,6 +183,9 @@ function emitInstruction(
     case "declare-global-var":
       builder.declareGlobalVar(instruction.name);
       return;
+    case "eval-enter":
+      builder.evalEnter();
+      return;
     case "set-proto-literal":
       builder.setProtoLiteral();
       return;

@@ -91,6 +91,8 @@ export type IRInstruction =
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "declare-global-var"; readonly name: string }
+  /** 进入一次内联 eval 的执行：运行时分配独立作用域（模板对象缓存按实例隔离）。 */
+  | { readonly op: "eval-enter" }
   | { readonly op: "set-global-var"; readonly name: string }
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }

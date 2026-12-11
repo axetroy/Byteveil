@@ -1090,8 +1090,19 @@ OP_HANDLERS[38] = (ctx) => {
         ).__bvSuperThisBox = box38;
       }
     }
+    // eval 体里创建的闭包带上本次 eval 的执行编号：在 eval 内联后
+    // 它们与模块里其它函数共用字节码偏移，模板对象缓存需按执行实例区分。
+    if (ctx.frame.evalScope !== undefined) {
+      (handle38 as { __bvEvalScope?: number }).__bvEvalScope =
+        ctx.frame.evalScope;
+    }
     stPush(ctx.frame, handle38);
   }
+};
+
+// EVAL_ENTER：进入一次内联 eval 的执行，分配独立作用域编号。
+OP_HANDLERS[127] = (ctx) => {
+  ctx.frame.evalScope = ++ctx.rt.evalScopeSeq;
 };
 
 OP_HANDLERS[39] = (ctx) => {
@@ -1329,10 +1340,21 @@ OP_HANDLERS[111] = (ctx) => {
   }
 };
 
+/** 模板对象缓存表：eval 代码按执行实例隔离，其余代码共用模块级站点表。 */
+function templateStore(rt: Runtime, frame: VMFrame): Map<number, Value> {
+  if (frame.evalScope === undefined) return rt.templateCache;
+  let store = rt.evalTemplateCache.get(frame.evalScope);
+  if (store === undefined) {
+    store = new Map<number, Value>();
+    rt.evalTemplateCache.set(frame.evalScope, store);
+  }
+  return store;
+}
+
 OP_HANDLERS[112] = (ctx) => {
   {
     const site112 = ctx.r.readOperand();
-    stPush(ctx.frame, ctx.rt.templateCache.get(site112));
+    stPush(ctx.frame, templateStore(ctx.rt, ctx.frame).get(site112));
   }
 };
 
@@ -1340,7 +1362,7 @@ OP_HANDLERS[113] = (ctx) => {
   {
     const site113 = ctx.r.readOperand();
     const tmpl113 = stPop(ctx.frame);
-    ctx.rt.templateCache.set(site113, tmpl113);
+    templateStore(ctx.rt, ctx.frame).set(site113, tmpl113);
     stPush(ctx.frame, tmpl113);
   }
 };
@@ -2050,6 +2072,9 @@ export function pushFrame(
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
     callee: callee,
+    // eval 体里创建的闭包带着创建时的 eval 执行编号，调用时一路继承下去。
+    evalScope: (callee as { __bvEvalScope?: number } | undefined)
+      ?.__bvEvalScope,
     disposeErrors: undefined,
   };
   // 盒子里回指所属构造器帧：箭头经栈帧无法定位词法外层的构造器（中间可能

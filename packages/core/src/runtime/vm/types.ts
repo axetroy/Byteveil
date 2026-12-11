@@ -77,6 +77,8 @@ export interface VMFrame {
   superThisBox?: { initialized: boolean; frame?: VMFrame };
   /** 本帧由 super() 压入（SuperCall 调用父构造器）：返回时才是 BindThisValue。 */
   fromSuperCall?: boolean;
+  /** 本帧所属的内联 eval 执行编号（非 eval 代码为 undefined）。 */
+  evalScope?: number;
   /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */
   pauseAt?: number;
   /**

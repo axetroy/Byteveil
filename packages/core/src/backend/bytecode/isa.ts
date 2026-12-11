@@ -181,6 +181,7 @@ export const OP = {
   ARRAY_PUSH: 125,
   /** 栈顶函数句柄的 name 按固定描述符设置：[fn] → [fn]。操作数为常量池索引。 */
   SET_FUNCTION_NAME: 126,
+  EVAL_ENTER: 127,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -352,6 +353,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   },
   [OP.ARRAY_PUSH]: { name: "ARRAY_PUSH", operand: "none" },
   [OP.SET_FUNCTION_NAME]: { name: "SET_FUNCTION_NAME", operand: "const" },
+  [OP.EVAL_ENTER]: { name: "EVAL_ENTER", operand: "none" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

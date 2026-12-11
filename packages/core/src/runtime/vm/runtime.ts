@@ -92,6 +92,16 @@ export class Runtime {
   nameToFunc: Record<string, number> = {};
   /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
   templateCache = new Map<number, Value>();
+  /**
+   * 内联 eval 每次执行的作用域编号（自增）。
+   *
+   * 规范里模板对象按「Parse Node」缓存：同一次 eval 执行内共享，跨执行不共享。
+   * 内联后的 eval 体属于同一个字节码模块，站点偏移在执行之间是稳定的，
+   * 因此必须再叠一个「eval 执行编号」才能区分不同实例。
+   */
+  evalScopeSeq = 0;
+  /** eval 作用域 → 站点偏移 → 模板对象。 */
+  evalTemplateCache = new Map<number, Map<number, Value>>();
   // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。
   funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
   /**
