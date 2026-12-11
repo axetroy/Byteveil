@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-10T15:11:31.995Z",
+  "generatedAt": "2026-12-11T12:56:00.838Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 15880
+    "pass": 17017
   },
   "byFeature": {
     "assignment": {
@@ -12,23 +12,23 @@
     },
     "destructuring": {
       "total": 6100,
-      "failed": 559
+      "failed": 6
     },
     "generators": {
       "total": 3533,
-      "failed": 97
+      "failed": 1
     },
     "classes": {
       "total": 7523,
-      "failed": 460
+      "failed": 128
     },
     "functions": {
       "total": 1541,
-      "failed": 10
+      "failed": 8
     },
     "objects": {
       "total": 1058,
-      "failed": 52
+      "failed": 16
     },
     "arithmetic": {
       "total": 512,
@@ -44,11 +44,11 @@
     },
     "async": {
       "total": 4623,
-      "failed": 1206
+      "failed": 190
     },
     "logical": {
       "total": 305,
-      "failed": 8
+      "failed": 2
     },
     "syntax-boundaries": {
       "total": 211,
@@ -56,18 +56,18 @@
     },
     "control-flow": {
       "total": 1412,
-      "failed": 4
+      "failed": 3
     },
     "scope": {
       "total": 615,
-      "failed": 20
-    },
-    "comparison": {
-      "total": 394,
-      "failed": 1
+      "failed": 17
     },
     "expression-misc": {
       "total": 24,
+      "failed": 0
+    },
+    "comparison": {
+      "total": 394,
       "failed": 0
     },
     "modules": {
@@ -96,7 +96,7 @@
     },
     "resource-management": {
       "total": 113,
-      "failed": 60
+      "failed": 4
     }
   }
 }
