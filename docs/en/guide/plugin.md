@@ -102,6 +102,26 @@ The plugin picks a runtime entry from the opcodes the output actually uses:
 
 This lets the bundler tree-shake unused handlers. If `runtimeSpecifier` is set explicitly, the plugin respects it and skips automatic composition.
 
+## Options and defaults
+
+| Option                            | Default                         | Description                                                                                                     |
+| --------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `selection`                       | `"annotated"`                   | Only virtualize `@virtualize`-annotated functions; `"auto"` restores "all candidates when nothing is annotated" |
+| `format`                          | `"module"`                      | Only `"module"` is supported; any other value throws                                                            |
+| `sourceType`                      | `"module"`                      | Parse sources as ES modules                                                                                     |
+| `ecmaVersion`                     | `"latest"`                      | Follow the highest version supported by the bundled acorn                                                       |
+| `fallback`                        | `"error"`                       | Fail the build when an annotated function cannot compile; `"native"` keeps the original implementation          |
+| `seed`                            | `undefined` (equivalent to `0`) | Drives opcode numbering and constant-pool shuffling; the same seed yields stable output                         |
+| `compression`                     | `false`                         | LZSS-compress the payload, only when it actually gets smaller                                                   |
+| `functionName`                    | `undefined`                     | Only process functions with that name; takes precedence over `@virtualize`                                      |
+| `runtimeSpecifier`                | `"byteveil/runtime"`            | Override the feature-based runtime entry selection                                                              |
+| `obfuscation.constantPoolShuffle` | `false`                         | Shuffle the constant pool together with `seed`                                                                  |
+| `include`                         | `[/\.(m?js)$/]`                 | Module ids to virtualize                                                                                        |
+| `exclude`                         | `[/node_modules/]`              | Module ids to skip                                                                                              |
+| `test`                            | `undefined`                     | Custom matcher; ignores `include` / `exclude` when set                                                          |
+
+`emitRuntimeImport`, `inlineRuntime`, `runtimeSource`, `bytecode`, `functionId` and `globalCode` are not part of the plugin options type: the runtime `import` is injected by the plugin, and the rest only apply to programmatic calls, so passing them is a type error instead of being silently ignored.
+
 ## Execution order
 
 The plugin joins the build pipeline late, so it always sees transpiled ES module code:

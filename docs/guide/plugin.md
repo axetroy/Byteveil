@@ -102,6 +102,26 @@ byteveilPlugin({ selection: "auto" });
 
 因此打包器可以通过 tree-shaking 去掉未使用的特性处理器。如果显式设置 `runtimeSpecifier`，插件会尊重该值而不做自动组合。
 
+## 选项与默认值
+
+| 选项                              | 默认值                    | 说明                                                                 |
+| --------------------------------- | ------------------------- | -------------------------------------------------------------------- |
+| `selection`                       | `"annotated"`             | 只虚拟化 `@virtualize` 标注的函数；`"auto"` 恢复「无标注即全量候选」 |
+| `format`                          | `"module"`                | 只支持 `"module"`，传其它值直接报错                                  |
+| `sourceType`                      | `"module"`                | 源模块按 ES 模块解析                                                 |
+| `ecmaVersion`                     | `"latest"`                | 跟随内置 acorn 支持的最高版本                                        |
+| `fallback`                        | `"error"`                 | 标注了但编译失败会中断构建；`"native"` 保留原生实现                  |
+| `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定                       |
+| `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                               |
+| `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                        |
+| `runtimeSpecifier`                | `"byteveil/runtime"`      | 覆盖按特性自动组合的运行时入口                                       |
+| `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                             |
+| `include`                         | `[/\.(m?js)$/]`           | 参与虚拟化的模块 id                                                  |
+| `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                        |
+| `test`                            | `undefined`               | 自定义匹配函数，设置后忽略 `include` / `exclude`                     |
+
+`emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：运行时 `import` 由插件按需注入，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
+
 ## 执行顺序
 
 插件以「后置」方式接入构建流程，确保拿到的是已转译完成的 ESM 代码：
