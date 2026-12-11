@@ -1151,7 +1151,15 @@ export class ScopeAnalyzer {
     if (superClass) {
       const prevInClassHeritage = ctx.inClassHeritage;
       ctx.inClassHeritage = true;
-      this.visitExpression(superClass, ctx);
+      // heritage 里的同名标识符必须解析到内部类名绑定（TDZ 期间读取抛
+      // ReferenceError，闭包也捕获该绑定），而不是外层同名变量。
+      const prevScope = ctx.currentScope;
+      ctx.currentScope = classScope;
+      try {
+        this.visitExpression(superClass, ctx);
+      } finally {
+        ctx.currentScope = prevScope;
+      }
       ctx.inClassHeritage = prevInClassHeritage;
       info.superClass = superClass;
     }

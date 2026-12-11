@@ -3549,6 +3549,13 @@ export class IRBuilder {
     const superNode = info.superClass;
     const hasSuper = superNode !== undefined;
 
+    // 命名类的内部类名绑定在整段类定义求值期间未初始化：heritage 里读取它
+    // （如 `class x extends x {}`）必须抛 ReferenceError，闭包也只会在初始化后
+    // 才读到类句柄。初始化在建类句柄之后由 init-binding 完成。
+    if (info.classNameBinding !== undefined) {
+      this.emit({ op: "mark-tdz", binding: info.classNameBinding });
+    }
+
     // 1. 先求值父构造（若有），存入临时槽，供创建原型与静态继承复用。
     let superTemp: BindingId | undefined;
     if (hasSuper) {
