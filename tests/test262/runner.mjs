@@ -166,6 +166,20 @@ if (fileList.length > 0) {
     const rel = relative(languageRoot, absPath).replace(/\\/g, "/");
     const raw = readFileSync(absPath, "utf8");
     const info = parseFrontmatter(raw);
+
+    // 使用 --list 时，直接加载所有列表中的文件，不再经过 shouldSkip 过滤
+    if (fileList.length > 0) {
+      if (filter && !rel.includes(filter)) continue;
+      cases.push({
+        rel,
+        info,
+        groups: [],
+        async: info.flags.includes("async"),
+      });
+      continue;
+    }
+
+    // 以下为目录遍历模式的原有逻辑
     const reason = shouldSkip(rel, raw, info);
     if (reason) {
       skipped[reason] = (skipped[reason] ?? 0) + 1;
