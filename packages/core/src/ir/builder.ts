@@ -4427,7 +4427,11 @@ export class IRBuilder {
           valueNode &&
           isAnonymousFunctionLike(valueNode)
         ) {
-          this.emitSetFunctionNameFromKey(key);
+          // 静态字符串键的方法名可在编译期预计算，避免运行时符号检查、
+          // String() 调用和 getOwnPropertyDescriptor 分支。（getter/setter
+          // 已在前面的 kind !== "init" 分支中 continue，此处 kind 始终为 "init"。）
+          // ClassExpression 的句柄由 compileClass 留在栈顶，可直接复用。
+          this.emit({ op: "set-function-name", value: staticKeyName });
         }
         if (
           staticKeyName === "__proto__" &&

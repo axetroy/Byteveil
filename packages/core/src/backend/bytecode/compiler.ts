@@ -393,6 +393,9 @@ function emitInstruction(
     case "array-push":
       builder.arrayPush();
       return;
+    case "set-function-name":
+      builder.setFunctionName(instruction.value);
+      return;
     case "get-property":
       builder.getProp();
       return;

@@ -164,3 +164,62 @@ describe("计算键数据属性的紧凑写入", () => {
     ).toBe(7);
   });
 });
+
+describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
+  it("方法名不再生成运行时符号检查和 String() 调用", () => {
+    const methods = Array.from(
+      { length: 10 },
+      (_, i) => `m${i}(){return this.p${i}}`,
+    ).join(",");
+    const src = `function f(a){ return {${methods}}; }`;
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(module.code.length).toBeLessThan(300);
+    expect(disassemble(module)).toContain("SET_FUNCTION_NAME");
+    // 旧编码每个方法都会把 "String" 进常量池，新编码不应包含
+    expect(module.constants).not.toContain("String");
+    expect(module.constants).not.toContain("symbol");
+    expect(module.constants).not.toContain("description");
+  });
+
+  it("方法名正确设置并可调用", () => {
+    const src = `function f(){ var o = { m() { return 42; } }; return o.m(); }`;
+    expectVM(src, "f", 42);
+    expectVM(
+      `function f(){ var o = { m: function() { return 7; } }; return o.m(); }`,
+      "f",
+      7,
+    );
+  });
+
+  it("匿名函数表达式方法名由键推断", () => {
+    const src = `function f(){ var o = { named: function(){}, arrow: () => {} }; return [o.named.name, o.arrow.name]; }`;
+    expectVM(src, "f", ["named", "arrow"]);
+  });
+
+  it("有命名函数表达式不覆盖现有 name", () => {
+    const src = `function f(){ var o = { m: function named() { return 1; } }; return o.m.name; }`;
+    expectVM(src, "f", "named");
+  });
+
+  it("Opcode 随机化后 SET_FUNCTION_NAME 仍可执行", () => {
+    const { module } = compile(`function f(){ return {m(){return 3}}; }`, {
+      functionName: "f",
+    });
+    const result = execute(decode(serialize({ ...module, seed: 2026 }))) as {
+      m: () => number;
+    };
+    expect(result.m()).toBe(3);
+  });
+
+  it("数值键和字符串键均正确", () => {
+    expectVM(
+      `function f(){ var o = { 0: "zero", 1: "one" }; return [o[0], o[1]]; }`,
+      "f",
+      ["zero", "one"],
+    );
+    expectVM(`function f(){ var o = { "x-y": 5 }; return o["x-y"]; }`, "f", 5);
+  });
+});

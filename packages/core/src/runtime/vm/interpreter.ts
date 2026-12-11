@@ -858,6 +858,26 @@ OP_HANDLERS[125] = (ctx) => {
   });
 };
 
+// SET_FUNCTION_NAME：栈顶函数句柄的 name 按固定描述符设置：[fn] → [fn]。
+// 与 emitApplyFunctionName 语义一致：仅当 fn 没有自有 name，或 name 的
+// writable 为 false（自动生成的匿名名）时才会覆盖；用户显式定义的
+// writable 为 true 的 name 保留不变。不设置 writable，使其默认为 false。
+OP_HANDLERS[126] = (ctx) => {
+  const name = ctx.module.constants[ctx.r.readOperand()] as string;
+  const fn = stPop(ctx.frame);
+  if (typeof fn === "function") {
+    const desc = Object.getOwnPropertyDescriptor(fn, "name");
+    if (desc === undefined || desc.writable === false) {
+      Object.defineProperty(fn, "name", {
+        value: name,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+  }
+  stPush(ctx.frame, fn);
+};
+
 OP_HANDLERS[34] = (ctx) => {
   stPush(ctx.frame, typeof stPop(ctx.frame));
 };

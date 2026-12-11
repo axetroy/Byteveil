@@ -442,6 +442,13 @@ export class BytecodeBuilder {
     this.emit(OP.ARRAY_PUSH);
     return this;
   }
+
+  /** 设置栈顶函数句柄的 name：[fn] → [fn]，key 为常量池中的字符串。 */
+  setFunctionName(key: Constant): this {
+    this.emit(OP.SET_FUNCTION_NAME);
+    this.emitOperand(this.addConstant(key));
+    return this;
+  }
   typeof_(): this {
     this.emit(OP.TYPEOF);
     return this;

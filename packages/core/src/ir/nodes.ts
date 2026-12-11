@@ -103,6 +103,8 @@ export type IRInstruction =
   | { readonly op: "define-data-property" }
   /** 弹出 [arr, value]，以 arr.length 为键追加元素。 */
   | { readonly op: "array-push" }
+  /** 设置栈顶函数句柄的 name：[fn] → [fn]，操作数为预计算的名称字符串。 */
+  | { readonly op: "set-function-name"; readonly value: Constant }
   | { readonly op: "get-property" }
   | { readonly op: "get-property-const"; readonly key: Constant }
   | {

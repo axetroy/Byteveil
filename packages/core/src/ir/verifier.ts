@@ -39,6 +39,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return -3; // 弹出 obj + key + value
     case "array-push":
       return -2; // 弹出 arr + value
+    case "set-function-name":
+      return 0; // 弹出 fn 并压回同一个 fn，仅副作用设置 name
     case "load-local2":
       return 2;
     case "add-locals":

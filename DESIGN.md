@@ -780,6 +780,12 @@ UTF-16 码元以精确保留孤立代理项。
 计算键与「访问器后同名数据属性」等需要 `defineProperty` 的场景改用
 `DEFINE_DATA_PROPERTY`（栈上取 obj/key/value），省掉逐字段拼装描述符对象。
 
+匿名函数 / 类方法的 name 推断由 `SET_FUNCTION_NAME` 一次完成：操作数为
+预计算的名称常量（静态键直接取键名，无需运行时 String() 转换或
+Symbol 检查），运行时按 SetFunctionName 语义仅在 name 缺失或 writable
+为 false 时覆盖，保留用户显式定义的 name。省掉每个方法约 100 字节的
+运行时名称推断 IR。
+
 含展开元素的参数 / 数组字面量：非展开元素由 `ARRAY_PUSH`（栈上取
 arr/value，以 `arr.length` 为键写入）追加，省掉每次读取 `length` 属性
 与 `set-property` 往返；展开元素仍走迭代器协议。
