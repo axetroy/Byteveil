@@ -71,8 +71,12 @@ export interface VMFrame {
   argumentsObject?: Value;
   /** IteratorStep 失败时为真：next() 抛错不应触发 IteratorClose。 */
   skipIteratorClose?: boolean;
-  /** 箭头函数内正在执行 super()：构造器返回时要把实例回写到派生构造器帧。 */
-  superCallPending?: boolean;
+  /** 二次 super()：父构造器返回后需要补抛 ReferenceError（BindThisValue 失败）。 */
+  pendingSuperError?: boolean;
+  /** 派生构造器的 [[thisBindingStatus]]：箭头闭包捕获同一盒子。 */
+  superThisBox?: { initialized: boolean; frame?: VMFrame };
+  /** 本帧由 super() 压入（SuperCall 调用父构造器）：返回时才是 BindThisValue。 */
+  fromSuperCall?: boolean;
   /** 生成器 prologue 暂停点：reader.pos 到达该值时暂停。 */
   pauseAt?: number;
   /**

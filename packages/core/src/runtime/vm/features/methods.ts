@@ -8,7 +8,7 @@
  * 只是压入一个标记，亦留在核心。
  */
 
-import { stPop, stPush } from "../helpers.js";
+import { isClassHandle, stPop, stPush } from "../helpers.js";
 import type { OpcodeHandler, Value } from "../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
@@ -32,6 +32,11 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: super property access before super() in derived constructor",
       );
     }
+    // MakeSuperPropertyReference：基对象为 null 时 ToObject 抛 TypeError，
+    // 而不是把写入静默丢弃或写到包装对象上。
+    if (home === null || home === undefined) {
+      throw new TypeError("Byteveil VM: cannot set super property on null");
+    }
     const ok98 = Reflect.set(Object(home), key, value, frame.thisValue);
     if (!ok98 && frame.strict) {
       throw new TypeError(
@@ -42,9 +47,25 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       );
     }
   },
-  // LOAD_HOME：压入当前方法的 home 对象（super 解析用）。
+  // LOAD_HOME：压入当前方法的 super 基对象（GetSuperBase）。
+  // 基对象必须现算：类方法句柄的品牌是声明时的原型 / 类句柄，`Object.setPrototypeOf`
+  // 之后 super 的目标要立刻跟着变（为 null 时由 SUPER_GET / SUPER_SET 抛 TypeError）。
+  // 对象字面量的方法用「动态 home」（按接收者取原型），品牌不是所属对象，仍用
+  // 帧上的 homeObject。
   62: (ctx) => {
     const { frame } = ctx;
+    const brand62 = frame.brand;
+    if (
+      brand62 !== undefined &&
+      brand62 !== null &&
+      (typeof brand62 === "object" || typeof brand62 === "function")
+    ) {
+      const dynamicBase = Reflect.getPrototypeOf(brand62);
+      if (isClassHandle(brand62) || dynamicBase === frame.homeObject) {
+        stPush(frame, dynamicBase);
+        return;
+      }
+    }
     stPush(frame, frame.homeObject);
   },
   // MAKE_METHOD：以 home 创建方法句柄。

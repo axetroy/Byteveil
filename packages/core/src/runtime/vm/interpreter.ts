@@ -44,6 +44,110 @@ import type { Runtime } from "./runtime.js";
 const LEXICAL_NOT_FOUND: unique symbol = Symbol("byteveil.lexicalNotFound");
 
 /**
+ * super() / super.x 的「home 所属对象」。
+ *
+ * 规范里 super 的基对象是 GetSuperBase() = GetPrototypeOf(HomeObject)，而 super()
+ * 的构造器是 GetSuperConstructor() = GetPrototypeOf(activeFunction)。两者都必须
+ * 现算：`Object.setPrototypeOf(C, X)` 之后要立刻可见。
+ *
+ * - 派生构造器帧：activeFunction 是类句柄本身（frame.callee）。
+ * - 箭头函数帧：用创建时捕获的所属函数句柄（__bvSuperOwner），因为箭头自己
+ *   没有 [[Prototype]] 语义、也没有 home。
+ * - 其它（方法帧）调用 super() 属语法错误，不提供。
+ */
+function superOwnerOf(frame: VMFrame): Value {
+  const callee = frame.callee as
+    { __bvSuperOwner?: Value; __byteveilVM?: boolean } | undefined;
+  if (frame.isArrow) return callee?.__bvSuperOwner;
+  if (frame.isConstruct === true) return callee;
+  return undefined;
+}
+
+/**
+ * 当前帧的 this 是否已经绑定（[[thisBindingStatus]] === "initialized"）。
+ * 构造器帧看自己的 constructResult；箭头函数看词法外层的派生构造器帧，
+ * 若该构造器已经返回（箭头逃逸后调用），this 必然已绑定。
+ */
+function superThisInitialized(frame: VMFrame, frames: VMFrame[]): boolean {
+  if (!frame.isArrow) {
+    const box = frame.superThisBox;
+    if (box !== undefined) return box.initialized;
+    return frame.derived === true && frame.constructResult !== undefined;
+  }
+  // 箭头函数没有自己的 this 绑定状态：读创建时捕获的构造器盒子。
+  const captured = (
+    frame.callee as { __bvSuperThisBox?: { initialized: boolean } } | undefined
+  )?.__bvSuperThisBox;
+  if (captured !== undefined) return captured.initialized;
+  for (let ai = frames.length - 2; ai >= 0; ai--) {
+    const ancestor = frames[ai]!;
+    if (ancestor.derived) {
+      const box = ancestor.superThisBox;
+      return box !== undefined
+        ? box.initialized
+        : ancestor.constructResult !== undefined;
+    }
+    if (!ancestor.isArrow) break;
+  }
+  return true;
+}
+
+/** 记录 this 已绑定（BindThisValue 成功）：派生构造器与捕获其环境的箭头共享。 */
+function markThisInitialized(frame: VMFrame): void {
+  const box = frame.superThisBox;
+  if (box !== undefined) {
+    box.initialized = true;
+  }
+}
+
+/**
+ * 本次 super() 绑定的是哪个帧的 this。
+ *
+ * 派生构造器帧就是它自己；箭头函数没有自己的 this，绑定的是创建时所属的
+ * 派生构造器帧 —— 该帧可能被任意调用帧隔开（例如箭头逃逸后由迭代器的
+ * return() 调用），因此只能从共享盒子的回指取，不能沿栈帧上溯。
+ */
+function superBindTarget(frame: VMFrame): VMFrame | undefined {
+  if (frame.derived) return frame;
+  return frame.superThisBox?.frame;
+}
+
+/**
+ * super() 压入的父构造器帧返回：BindThisValue 成功。
+ *
+ * 把实例回写到派生构造器帧的 constructResult（父帧无显式返回值时据此判定
+ * "已调用 super()"，super 属性访问也据此判定 this 已可用），并标记 this 已绑定。
+ * 只有 fromSuperCall 为真的帧才会触发：派生构造器体内任意函数（例如 for-of
+ * 的 next()）返回时也回到同一帧，若一并标记就会把 this 误判为已绑定，导致
+ * 之后的 super() 被当成二次调用抛 ReferenceError。
+ */
+function applySuperCallBind(
+  finished: VMFrame,
+  resuming: VMFrame,
+  rv: Value,
+): void {
+  if (finished.fromSuperCall !== true) return;
+  const bind = superBindTarget(resuming);
+  if (bind !== undefined && bind.constructResult === undefined) {
+    bind.constructResult = rv;
+    markThisInitialized(bind);
+  }
+}
+
+/** 记录「父构造器返回后再抛 ReferenceError」：二次 super() 的 BindThisValue 失败。 */
+function markPendingSuperError(frame: VMFrame): void {
+  frame.pendingSuperError = true;
+}
+
+function throwPendingSuperErrorIfAny(frame: VMFrame): void {
+  if (frame.pendingSuperError !== true) return;
+  frame.pendingSuperError = false;
+  throw new ReferenceError(
+    "Byteveil VM: super() called after this was initialized",
+  );
+}
+
+/**
  * 表驱动 Opcode 分发上下文。每次 while 循环迭代开始时刷新 frame / reader，
  * 使所有 Opcode 处理器共享同一套状态，避免在 switch 分支中重复读取。
  */
@@ -691,27 +795,6 @@ OP_HANDLERS[20] = (ctx) => {
   }
 };
 
-/** 箭头函数内的 super()：把返回的实例回写到最近的派生构造器帧。 */
-function propagateArrowSuperResult(
-  frames: VMFrame[],
-  parent: VMFrame,
-  rv: Value,
-): void {
-  if (!parent.superCallPending) return;
-  parent.superCallPending = false;
-  parent.constructResult = rv;
-  for (let ai = frames.length - 2; ai >= 0; ai--) {
-    const ancestor = frames[ai]!;
-    if (ancestor.derived) {
-      if (ancestor.constructResult === undefined) {
-        ancestor.constructResult = rv;
-      }
-      break;
-    }
-    if (!ancestor.isArrow) break;
-  }
-}
-
 OP_HANDLERS[21] = (ctx) => {
   {
     let rv;
@@ -743,26 +826,27 @@ OP_HANDLERS[21] = (ctx) => {
             ? ctx.frame.constructResult
             : exp;
     }
+    const finishedFrame = ctx.frame;
     ctx.frames.length--;
+    const resuming =
+      ctx.frames.length > 0 ? ctx.frames[ctx.frames.length - 1]! : undefined;
+    // 二次 super()：父构造器已经执行完，现在回到（或退出）调用方再抛
+    // ReferenceError —— BindThisValue 在构造之后才失败，且必须能被派生
+    // 构造器体内的 try/catch 捕获。这里不把返回值压回调用方：抛错路径上
+    // 调用方栈必须是干净的，异常处理只会压入错误对象本身。
+    if (resuming !== undefined) throwPendingSuperErrorIfAny(resuming);
+    throwPendingSuperErrorIfAny(finishedFrame);
+    if (resuming !== undefined) stPush(resuming, rv);
     // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
     // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
-    if (ctx.frame.isConstruct === true && isDerivedReturn(rv)) {
+    if (finishedFrame.isConstruct === true && isDerivedReturn(rv)) {
       throw new TypeError(
         "Byteveil VM: derived constructor may only return an object or undefined",
       );
     }
-    if (ctx.frames.length > 0) {
-      const parent = ctx.frames[ctx.frames.length - 1]!;
-      stPush(parent, rv);
-      // 超类构造器帧返回时，把其实例回写到父帧（派生构造器）的
-      // constructResult，避免在父帧无显式返回值时误判"未调用 super()"，
-      // 以及避免 super 属性访问误判"super() 尚未调用"。
-      // 普通函数在 super() 之前设置的 constructResult 会被 SUPER_CALL 重设，
-      // 故只在 constructResult 仍为 undefined 时回写是安全的。
-      if (parent.derived && parent.constructResult === undefined) {
-        parent.constructResult = rv;
-      }
-      propagateArrowSuperResult(ctx.frames, parent, rv);
+    if (resuming !== undefined) {
+      // 超类构造器帧返回时把实例回写到派生构造器帧：这才是 BindThisValue。
+      applySuperCallBind(finishedFrame, resuming, rv);
     } else {
       ctx.returnValue = rv;
       return "return";
@@ -984,15 +1068,36 @@ OP_HANDLERS[38] = (ctx) => {
     const f38 = ctx.r.readOperand();
     const isArrow38 = (ctx.module.functions[f38]!.flags & 8) !== 0;
     ctx.rt.funcEnvByFid[f38] = ctx.frame.environment;
-    stPush(
-      ctx.frame,
-      ctx.rt.makeFunction(
-        f38,
-        ctx.frame.environment,
-        isArrow38 ? ctx.frame.homeObject : undefined,
-        ctx.frame.brand,
-      ),
+    const handle38 = ctx.rt.makeFunction(
+      f38,
+      ctx.frame.environment,
+      isArrow38 ? ctx.frame.homeObject : undefined,
+      ctx.frame.brand,
     );
+    // 箭头函数的 super() 属于创建它的方法/构造器：把所属函数句柄随闭包带走，
+    // 否则逃逸后调用时拿不到 GetSuperConstructor() 需要的那条原型链。
+    if (isArrow38) {
+      const owner38 =
+        ctx.frame.isConstruct === true
+          ? ctx.frame.callee
+          : ((ctx.frame.callee as { __bvSuperOwner?: Value } | undefined)
+              ?.__bvSuperOwner ?? ctx.frame.callee);
+      if (owner38 !== undefined) {
+        (handle38 as { __bvSuperOwner?: Value }).__bvSuperOwner = owner38;
+      }
+      const box38 =
+        ctx.frame.superThisBox ??
+        (
+          ctx.frame.callee as
+            { __bvSuperThisBox?: { initialized: boolean } } | undefined
+        )?.__bvSuperThisBox;
+      if (box38 !== undefined) {
+        (
+          handle38 as { __bvSuperThisBox?: { initialized: boolean } }
+        ).__bvSuperThisBox = box38;
+      }
+    }
+    stPush(ctx.frame, handle38);
   }
 };
 
@@ -1116,55 +1221,81 @@ OP_HANDLERS[76] = (ctx) => {
 
 OP_HANDLERS[73] = (ctx) => {
   {
-    // 箭头函数本身没有 derived 环境，super() 初始化的是词法外层的派生构造器。
-    if (ctx.frame.isArrow) ctx.frame.superCallPending = true;
     const scargc = ctx.r.readOperand();
     const scargv = stTakeTop(ctx.frame, scargc);
-    const sccallee = stPop(ctx.frame);
+    const stackedCallee = stPop(ctx.frame);
     let scthis = stPop(ctx.frame);
     // 箭头函数没有自己的 this：编译期把它当作 undefined 传入，super() 需要
-    // 沿词法链取派生构造器的 this，否则超类构造器拿不到新建的实例。
-    if ((scthis === undefined || scthis === null) && ctx.frame.isArrow) {
-      for (let ai = ctx.frames.length - 2; ai >= 0; ai--) {
-        const ancestor = ctx.frames[ai]!;
-        if (ancestor.derived) {
-          scthis = ancestor.thisValue;
-          break;
-        }
-        if (!ancestor.isArrow) break;
-      }
+    // 取词法外层派生构造器的 this，否则超类构造器拿不到新建的实例。
+    const bindTarget = superBindTarget(ctx.frame);
+    if ((scthis === undefined || scthis === null) && bindTarget !== undefined) {
+      scthis = bindTarget.thisValue;
     }
+    // super() 的构造器是 GetSuperConstructor()：构造函数的 [[Prototype]] 的当前值，
+    // 而不是编译期/类定义时缓存的父类。Object.setPrototypeOf(C, X) 必须被观察到。
+    const scowner = superOwnerOf(ctx.frame);
+    const sccallee =
+      scowner !== undefined
+        ? Reflect.getPrototypeOf(Object(scowner))
+        : stackedCallee;
     // SuperCall 在构造父类之后才检查 this 是否已初始化（重复 super()
     // 或经箭头函数晚调用）：父构造仍会被调用，随后抛 ReferenceError。
-    const thisWasInitialized = ctx.frame.constructResult !== undefined;
-    if (isClassHandle(sccallee) && CLASS_META.get(sccallee)!.ctor !== NO_NAME) {
-      const smeta = CLASS_META.get(sccallee)!;
-      const schome = Object.getPrototypeOf(sccallee.prototype);
+    const thisWasInitialized = superThisInitialized(ctx.frame, ctx.frames);
+
+    if (
+      isClassHandle(sccallee) &&
+      CLASS_META.get(sccallee as object)!.ctor !== NO_NAME
+    ) {
+      const smeta = CLASS_META.get(sccallee as object)!;
+      // 二次 super() 仍要构造：用一个全新的接收者，避免把父类私有品牌
+      // 重复装到已初始化的 this 上（原生这里是 Construct 出来的新对象）。
+      const receiver = thisWasInitialized
+        ? Object.create(
+            (ctx.frame.newTarget as { prototype?: object } | undefined)
+              ?.prototype ?? (sccallee as { prototype: object }).prototype,
+          )
+        : scthis;
+      const schome = Object.getPrototypeOf(
+        (sccallee as { prototype: object }).prototype,
+      );
       const scmeta = ctx.module.functions[smeta.ctor];
       pushFrame(
         ctx.frames,
         ctx.module,
         smeta.ctor,
-        scthis,
+        receiver,
         scargv,
         smeta.ctorEnv,
         schome,
         ctx.frame.newTarget,
         undefined,
         undefined,
-        sccallee.prototype,
+        (sccallee as { prototype: object }).prototype,
         sccallee,
       );
       ctx.frames[ctx.frames.length - 1]!.constructResult =
-        (scmeta!.flags & 16) !== 0 ? undefined : scthis;
-    } else if (typeof sccallee === "function") {
+        (scmeta!.flags & 16) !== 0 ? undefined : receiver;
+      ctx.frames[ctx.frames.length - 1]!.fromSuperCall = true;
+      if (thisWasInitialized) {
+        // 父构造器在独立帧里执行，这里先埋下错误，等它返回、控制权回到
+        // 当前帧时再抛（BindThisValue 失败），这样派生构造器体内的 try/catch
+        // 才能捕获，且父构造器的副作用已经发生。
+        markPendingSuperError(ctx.frame);
+      }
+      return;
+    }
+    if (typeof sccallee === "function") {
       const scres = Reflect.construct(
         sccallee,
         scargv,
         ctx.frame.newTarget || sccallee,
       );
-      ctx.frame.thisValue = scres;
-      ctx.frame.constructResult = scres;
+      if (!thisWasInitialized) {
+        const bind = bindTarget ?? ctx.frame;
+        bind.thisValue = scres;
+        bind.constructResult = scres;
+        markThisInitialized(bind);
+      }
       stPush(ctx.frame, scres);
     } else {
       stPush(ctx.frame, callHost(sccallee, scthis, scargv));
@@ -1900,7 +2031,7 @@ export function pushFrame(
   );
   reader.operandWidth = module.operandWidth;
   // frames 是零原型数组，下标写入同样安全，且省掉一次自带 push 的字典属性查找。
-  frames[frames.length] = {
+  const newFrame: VMFrame = {
     reader,
     environment: { parent: captured, cells: cells },
     stack: createOperandStack(),
@@ -1913,11 +2044,27 @@ export function pushFrame(
     newTarget: newTarget,
     isArrow: (fn.flags & 8) !== 0,
     derived: (fn.flags & 16) !== 0,
+    // 派生构造器的 [[thisBindingStatus]]：箭头闭包带走同一个盒子，逃逸后
+    // 调用 super() 也能看到「this 已经绑定」。
+    superThisBox:
+      (fn.flags & 16) !== 0
+        ? { initialized: false }
+        : (
+            callee as
+              | { __bvSuperThisBox?: { initialized: boolean; frame?: VMFrame } }
+              | undefined
+          )?.__bvSuperThisBox,
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
     callee: callee,
     disposeErrors: undefined,
   };
+  // 盒子里回指所属构造器帧：箭头经栈帧无法定位词法外层的构造器（中间可能
+  // 夹着任意调用帧，例如迭代器的 return()），只能靠盒子自己记住。
+  if (newFrame.superThisBox !== undefined && newFrame.derived) {
+    newFrame.superThisBox.frame = newFrame;
+  }
+  frames[frames.length] = newFrame;
 }
 
 /**
@@ -2001,7 +2148,7 @@ export function* run(
       if (frames.length > 0) {
         const parent = frames[frames.length - 1]!;
         stPush(parent, ev);
-        propagateArrowSuperResult(frames, parent, ev);
+        applySuperCallBind(frame, parent, ev);
       } else {
         return ev;
       }
@@ -2612,6 +2759,11 @@ export function* run(
             fr.disposeErrors = undefined;
             completedErr = foldDisposeErrors(rt, err, pending) ?? err;
           }
+          // 异常可能从表达式求值中途抛出，此时帧的操作数栈上还留着
+          // 已求值的部分操作数（例如 `f(a, boom())` 的接收者与已算好的实参）。
+          // 处理器入口只认栈顶的异常值，故先把栈清空再压入，否则残留值会被
+          // 后续 RETURN 当成返回值读走（严格模式下 `h()` 曾因此返回 `1`）。
+          fr.sp = 0;
           stPush(fr, completedErr);
           fr.reader.pos = entry.handler;
           handled = true;
@@ -2688,7 +2840,7 @@ export function runSync(
       if (frames.length > 0) {
         const parent = frames[frames.length - 1]!;
         stPush(parent, ev);
-        propagateArrowSuperResult(frames, parent, ev);
+        applySuperCallBind(frame, parent, ev);
       } else {
         return ev;
       }
@@ -2944,6 +3096,11 @@ export function runSync(
             fr.disposeErrors = undefined;
             completedErr = foldDisposeErrors(rt, err, pending) ?? err;
           }
+          // 异常可能从表达式求值中途抛出，此时帧的操作数栈上还留着
+          // 已求值的部分操作数（例如 `f(a, boom())` 的接收者与已算好的实参）。
+          // 处理器入口只认栈顶的异常值，故先把栈清空再压入，否则残留值会被
+          // 后续 RETURN 当成返回值读走（严格模式下 `h()` 曾因此返回 `1`）。
+          fr.sp = 0;
           stPush(fr, completedErr);
           fr.reader.pos = entry.handler;
           handled = true;

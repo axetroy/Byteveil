@@ -21,3 +21,8 @@
 - 函数句柄标记改为自有属性判定（`Object.hasOwn`）：以句柄为原型的普通对象不再被误判为 VM 句柄，`new F()` 且 `F.prototype = 函数` 的实例调用时按原生抛 TypeError
 - 全局代码的 var / 函数绑定读取改走全局对象属性（与写入保持同一存储）：`this.x = 1; var x;` 之后标识符不再读到环境 Cell 里的 undefined；严格模式下 `x = (delete globalThis.x, 1)` 在 PutValue 阶段重新检查存在性并抛 ReferenceError
 - DECLARE_GLOBAL_VAR 不再抹掉已存在的属性值：对 contextified 宿主全局做部分 defineProperty 会把 `eval` 之类内建定义成 undefined，现在按原描述符完整重建，缺失时按宿主词法环境播种
+- super 的基对象与构造器改为每次现算（GetSuperBase / GetSuperConstructor）：`Object.setPrototypeOf(C, X)` 之后 `super()` 与 `super.x` 立刻跟随新原型，对象字面量方法仍按接收者取原型（品牌不是所属对象时退回 home）
+- `super.x = v` 在基对象为 null/undefined 时按 ToObject 语义抛 TypeError
+- 二次 `super()` 改为父构造器确实执行、再抛 ReferenceError（BindThisValue 在构造之后失败），错误可被派生构造器体内的 try/catch 捕获；派生构造器与捕获其环境的箭头闭包共享 [[thisBindingStatus]] 盒子，箭头逃逸后调用 `super()` 也能正确判定 this 是否已绑定
+- 只有 super() 压入的父构造器帧返回时才标记 this 已绑定：派生构造器体内任意函数（如 for-of 的 next()）返回不再把 this 误判为已绑定
+- 异常展开到处理器入口时清空操作数栈：表达式求值中途抛错残留的操作数不再被后续 return 当成返回值（严格模式下 `try { f(1, boom()) } catch {}` 曾让函数返回 `1`）
