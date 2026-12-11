@@ -1,13 +1,29 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
+
+const TRANSFORM_DIST = new URL("../dist/transform.js", import.meta.url);
+const LOADER = new URL("../loader.cjs", import.meta.url);
 
 /** `loader.cjs` 是 CJS 包装，内部动态 import 构建产物 `dist/transform.js`。 */
 const loader = require("../loader.cjs") as {
   call: (context: unknown, source: string) => void;
 };
+
+beforeAll(() => {
+  // 只跑本包测试、没走仓库级 globalSetup 时，产物可能还没构建；
+  // 直接给出可执行的提示，而不是让用例报 ERR_MODULE_NOT_FOUND。
+  if (!existsSync(TRANSFORM_DIST)) {
+    throw new Error(
+      `missing ${fileURLToPath(TRANSFORM_DIST)}; run \`pnpm --filter @byteveil/plugin build\` first`,
+    );
+  }
+  expect(existsSync(LOADER)).toBe(true);
+});
 
 interface LoaderResult {
   readonly code: string;
