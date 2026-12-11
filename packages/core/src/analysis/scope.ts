@@ -1947,9 +1947,22 @@ export class ScopeAnalyzer {
         ctx.currentScope = switchScope;
         const cases = field(node, "cases");
         if (Array.isArray(cases)) {
-          for (const item of cases) {
-            const caseNode = asNode(item);
-            if (!caseNode || caseNode.type !== "SwitchCase") continue;
+          const caseNodes = cases
+            .map(asNode)
+            .filter(
+              (item): item is Node => !!item && item.type === "SwitchCase",
+            );
+          // CaseBlock 的所有 case 共享一个词法作用域，绑定在进入块时就已实例化
+          // （TDZ）。因此必须在求值任何 case 选择器之前预声明全部 let/const，
+          // 否则选择器里的闭包会解析到外层同名变量。
+          for (const caseNode of caseNodes) {
+            const consequent = field(caseNode, "consequent");
+            if (Array.isArray(consequent)) {
+              this.hoistFunctions(consequent, ctx);
+              this.hoistLexical(consequent, ctx);
+            }
+          }
+          for (const caseNode of caseNodes) {
             this.visitExpression(asNode(field(caseNode, "test")), ctx);
             this.visitStatements(field(caseNode, "consequent"), ctx, false);
           }
@@ -1989,8 +2002,10 @@ export class ScopeAnalyzer {
     ) {
       return false;
     }
+    // 直接 eval 只使用第一个实参，其余实参仍会被求值（为副作用）后丢弃，
+    // 因此多实参形式同样可以内联。
     const args = field(node, "arguments");
-    if (!Array.isArray(args) || args.length !== 1) return false;
+    if (!Array.isArray(args) || args.length < 1) return false;
     const arg = asNode(args[0]);
     if (arg?.type !== "Literal" || typeof field(arg, "value") !== "string") {
       return false;

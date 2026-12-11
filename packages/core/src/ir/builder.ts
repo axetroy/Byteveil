@@ -1944,6 +1944,10 @@ export class IRBuilder {
       }
     }
 
+    // 首轮迭代也在独立绑定上进行：初始化器所在的绑定与循环体的绑定分开，
+    // 初始化阶段创建的闭包看到初值，而 test / body 中的赋值不影响它。
+    if (init?.type === "VariableDeclaration") this.emitLoopFreshBindings(init);
+
     const testBlock = this.newBlock();
     const bodyBlock = this.newBlock();
     const updateBlock = this.newBlock();
@@ -1960,9 +1964,6 @@ export class IRBuilder {
     }
 
     this.start(bodyBlock.id);
-    // for (let i = ...) / for (const i = ...) 的循环变量每轮迭代拥有独立绑定：
-    // 闭包捕获的是本轮绑定，而非共享的单一变量。
-    if (init?.type === "VariableDeclaration") this.emitLoopFreshBindings(init);
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
     if (label)
@@ -1979,6 +1980,10 @@ export class IRBuilder {
       this.terminate({ op: "jump", target: updateBlock.id });
 
     this.start(updateBlock.id);
+    // for (let i = ...) / for (const i = ...) 的循环变量每轮迭代拥有独立绑定。
+    // 刷新必须发生在 update 表达式之前：增量写在新的 Cell 上，本轮循环体创建的
+    // 闭包仍指向旧 Cell，因此捕获的是本轮未自增的值（for-of/in 在体内刷新）。
+    if (init?.type === "VariableDeclaration") this.emitLoopFreshBindings(init);
     const update = asNode(field(node, "update"));
     if (update) {
       this.compileExpression(update);
@@ -3196,6 +3201,12 @@ export class IRBuilder {
         this.start(this.newBlock().id);
         this.emit({ op: "push-undefined" });
         return;
+      }
+      // 多余实参（只用于副作用）按实参顺序先求值：直接 eval 只取第一个实参
+      // 作为源码，但所有实参都会在 eval 之前求值。
+      for (let ai = 1; ai < list.length; ai++) {
+        this.compileExpression(asNode(list[ai])!);
+        this.emit({ op: "pop" });
       }
       const previous = this.evalCompletionTemp;
       const completion = this.newTemp();
