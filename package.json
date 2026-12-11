@@ -18,7 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:262": "node tests/test262/runner.mjs --list tests/test262/valid-list.txt",
+    "test:262": "node tests/test262/runner.mjs",
     "test:262:vm": "node tests/test262/runner.mjs --mode vm",
     "bench": "node benchmarks/bench.mjs",
     "bench:suite": "node benchmarks/bench-suite.mjs",

@@ -32,7 +32,12 @@ const limit = Number(option("limit", "0")) || 0;
 const offset = Number(option("offset", "0")) || 0;
 const baselineFile = option("baseline", "");
 const updateBaselineFile = option("update-baseline", "");
-const listFile = option("list", "");
+let listFile = option("list", "");
+
+// 自动检测默认列表文件：tests/test262/valid-list.txt
+if (!listFile && existsSync(join(repo, "tests", "test262", "valid-list.txt"))) {
+  listFile = join(repo, "tests", "test262", "valid-list.txt");
+}
 
 if (!existsSync(languageRoot)) {
   console.error("找不到 Test262 子模块，请先执行：git submodule update --init test262");
@@ -65,12 +70,16 @@ function parseFrontmatter(source) {
   };
 }
 
-/** 读取本仓库维护的轻量语法分组（features.yml）。 */
+/** 读取本仓库维护的轻量语法分组（features.yml）。
+ * 如果文件不存在（列表模式下不需要），返回空 Map。
+ */
 function parseFeatureGroups() {
   const groups = new Map();
+  const featuresPath = join(here, "features.yml");
+  if (!existsSync(featuresPath)) return groups;
   let current = null;
   let section = "";
-  for (const line of readFileSync(join(here, "features.yml"), "utf8").split("\n")) {
+  for (const line of readFileSync(featuresPath, "utf8").split("\n")) {
     const name = /^\s*- name:\s*(.+?)\s*$/.exec(line);
     if (name) {
       current = { name: name[1], paths: [], tags: [] };
