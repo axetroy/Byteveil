@@ -138,7 +138,12 @@ OP_HANDLERS[5] = (ctx) => {
         ctx.frame,
         ctx.rt.getGlobalFunction(
           fid5,
-          ctx.rt.funcEnvByFid[fid5] ?? ctx.frame.environment,
+          // 入口函数（fid 0）没有外层函数，定义环境应为空。若回退到当前帧环境，
+          // 每次递归都会得到不同的 env，句柄缓存永不命中（采样里是主要热点）。
+          // 其它 fid 仍回退当前帧环境，保持既有闭包语义。
+          fid5 === 0
+            ? undefined
+            : (ctx.rt.funcEnvByFid[fid5] ?? ctx.frame.environment),
         ),
       );
     } else if (gname in ctx.rt.globals) {
@@ -1782,7 +1787,11 @@ export function* run(
               frame,
               rt.getGlobalFunction(
                 fid5,
-                rt.funcEnvByFid[fid5] ?? frame.environment,
+                // 入口函数（fid 0）没有外层函数，定义环境应为空；回退当前帧
+                // 环境会让每次递归的 env 都不同，句柄缓存永不命中。
+                fid5 === 0
+                  ? undefined
+                  : (rt.funcEnvByFid[fid5] ?? frame.environment),
               ),
             );
           } else if (gname in rt.globals) {
@@ -2508,7 +2517,11 @@ export function runSync(
               frame,
               rt.getGlobalFunction(
                 fid5,
-                rt.funcEnvByFid[fid5] ?? frame.environment,
+                // 入口函数（fid 0）没有外层函数，定义环境应为空；回退当前帧
+                // 环境会让每次递归的 env 都不同，句柄缓存永不命中。
+                fid5 === 0
+                  ? undefined
+                  : (rt.funcEnvByFid[fid5] ?? frame.environment),
               ),
             );
           } else if (gname in rt.globals) {

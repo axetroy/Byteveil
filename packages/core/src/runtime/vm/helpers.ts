@@ -3,7 +3,10 @@
  * 运行时内部辅助：栈操作、类型判断、私有品牌、宿主调用与查找。
  */
 
-import type { BytecodeModule } from "../../backend/bytecode/container.js";
+import type {
+  BytecodeModule,
+  ExceptionEntry,
+} from "../../backend/bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import { CLASS_META } from "./types.js";
 import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
@@ -516,15 +519,47 @@ export function resolveCell(
   return cell;
 }
 
+/**
+ * 异常处理器索引缓存：按 functionId 分桶。
+ *
+ * 原实现每次异常都线性扫描整张 module.exceptions 表；深调用栈的异常密集型代码
+ * 会反复扫描与当前帧无关的条目。索引在首次查找时按需构建（无异常则不付成本），
+ * 以 module 为键缓存，module 回收后随之失效。
+ */
+const handlerBuckets = new WeakMap<
+  BytecodeModule,
+  Map<number, readonly ExceptionEntry[]>
+>();
+
+function getHandlerBucket(
+  module: BytecodeModule,
+  functionId: number,
+): readonly ExceptionEntry[] | undefined {
+  let byFn = handlerBuckets.get(module);
+  if (byFn === undefined) {
+    const building = new Map<number, ExceptionEntry[]>();
+    for (const entry of module.exceptions) {
+      const list = building.get(entry.functionId);
+      if (list === undefined) building.set(entry.functionId, [entry]);
+      else list.push(entry);
+    }
+    byFn = building;
+    handlerBuckets.set(module, byFn);
+  }
+  return byFn.get(functionId);
+}
+
 export function findHandler(
   module: BytecodeModule,
   functionId: number,
   ip: number,
   skipCatch = false,
 ): { handler: number } | undefined {
-  for (let i = 0; i < module.exceptions.length; i++) {
-    const e = module.exceptions[i]!;
-    if (e.functionId === functionId && ip >= e.start && ip < e.end) {
+  const bucket = getHandlerBucket(module, functionId);
+  if (bucket === undefined) return undefined;
+  for (let i = 0; i < bucket.length; i++) {
+    const e = bucket[i]!;
+    if (ip >= e.start && ip < e.end) {
       // 完成信号（如生成器 .return()）不能被 JS catch 捕获，只能进入
       // finally / 迭代器关闭等清理处理器。
       if (skipCatch && e.kind === "catch") continue;
