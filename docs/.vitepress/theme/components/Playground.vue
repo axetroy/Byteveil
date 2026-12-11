@@ -62,6 +62,8 @@ const labels = computed(() =>
         running: "运行中…",
         copy: "复制产物",
         copied: "已复制",
+        download: "下载产物",
+        retry: "重试",
         reset: "重置示例",
         input: "输入（JavaScript）",
         output: "虚拟化产物",
@@ -124,6 +126,8 @@ const labels = computed(() =>
         running: "Running…",
         copy: "Copy output",
         copied: "Copied",
+        download: "Download output",
+        retry: "Retry",
         reset: "Reset example",
         input: "Input (JavaScript)",
         output: "Virtualized output",
@@ -419,6 +423,7 @@ let inputEditor: MonacoEditorLike | null = null;
 let diffEditor: MonacoDiffEditorLike | null = null;
 let outputEditor: MonacoEditorLike | null = null;
 let monacoModule: MonacoModuleLike | null = null;
+let handleKeyDown: ((e: KeyboardEvent) => void) | null = null;
 let updatingFromEditor = false;
 let updatingFromSource = false;
 const selectedExample = ref(examples[0]!.name);
@@ -954,6 +959,42 @@ async function copyOutput(): Promise<void> {
   }
 }
 
+async function downloadOutput(): Promise<void> {
+  if (!output.value) return;
+  try {
+    const blob = new Blob([output.value], { type: "application/javascript" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `byteveil-output-${Date.now()}.js`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch {
+    /* 下载失败时忽略。 */
+  }
+}
+
+async function retryLoad(): Promise<void> {
+  loadError.value = "";
+  error.value = "";
+  output.value = "";
+  logs.value = [];
+  ready.value = false;
+  try {
+    const [core, runtime] = await Promise.all([
+      import("byteveil"),
+      import("byteveil/runtime"),
+    ]);
+    obfuscateFn = core.obfuscate as ObfuscateFn;
+    createRuntimeFn = runtime.createRuntime as CreateRuntimeFn;
+    ready.value = true;
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : t.value.loadFailed;
+  }
+}
+
 function reset(): void {
   const ex = examples.find((e) => e.name === selectedExample.value);
   if (ex) source.value = ex.code;
@@ -1079,6 +1120,17 @@ onMounted(async () => {
   }
 });
 
+handleKeyDown = (e: KeyboardEvent) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    void run();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === "c") {
+    e.preventDefault();
+    void copyOutput();
+  }
+};
+
 onMounted(async () => {
   document.body.classList.add("bv-playground-page");
   const m = await loadMonaco();
@@ -1100,6 +1152,8 @@ onMounted(async () => {
       scheduleAutoRun();
     });
   }
+
+  window.addEventListener("keydown", handleKeyDown);
 });
 
 onBeforeUnmount(() => {
@@ -1107,6 +1161,7 @@ onBeforeUnmount(() => {
   if (inputEditor) inputEditor.dispose();
   if (diffEditor) diffEditor.dispose();
   if (outputEditor) outputEditor.dispose();
+  if (handleKeyDown) window.removeEventListener("keydown", handleKeyDown);
 });
 
 function updateDiffEditor(): void {
@@ -1243,12 +1298,15 @@ onMounted(() => {
       :busy="busy"
       :ready="ready"
       :copied="copied"
+      :loadFailed="!!loadError"
       :output="output"
       :examples="examples"
       v-model:selectedExample="selectedExample"
       @run="run"
       @copy="copyOutput"
+      @download="downloadOutput"
       @reset="reset"
+      @retry="retryLoad"
     />
 
     <p v-if="!ready" class="bv-pg-hint">

@@ -17,6 +17,8 @@ interface Labels {
   copy: string;
   copied: string;
   reset: string;
+  download: string;
+  retry: string;
 }
 
 interface Emits {
@@ -32,6 +34,8 @@ interface Emits {
   (e: "run"): void;
   (e: "copy"): void;
   (e: "reset"): void;
+  (e: "download"): void;
+  (e: "retry"): void;
 }
 
 const props = defineProps<{
@@ -47,6 +51,7 @@ const props = defineProps<{
   busy: boolean;
   ready: boolean;
   copied: boolean;
+  loadFailed: boolean;
   output: string;
   examples: { name: string; desc: string }[];
   selectedExample: string;
@@ -207,8 +212,24 @@ const selectedExampleLabel = computed(
       >
         {{ copied ? labels.copied : labels.copy }}
       </button>
+      <button
+        class="bv-pg-button"
+        type="button"
+        :disabled="!output"
+        @click="$emit('download')"
+      >
+        {{ labels.download }}
+      </button>
       <button class="bv-pg-button" type="button" @click="$emit('reset')">
         {{ labels.reset }}
+      </button>
+      <button
+        v-if="loadFailed"
+        class="bv-pg-button"
+        type="button"
+        @click="$emit('retry')"
+      >
+        {{ labels.retry }}
       </button>
     </div>
   </div>
