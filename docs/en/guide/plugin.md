@@ -69,6 +69,8 @@ byteveilPlugin({
 });
 ```
 
+Query strings are stripped before matching, so Vite's `?v=` / `?t=` / `?import` requests are still processed. `?raw` / `?url` / `?worker` / `?inline` and CommonJS proxies (`?commonjs-proxy`) are not compilable JavaScript and are skipped. A custom `test` also never receives Rollup's `\0` virtual modules, resource-query modules, or the Byteveil runtime itself.
+
 ## Virtualization scope
 
 The plugin defaults to `selection: "annotated"`: **only functions annotated with `@virtualize` are virtualized**. Modules without the marker pass through unchanged and never enter the compiler; unannotated functions in the same module keep their native implementation.
@@ -103,6 +105,9 @@ This lets the bundler tree-shake unused handlers. If `runtimeSpecifier` is set e
 ## Notes
 
 - The plugin defaults to `selection: "annotated"`: only `@virtualize`-annotated functions are virtualized and unannotated modules are left untouched. Set `selection: "auto"` only if you really want the all-candidates fallback.
-- The plugin emits `module` format by default, preserving top-level `import` / `export`; source modules for Vite, Rollup and Webpack should be ES modules.
+- Only `format: "module"` (the default) is supported; passing `"iife"` throws, because bundlers need top-level `import` / `export`.
 - Virtualization happens in the `transform` / loader stage, so the source map is `null`. Verify the output in a test environment before release.
+- Compiler diagnostics become bundler warnings (`BYV101` native fallback, `BYV102` no candidates) instead of being dropped, and compile errors mention the module path.
+- Modules already rewritten by the plugin are detected and skipped, so registering the plugin twice will not double-virtualize.
+- A module that declares its own `createRuntime` binding makes the build fail: rename it so the plugin can inject the runtime.
 - `fallback: "native"` is useful for gradual adoption; the strict default (`error`) fails the build when a candidate cannot compile.

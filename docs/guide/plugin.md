@@ -69,6 +69,8 @@ byteveilPlugin({
 });
 ```
 
+匹配前会剥离查询串，因此 Vite 的 `?v=` / `?t=` / `?import` 仍能正常处理；`?raw` / `?url` / `?worker` / `?inline` 以及 commonjs 代理（`?commonjs-proxy`）不是可编译的 JS，直接跳过。自定义 `test` 同样不会拿到 Rollup 的 `\0` 虚拟模块、资源查询模块与 Byteveil 运行时自身。
+
 ## 虚拟化范围
 
 插件默认 `selection: "annotated"`：**只虚拟化被 `@virtualize` 标注的函数**。没有标注的模块原样透传，不会进入编译流程；同一模块里未被标注的函数也保持原生实现。
@@ -103,6 +105,9 @@ byteveilPlugin({ selection: "auto" });
 ## 注意
 
 - 插件默认 `selection: "annotated"`：只虚拟化被 `@virtualize` 标注的函数，未标注的模块不会被改写。若确需在无标注时全量候选，显式设置 `selection: "auto"`。
-- 插件默认以 `module` 格式输出，保留顶层 `import` / `export`；Vite、Rollup 与 Webpack 的源模块都应为 ES 模块。
+- 只支持 `format: "module"`（默认），传入 `"iife"` 会直接报错：打包器需要保留顶层 `import` / `export`。
 - 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
+- 编译诊断会转成打包器 warning（`BYV101` 回退原生、`BYV102` 无候选），不会被静默丢弃；编译失败的错误信息包含模块路径。
+- 已由插件改写过的模块会被识别并跳过，重复注册插件也不会二次虚拟化。
+- 模块若自带 `createRuntime` 绑定，插件无法注入运行时并会直接报错，请改名后再接入。
 - `fallback: "native"` 适合渐进式接入；严格模式（默认 `error`）会让无法编译的候选直接构建失败。
