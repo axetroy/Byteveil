@@ -17,7 +17,6 @@ import {
   NO_NAME,
   addBrand,
   callHost,
-  checkStrictEval,
   findHandler,
   isAsync,
   isClassHandle,
@@ -781,15 +780,9 @@ OP_HANDLERS[20] = (ctx) => {
         );
       }
     } else {
-      const fnMeta20 = ctx.module.functions[ctx.frame.functionId];
-      const isStrict20 = fnMeta20 ? (fnMeta20.flags & 2) !== 0 : false;
-      if (
-        isStrict20 &&
-        callee === (ctx.rt.globals as Record<string, unknown>).eval &&
-        typeof argv[0] === "string"
-      ) {
-        checkStrictEval(argv[0]);
-      }
+      // 严格性不在这里按「被调值是否等于全局 eval」推断：间接 eval
+      // （`var s = eval; s(code)`）不继承调用方的严格模式，而直接 eval 的
+      // 字面量体已在编译期内联并按调用方严格性解析，无需运行期启发式判断。
       stPush(ctx.frame, callHost(callee, thisArg, argv));
     }
   }

@@ -28,3 +28,6 @@
 - 异常展开到处理器入口时清空操作数栈：表达式求值中途抛错残留的操作数不再被后续 return 当成返回值（严格模式下 `try { f(1, boom()) } catch {}` 曾让函数返回 `1`）
 - NamedEvaluation 为匿名类表达式推断的名字提前到类定义阶段：静态字段 / 静态块求值时 `this.name` 已经是推断名（`var C = class { static f = this.name }`）
 - 括号包裹的赋值目标不做命名推断：`(fn) = function(){}` 的函数名为空串（括号覆盖语法不是 IdentifierReference）
+- 对象字面量的方法 / 访问器标记为拥有 home 对象：方法体里的直接 eval 可以合法使用 `super.x`（基对象按接收者原型动态解析）
+- 含直接 eval 的对象字面量方法一律取动态 home：方法体本身没有 Super 节点时，内联的 eval 体仍需 home
+- 移除运行期按「被调值等于全局 eval」推断的直接 eval 严格性启发式：间接 eval 不继承调用方严格模式，直接 eval 的字面量体在编译期内联时已按调用方严格性解析

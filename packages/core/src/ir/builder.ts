@@ -55,9 +55,12 @@ function isAnonymousFunctionLike(node: Node | undefined): boolean {
 }
 
 /**
- * 检查函数（含参数默认值）是否包含 Super 节点。
- * 用于判断方法 / 访问器是否需要 home 对象：`m(x = super.y) {}` 的 super
- * 在参数初始化时就会求值，漏掉参数会导致 home 缺失。
+ * 检查函数（含参数默认值）是否可能用到 super。
+ *
+ * 用于判断对象字面量的方法 / 访问器是否需要 home 对象：`m(x = super.y) {}`
+ * 的 super 在参数初始化时就会求值，漏掉参数会导致 home 缺失。
+ * 直接 eval 也算命中：`m() { return eval("super.x"); }` 的方法体里没有 Super
+ * 节点，但内联的 eval 体会在同一个帧里求值 super，同样需要 home。
  */
 function functionContainsSuper(node: FunctionLikeNode): boolean {
   let hasSuper = false;
@@ -65,6 +68,15 @@ function functionContainsSuper(node: FunctionLikeNode): boolean {
     if (!root) return;
     walk(root, (n) => {
       if (n.type === "Super") hasSuper = true;
+      else if (n.type === "CallExpression") {
+        const callee = asNode(field(n, "callee"));
+        if (
+          callee?.type === "Identifier" &&
+          String(field(callee, "name")) === "eval"
+        ) {
+          hasSuper = true;
+        }
+      }
     });
   };
   const params = field(node, "params");

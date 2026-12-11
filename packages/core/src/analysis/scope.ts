@@ -2544,7 +2544,18 @@ export class ScopeAnalyzer {
               this.visitExpression(asNode(field(prop, "key")), ctx);
             }
             const value = asNode(field(prop, "value"));
-            this.visitExpression(value, ctx);
+            // 对象字面量的方法简写 / 访问器拥有 home 对象（按接收者动态解析），
+            // 其 eval 体与箭头闭包可以合法使用 super；普通函数表达式没有 home。
+            if (
+              value?.type === "FunctionExpression" &&
+              (field(prop, "method") === true ||
+                String(field(prop, "kind")) === "get" ||
+                String(field(prop, "kind")) === "set")
+            ) {
+              this.visitObjectMethod(value as FunctionLikeNode, ctx);
+            } else {
+              this.visitExpression(value, ctx);
+            }
             // 对象字面量属性 / 方法 / 访问器：匿名函数按属性名推断 name。
             const keyNode = asNode(field(prop, "key"));
             const computed = field(prop, "computed") === true;
@@ -2709,6 +2720,27 @@ export class ScopeAnalyzer {
     } else {
       throw new Error("M4: ++/-- target is not supported");
     }
+  }
+
+  /**
+   * 分析对象字面量的方法 / 访问器：除常规嵌套函数分析外，标记为「拥有 home
+   * 对象」，使 eval 体与箭头闭包里的 super 合法（super 的基对象按接收者原型
+   * 动态解析，运行期由动态 home 提供）。
+   */
+  private visitObjectMethod(fn: FunctionLikeNode, ctx: FuncContext): void {
+    const child = this.analyzeFunction(
+      fn,
+      ctx,
+      ctx.currentScope,
+      ctx.analyzed.classInfo,
+      false,
+      false,
+      false,
+      true,
+    );
+    if (ctx.inClassHeritage) child.strict = true;
+    ctx.analyzed.childByNode.set(fn, child);
+    ctx.analyzed.children.push(child);
   }
 
   private visitArguments(args: unknown, ctx: FuncContext): void {

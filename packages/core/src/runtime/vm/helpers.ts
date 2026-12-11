@@ -483,20 +483,6 @@ export function isClassHandle(v: Value): v is ClassHandle {
   );
 }
 
-export const STRICT_RESERVED_RE =
-  /\b(?:implements|interface|package|private|protected|public|static|yield)\b|\blet\b(?!\s+[A-Za-z_$[{])/;
-
-export const STRICT_EVAL_ARGS_RE = /\b(?:eval|arguments)\s*=/;
-
-export function checkStrictEval(code: Value): void {
-  if (typeof code !== "string") {
-    return;
-  }
-  if (STRICT_RESERVED_RE.test(code) || STRICT_EVAL_ARGS_RE.test(code)) {
-    throw new SyntaxError("Invalid or unexpected token");
-  }
-}
-
 export function callHost(fn: Value, thisArg: Value, args: Value[]): Value {
   if (typeof fn !== "function") {
     throw new TypeError("Byteveil VM: attempt to call a non-function value");
