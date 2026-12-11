@@ -61,7 +61,50 @@ pnpm run release        # 构建并通过 Changesets 发布
 - 提交信息遵循 Conventional Commits（`feat:` / `fix:` / `chore:` / `docs:` / `test:` / `refactor:` 等），由 commitlint 校验。
 - 提交前 husky + lint-staged 会自动执行 ESLint 与 Prettier。
 
-## 5. 测试约定
+## 5. 变更记录（Changesets）
+
+**任何会改变发布产物的改动，都必须在同一个 PR 里附带 changeset。** 这是发布流水线的唯一输入，缺了它版本不会递增，改动也不会出现在 CHANGELOG 里。
+
+必须写 changeset：
+
+- `packages/*/src/**` 的实现、类型与公开 API 变更；
+- 字节码格式、序列化 / 反序列化、运行时行为的变更；
+- 改变用户可见行为的配置默认值（如插件默认只虚拟化标注函数）；
+- 会影响产物内容的构建脚本改动。
+
+无需 changeset：纯测试、注释、不改变对外行为的内部重构、`docs/` 与 README、CI / lint 等仓库基建。拿不准时按「会写 changeset」处理。
+
+写法（二选一）：
+
+```bash
+pnpm changeset            # 交互式选择包与 bump 类型
+pnpm changeset status     # 查看当前待发布内容
+```
+
+或手动在 `.changeset/` 新建一个 `.md`（文件名任意，不要与已有文件重名）：
+
+```md
+---
+"byteveil": patch
+"@byteveil/core": patch
+"@byteveil/plugin": patch
+---
+
+一句话说明这次发布解决了什么
+
+- 面向使用者的具体改动
+- 必要时补充兼容性说明
+```
+
+约定：
+
+- bump 类型：修复与内部优化用 `patch`；新增能力用 `minor`；当前处于 `0.x`，不兼容变更也用 `minor`，并在正文首行写清破坏点。
+- 只列真正受影响的包。`byteveil` 是对外主包，`@byteveil/core` 或 `@byteveil/plugin` 的行为变更要一并列出。
+- 正文写「改了什么、为什么、对使用者有什么影响」，不要写实现细节，也不要贴大段代码。
+- **不要手改 `package.json` 的 `version` 或 `CHANGELOG.md`**：版本号、CHANGELOG 与 git tag 都由 `.github/workflows/release.yml` 生成。
+- 发布流程：推送含 changeset 的提交到 `main` → CI 创建版本 PR → 合并后自动构建并发布到 npm（trusted publishing）。
+
+## 6. 测试约定
 
 - 单元测试放在 `packages/<pkg>/test/*.test.ts`。
 - 跨包 / 集成 / 差分测试放在根 `tests/`。
@@ -75,13 +118,13 @@ pnpm run release        # 构建并通过 Changesets 发布
   ```
   若检测到 `[REGRESSION]`，应先修复回退，或在确认变更是预期的语义收缩后，手动运行 `node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json` 更新基线并通过 PR 提交。
 
-## 6. 当前进度
+## 7. 当前进度
 
 编译流水线、VM Runtime、CLI、构建插件和性能基准均已落地。当前支持范围见
 [docs/guide/supported-syntax.md](docs/guide/supported-syntax.md)，后续方向见
 [ROADMAP.md](./ROADMAP.md)。
 
-## 7. 关键原则（摘自 DESIGN.md）
+## 8. 关键原则（摘自 DESIGN.md）
 
 1. 语义正确优先于混淆强度；无法证明的语法应拒绝或回退。
 2. 选择性虚拟化优先于全量虚拟化。
