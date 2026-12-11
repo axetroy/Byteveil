@@ -7,20 +7,17 @@
  */
 
 import { buildClass } from "../class.js";
-import {
-  addBrand,
-  hasBrand,
-  isClassHandle,
-  stPeek,
-  stPop,
-  stPush,
-} from "../helpers.js";
+import { addBrand, hasBrand, stPeek, stPop, stPush } from "../helpers.js";
 import type { OpcodeHandler, Value } from "../types.js";
 
 /**
  * IsConstructor 近似实现：非函数、或带有 VM 非构造器标记（生成器 / 异步函数）
- * 的一律为 false；其余用 `Reflect.construct` 的 newTarget 校验判定（该步骤在
- * 访问 `newTarget.prototype` 之前完成，因此不会触发被投毒的 prototype getter）。
+ * 的一律为 false；其余用「代理目标 + construct 陷阱」判定。
+ *
+ * Proxy 只在目标带 [[Construct]] 时才拥有 [[Construct]]，因此 `new proxy()`
+ * 能否成功就等价于目标是否为构造器；代理的 construct 陷阱直接返回对象，
+ * 全程不会读取目标的 `prototype`（Reflect.construct 的 newTarget 校验之后会
+ * GetPrototypeFromConstructor，反而会触发被投毒的 prototype getter）。
  */
 function isConstructor(v: Value): boolean {
   if (typeof v !== "function") return false;
@@ -32,11 +29,8 @@ function isConstructor(v: Value): boolean {
     ) {
       return false;
     }
-    Reflect.construct(
-      function () {},
-      [],
-      v as new (...args: unknown[]) => unknown,
-    );
+    const probe = new Proxy(v, { construct: () => ({}) });
+    new (probe as new () => unknown)();
     return true;
   } catch {
     return false;
@@ -125,15 +119,14 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   68: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p68 = r.readOperand();
-    // 静态私有字段属于声明类；通过子类或 Proxy 访问时必须抛 TypeError。
-    // 静态块中的 `C.#x` 的 this 不是类句柄，不做接收者校验。
+    // 静态私有字段属于声明类：接收者必须是声明类本身。子类（经原型链继承静态
+    // 方法）与 Proxy（外部 handler 下 CLASS_META 查不到）都必须抛 TypeError。
+    // 静态块 / 类字段初始化不是具名静态方法，允许 C.#x 形式，故按 callee 名放行。
     if (
       frame.brand !== undefined &&
-      isClassHandle(frame.thisValue) &&
-      // 静态块 / 类字段初始化不是具名静态方法，允许 C.#x 形式。
+      frame.thisValue !== frame.brand &&
       typeof frame.callee === "function" &&
-      frame.callee.name !== "" &&
-      frame.thisValue !== frame.brand
+      frame.callee.name !== ""
     ) {
       throw new TypeError(
         "Byteveil VM: cannot read private static field without the declaring class",

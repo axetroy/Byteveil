@@ -14,3 +14,6 @@
 - Await 改用内建路径：不读取可被改写的 `then`（实例自有或原型），并保留一次 PromiseResolve 的 constructor 查找；constructor / species getter 抛错按规范同步转入 async 函数体内的 catch
 - 异步生成器的请求队列在 settle 的同一个微任务里继续推进（AsyncGeneratorResumeNext），挂起期间到达的 next/return 不再晚一个 tick
 - async 生成器 yield* 在内层没有 return 方法时先把收到的 return 值 await 一次
+- IsConstructor 改用「代理目标 + construct 陷阱」判定，不再读取 `prototype`（`class X extends Base` 不再多余触发 prototype getter）
+- 生成器函数句柄改用「方法简写」创建，天然没有 [[Construct]]：`class X extends genFn {}`、`genFn.bind() {}` 之后再用作构造目标都按原生抛 TypeError
+- 静态私有字段的接收者必须是声明类本身：经 Proxy（外部 handler 下 CLASS_META 查不到）访问时不再放行
