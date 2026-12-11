@@ -183,6 +183,7 @@ export const OP = {
   SET_FUNCTION_NAME: 126,
   EVAL_ENTER: 127,
   COPY_DATA_EXCLUDED: 128,
+  DECLARE_EVAL_GLOBAL_VAR: 129,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -356,6 +357,10 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SET_FUNCTION_NAME]: { name: "SET_FUNCTION_NAME", operand: "const" },
   [OP.EVAL_ENTER]: { name: "EVAL_ENTER", operand: "none" },
   [OP.COPY_DATA_EXCLUDED]: { name: "COPY_DATA_EXCLUDED", operand: "argc" },
+  [OP.DECLARE_EVAL_GLOBAL_VAR]: {
+    name: "DECLARE_EVAL_GLOBAL_VAR",
+    operand: "name",
+  },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

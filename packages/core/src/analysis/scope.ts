@@ -221,6 +221,13 @@ export interface AnalyzedFunction {
   evalBodies?: Map<Node, Node[]>;
   /** 严格 eval 的 var 绑定：每次执行 eval 时重新初始化为 undefined。 */
   evalVars?: Map<Node, BindingId[]>;
+  /**
+   * sloppy 直接 eval 在全局代码里引入的 var 绑定。
+   *
+   * 这些绑定对应全局对象属性，但必须在 eval 执行时才创建（`eval("var x")`
+   * 之前的标识符引用仍应抛 ReferenceError），且属性可配置。
+   */
+  evalGlobalVars?: Map<Node, BindingId[]>;
   /** 内联 eval 在运行时应抛出的早错（执行到该 eval 时抛出）。 */
   evalErrors?: Map<Node, Error>;
   /** 类字段初始化器内联 eval 中的 new.target 节点：求值恒为 undefined。 */
@@ -2348,6 +2355,23 @@ export class ScopeAnalyzer {
         }
       }
       ctx.evalNode = prevEvalNode;
+      if (!callerStrict && ctx.analyzed.globalCode === true) {
+        // sloppy eval 的 var 落在当前变量环境（此处即全局环境）：登记成
+        // 「eval 执行时声明」，避免被脚本入口当成顶层 var 提前创建。
+        const evalGlobalVars: BindingId[] = [];
+        for (const name of varNames) {
+          const bid = ctx.functionScope.bindings.get(name);
+          const info = bid === undefined ? undefined : this.bindings.get(bid);
+          if (bid !== undefined && info?.globalCode === true) {
+            evalGlobalVars.push(bid);
+          }
+        }
+        if (evalGlobalVars.length > 0) {
+          if (!ctx.analyzed.evalGlobalVars)
+            ctx.analyzed.evalGlobalVars = new Map();
+          ctx.analyzed.evalGlobalVars.set(node, evalGlobalVars);
+        }
+      }
       if (callerStrict) {
         const evalVars: BindingId[] = [];
         for (const binding of evalScope.bindings.values()) {

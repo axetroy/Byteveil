@@ -250,6 +250,16 @@ OP_HANDLERS[5] = (ctx) => {
         ),
       );
     } else if (gname in ctx.rt.globals) {
+      // 全局词法绑定与同名全局属性可以共存，且标识符解析优先取词法绑定。
+      // 该词法绑定只存在于宿主侧的全局词法环境里，因此只对「可能被宿主脚本
+      // 写入」的名字（sloppy eval 引入的全局 var / 函数）先回查一次。
+      if (ctx.rt.evalGlobalVarNames.has(gname)) {
+        const lx = readHostLexical(gname);
+        if (lx !== LEXICAL_NOT_FOUND) {
+          stPush(ctx.frame, lx as Value);
+          return;
+        }
+      }
       stPush(ctx.frame, Reflect.get(ctx.rt.globals, gname));
     } else {
       // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
@@ -274,60 +284,82 @@ OP_HANDLERS[118] = (ctx) => {
   }
 };
 
+/**
+ * CreateGlobalVarBinding：在全局对象上创建 / 收紧 var 绑定对应的属性。
+ *
+ * - 属性不存在：创建 { writable, enumerable, configurable } 的数据属性，值按
+ *   属性链现值播种（宿主的 realm 内建在宿主侧可能不可见，直接定义 undefined
+ *   会让 `var eval` 把 eval 抹掉）。
+ * - 属性已存在且可配置：configurableBindings 为 false 时收紧为不可配置。
+ *   只传 configurable 的部分 defineProperty 会抹掉属性值，必须完整重建描述符。
+ */
+function declareGlobalVar(
+  rt: Runtime,
+  name: string,
+  configurableBindings: boolean,
+): void {
+  const globals = rt.globals as Record<string, unknown>;
+  if (!(name in globals)) {
+    if (!Object.isExtensible(globals)) {
+      throw new TypeError(
+        "Cannot declare global property on a non-extensible object",
+      );
+    }
+    let seeded: Value = undefined;
+    const lx = readHostLexical(name);
+    if (lx !== LEXICAL_NOT_FOUND) seeded = lx as Value;
+    Object.defineProperty(globals, name, {
+      value: seeded,
+      writable: true,
+      enumerable: true,
+      configurable: configurableBindings,
+    });
+    return;
+  }
+  if (configurableBindings) return;
+  const desc = Object.getOwnPropertyDescriptor(globals, name);
+  if (desc?.configurable !== true) return;
+  Object.defineProperty(
+    globals,
+    name,
+    "value" in desc
+      ? {
+          value: desc.value,
+          writable: desc.writable,
+          enumerable: desc.enumerable,
+          configurable: false,
+        }
+      : {
+          get: desc.get,
+          set: desc.set,
+          enumerable: desc.enumerable,
+          configurable: false,
+        },
+  );
+}
+
+// DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明（不可配置绑定）。
 OP_HANDLERS[117] = (ctx) => {
   {
-    // DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明。
-    // 不存在时创建不可配置、可写、可枚举的属性；已存在且可配置时收紧为不可配置。
     const n117 = ctx.module.constants[ctx.r.readOperand()];
     if (typeof n117 !== "string") {
       throw new Error("invalid global name index");
     }
-    const desc117 = Object.getOwnPropertyDescriptor(ctx.rt.globals, n117);
-    if (desc117 === undefined) {
-      if (!Object.isExtensible(ctx.rt.globals)) {
-        throw new TypeError(
-          "Cannot declare global property on a non-extensible object",
-        );
-      }
-      // 宿主全局对象可能把内建（如 eval）放在 realm 内部，宿主侧看不可见：
-      // 此时 `var eval` 在原生里保留既有函数值（属性已存在，创建绑定不改值），
-      // 若直接定义 undefined，标识符读取就会变成 undefined。先按属性链现值、
-      // 再按宿主词法环境播种。
-      let seeded117: Value = undefined;
-      if (n117 in ctx.rt.globals) {
-        seeded117 = Reflect.get(ctx.rt.globals, n117);
-      } else {
-        const lx117 = readHostLexical(n117);
-        if (lx117 !== LEXICAL_NOT_FOUND) seeded117 = lx117 as Value;
-      }
-      Object.defineProperty(ctx.rt.globals, n117, {
-        value: seeded117,
-        writable: true,
-        enumerable: true,
-        configurable: false,
-      });
-    } else if (desc117.configurable === true) {
-      // 保留既有值与可写 / 可枚举性，仅把属性收紧为不可配置。
-      // 注意不能只传 configurable：对 contextified 的宿主全局对象做部分
-      // defineProperty 会把属性值抹成 undefined（`var eval` 会因此弄丢 eval）。
-      Object.defineProperty(
-        ctx.rt.globals,
-        n117,
-        "value" in desc117
-          ? {
-              value: desc117.value,
-              writable: desc117.writable,
-              enumerable: desc117.enumerable,
-              configurable: false,
-            }
-          : {
-              get: desc117.get,
-              set: desc117.set,
-              enumerable: desc117.enumerable,
-              configurable: false,
-            },
-      );
+    declareGlobalVar(ctx.rt, n117, false);
+  }
+};
+
+// DECLARE_EVAL_GLOBAL_VAR：sloppy 直接 eval 引入的全局 var。
+// 绑定在 eval 执行时才创建（不能像脚本顶层 var 那样在入口提升），且属性可配置
+// （后续脚本 / 后续 eval 声明同名 let 不算冲突）。
+OP_HANDLERS[129] = (ctx) => {
+  {
+    const n129 = ctx.module.constants[ctx.r.readOperand()];
+    if (typeof n129 !== "string") {
+      throw new Error("invalid global name index");
     }
+    declareGlobalVar(ctx.rt, n129, true);
+    ctx.rt.evalGlobalVarNames.add(n129);
   }
 };
 

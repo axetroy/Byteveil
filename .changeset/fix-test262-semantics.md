@@ -33,3 +33,5 @@
 - 移除运行期按「被调值等于全局 eval」推断的直接 eval 严格性启发式：间接 eval 不继承调用方严格模式，直接 eval 的字面量体在编译期内联时已按调用方严格性解析
 - 新增 EVAL_ENTER 指令：内联 eval 每次执行分配独立作用域编号，闭包随创建时的编号继承，模板对象缓存按其隔离（同一次 eval 内共享、跨执行新建）
 - 对象 rest 改为真正的 CopyDataProperties：先 [[OwnPropertyKeys]] 再按顺序只对未被排除的键取 [[GetOwnProperty]]（被排除键不再触发 Proxy 的 gopd / Get，顺序也不再被排除集打乱）
+- sloppy 直接 eval 在全局引入的 var / 函数改为「执行到 eval 时才创建全局属性」且属性可配置：eval 之前的标识符引用仍抛 ReferenceError，后续脚本再声明同名 let/const 不算冲突
+- 这些名字的标识符读取优先回查宿主的全局词法绑定（词法绑定在解析时优先于全局对象属性，且只在宿主侧可见）

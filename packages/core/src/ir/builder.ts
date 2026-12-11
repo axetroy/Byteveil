@@ -261,10 +261,13 @@ export class IRBuilder {
     }
     // 全局代码模式：顶层 var / 函数声明须在全局对象上创建不可配置属性。
     // 先于用户代码声明，保证 `typeof x` 与 `this.x` 在声明前也是可观察的。
+    // 例外是 sloppy 直接 eval 引入的 var：它们只在 eval 执行时才创建。
+    const evalGlobal = this.evalGlobalBindings();
     for (const binding of this.analyzed.bindings.values()) {
       if (
         binding.functionId === this.analyzed.id &&
-        binding.globalCode === true
+        binding.globalCode === true &&
+        !evalGlobal.has(binding.id)
       ) {
         this.emit({ op: "declare-global-var", name: binding.name });
       }
@@ -897,6 +900,15 @@ export class IRBuilder {
       referenced: false,
     });
     return id;
+  }
+
+  /** sloppy 直接 eval 引入的全局 var 绑定集合（不参与入口提升）。 */
+  private evalGlobalBindings(): Set<BindingId> {
+    const out = new Set<BindingId>();
+    const map = this.analyzed.evalGlobalVars;
+    if (map === undefined) return out;
+    for (const ids of map.values()) for (const id of ids) out.add(id);
+    return out;
   }
 
   /** 全局代码模式下，该绑定对应的全局属性名；普通绑定返回 undefined。 */
@@ -3280,6 +3292,14 @@ export class IRBuilder {
         this.emit({ op: "store-local", binding });
       }
       this.evalCompletionTemp = completion;
+      // sloppy 直接 eval 引入的全局 var：执行到 eval 时才在全局对象上创建
+      // （可配置属性），与脚本顶层 var 的入口提升区分开。
+      for (const binding of this.analyzed.evalGlobalVars?.get(node) ?? []) {
+        const info = this.analyzed.bindings.get(binding);
+        if (info !== undefined) {
+          this.emit({ op: "declare-eval-global-var", name: info.name });
+        }
+      }
       // 每次执行内联 eval 都是一次独立的 Parse Node 实例：分配独立作用域，
       // 让模板对象缓存与 eval 之外的代码、以及其它 eval 执行互不共享。
       if (evalBody.length > 0 || this.analyzed.evalVars?.has(node)) {

@@ -183,6 +183,9 @@ function emitInstruction(
     case "declare-global-var":
       builder.declareGlobalVar(instruction.name);
       return;
+    case "declare-eval-global-var":
+      builder.declareEvalGlobalVar(instruction.name);
+      return;
     case "eval-enter":
       builder.evalEnter();
       return;
