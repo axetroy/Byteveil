@@ -1622,15 +1622,27 @@ export function makeGeneratorObject(
     async function drive(req: Request): Promise<void> {
       const type = req.type;
       let value = req.value;
+      /**
+       * 结束当前请求，并在同一个微任务里立刻推进下一个排队请求
+       * （AsyncGeneratorResumeNext 在完成请求后继续处理队列）。
+       * 若延后到 `.finally` 或 `.then` 再泵，挂起期间到达的请求会晚一个 tick。
+       */
+      const settle = (action: () => void): void => {
+        action();
+        if (queue.length > 0) pump();
+        else pumping = false;
+      };
       if (done) {
         if (type === "throw") {
-          req.reject(value);
+          settle(() => req.reject(value));
           return;
         }
-        req.resolve({
-          value: type === "return" ? value : undefined,
-          done: true,
-        });
+        settle(() =>
+          req.resolve({
+            value: type === "return" ? value : undefined,
+            done: true,
+          }),
+        );
         return;
       }
       // 首次 next 之前生成器停在 prologue：return 直接完成，throw 直接拒绝，
@@ -1638,14 +1650,16 @@ export function makeGeneratorObject(
       if (!started && type !== "next") {
         done = true;
         if (type === "throw") {
-          req.reject(value);
+          settle(() => req.reject(value));
           return;
         }
         try {
-          req.resolve({ value: await value, done: true });
+          value = await value;
         } catch (err) {
-          req.reject(err);
+          settle(() => req.reject(err));
+          return;
         }
+        settle(() => req.resolve({ value: value, done: true }));
         return;
       }
       started = true;
@@ -1656,11 +1670,11 @@ export function makeGeneratorObject(
           value = await value;
         } catch (err) {
           done = true;
-          req.reject(err);
+          settle(() => req.reject(err));
           return;
         }
       }
-      let res;
+      let res: IteratorResult<unknown, unknown>;
       try {
         if (type === "throw") {
           res = gen.throw(value);
@@ -1673,18 +1687,18 @@ export function makeGeneratorObject(
       } catch (err) {
         done = true;
         if (err instanceof ReturnSignal) {
-          req.resolve({ value: err.value, done: true });
+          settle(() => req.resolve({ value: err.value, done: true }));
         } else {
-          req.reject(err);
+          settle(() => req.reject(err));
         }
         return;
       }
       const settleThrow = (err: Value): void => {
         done = true;
         if (err instanceof ReturnSignal) {
-          req.resolve({ value: err.value, done: true });
+          settle(() => req.resolve({ value: err.value, done: true }));
         } else {
-          req.reject(err);
+          settle(() => req.reject(err));
         }
       };
       // 统一驱动循环：
@@ -1695,17 +1709,17 @@ export function makeGeneratorObject(
       for (;;) {
         if (res.done) {
           done = true;
-          req.resolve({ value: res.value, done: true });
+          settle(() => req.resolve({ value: res.value, done: true }));
           return;
         }
         const marker = res.value as { type?: string; value?: Value };
         if (isSuspend(marker)) {
           if (marker.type === "yield-star") {
-            req.resolve(marker.value);
+            settle(() => req.resolve(marker.value));
             return;
           }
           if (marker.type === "yield-raw") {
-            req.resolve({ value: marker.value, done: false });
+            settle(() => req.resolve({ value: marker.value, done: false }));
             return;
           }
           let yielded: Value;
@@ -1720,7 +1734,7 @@ export function makeGeneratorObject(
             }
             continue;
           }
-          req.resolve({ value: yielded, done: false });
+          settle(() => req.resolve({ value: yielded, done: false }));
           return;
         }
         let settled: Value;
@@ -1748,7 +1762,10 @@ export function makeGeneratorObject(
         return;
       }
       pumping = true;
-      void drive(req).finally(() => {
+      // 正常路径由 drive 内部的 settle 续泵；这里的 catch 只是兜底，
+      // 防止内部异常让队列永远停在 pumping 状态。
+      void drive(req).catch((err: unknown) => {
+        req.reject(err);
         if (queue.length > 0) pump();
         else pumping = false;
       });
@@ -2448,7 +2465,17 @@ export function* run(
                   if (resumed instanceof ReturnSignal) {
                     // return 委托
                     const rm = Reflect.get(Object(ydit), "return");
-                    if (rm === undefined || rm === null) throw resumed;
+                    if (rm === undefined || rm === null) {
+                      // 内层没有 return 方法：async 生成器要把收到的 return 值再
+                      // Await 一次才作为完成值结束 yield*（yield* 求值里
+                      // "If generatorKind is async, set received to ? Await(...)"）。
+                      let rv: Value = resumed.value;
+                      if (asyncGen) {
+                        rv = yield rv;
+                        if (rv instanceof ReturnSignal) throw rv;
+                      }
+                      throw new ReturnSignal(rv);
+                    }
                     if (typeof rm !== "function") {
                       throw new TypeError(
                         "Byteveil VM: iterator return method is not callable",

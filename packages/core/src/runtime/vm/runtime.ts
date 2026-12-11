@@ -41,12 +41,52 @@ const ASYNC_FUNCTION_PROTO = Object.getPrototypeOf(
   async function () {},
 ) as object;
 
+/**
+ * Await 用到的内建 Promise 在模块加载时定型。
+ *
+ * 规范里 `await v` 走的是内建操作（PromiseResolve + PerformPromiseThen），全程不做
+ * 属性读取；用户对 `Promise.prototype.then`、实例自有 `then`（如测试把 `patched.then`
+ * 换掉）或 `Promise` 全局的改写都不可观察。运行时的任务 Promise 也因此固定用内建
+ * 构造器创建，不随全局绑定变化。
+ */
+const NativePromise: PromiseConstructor = Promise;
+
+/**
+ * Await 的接续动作：settle 后回调，语义等价于 Await(value) 的
+ * PromiseResolve(%Promise%, value) + PerformPromiseThen。
+ *
+ * 这里用真正的 `await` 而不是 `Promise.prototype.then`：后者会额外做一次
+ * SpeciesConstructor（读 `constructor`、`Symbol.species`），而规范的
+ * PerformPromiseThen 用的是固定的 %Promise%，这些读取在原生下不可观察；
+ * `await` 正好只做一次构造器查找，与原生 Await 的观察次数一致。
+ */
+function awaitSettle(
+  value: Value,
+  onFulfilled: (value: Value) => void,
+  onRejected: (err: unknown) => void,
+): void {
+  void (async (): Promise<void> => {
+    let settled: Value;
+    try {
+      settled = await value;
+    } catch (err) {
+      // PromiseResolve 同步抛错（constructor getter）与异步 reject 都走这里，
+      // 前者与原生一样在调用栈内同步结束。
+      onRejected(err);
+      return;
+    }
+    onFulfilled(settled);
+  })();
+}
+
 export class Runtime {
   module: BytecodeModule;
   globals: object;
   importMeta: object;
   importFn: ImportFn;
   tasks: Task[] = [];
+  /** drive() 的挂起等待者：任务 settle 时唤醒，避免轮询。 */
+  private idleWaiters: Array<() => void> = [];
   /** 异步任务泵是否已经启动：保证一个 Runtime 同时只有一个 drive 循环。 */
   private driving = false;
   nameToFunc: Record<string, number> = {};
@@ -94,6 +134,7 @@ export class Runtime {
         throw new Error("Byteveil VM: dynamic import is not configured");
       };
     this.tasks = [];
+    this.idleWaiters = [];
     this.nameToFunc = {};
     this.funcEnvByFid = {};
     this.privMaps = [];
@@ -139,7 +180,7 @@ export class Runtime {
   ): Promise<Value> {
     let resolve!: (value: Value) => void;
     let reject!: (reason: unknown) => void;
-    const promise = new Promise<Value>((res, rej) => {
+    const promise = new NativePromise<Value>((res, rej) => {
       resolve = res;
       reject = rej;
     });
@@ -230,36 +271,11 @@ export class Runtime {
       resolve: resolve,
       reject: reject,
     };
+    this.tasks.push(task);
     // async 函数体在调用时就同步执行到首个 await（与原生一致）：否则调用方在
     // 下一个微任务前看到的副作用会缺失（如静态块里立刻读取赋值结果）。
-    try {
-      const step = gen.next();
-      if (step.done) {
-        task.done = true;
-        resolve(step.value);
-      } else {
-        task.waiting = true;
-        Promise.resolve(step.value).then(
-          (value: Value) => {
-            task.waiting = false;
-            task.resumeIsError = false;
-            task.resumeValue = value;
-            task.hasResume = true;
-          },
-          (err: unknown) => {
-            task.waiting = false;
-            task.resumeIsError = true;
-            task.resumeError = err;
-            task.hasResume = true;
-          },
-        );
-      }
-    } catch (err) {
-      // async 函数不会同步抛错：转为 rejected promise。
-      task.done = true;
-      reject(err);
-    }
-    this.tasks.push(task);
+    // 后续每一步由 await 的 settle 回调在微任务里推进，顺序与 PromiseReactionJob 一致。
+    this.stepTask(task);
     // 同步入口调用的 async 函数也 spawn 任务：必须在这里启动驱动，
     // 否则只有 async 入口才会 drive，其余异步任务永远挂起。
     this.kick();
@@ -495,51 +511,65 @@ export class Runtime {
       callee,
     );
   }
+  /** 就绪任务的微任务恢复入口：await settle 后立即单步推进该任务。 */
+  private stepTask(task: Task): void {
+    if (task.done) return;
+    let step;
+    try {
+      step = task.hasResume
+        ? task.resumeIsError
+          ? task.gen.throw(task.resumeError)
+          : task.gen.next(task.resumeValue)
+        : task.gen.next();
+    } catch (err) {
+      // async 函数体内的异常不会同步抛出：转为 rejected promise。
+      task.done = true;
+      task.reject(err);
+      this.notifyIdle();
+      return;
+    }
+    task.hasResume = false;
+    if (step.done) {
+      task.done = true;
+      task.resolve(step.value);
+      this.notifyIdle();
+      return;
+    }
+    // 内层 await：settle 后直接 resume。reject 以 throw 完成送回生成器内部，
+    // 生成器自己的 try/catch / finally 才会生效。
+    task.waiting = true;
+    const onFulfilled = (value: Value): void => {
+      task.waiting = false;
+      task.hasResume = true;
+      task.resumeIsError = false;
+      task.resumeValue = value;
+      this.stepTask(task);
+    };
+    const onRejected = (err: unknown): void => {
+      task.waiting = false;
+      task.hasResume = true;
+      task.resumeIsError = true;
+      task.resumeError = err;
+      this.stepTask(task);
+    };
+    // Await 只用内建操作：原生 Promise 原样接续（不读 then 属性），其余值按
+    // PromiseResolve 做 thenable 解包。
+    awaitSettle(step.value, onFulfilled, onRejected);
+  }
+  /** 等待任意任务被唤醒；仅用于让 drive() 保持挂起，不影响任务恢复时机。 */
+  private idle(): Promise<void> {
+    return new NativePromise<void>((resolve) => {
+      this.idleWaiters.push(resolve);
+    });
+  }
+  private notifyIdle(): void {
+    if (this.idleWaiters.length === 0) return;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
   async drive() {
     for (;;) {
-      for (let i = 0; i < this.tasks.length; i++) {
-        // 用 let 捕获每个任务：Promise 回调必须绑定到自己的 task，
-        // 否则多个挂起任务会互相覆写状态（嵌套 async 会死锁）。
-        const task = this.tasks[i]!;
-        if (task.done || task.waiting) {
-          continue;
-        }
-        let step;
-        try {
-          if (task.hasResume) {
-            task.hasResume = false;
-            step = task.resumeIsError
-              ? task.gen.throw(task.resumeError)
-              : task.gen.next(task.resumeValue);
-          } else {
-            step = task.gen.next();
-          }
-        } catch (err) {
-          task.done = true;
-          task.reject(err);
-          continue;
-        }
-        if (step.done) {
-          task.done = true;
-          task.resolve(step.value);
-          continue;
-        }
-        task.waiting = true;
-        Promise.resolve(step.value).then(
-          function (value: Value) {
-            task.waiting = false;
-            task.resumeIsError = false;
-            task.resumeValue = value;
-            task.hasResume = true;
-          },
-          function (err: unknown) {
-            task.waiting = false;
-            task.resumeIsError = true;
-            task.resumeError = err;
-            task.hasResume = true;
-          },
-        );
-      }
       let allDone = true;
       for (let k = 0; k < this.tasks.length; k++) {
         if (!this.tasks[k]!.done) {
@@ -548,11 +578,11 @@ export class Runtime {
         }
       }
       if (allDone) {
+        // 清掉已完成的任务，避免长时间运行时 tasks 无限增长。
+        this.tasks = this.tasks.filter((task) => !task.done);
         return;
       }
-      await new Promise<void>((r) => {
-        setTimeout(r, 0);
-      });
+      await this.idle();
     }
   }
 }

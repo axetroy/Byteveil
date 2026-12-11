@@ -87,6 +87,7 @@ const labels = computed(() =>
         diffRate: "一致率",
         emptyOutput: "选择一个示例或输入代码，然后点击“混淆并运行”。",
         emptyConsole: "运行后，这里会显示 console 输出与异常信息。",
+        clearConsole: "清空",
         loading: "正在加载编译器与运行时…",
         loadFailed: "加载编译器或运行时失败。",
         example: "示例",
@@ -101,6 +102,7 @@ const labels = computed(() =>
           generator: "生成器 yield*",
           trycatch: "try/catch/finally",
           recursion: "递归（斐波那契）",
+          unsupported: "不支持语法（with 语句）",
         },
       }
     : {
@@ -147,6 +149,7 @@ const labels = computed(() =>
           "Select an example or type code, then click “Obfuscate & Run”.",
         emptyConsole:
           "Console output and errors from the generated code appear here.",
+        clearConsole: "Clear",
         loading: "Loading compiler and runtime…",
         loadFailed: "Failed to load the compiler or runtime.",
         example: "Example",
@@ -161,6 +164,7 @@ const labels = computed(() =>
           generator: "Generator yield*",
           trycatch: "try/catch/finally",
           recursion: "Recursion (Fibonacci)",
+          unsupported: "Unsupported syntax (with statement)",
         },
       },
 );
@@ -326,6 +330,18 @@ function fib(n) {
 
 console.log("fib(10) =", fib(10));`,
   },
+  {
+    name: "unsupported",
+    desc: labels.value.examples.unsupported,
+    code: `// @virtualize
+function withDemo(obj) {
+  with (obj) {
+    return x + y;
+  }
+}
+
+console.log(withDemo({ x: 1, y: 2 }));`,
+  },
 ];
 
 const t = labels;
@@ -335,10 +351,34 @@ const diffEditorEl = ref<HTMLElement | null>(null);
 const outputEditorEl = ref<HTMLElement | null>(null);
 const nativeOutput = ref("");
 const vmOutput = ref("");
-let inputEditor: any = null;
-let diffEditor: any = null;
-let outputEditor: any = null;
-let monacoModule: any = null;
+interface MonacoEditorLike {
+  getValue(): string;
+  setValue(value: string): void;
+  onDidChangeModelContent(listener: (e: unknown) => void): { dispose(): void };
+  dispose(): void;
+  getModel(): unknown;
+  setModel(model: unknown): void;
+}
+
+interface MonacoDiffEditorLike {
+  setModel(model: unknown): void;
+  getModel(): { original: unknown; modified: unknown } | null;
+  dispose(): void;
+}
+
+interface MonacoModuleLike {
+  editor: {
+    create(element: HTMLElement, options: unknown): MonacoEditorLike;
+    createDiffEditor(element: HTMLElement, options: unknown): MonacoDiffEditorLike;
+    createModel(value: string, language: string): unknown;
+    setTheme(theme: string): void;
+  };
+}
+
+let inputEditor: MonacoEditorLike | null = null;
+let diffEditor: MonacoDiffEditorLike | null = null;
+let outputEditor: MonacoEditorLike | null = null;
+let monacoModule: MonacoModuleLike | null = null;
 let updatingFromEditor = false;
 let updatingFromSource = false;
 const selectedExample = ref(examples[0]!.name);
@@ -790,8 +830,10 @@ async function run(): Promise<void> {
     // 配置变更后同步到 URL
     saveStateToHash();
   } catch (err) {
-    error.value =
+    const errMsg =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
+    error.value = errMsg;
+    output.value = `// 编译或执行失败:\n// ${errMsg}`;
   } finally {
     busy.value = false;
   }
@@ -1010,10 +1052,10 @@ onMounted(async () => {
       fontSize: 13,
       scrollBeyondLastLine: false,
     });
-    inputEditor.onDidChangeModelContent(() => {
+    inputEditor!.onDidChangeModelContent(() => {
       if (updatingFromSource) return;
       updatingFromEditor = true;
-      source.value = inputEditor.getValue();
+      source.value = inputEditor!.getValue();
       updatingFromEditor = false;
       scheduleAutoRun();
     });
@@ -1040,15 +1082,15 @@ function updateDiffEditor(): void {
   );
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
   if (oldModel) {
-    oldModel.original?.dispose();
-    oldModel.modified?.dispose();
+    (oldModel.original as { dispose?: () => void })?.dispose?.();
+    (oldModel.modified as { dispose?: () => void })?.dispose?.();
   }
 }
 
 watch(
-  diffItems,
-  async (items) => {
-    if (!items.length) return;
+  [diffItems, nativeOutput, vmOutput],
+  async () => {
+    if (!diffItems.value.length) return;
     await nextTick();
     const m = await loadMonaco();
     if (!diffEditorEl.value) return;
@@ -1066,10 +1108,6 @@ watch(
   },
   { flush: "post" },
 );
-
-watch([nativeOutput, vmOutput], () => {
-  if (diffEditor) updateDiffEditor();
-});
 
 async function ensureOutputEditor() {
   if (activeTab.value !== "output" || !output.value) return;
@@ -1131,9 +1169,9 @@ watch(
   source,
   (newVal) => {
     if (updatingFromEditor) return;
-    if (inputEditor && inputEditor.getValue() !== newVal) {
+    if (inputEditor?.getValue() !== newVal) {
       updatingFromSource = true;
-      inputEditor.setValue(newVal);
+      inputEditor!.setValue(newVal);
       updatingFromSource = false;
     }
     if (isLoadingExample) return;
@@ -1248,7 +1286,7 @@ onMounted(() => {
               {{ output ? formatBytes(outputSize) : "—" }}
             </span>
             <span
-              v-if="sizeDeltaLabel"
+              v-if="sizeDifference !== null"
               class="bv-pg-delta"
               :class="sizeDeltaClass"
             >
@@ -1309,6 +1347,7 @@ onMounted(() => {
       <section class="bv-pg-pane bv-pg-pane-console">
         <header>
           {{ t.console }}
+          <button class="bv-pg-btn-clear" @click="logs = []">{{ t.clearConsole }}</button>
           <span class="bv-pg-times"
             >{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }}
             {{ vmTime.toFixed(2) }} ms</span
@@ -1385,21 +1424,7 @@ onMounted(() => {
   margin-top: 12px;
 }
 
-.bv-pg-pane > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--vp-c-divider);
-  background: var(--vp-c-bg-alt);
-  color: var(--vp-c-text-2);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
+.bv-pg-pane > header,
 .bv-pg-pane-header {
   display: flex;
   flex-wrap: wrap;
@@ -1583,120 +1608,28 @@ textarea.bv-pg-code {
   font-variant-numeric: tabular-nums;
 }
 
-/* 原生 vs VM 对比面板样式 */
-.bv-pg-diff-panel {
-  padding: 12px;
-  background: var(--vp-c-bg-soft);
-  border-radius: 8px;
-}
-
-.bv-pg-diff-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.bv-pg-diff-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vp-c-text-2);
-  letter-spacing: 0.02em;
-}
-
-.bv-pg-diff-stats {
-  display: flex;
-  gap: 20px;
-}
-
-.bv-pg-diff-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.bv-pg-diff-stat-label {
-  font-size: 11px;
-  color: var(--vp-c-text-3);
-}
-
-.bv-pg-diff-stat-value {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vp-c-text-1);
-  font-variant-numeric: tabular-nums;
-}
-
-.bv-pg-diff-summary {
-  display: flex;
-  gap: 20px;
-  margin-bottom: 12px;
-  font-size: 13px;
-}
-
-.bv-pg-diff-summary-label {
-  color: var(--vp-c-text-2);
-  font-weight: 600;
-}
-
-.bv-pg-diff-summary-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--vp-c-text-1);
-}
-
-.bv-pg-diff-summary-key {
-  color: var(--vp-c-text-2);
-}
-
-.bv-pg-diff-summary-value {
-  font-weight: 600;
-}
-
-.bv-pg-diff-summary-item.is-match .bv-pg-diff-summary-value {
-  color: var(--vp-c-success-1);
-}
-
-.bv-pg-diff-summary-item.is-mismatch .bv-pg-diff-summary-value {
-  color: var(--vp-c-danger-1);
-}
-
-.bv-pg-diff-summary-item.is-rate .bv-pg-diff-summary-value {
-  color: var(--vp-c-brand-1);
-}
-
-.bv-pg-diff-text {
-  font-family: var(--vp-font-family-mono);
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre;
-}
-
-.bv-pg-diff-line {
-  display: block;
-  padding: 2px 4px;
-}
-
-.bv-pg-diff-line.is-added {
-  color: var(--vp-c-success-1);
-}
-
-.bv-pg-diff-line.is-removed {
-  color: var(--vp-c-danger-1);
-}
-
-.bv-pg-diff-line.is-unchanged {
-  color: var(--vp-c-text-2);
-}
-
 .bv-pg-empty,
 .bv-pg-hint {
   margin: 0;
   padding: 12px;
   color: var(--vp-c-text-3);
   font-size: 13px;
+}
+
+.bv-pg-btn-clear {
+  background: transparent;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  margin-left: 12px;
+}
+
+.bv-pg-btn-clear:hover {
+  background: var(--vp-c-bg-soft);
+  border-color: var(--vp-c-text-2);
 }
 
 .bv-pg-hint {
