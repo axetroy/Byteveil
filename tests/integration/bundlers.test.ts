@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { nodeResolve } from "@rollup/plugin-node-resolve";
 import { rollup } from "rollup";
 import { build as viteBuild } from "vite";
-import webpack, { type Stats } from "webpack";
+import webpack, { type Configuration, type Stats } from "webpack";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ByteveilWebpackPlugin, byteveilPlugin } from "@byteveil/plugin";
@@ -89,6 +89,22 @@ async function expectVirtualized(file: string): Promise<void> {
   expect(runBundle(file)).toEqual(EXPECTED);
 }
 
+/** 以 `development` + `target: node` 跑一次 webpack，出错时抛出完整错误列表。 */
+async function runWebpack(config: Configuration): Promise<Stats> {
+  const stats = await new Promise<Stats>((resolve, reject) => {
+    webpack(config, (error, result) => {
+      if (error) reject(error);
+      else if (!result) reject(new Error("webpack produced no stats"));
+      else resolve(result);
+    });
+  });
+
+  if (stats.hasErrors()) {
+    throw new Error(stats.toString({ all: false, errors: true }));
+  }
+  return stats;
+}
+
 describe("构建插件：真实打包器集成", () => {
   it("Vite 构建并运行产物", async () => {
     const { dir, entry } = await makeProject("vite");
@@ -132,31 +148,72 @@ describe("构建插件：真实打包器集成", () => {
     const { dir, entry } = await makeProject("webpack");
     const outDir = join(dir, "dist");
 
-    const stats = await new Promise<Stats>((resolve, reject) => {
-      webpack(
-        {
-          mode: "development",
-          target: "node",
-          devtool: false,
-          // Webpack 5.113 默认读取 tsconfig paths；集成测试需要解析真实发布产物。
-          resolve: { tsconfig: false },
-          entry,
-          output: { path: outDir, filename: "bundle.cjs", clean: true },
-          optimization: { minimize: false },
-          plugins: [new ByteveilWebpackPlugin({ seed: SEED })],
-        },
-        (error, result) => {
-          if (error) reject(error);
-          else if (!result) reject(new Error("webpack produced no stats"));
-          else resolve(result);
-        },
-      );
+    await runWebpack({
+      mode: "development",
+      target: "node",
+      devtool: false,
+      // Webpack 5.113 默认读取 tsconfig paths；集成测试需要解析真实发布产物。
+      resolve: { tsconfig: false },
+      entry,
+      output: { path: outDir, filename: "bundle.cjs", clean: true },
+      optimization: { minimize: false },
+      plugins: [new ByteveilWebpackPlugin({ seed: SEED })],
     });
 
-    if (stats.hasErrors()) {
-      throw new Error(stats.toString({ all: false, errors: true }));
-    }
-
     await expectVirtualized(join(outDir, "bundle.cjs"));
+  });
+
+  it("Webpack：Byteveil loader 在其他 loader 之后执行", async () => {
+    const dir = join(workDir, "webpack-order");
+    await mkdir(join(dir, "src"), { recursive: true });
+    const entry = join(dir, "src", "main.js");
+    // 标注由前置 loader 注入：只有 Byteveil loader 后执行才看得到它。
+    await writeFile(
+      entry,
+      `/* NEED_ANNOTATION */
+function sumTo(n) {
+  let total = 0;
+  for (let i = 1; i <= n; i++) total += i;
+  return total;
+}
+
+console.log(JSON.stringify({ sum: sumTo(100) }));
+`,
+    );
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ type: "module" }),
+    );
+
+    const injector = join(dir, "inject-loader.cjs");
+    await writeFile(
+      injector,
+      `module.exports = function (source) {
+  this.cacheable?.(true);
+  return String(source).replace("/* NEED_ANNOTATION */", "/* @virtualize */");
+};
+`,
+    );
+
+    const outDir = join(dir, "dist");
+    await runWebpack({
+      mode: "development",
+      target: "node",
+      devtool: false,
+      resolve: { tsconfig: false },
+      entry,
+      module: { rules: [{ test: /\.js$/, use: [injector] }] },
+      output: { path: outDir, filename: "bundle.cjs", clean: true },
+      optimization: { minimize: false },
+      plugins: [new ByteveilWebpackPlugin({ seed: SEED })],
+    });
+
+    const bundle = join(outDir, "bundle.cjs");
+    const code = await readFile(bundle, "utf8");
+    // 标注是前置 loader 注入的：只有 Byteveil loader 后执行才会出现虚拟化调用。
+    expect(code).toContain("__byteveil.call");
+    expect(code).toContain("byteveil/runtime/core");
+    expect(code).not.toContain("total += i");
+    expect(runBundle(bundle)).toEqual({ sum: 5050 });
   });
 });

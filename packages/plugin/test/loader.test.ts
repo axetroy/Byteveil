@@ -1,0 +1,80 @@
+import { createRequire } from "node:module";
+
+import { describe, expect, it } from "vitest";
+
+const require = createRequire(import.meta.url);
+
+/** `loader.cjs` 是 CJS 包装，内部动态 import 构建产物 `dist/transform.js`。 */
+const loader = require("../loader.cjs") as {
+  call: (context: unknown, source: string) => void;
+};
+
+interface LoaderResult {
+  readonly code: string;
+  readonly map: unknown;
+  readonly cacheable: unknown[];
+  readonly warnings: Error[];
+}
+
+/** 以最小 webpack loader 上下文执行 loader，收集缓存声明、警告与回调参数。 */
+function runLoader(
+  source: string,
+  options: Record<string, unknown> = {},
+): Promise<LoaderResult> {
+  return new Promise<LoaderResult>((resolve, reject) => {
+    const cacheable: unknown[] = [];
+    const warnings: Error[] = [];
+
+    loader.call(
+      {
+        cacheable: (value: unknown) => cacheable.push(value),
+        getOptions: () => options,
+        emitWarning: (warning: Error) => warnings.push(warning),
+        resourcePath: "/src/loader.js",
+        async: () => (error: Error | null, code: string, map: unknown) => {
+          if (error) reject(error);
+          else resolve({ code, map, cacheable, warnings });
+        },
+      },
+      source,
+    );
+  });
+}
+
+const PLAIN = "export function add(a, b) { return a + b; }";
+const ANNOTATED =
+  "/* @virtualize */ export function f(a) { return a + 1; }\n" +
+  "export function g(b) { return b * 2; }\n";
+
+describe("Webpack loader", () => {
+  it("声明自身结果可缓存", async () => {
+    const result = await runLoader(PLAIN);
+    expect(result.cacheable).toEqual([true]);
+  });
+
+  it("未标注的模块原样透传", async () => {
+    const result = await runLoader(PLAIN);
+    expect(result.code).toBe(PLAIN);
+    expect(result.map).toBeNull();
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  it("只改写被标注的函数", async () => {
+    const result = await runLoader(ANNOTATED);
+    expect(result.code).toContain("createRuntime");
+    expect(result.code).toContain("export function g(b) { return b * 2; }");
+    expect(result.code).not.toContain("return a + 1;");
+  });
+
+  it("把诊断转成 emitWarning", async () => {
+    const result = await runLoader(ANNOTATED, { functionName: "missing" });
+    expect(result.code).toBe(ANNOTATED);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]?.message).toContain("BYV102");
+  });
+
+  it("编译失败时把错误交给 webpack 回调", async () => {
+    const source = "/* @virtualize */ function f(o) { with (o) { return 1; } }";
+    await expect(runLoader(source)).rejects.toThrow(/\/src\/loader\.js/);
+  });
+});

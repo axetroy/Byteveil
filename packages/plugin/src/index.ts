@@ -27,6 +27,9 @@ export type { ByteveilPluginOptions } from "./transform.js";
  * 默认 `selection: "annotated"`，未标注的函数保持原生实现。
  * 产物中的运行时 `import` 由插件按实际用到的特性自动注入。
  *
+ * 插件以 `enforce: "post"` 注册，`transform` 排在其他插件之后，确保拿到的是
+ * 转译完成的 ESM 源码。
+ *
  * @param options 插件配置，默认值见 {@link ByteveilPluginOptions}
  * @returns 仅实现 `transform` 钩子的插件对象
  * @example
@@ -45,25 +48,38 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
   return {
     name: "byteveil",
     /**
-     * @param this Rollup / Vite 的插件上下文（只用到 `warn`）
+     * 排在其他插件之后执行，先让 esbuild / babel 等把 JSX、TS、新语法转成
+     * 标准 ESM，再虚拟化；否则插件拿到的是尚未转译的源码，解析会失败。
+     *
+     * 注意不能用 `transform.order: "post"`：Vite 会把该钩子排到
+     * `vite:import-analysis` 之后，注入的运行时 `import` 得不到改写，dev
+     * 下浏览器会收到无法解析的裸模块名。Rollup 忽略该字段，直接使用 Rollup
+     * 时请把插件放在 `plugins` 数组末尾。
+     */
+    enforce: "post",
+    /**
      * @param code 模块源码
      * @param id 模块绝对路径（可能带查询串）
      * @returns 改写结果；不匹配模块或无需改写时返回 `null`，表示源码不变
+     *
+     * 运行时上下文由 Rollup / Vite 提供，只会用到 `warn`。
      */
-    transform(
-      this: { warn?: (warning: unknown) => void },
-      code: string,
-      id: string,
-    ): { code: string; map: null } | null {
+    transform(code: string, id: string): { code: string; map: null } | null {
       if (!matches(id)) return null;
 
       const result = transformSource(code, options, id);
       if (!result) return null;
 
+      // 不声明 `this` 形参：TS 会拿接收者类型去校验它，插件对象上并没有
+      // `warn`，调用点会报 TS2559。这里按需取值即可。
+      const warn = (
+        this as unknown as { warn?: (warning: unknown) => void } | undefined
+      )?.warn;
+
       // info 只是统计（BYV100），只有 warning 需要出现在构建日志里。
       for (const diagnostic of result.diagnostics) {
         if (diagnostic.severity === "info") continue;
-        this?.warn?.({
+        warn?.call(this, {
           code: diagnostic.code,
           message: diagnostic.message,
           id,
@@ -82,6 +98,10 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
  *
  * 匹配规则与 {@link byteveilPlugin} 相同（默认只处理 `.js` / `.mjs`、
  * 排除 `node_modules`，且只虚拟化 `@virtualize` 标注的函数）。
+ *
+ * 注册的 module rule 带 `enforce: "post"`，在任何普通 loader（babel、
+ * ts-loader 等）之后执行；前置 loader 需保持 ESM 输出，否则注入的运行时
+ * `import` 会变成非法语法。
  *
  * @example
  * ```js
@@ -113,6 +133,10 @@ export class ByteveilWebpackPlugin {
     compiler.options.module ??= {};
     compiler.options.module.rules ??= [];
     compiler.options.module.rules.push({
+      // post：在普通 loader（babel / ts-loader / vue 等）之后执行，拿到的
+      // 已是转译完成的 ESM 代码；前置 loader 需保持 ESM 输出（babel 用
+      // `modules: false`），否则注入的 import 会变成非法语法。
+      enforce: "post",
       test: (resource: string) => matches(resource),
       use: [{ loader, options: toObfuscateOptions(this.options) }],
     });

@@ -8,8 +8,14 @@
  *
  * loader 选项由 `ByteveilWebpackPlugin` 写入（已收敛为 `ObfuscateOptions`），
  * 默认 `selection: "annotated"`、`format: "module"`；未标注的模块原样透传。
+ * 规则以 `enforce: "post"` 注册，因此在 babel / ts-loader 等普通 loader 之后
+ * 执行，拿到的是转译完成的 ESM 源码。
  */
 module.exports = function byteveilLoader(source) {
+  // 产物只取决于源码和选项，可安全缓存：源码未变时 webpack 直接复用上次结果，
+  // 跳过 acorn 解析与编译。
+  this.cacheable?.(true);
+
   const callback = this.async();
   const options = this.getOptions() || {};
 

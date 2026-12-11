@@ -162,6 +162,14 @@ describe("byteveil 插件：模块匹配", () => {
 });
 
 describe("byteveil 插件：产物约束", () => {
+  it("以 enforce: post 注册，排在其它插件之后", () => {
+    const plugin = byteveilPlugin();
+    expect(plugin.enforce).toBe("post");
+    // 用 enforce 而不是 transform.order: "post"，后者会排到 Vite 的
+    // vite:import-analysis 之后，注入的运行时 import 无法被改写。
+    expect(typeof plugin.transform).toBe("function");
+  });
+
   it("非 module 格式直接报错", () => {
     expect(() =>
       byteveilPlugin({ format: "iife" }).transform(VIRTUALIZE, "/src/a.js"),
