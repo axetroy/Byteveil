@@ -4201,12 +4201,23 @@ export class IRBuilder {
   private compileArray(node: Node): void {
     const elements = field(node, "elements");
     const list = Array.isArray(elements) ? elements : [];
+    // 稠密字面量：元素依次求值入栈，MAKE_ARRAY 一次成型。
+    // 省掉逐元素的索引常量与数组局部读写；空位 / 展开走下面各自路径。
+    const dense = list.every((e) => {
+      const el = asNode(e);
+      return el !== undefined && el.type !== "SpreadElement";
+    });
+    if (dense) {
+      for (const el of list) this.compileExpression(asNode(el)!);
+      this.emit({ op: "make-array", count: list.length });
+      return;
+    }
     if (list.some((e) => asNode(e)?.type === "SpreadElement")) {
       // 含展开：用 append 方式（空洞转 undefined，可接受）。
       this.compileArgumentArray(list);
       return;
     }
-    // 无展开：预分配长度，按索引设置非空元素（保留空洞 / elision）。
+    // 含空位：预分配长度，按索引设置非空元素（保留空洞 / elision）。
     const arr = this.newTemp();
     this.emit({ op: "new-array", length: list.length });
     this.emit({ op: "store-local", binding: arr });

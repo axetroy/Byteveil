@@ -416,6 +416,13 @@ export class BytecodeBuilder {
     this.emitOperand(length);
     return this;
   }
+
+  /** 由栈顶 count 个值构造数组。 */
+  makeArray(count: number): this {
+    this.emit(OP.MAKE_ARRAY);
+    this.emitOperand(count);
+    return this;
+  }
   typeof_(): this {
     this.emit(OP.TYPEOF);
     return this;

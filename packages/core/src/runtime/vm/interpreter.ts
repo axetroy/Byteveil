@@ -806,6 +806,14 @@ OP_HANDLERS[33] = (ctx) => {
   }
 };
 
+// MAKE_ARRAY：把栈顶 count 个值（已按求值顺序排列）收成稠密数组。
+// stTakeTop 先按零原型写入再恢复原型，因此元素都是自有属性，不会被
+// Array.prototype 上的只读数字属性 / setter 拦截，符合 CreateDataProperty 语义。
+OP_HANDLERS[122] = (ctx) => {
+  const count = ctx.r.readOperand();
+  stPush(ctx.frame, stTakeTop(ctx.frame, count));
+};
+
 OP_HANDLERS[34] = (ctx) => {
   stPush(ctx.frame, typeof stPop(ctx.frame));
 };

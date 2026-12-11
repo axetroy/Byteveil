@@ -95,6 +95,8 @@ export type IRInstruction =
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }
   | { readonly op: "new-array"; readonly length: number }
+  /** 弹出栈顶 count 个值，按原顺序构造稠密数组并压回。 */
+  | { readonly op: "make-array"; readonly count: number }
   | { readonly op: "get-property" }
   | { readonly op: "get-property-const"; readonly key: Constant }
   | {

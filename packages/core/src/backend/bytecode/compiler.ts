@@ -381,6 +381,9 @@ function emitInstruction(
     case "new-array":
       builder.newArray(instruction.length);
       return;
+    case "make-array":
+      builder.makeArray(instruction.count);
+      return;
     case "get-property":
       builder.getProp();
       return;

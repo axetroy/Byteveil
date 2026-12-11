@@ -31,6 +31,8 @@ export function stackEffect(instruction: IRInstruction): number {
     case "dup":
     case "load-home":
       return 1;
+    case "make-array":
+      return 1 - instruction.count; // 弹出 count 个值，压入一个数组
     case "load-local2":
       return 2;
     case "add-locals":

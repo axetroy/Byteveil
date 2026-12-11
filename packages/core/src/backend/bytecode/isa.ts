@@ -171,6 +171,8 @@ export const OP = {
   SUB_LOCALS: 120,
   /** 读取两个局部槽并相乘压栈：栈 [] → [a * b]。 */
   MUL_LOCALS: 121,
+  /** 由栈顶连续 count 个值构造稠密数组（保持原顺序）。 */
+  MAKE_ARRAY: 122,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -334,6 +336,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.ADD_LOCALS]: { name: "ADD_LOCALS", operand: "depth-index" },
   [OP.SUB_LOCALS]: { name: "SUB_LOCALS", operand: "depth-index" },
   [OP.MUL_LOCALS]: { name: "MUL_LOCALS", operand: "depth-index" },
+  [OP.MAKE_ARRAY]: { name: "MAKE_ARRAY", operand: "argc" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

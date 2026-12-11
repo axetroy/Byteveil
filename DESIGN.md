@@ -768,6 +768,12 @@ UTF-16 码元以精确保留孤立代理项。
 - `JUMP` / `JUMP_IF_FALSE`：绝对目标，宽度 `targetWidth`（3 或 5 字节）；
 - `JUMP_SHORT` / `JUMP_IF_FALSE_SHORT`：i8 相对偏移（相对操作数结束位置，2 字节）。
 
+稠密数组字面量由 `MAKE_ARRAY count` 一次成型：元素按求值顺序压栈，
+运行时用零原型下标写入收成数组后恢复原型，既保留 `CreateDataProperty`
+语义（不触发 `Array.prototype` 上的 setter），又省掉逐元素的索引常量与
+数组局部读写。含空位或展开的字面量仍走 `NEW_ARRAY` + `DEFINE_FIELD` /
+迭代器追加路径，以保留真实空洞与展开语义。
+
 编译器默认发短跳转，`build()` 做**跳转松弛**：凡是相对偏移超出 i8 的，逐级升格为
 绝对长跳转，并同步平移标签、其余 fixup、异常表区间与 `bodyOffset`（机制同经典
 分支松弛）。典型函数的所有跳转都落在 ±127 内，故几乎全部使用 2 字节短跳转。
