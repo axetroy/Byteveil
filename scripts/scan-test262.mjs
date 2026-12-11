@@ -17,7 +17,6 @@
 import {
   readFileSync,
   readdirSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { resolve, join, relative, sep } from "node:path";
