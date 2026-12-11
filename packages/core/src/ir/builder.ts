@@ -883,6 +883,13 @@ export class IRBuilder {
 
   // —— 绑定读写（按深度选择本/祖先环境）——
   private loadBinding(binding: BindingId, depth: number): void {
+    // 全局代码模式的 var / 函数绑定就是全局对象属性本身：读取必须走属性，
+    // 否则 `this.x = 1; var x; ` 之后标识符会读到环境 Cell 里的 undefined。
+    const globalName = this.globalSyncName(binding);
+    if (globalName !== undefined) {
+      this.emit({ op: "load-global", name: globalName });
+      return;
+    }
     if (depth === 0) this.emit({ op: "load-local", binding });
     else this.emit({ op: "load-up", depth, binding });
   }
@@ -2478,32 +2485,14 @@ export class IRBuilder {
     if (operator === "&&=" || operator === "||=" || operator === "??=") {
       const current = this.newTemp();
       const result = this.newTemp();
-      this.emitReadGlobal(name);
+      // 读取阶段：未解析引用抛 ReferenceError（GetValue 早于右值求值）。
+      this.emit({ op: "load-global", name });
       this.emit({ op: "store-local", binding: current });
       this.emit({ op: "load-local", binding: current });
       this.emit({ op: "store-local", binding: result });
 
-      // 未解析标识符的逻辑赋值：先检查存在性，不存在则抛 ReferenceError。
-      this.emit({ op: "push-const", value: name });
-      this.emit({ op: "load-global", name: "globalThis" });
-      this.emit({ op: "binary", operator: "in" });
-      const throwBlock = this.newBlock();
-      const continueBlock = this.newBlock();
-      this.terminate({
-        op: "branch",
-        then: continueBlock.id,
-        else: throwBlock.id,
-      });
-      this.start(throwBlock.id);
-      this.emit({ op: "load-global", name: "ReferenceError" });
-      this.emit({
-        op: "push-const",
-        value: `cannot assign to unresolvable reference '${name}'`,
-      });
-      this.emit({ op: "construct", argc: 1 });
-      this.terminate({ op: "throw" });
-      this.start(continueBlock.id);
-
+      // 未解析标识符的逻辑赋值：短路时不做 PutValue；真正写入时（右值求值之后）
+      // 才检查存在性，不存在则抛 ReferenceError。
       const assignBlock = this.newBlock();
       const endBlock = this.newBlock();
       this.emit({ op: "load-local", binding: current });
@@ -2525,6 +2514,27 @@ export class IRBuilder {
       this.start(assignBlock.id);
       this.compileExpression(right);
       this.emit({ op: "store-local", binding: result });
+
+      this.emit({ op: "push-const", value: name });
+      this.emit({ op: "load-global", name: "globalThis" });
+      this.emit({ op: "binary", operator: "in" });
+      const throwBlock = this.newBlock();
+      const writeBlock = this.newBlock();
+      this.terminate({
+        op: "branch",
+        then: writeBlock.id,
+        else: throwBlock.id,
+      });
+      this.start(throwBlock.id);
+      this.emit({ op: "load-global", name: "ReferenceError" });
+      this.emit({
+        op: "push-const",
+        value: `cannot assign to unresolvable reference '${name}'`,
+      });
+      this.emit({ op: "construct", argc: 1 });
+      this.terminate({ op: "throw" });
+
+      this.start(writeBlock.id);
       this.emit({ op: "load-local", binding: result });
       this.emitWriteGlobal(name);
       this.emit({ op: "pop" });
@@ -2543,7 +2553,7 @@ export class IRBuilder {
     this.emitWriteGlobal(name);
   }
 
-  /** 严格模式下未解析标识符的赋值：不存在则抛 ReferenceError。 */
+  /** 严格模式下未解析标识符的赋值：PutValue 时不存在则抛 ReferenceError。 */
   private compileStrictGlobalAssignment(
     name: string,
     operator: string,
@@ -2551,25 +2561,33 @@ export class IRBuilder {
   ): void {
     const current = this.newTemp();
     const result = this.newTemp();
-    const has = this.newTemp();
 
-    // 复合/逻辑赋值先读取（可能触发 getter 删除属性）。
+    // 复合/逻辑赋值先读取（可能触发 getter 删除属性）；未解析引用在此抛错。
     if (operator !== "=") {
-      this.emitReadGlobal(name);
+      this.emit({ op: "load-global", name });
       this.emit({ op: "store-local", binding: current });
     }
 
-    // has = name in globalThis
+    // 先求值右值：`x = (delete globalThis.x, 1)` 的删除发生在 PutValue 之前，
+    // 存在性检查必须放在右值求值之后，否则会漏掉这次删除。
+    if (operator === "=") {
+      this.compileExpression(right);
+    } else {
+      this.emit({ op: "load-local", binding: current });
+      this.compileExpression(right);
+      this.emit({ op: "binary", operator: compoundToBinary(operator) });
+    }
+    this.emit({ op: "store-local", binding: result });
+
+    // has = name in globalThis（PutValue 阶段）
     this.emit({ op: "push-const", value: name });
     this.emit({ op: "load-global", name: "globalThis" });
     this.emit({ op: "binary", operator: "in" });
-    this.emit({ op: "store-local", binding: has });
 
     const throwBlock = this.newBlock();
     const assignBlock = this.newBlock();
     const endBlock = this.newBlock();
 
-    this.emit({ op: "load-local", binding: has });
     this.terminate({ op: "branch", then: assignBlock.id, else: throwBlock.id });
 
     this.start(throwBlock.id);
@@ -2582,14 +2600,6 @@ export class IRBuilder {
     this.terminate({ op: "throw" });
 
     this.start(assignBlock.id);
-    if (operator === "=") {
-      this.compileExpression(right);
-    } else {
-      this.emit({ op: "load-local", binding: current });
-      this.compileExpression(right);
-      this.emit({ op: "binary", operator: compoundToBinary(operator) });
-    }
-    this.emit({ op: "store-local", binding: result });
     this.emit({ op: "load-local", binding: result });
     this.emitWriteGlobal(name);
     this.emit({ op: "pop" });

@@ -19,3 +19,5 @@
 - 静态私有字段的接收者必须是声明类本身：经 Proxy（外部 handler 下 CLASS_META 查不到）访问时不再放行
 - 命名类的内部类名绑定在整段类定义求值期间处于 TDZ：heritage 中的同名标识符解析到该绑定（`class x extends x {}` 抛 ReferenceError），heritage 里创建的闭包也在初始化后读到类句柄
 - 函数句柄标记改为自有属性判定（`Object.hasOwn`）：以句柄为原型的普通对象不再被误判为 VM 句柄，`new F()` 且 `F.prototype = 函数` 的实例调用时按原生抛 TypeError
+- 全局代码的 var / 函数绑定读取改走全局对象属性（与写入保持同一存储）：`this.x = 1; var x;` 之后标识符不再读到环境 Cell 里的 undefined；严格模式下 `x = (delete globalThis.x, 1)` 在 PutValue 阶段重新检查存在性并抛 ReferenceError
+- DECLARE_GLOBAL_VAR 不再抹掉已存在的属性值：对 contextified 宿主全局做部分 defineProperty 会把 `eval` 之类内建定义成 undefined，现在按原描述符完整重建，缺失时按宿主词法环境播种

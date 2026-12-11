@@ -186,15 +186,44 @@ OP_HANDLERS[117] = (ctx) => {
           "Cannot declare global property on a non-extensible object",
         );
       }
+      // 宿主全局对象可能把内建（如 eval）放在 realm 内部，宿主侧看不可见：
+      // 此时 `var eval` 在原生里保留既有函数值（属性已存在，创建绑定不改值），
+      // 若直接定义 undefined，标识符读取就会变成 undefined。先按属性链现值、
+      // 再按宿主词法环境播种。
+      let seeded117: Value = undefined;
+      if (n117 in ctx.rt.globals) {
+        seeded117 = Reflect.get(ctx.rt.globals, n117);
+      } else {
+        const lx117 = readHostLexical(n117);
+        if (lx117 !== LEXICAL_NOT_FOUND) seeded117 = lx117 as Value;
+      }
       Object.defineProperty(ctx.rt.globals, n117, {
-        value: undefined,
+        value: seeded117,
         writable: true,
         enumerable: true,
         configurable: false,
       });
     } else if (desc117.configurable === true) {
       // 保留既有值与可写 / 可枚举性，仅把属性收紧为不可配置。
-      Object.defineProperty(ctx.rt.globals, n117, { configurable: false });
+      // 注意不能只传 configurable：对 contextified 的宿主全局对象做部分
+      // defineProperty 会把属性值抹成 undefined（`var eval` 会因此弄丢 eval）。
+      Object.defineProperty(
+        ctx.rt.globals,
+        n117,
+        "value" in desc117
+          ? {
+              value: desc117.value,
+              writable: desc117.writable,
+              enumerable: desc117.enumerable,
+              configurable: false,
+            }
+          : {
+              get: desc117.get,
+              set: desc117.set,
+              enumerable: desc117.enumerable,
+              configurable: false,
+            },
+      );
     }
   }
 };
