@@ -536,25 +536,30 @@ export class IRBuilder {
         this.start(continueBlock.id);
         for (const prop of pattern.properties) {
           if (prop.computed) {
+            // 计算键必须先于源对象求值，与规范求值顺序一致。
+            // 栈需保持 [obj, key] 供 GET_PROP 使用，故将键暂存在临时槽。
             this.compileExpression(prop.key);
-            // 源键在取值前完成 ToPropertyKey（对象键的 toString 只调用一次）。
             this.emit({ op: "to-property-key" });
+            const keyTemp = this.newTemp();
+            this.emit({ op: "store-local", binding: keyTemp });
+            this.prepareMemberRef(prop.value);
+            this.emit({ op: "load-local", binding: objTemp });
+            this.emit({ op: "load-local", binding: keyTemp });
+            this.emit({ op: "get-property" });
           } else {
+            // 对象解构的赋值目标引用先于取值求值；成员目标的键在 PutValue 时
+            // 才做 ToPropertyKey，与规范求值顺序一致。
+            this.prepareMemberRef(prop.value);
+            this.emit({ op: "load-local", binding: objTemp });
             const key = prop.key;
             const name =
               key.type === "Identifier"
                 ? String(field(key, "name"))
                 : (field(key, "value") as string);
-            this.emit({ op: "push-const", value: name });
+            // 非计算键直接用 GET_PROP_CONST，省掉每个属性的键临时槽与
+            // PUSH_CONST / STORE_LOCAL / LOAD_LOCAL 往返。
+            this.emit({ op: "get-property-const", key: name });
           }
-          const keyTemp = this.newTemp();
-          this.emit({ op: "store-local", binding: keyTemp });
-          // 对象解构的赋值目标引用先于取值求值；成员目标的键在 PutValue 时
-          // 才做 ToPropertyKey，与规范求值顺序一致。
-          this.prepareMemberRef(prop.value);
-          this.emit({ op: "load-local", binding: objTemp });
-          this.emit({ op: "load-local", binding: keyTemp });
-          this.emit({ op: "get-property" });
           this.initPattern(prop.value, isDeclaration);
         }
         // 对象 rest：复制所有自有可枚举属性，再删除已消费键。
