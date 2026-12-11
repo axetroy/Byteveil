@@ -160,7 +160,8 @@ async function main() {
   const saveBaseline = saveIdx >= 0;
   const checkBaseline = checkIdx >= 0;
   // 支持 --save-baseline <path> / --check-baseline <path> / --baseline <path>
-  const pathIdx = saveIdx >= 0 ? saveIdx : checkIdx >= 0 ? checkIdx : baselineIdx;
+  const pathIdx =
+    saveIdx >= 0 ? saveIdx : checkIdx >= 0 ? checkIdx : baselineIdx;
   const inlinePath = pathIdx >= 0 ? args[pathIdx + 1] : undefined;
   const baselinePath =
     inlinePath && !inlinePath.startsWith("--")
@@ -168,9 +169,7 @@ async function main() {
       : "benchmarks/baseline.json";
 
   console.log("Byteveil 性能基准套件\n");
-  console.log(
-    `  编译迭代: ${COMPILE_ITERS}  执行迭代: ${RUN_ITERS}\n`,
-  );
+  console.log(`  编译迭代: ${COMPILE_ITERS}  执行迭代: ${RUN_ITERS}\n`);
 
   const results = [];
   for (const s of scenarios) {
@@ -184,7 +183,9 @@ async function main() {
   console.log(
     `\n  总计: native=${Number(totalNative.toFixed(3)).toString().padStart(8)}ms ` +
       `vm=${Number(totalVM.toFixed(3)).toString().padStart(8)}ms ` +
-      `slowdown=${Number((totalVM / totalNative).toFixed(2)).toString().padStart(6)}x`,
+      `slowdown=${Number((totalVM / totalNative).toFixed(2))
+        .toString()
+        .padStart(6)}x`,
   );
 
   if (saveBaseline) {
@@ -203,10 +204,7 @@ async function main() {
       })),
     };
     const fs = await import("node:fs/promises");
-    await fs.writeFile(
-      baselinePath,
-      JSON.stringify(baseline, null, 2) + "\n",
-    );
+    await fs.writeFile(baselinePath, JSON.stringify(baseline, null, 2) + "\n");
     console.log(`\n基线已写入：${baselinePath}`);
   }
 
