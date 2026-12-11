@@ -1,18 +1,18 @@
 {
-  "generatedAt": "2026-12-11T15:15:25.742Z",
+  "generatedAt": "2026-12-11T17:42:23.521Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 17094
+    "pass": 17113
   },
   "byFeature": {
     "assignment": {
       "total": 838,
-      "failed": 23
+      "failed": 19
     },
     "destructuring": {
       "total": 6100,
-      "failed": 1
+      "failed": 0
     },
     "generators": {
       "total": 3533,
@@ -20,11 +20,11 @@
     },
     "classes": {
       "total": 7523,
-      "failed": 17
+      "failed": 11
     },
     "functions": {
       "total": 1541,
-      "failed": 7
+      "failed": 5
     },
     "async": {
       "total": 4623,
@@ -32,7 +32,7 @@
     },
     "objects": {
       "total": 1058,
-      "failed": 2
+      "failed": 1
     },
     "arithmetic": {
       "total": 512,
@@ -60,7 +60,7 @@
     },
     "scope": {
       "total": 615,
-      "failed": 14
+      "failed": 9
     },
     "expression-misc": {
       "total": 24,
@@ -80,7 +80,7 @@
     },
     "templates": {
       "total": 69,
-      "failed": 1
+      "failed": 0
     },
     "punctuators": {
       "total": 1,
