@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { byteveilPlugin } from "../src/index.js";
+import { byteveilPlugin, type ByteveilPluginOptions } from "../src/index.js";
 
 const PLAIN = "/* @virtualize */ function f(a){ return a + 1; }";
 const ITER = "/* @virtualize */ function f(a){ return [...a]; }";
@@ -228,5 +228,22 @@ describe("byteveil 插件：诊断与错误上下文", () => {
     expect(() => byteveilPlugin().transform(source, "/src/own.js")).toThrow(
       /createRuntime/,
     );
+  });
+});
+
+describe("byteveil 插件：配置类型", () => {
+  it("由插件接管的字段不属于插件配置", () => {
+    // 运行时 import 与内联源码由插件处理，编程式字段也不适用于构建插件；
+    // 这些字段被 Omit 掉，传入应当是类型错误而不是静默忽略。
+    // @ts-expect-error inlineRuntime 由插件接管
+    const inline: ByteveilPluginOptions = { inlineRuntime: true };
+    // @ts-expect-error bytecode 只用于编程式调用
+    const bytecode: ByteveilPluginOptions = { bytecode: new Uint8Array() };
+
+    // 有效字段仍然可用。
+    const valid: ByteveilPluginOptions = { seed: 1, selection: "annotated" };
+
+    expect([inline, bytecode, valid]).toHaveLength(3);
+    expect(valid.seed).toBe(1);
   });
 });

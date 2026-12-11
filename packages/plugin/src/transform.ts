@@ -19,7 +19,23 @@ import {
 } from "byteveil";
 
 /**
- * 构建插件配置，继承 `ObfuscateOptions`。
+ * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
+ *
+ * - `emitRuntimeImport` / `inlineRuntime` / `runtimeSource`：运行时 `import` 与
+ *   内联源码由插件自动处理，自行设置会与自动注入冲突；
+ * - `bytecode` / `functionId` / `globalCode`：属于编程式调用与测试运行器场景，
+ *   构建插件只处理源码模块。
+ */
+type PluginManagedOption =
+  | "emitRuntimeImport"
+  | "inlineRuntime"
+  | "runtimeSource"
+  | "bytecode"
+  | "functionId"
+  | "globalCode";
+
+/**
+ * 构建插件配置，继承 `ObfuscateOptions`（已剔除由插件接管的字段）。
  *
  * 插件层的默认值与直接调用 `obfuscate()` 不同，以下为生效值：
  *
@@ -33,11 +49,14 @@ import {
  * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定 |
  * | `compression` | `false` | 载荷不压缩 |
  *
- * 以下选项由插件接管，传入不会生效：`emitRuntimeImport`（插件自动注入）、
- * `inlineRuntime` / `runtimeSource`（内联会与自动注入冲突）、`bytecode` /
- * `functionId` / `globalCode`（属于编程式与测试运行器场景）。
+ * `emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`bytecode`、
+ * `functionId`、`globalCode` 不在本类型中：插件已接管运行时注入，或这些字段
+ * 只用于编程式调用，传入会得到类型错误而不是静默忽略。
  */
-export interface ByteveilPluginOptions extends ObfuscateOptions {
+export interface ByteveilPluginOptions extends Omit<
+  ObfuscateOptions,
+  PluginManagedOption
+> {
   /**
    * 参与虚拟化的模块 id 正则，任一条匹配即处理。
    * @default [/\.(m?js)$/]（只处理 .js / .mjs，不含 .cjs / .ts）
