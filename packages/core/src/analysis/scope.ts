@@ -508,6 +508,29 @@ export class ScopeAnalyzer {
     }
   }
 
+  /**
+   * 解析 `arguments` 标识符的绑定目标。
+   *
+   * 非箭头函数里 arguments 是本函数的隐式绑定：外层同名变量不能遮蔽它，
+   * 因此只在「本函数拥有隐藏 @arguments 绑定且解析不到更近的绑定」时使用它。
+   * 箭头函数没有自己的 arguments，优先外层真实绑定，其次捕获外层 @arguments。
+   */
+  private resolveArgumentsRef(ctx: FuncContext): ResolvedRef | null {
+    const ref = this.resolve(ctx, "arguments");
+    if (
+      !ctx.isArrow &&
+      ctx.analyzed.argumentsBinding !== undefined &&
+      (!ref || ref.depth > 0)
+    ) {
+      return this.resolve(ctx, "@arguments");
+    }
+    if (ctx.isArrow && !ref) {
+      const outerArgs = this.resolve(ctx, "@arguments");
+      if (outerArgs) return outerArgs;
+    }
+    return ref;
+  }
+
   private analyzeFunction(
     fn: FunctionLikeNode,
     parent: FuncContext | undefined,
@@ -985,7 +1008,12 @@ export class ScopeAnalyzer {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
-        const ref = this.resolve(ctx, name);
+        // arguments 与普通标识符一样参与解构赋值；必须解析到隐藏 @arguments，
+        // 否则会被当成隐式全局写入。
+        const ref =
+          name === "arguments"
+            ? this.resolveArgumentsRef(ctx)
+            : this.resolve(ctx, name);
         if (!ref) {
           // 未绑定标识符：隐式全局赋值。
           return { kind: "global", name };
@@ -2334,29 +2362,9 @@ export class ScopeAnalyzer {
     switch (node.type) {
       case "Identifier": {
         const name = String(field(node, "name"));
-        // arguments 是当前非箭头函数的隐式绑定；只有本函数自己的参数 / var / let
-        // 才能遮蔽它。外层同名变量不能把内层 arguments 解析成外层变量。
+        // arguments 是隐式绑定，读取与写入必须解析到同一个目标。
         if (name === "arguments") {
-          const ref = this.resolve(ctx, "arguments");
-          // 非箭头函数：外层同名绑定不得遮蔽本函数的隐式 arguments。
-          // 仅当本函数拥有隐藏 @arguments 绑定时才适用（全局代码没有）。
-          if (
-            !ctx.isArrow &&
-            ctx.analyzed.argumentsBinding !== undefined &&
-            (!ref || ref.depth > 0)
-          ) {
-            this.recordRead(node, ctx, this.resolve(ctx, "@arguments"));
-            return;
-          }
-          // 箭头函数没有自己的 arguments：优先外层真实绑定，否则捕获外层 @arguments。
-          if (ctx.isArrow && !ref) {
-            const outerArgs = this.resolve(ctx, "@arguments");
-            if (outerArgs) {
-              this.recordRead(node, ctx, outerArgs);
-              return;
-            }
-          }
-          this.recordRead(node, ctx, ref);
+          this.recordRead(node, ctx, this.resolveArgumentsRef(ctx));
           return;
         }
         this.recordRead(node, ctx, this.resolve(ctx, name));
@@ -2620,7 +2628,12 @@ export class ScopeAnalyzer {
     if (!node) return;
     if (node.type === "Identifier") {
       const name = String(field(node, "name"));
-      const ref = this.resolve(ctx, name);
+      // arguments 走与读取相同的解析：否则 `arguments = v` 会被当成隐式全局
+      // 写入，后续读取仍然拿到原来的 arguments 对象（写入被静默丢弃）。
+      const ref =
+        name === "arguments"
+          ? this.resolveArgumentsRef(ctx)
+          : this.resolve(ctx, name);
       // const 赋值是运行期 TypeError（不是早期错误），由运行时的常量单元检查抛出。
       ctx.analyzed.references.set(node, ref);
     } else if (node.type === "MemberExpression") {
