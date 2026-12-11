@@ -32,6 +32,7 @@ const limit = Number(option("limit", "0")) || 0;
 const offset = Number(option("offset", "0")) || 0;
 const baselineFile = option("baseline", "");
 const updateBaselineFile = option("update-baseline", "");
+const listFile = option("list", "");
 
 if (!existsSync(languageRoot)) {
   console.error("找不到 Test262 子模块，请先执行：git submodule update --init test262");
@@ -142,28 +143,71 @@ const allGroups = selectedGroups ?? rawTagGroups ?? [...groups.values()];
 
 const skipped = {};
 const cases = [];
-for await (const file of walk(languageRoot)) {
-  const rel = relative(languageRoot, file).replace(/\\/g, "/");
-  const raw = readFileSync(file, "utf8");
-  const info = parseFrontmatter(raw);
-  const reason = shouldSkip(rel, raw, info);
-  if (reason) {
-    skipped[reason] = (skipped[reason] ?? 0) + 1;
-    continue;
+
+// 支持 --list 指定文件列表，跳过目录遍历
+let fileList = [];
+if (listFile) {
+  const listContent = readFileSync(listFile, "utf8");
+  fileList = listContent
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  console.log(`从列表文件加载 ${fileList.length} 个待测文件：${listFile}`);
+}
+
+if (fileList.length > 0) {
+  // 从列表加载：路径为相对仓库根，如 test262/test/language/expressions/arithmetic/xxx.js
+  for (const relPath of fileList) {
+    const absPath = join(repo, relPath);
+    if (!existsSync(absPath)) {
+      console.warn(`警告：文件不存在，跳过：${relPath}`);
+      continue;
+    }
+    const rel = relative(languageRoot, absPath).replace(/\\/g, "/");
+    const raw = readFileSync(absPath, "utf8");
+    const info = parseFrontmatter(raw);
+    const reason = shouldSkip(rel, raw, info);
+    if (reason) {
+      skipped[reason] = (skipped[reason] ?? 0) + 1;
+      continue;
+    }
+    const matchedGroups = allGroups.filter((g) => matchesGroup(rel, info.features, g));
+    if (!matchedGroups.length) {
+      skipped.out = (skipped.out ?? 0) + 1;
+      continue;
+    }
+    if (filter && !rel.includes(filter)) continue;
+    cases.push({
+      rel,
+      info,
+      groups: matchedGroups.map((g) => g.name),
+      async: info.flags.includes("async"),
+    });
   }
-  const matchedGroups = allGroups.filter((g) => matchesGroup(rel, info.features, g));
-  if (!matchedGroups.length) {
-    skipped.out = (skipped.out ?? 0) + 1;
-    continue;
+} else {
+  // 遍历目录（原有逻辑）
+  for await (const file of walk(languageRoot)) {
+    const rel = relative(languageRoot, file).replace(/\\/g, "/");
+    const raw = readFileSync(file, "utf8");
+    const info = parseFrontmatter(raw);
+    const reason = shouldSkip(rel, raw, info);
+    if (reason) {
+      skipped[reason] = (skipped[reason] ?? 0) + 1;
+      continue;
+    }
+    const matchedGroups = allGroups.filter((g) => matchesGroup(rel, info.features, g));
+    if (!matchedGroups.length) {
+      skipped.out = (skipped.out ?? 0) + 1;
+      continue;
+    }
+    if (filter && !rel.includes(filter)) continue;
+    cases.push({
+      rel,
+      info,
+      groups: matchedGroups.map((g) => g.name),
+      async: info.flags.includes("async"),
+    });
   }
-  if (filter && !rel.includes(filter)) continue;
-  // 一个用例可能属于多个分组；全部记录，便于按特性汇总失败。
-  cases.push({
-    rel,
-    info,
-    groups: matchedGroups.map((g) => g.name),
-    async: info.flags.includes("async"),
-  });
 }
 cases.sort((a, b) => a.rel.localeCompare(b.rel));
 const selected = limit > 0
