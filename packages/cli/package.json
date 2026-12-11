@@ -1,6 +1,6 @@
 {
   "name": "byteveil",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "description": "Byteveil — JavaScript Bytecode Virtualization & Obfuscation Engine (CLI & public API).",
   "type": "module",
   "license": "MIT",
