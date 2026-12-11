@@ -11,6 +11,8 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/*.tsbuildinfo",
       "docs/.vitepress/cache/**",
+      // 文档站内嵌运行时由 scripts/bundle-runtime.mjs 生成，非源码，不参与 lint。
+      "docs/.vitepress/theme/components/runtime-inline.js",
       "test262/**",
       "tests/fixtures/**",
     ],
