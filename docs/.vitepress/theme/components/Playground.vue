@@ -103,6 +103,8 @@ const labels = computed(() =>
           trycatch: "try/catch/finally",
           recursion: "递归（斐波那契）",
           unsupported: "不支持语法（with 语句）",
+          class: "类与私有字段",
+          esm: "ESM 导入与导出",
         },
       }
     : {
@@ -165,6 +167,8 @@ const labels = computed(() =>
           trycatch: "try/catch/finally",
           recursion: "Recursion (Fibonacci)",
           unsupported: "Unsupported syntax (with statement)",
+          class: "Class & private fields",
+          esm: "ESM import & export",
         },
       },
 );
@@ -341,6 +345,42 @@ function withDemo(obj) {
 }
 
 console.log(withDemo({ x: 1, y: 2 }));`,
+  },
+  {
+    name: "class",
+    desc: labels.value.examples.cls,
+    code: `// @virtualize
+class Point {
+  #x: number;
+  #y: number;
+
+  constructor(x: number, y: number) {
+    this.#x = x;
+    this.#y = y;
+  }
+
+  distance() {
+    return Math.sqrt(this.#x * this.#x + this.#y * this.#y);
+  }
+}
+
+const p = new Point(3, 4);
+console.log("p.distance() =", p.distance());`,
+  },
+  {
+    name: "esm",
+    desc: labels.value.examples.esm,
+    code: `// @virtualize
+import { add } from "./math.js";
+import { PI } from "./constants.js";
+
+function circleArea(radius: number) {
+  return PI * add(radius, radius);
+}
+
+export { circleArea };
+
+console.log("circleArea(5) =", circleArea(5));`,
   },
 ];
 
