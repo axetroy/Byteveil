@@ -47,6 +47,8 @@ export class Runtime {
   importMeta: object;
   importFn: ImportFn;
   tasks: Task[] = [];
+  /** 异步任务泵是否已经启动：保证一个 Runtime 同时只有一个 drive 循环。 */
+  private driving = false;
   nameToFunc: Record<string, number> = {};
   /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
   templateCache = new Map<number, Value>();
@@ -258,7 +260,20 @@ export class Runtime {
       reject(err);
     }
     this.tasks.push(task);
+    // 同步入口调用的 async 函数也 spawn 任务：必须在这里启动驱动，
+    // 否则只有 async 入口才会 drive，其余异步任务永远挂起。
+    this.kick();
     return promise;
+  }
+
+  /** 启动异步任务泵；drive() 退出后若又有新任务则重新启动。 */
+  kick(): void {
+    if (this.driving) return;
+    this.driving = true;
+    void this.drive().finally(() => {
+      this.driving = false;
+      if (this.tasks.some((task) => !task.done)) this.kick();
+    });
   }
   makeMethod(
     fid: number,
@@ -560,9 +575,8 @@ const ByteveilRuntime = {
           return makeGeneratorObject(rt, fid, undefined, thisArg, args);
         }
         if (isAsync(m, fid)) {
-          const p = rt.spawn(fid, args, thisArg);
-          rt.drive();
-          return p;
+          // spawn 内部已经启动任务泵，无需再单独 drive。
+          return rt.spawn(fid, args, thisArg);
         }
         const callee = rt.makeFunction(fid, undefined, undefined, undefined);
         return runSync(

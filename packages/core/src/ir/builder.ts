@@ -1954,6 +1954,9 @@ export class IRBuilder {
     }
 
     this.start(bodyBlock.id);
+    // for (let i = ...) / for (const i = ...) 的循环变量每轮迭代拥有独立绑定：
+    // 闭包捕获的是本轮绑定，而非共享的单一变量。
+    if (init?.type === "VariableDeclaration") this.emitLoopFreshBindings(init);
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
     if (label)
