@@ -2517,24 +2517,19 @@ export class IRBuilder {
     this.emit({ op: "get-property" });
   }
 
-  /** 写入隐式全局并把值留在栈顶作为表达式结果。 */
+  /**
+   * 写入隐式全局并把值留在栈顶作为表达式结果。
+   *
+   * 优先写全局属性；全局对象上没有同名属性、但 realm 的全局词法环境里有
+   * 绑定（宿主脚本声明的顶层 let / const）时写入那个绑定。
+   */
   private emitWriteGlobal(name: string): void {
-    const value = this.newTemp();
-    this.emit({ op: "store-local", binding: value });
-    this.emit({ op: "load-global", name: "globalThis" });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: name });
-    this.emit({ op: "load-local", binding: value });
-    this.emit({ op: "set-property" });
-    this.emit({ op: "pop" });
-    this.emit({ op: "load-local", binding: value });
+    this.emit({ op: "set-global-ref", name });
   }
 
-  /** 严格模式隐式全局写入前检查 `name in globalThis`，不存在则抛 ReferenceError。 */
+  /** 严格模式隐式全局写入前检查名字能否解析为全局绑定，不能则抛 ReferenceError。 */
   private emitStrictGlobalExistenceCheck(name: string): void {
-    this.emit({ op: "push-const", value: name });
-    this.emit({ op: "load-global", name: "globalThis" });
-    this.emit({ op: "binary", operator: "in" });
+    this.emit({ op: "resolve-global", name });
     const ok = this.newBlock();
     const fail = this.newBlock();
     this.terminate({ op: "branch", then: ok.id, else: fail.id });
@@ -2639,9 +2634,7 @@ export class IRBuilder {
     // ResolveBinding 在求值 LHS 时完成：先把「此刻是否可解析」记下来。
     // 未解析引用（strict PutValue）无论右值是否顺带创建了同名属性都要抛错，
     // 不能等到右值之后再看属性是否存在。
-    this.emit({ op: "push-const", value: name });
-    this.emit({ op: "load-global", name: "globalThis" });
-    this.emit({ op: "binary", operator: "in" });
+    this.emit({ op: "resolve-global", name });
     this.emit({ op: "store-local", binding: existed });
 
     // 复合/逻辑赋值先读取（可能触发 getter 删除属性）；未解析引用在此抛错。
@@ -2662,9 +2655,7 @@ export class IRBuilder {
     // PutValue：existed && stillExists。已解析引用被右值删除时由 SetMutableBinding
     // 复核（`x = (delete globalThis.x, 1)`），未解析引用直接抛错。
     this.emit({ op: "load-local", binding: existed });
-    this.emit({ op: "push-const", value: name });
-    this.emit({ op: "load-global", name: "globalThis" });
-    this.emit({ op: "binary", operator: "in" });
+    this.emit({ op: "resolve-global", name });
     this.emit({ op: "binary", operator: "&" });
 
     const throwBlock = this.newBlock();

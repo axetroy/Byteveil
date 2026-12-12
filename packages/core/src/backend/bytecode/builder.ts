@@ -264,6 +264,16 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  resolveGlobal(name: string): this {
+    this.emit(OP.RESOLVE_GLOBAL);
+    this.emitOperand(this.addConstant(name));
+    return this;
+  }
+  setGlobalRef(name: string): this {
+    this.emit(OP.SET_GLOBAL_REF);
+    this.emitOperand(this.addConstant(name));
+    return this;
+  }
   setProtoLiteral(): this {
     this.emit(OP.SET_PROTO_LITERAL);
     return this;

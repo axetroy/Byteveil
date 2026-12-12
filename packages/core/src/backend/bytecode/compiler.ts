@@ -204,6 +204,12 @@ function emitInstruction(
     case "set-global-var":
       builder.setGlobalVar(instruction.name);
       return;
+    case "resolve-global":
+      builder.resolveGlobal(instruction.name);
+      return;
+    case "set-global-ref":
+      builder.setGlobalRef(instruction.name);
+      return;
     case "load-up":
       builder.loadUp(
         instruction.depth,

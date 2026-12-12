@@ -105,6 +105,10 @@ export type IRInstruction =
   /** CopyDataProperties：栈上为 [源对象, 排除键…]，弹出后压入新对象。 */
   | { readonly op: "copy-data-excluded"; readonly count: number }
   | { readonly op: "set-global-var"; readonly name: string }
+  /** 解析全局名（全局属性或 realm 全局词法绑定），压入布尔值。 */
+  | { readonly op: "resolve-global"; readonly name: string }
+  /** 写入全局名并压回值：优先全局属性，找不到属性时写 realm 的全局词法绑定。 */
+  | { readonly op: "set-global-ref"; readonly name: string }
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }
   | { readonly op: "new-array"; readonly length: number }

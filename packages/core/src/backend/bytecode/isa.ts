@@ -193,6 +193,10 @@ export const OP = {
    * 供复合赋值 / 逻辑赋值 / ++ 复用同一个已转换的键，避免读写各做一次 ToPropertyKey。 */
   PREPARE_REF_KEY: 132,
   INIT_PRIV_STATIC: 133,
+  /** 解析全局名：栈 [] → [boolean]。全局属性或 realm 的全局词法绑定存在时为 true。 */
+  RESOLVE_GLOBAL: 134,
+  /** 弹出值写入全局名并压回：优先写全局属性，找不到属性但存在 realm 的全局词法绑定时写该绑定。 */
+  SET_GLOBAL_REF: 135,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -388,6 +392,8 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "INIT_PRIV_STATIC",
     operand: "slot",
   },
+  [OP.RESOLVE_GLOBAL]: { name: "RESOLVE_GLOBAL", operand: "name" },
+  [OP.SET_GLOBAL_REF]: { name: "SET_GLOBAL_REF", operand: "name" },
 };
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */

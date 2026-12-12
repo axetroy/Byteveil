@@ -3,6 +3,7 @@
  * 由 runner.mjs 通过 worker_threads 调度。
  */
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { parentPort } from "node:worker_threads";
 import vm from "node:vm";
 import { pathToFileURL } from "node:url";
@@ -36,6 +37,56 @@ const runtimeScript = `${runtimeBundle.outputFiles[0].text}\nthis.createRuntime 
 
 const GLOBAL_LEX_KEY = Symbol.for("byteveil.realm.globalLex");
 const parser = new AcornParserAdapter();
+
+/**
+ * 必须在主 realm 里执行的用例。
+ *
+ * 这些用例会对全局对象调用 Object.preventExtensions，而 Node 的 vm context
+ * 全局对象不允许不可扩展（抛 `Cannot prevent extensions`）。主 realm 允许，
+ * 所以改在子进程里跑；进程被污染后直接丢弃，每次只跑一个 native / vm。
+ */
+const MAIN_REALM_CASES = new Set([
+  "global-code/script-decl-func-err-non-configurable.js",
+  "global-code/script-decl-func-err-non-extensible.js",
+  "global-code/script-decl-func.js",
+  "global-code/script-decl-lex.js",
+  "global-code/script-decl-var-collision.js",
+  "global-code/script-decl-var-err.js",
+  "global-code/script-decl-var.js",
+]);
+
+const MAIN_REALM_MARKER = "###BV_RESULT###";
+const mainRealmPath = join(import.meta.dirname, "main-realm.mjs");
+
+/** 在子进程主 realm 中执行一次，返回与 runInFreshRealm 相同形状的结果。 */
+function runInMainRealm(prelude, source) {
+  const child = spawnSync(process.execPath, [mainRealmPath], {
+    input: JSON.stringify({ runtime: runtimeScript, prelude, source }),
+    encoding: "utf8",
+    timeout: 120000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const stdout = child.stdout ?? "";
+  const index = stdout.lastIndexOf(MAIN_REALM_MARKER);
+  if (index >= 0) {
+    try {
+      return JSON.parse(stdout.slice(index + MAIN_REALM_MARKER.length));
+    } catch {
+      // 落到下面的兜底错误。
+    }
+  }
+  const detail=
+    (child.stderr || "").trim() ||
+    String(child.error || "") ||
+    `exit ${child.status}`;
+  return {
+    ok: false,
+    error: `主 realm 子进程未返回结果：${detail}`.slice(0, 400),
+    message: `主 realm 子进程未返回结果：${detail}`.slice(0, 300),
+    errorName: "",
+    syntaxError: false,
+  };
+}
 
 /** 取脚本顶层的 let / const / class 声明名（解构模式逐个展开）。 */
 function topLevelLexicalNames(src) {
@@ -290,11 +341,10 @@ parentPort.on("message", async (batch) => {
       // 不是全局对象属性；选项见下方 globalCode。
       const strictPrefix =
         mode === "strict" || isModule ? '"use strict";\n' : "";
-      const native = await runInFreshRealm(
-        prelude,
-        strictPrefix + body,
-        isAsync,
-      );
+      const useMainRealm = MAIN_REALM_CASES.has(rel) && !isAsync;
+      const native = useMainRealm
+        ? runInMainRealm(prelude, strictPrefix + body)
+        : await runInFreshRealm(prelude, strictPrefix + body, isAsync);
 
       // negative 且要求「解析期就失败」的用例：这里判的是前端能否拒绝这段源码，
       // 不涉及 VM 执行。必须用原始源码判，不能用下面包进 __bv_main 的版本 ——
@@ -368,7 +418,9 @@ parentPort.on("message", async (batch) => {
           // 顶层 var / 函数声明要成为全局对象属性。
           globalCode: !isModule,
         });
-        vmResult = await runInFreshRealm(prelude, code, isAsync);
+        vmResult = useMainRealm
+          ? runInMainRealm(prelude, code)
+          : await runInFreshRealm(prelude, code, isAsync);
       } catch (err) {
         compileError = String((err && err.message) || err).slice(0, 400);
       }

@@ -253,6 +253,51 @@ OP_HANDLERS[118] = (ctx) => {
   }
 };
 
+// RESOLVE_GLOBAL：判断名字是否可解析为全局绑定。
+// 除全局属性外，还要看 realm 的全局词法环境（宿主脚本声明的顶层 let / const
+// 不在全局对象上），否则严格模式赋值会把这类绑定误判为未声明。
+OP_HANDLERS[134] = (ctx) => {
+  const name134 = ctx.module.constants[ctx.r.readOperand()];
+  if (typeof name134 !== "string") {
+    throw new Error("invalid global name index");
+  }
+  const found134 =
+    name134 in ctx.rt.globals ||
+    (ctx.rt.nameToFunc !== undefined &&
+      Object.hasOwn(ctx.rt.nameToFunc, name134)) ||
+    isHostLexical(name134);
+  stPush(ctx.frame, found134);
+};
+
+// SET_GLOBAL_REF：写入全局名并压回值。
+// 名字在全局对象上时走属性写入（保留 setter / 只读语义）；否则若 realm 的全局
+// 词法环境里有同名绑定，就写入那个绑定。宿主脚本（如 Test262 harness）的顶层
+// let / const 只存在于全局词法环境，按规范赋值必须更新它而不是新建全局属性。
+OP_HANDLERS[135] = (ctx) => {
+  const name135 = ctx.module.constants[ctx.r.readOperand()];
+  if (typeof name135 !== "string") {
+    throw new Error("invalid global name index");
+  }
+  const value135 = stPop(ctx.frame);
+  const globals135 = ctx.rt.globals;
+  // sloppy eval 引入的名字在读取侧优先宿主词法绑定，写入侧保持一致。
+  const preferLexical = ctx.rt.evalGlobalVarNames.has(name135);
+  if (!preferLexical && name135 in globals135) {
+    if (!Reflect.set(globals135, name135, value135) && ctx.frame.strict) {
+      throw new TypeError(
+        "Cannot assign to read only property " + name135 + " of global object",
+      );
+    }
+  } else if (isHostLexical(name135)) {
+    writeHostLexical(name135, value135);
+  } else if (!Reflect.set(globals135, name135, value135) && ctx.frame.strict) {
+    throw new TypeError(
+      "Cannot assign to read only property " + name135 + " of global object",
+    );
+  }
+  stPush(ctx.frame, value135);
+};
+
 /**
  * realm 全局词法环境的存储键。
  *
@@ -1584,11 +1629,84 @@ OP_HANDLERS[108] = (ctx) => {
  * （它们不在全局对象上）。运行时包本身在该 realm 内执行，因此间接 `eval`
  * 能读到这些绑定；名字不存在时返回哨兵值，交由调用方决定报错还是当作 undefined。
  */
+/**
+ * 代码生成被禁用（CSP 的 no-unsafe-eval）后不再尝试 eval。
+ *
+ * 运行时本身已依赖 `new Function`，这里只保证：即使 eval 不可用，全局读取 /
+ * 写入也退化为普通属性语义，而不是每次操作都抛 EvalError。
+ */
+let hostEvalDisabled = false;
+
+/** 已确认过存在的宿主全局词法名：避免每次写入都 eval 一次。 */
+const knownHostLexicals = new Set<string>();
+
+/** 判断错误是否为「宿主禁止动态代码」。跨 realm 时 instanceof 不可靠，带 name 判定。 */
+function isEvalDisabledError(err: unknown): boolean {
+  if (err instanceof EvalError) return true;
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "EvalError"
+  );
+}
+
 function readHostLexical(name: string): unknown {
+  if (hostEvalDisabled) return LEXICAL_NOT_FOUND;
   try {
     return (0, eval)(name);
   } catch (err) {
     if (err instanceof ReferenceError) return LEXICAL_NOT_FOUND;
+    if (isEvalDisabledError(err)) {
+      hostEvalDisabled = true;
+      return LEXICAL_NOT_FOUND;
+    }
+    throw err;
+  }
+}
+
+/** 宿主全局词法绑定是否存在。命中的名字会缓存，后续写入不再 eval。 */
+function isHostLexical(name: string): boolean {
+  if (knownHostLexicals.has(name)) return true;
+  if (readHostLexical(name) === LEXICAL_NOT_FOUND) return false;
+  knownHostLexicals.add(name);
+  return true;
+}
+
+/**
+ * 写入宿主 realm 的全局词法绑定（readHostLexical 的写入对应物）。
+ *
+ * 每个名字生成一个固定赋值函数：函数在全局作用域求值，内部对标识符的赋值
+ * 会解析到宿主的顶层 let / const / class 绑定；对 const 赋值按规范抛 TypeError。
+ * 按名字缓存，避免每次写入都重新构造或 eval。
+ * 构造失败（如 CSP 禁止动态代码）时静默降级，保持原有行为。
+ */
+const hostLexicalWriters = new Map<string, (value: unknown) => unknown>();
+
+/** 合法标识符才能直接拼进函数体；其它名字退回不缓存。 */
+const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+function writeHostLexical(name: string, value: unknown): void {
+  if (hostEvalDisabled) return;
+  let writer = hostLexicalWriters.get(name);
+  if (writer === undefined) {
+    if (!IDENTIFIER_RE.test(name)) return;
+    try {
+      writer = new Function("value", `return ${name} = value;`) as (
+        value: unknown,
+      ) => unknown;
+    } catch (err) {
+      if (isEvalDisabledError(err)) hostEvalDisabled = true;
+      return;
+    }
+    hostLexicalWriters.set(name, writer);
+  }
+  try {
+    writer(value);
+  } catch (err) {
+    if (isEvalDisabledError(err)) {
+      hostEvalDisabled = true;
+      return;
+    }
     throw err;
   }
 }

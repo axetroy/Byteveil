@@ -76,6 +76,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return -instruction.count; // 弹出源对象与排除键，压入结果对象
     case "set-global-var":
       return -1; // 弹出值写入全局属性
+    case "resolve-global":
+      return 1; // 压入绑定是否存在
+    case "set-global-ref":
+      return 0; // 弹出值写入后压回
     case "init-binding":
       return -1;
     case "init-fn-name":
