@@ -6,6 +6,7 @@
 import type { EnvironmentRecord } from "../frame.js";
 import { isDerivedReturn } from "./completion.js";
 import { NO_NAME, addBrand, copyArgs } from "./helpers.js";
+import { createClassScope, registerClassScope } from "./private.js";
 import {
   CLASS_META,
   type ClassHandle,
@@ -14,13 +15,20 @@ import {
   type Value,
 } from "./types.js";
 
+/**
+ * 把类定义求值结果包装成可构造的函数。
+ *
+ * 实例私有品牌就是原型对象本身（静态侧是类句柄），两者都由本次求值创建，
+ * 因此它们在私有名作用域里也代表「这一次类求值」；`enclosingBrand` 是类定义
+ * 所在帧的品牌，用来接上词法外层类的私有名可见性。
+ */
 export function buildClass(
   rt: RuntimeLike,
   proto: object,
   ctor: number,
   superCtor: Value,
   ctorEnv: EnvironmentRecord | undefined,
-  brand: Value,
+  enclosingBrand: Value,
 ): ClassHandle {
   const C = function (this: Value) {
     // 类构造器禁止作为普通函数调用（不带 new），与原生 class 行为一致。
@@ -38,7 +46,7 @@ export function buildClass(
         copyArgs(arguments as unknown as ArrayLike<Value>),
         Object.getPrototypeOf(proto),
         newTarget,
-        brand,
+        proto,
       );
       // 派生构造器以非 undefined 原始值完成：由构造边界抛 TypeError（不可被体内捕获）。
       if (isDerivedReturn(result)) {
@@ -57,11 +65,11 @@ export function buildClass(
         copyArgs(arguments as unknown as ArrayLike<Value>),
         newTarget,
       );
-      addBrand(result, brand);
+      addBrand(result, proto);
       return result;
     }
     const instance = this instanceof C ? this : Object.create(proto);
-    addBrand(instance, brand);
+    addBrand(instance, proto);
     return instance;
   };
   Object.defineProperty(C, "prototype", { value: proto, writable: false });
@@ -87,6 +95,9 @@ export function buildClass(
     });
   }
   CLASS_META.set(C, { ctor, ctorEnv, superCtor } satisfies ClassMeta);
+  // 私有名作用域：原型与类句柄同属这一次求值，父作用域来自词法外层类。
+  const scope = createClassScope(enclosingBrand, proto);
+  registerClassScope(C, scope);
   if (superCtor !== undefined && superCtor !== null) {
     Object.setPrototypeOf(C, superCtor as object);
   }

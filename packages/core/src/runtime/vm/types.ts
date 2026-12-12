@@ -46,6 +46,22 @@ export interface ClassHandle {
   readonly prototype: object;
 }
 
+/**
+ * 一次类求值的私有名作用域。
+ *
+ * 私有名的身份是「哪一次类求值声明的」，不是源码位置；`parent` 是词法外层类的
+ * 作用域，也就是该私有名的可见范围。详见 `private.ts`。
+ */
+export interface ClassScope {
+  readonly parent: ClassScope | undefined;
+}
+
+/** 私有字段槽：值 + 安装它的那次类求值。 */
+export interface PrivateSlot {
+  readonly scope: ClassScope | undefined;
+  value: Value;
+}
+
 /** VM 帧。 */
 export interface VMFrame {
   functionId: number;
@@ -122,7 +138,7 @@ export interface RuntimeLike {
 /** 可选特性处理器可见的运行时能力（类 / 私有成员等）。 */
 export interface RuntimeApi extends RuntimeLike {
   /** 每个私有字段编号对应一张“实例 → 槽”弱映射。 */
-  privMap(pid: number): WeakMap<object, Record<number, Value>>;
+  privMap(pid: number): WeakMap<object, Record<number, PrivateSlot>>;
   /** 静态私有字段槽。 */
   privStatic: Value[];
   /** 创建方法句柄（带 home，供 super 解析）。 */

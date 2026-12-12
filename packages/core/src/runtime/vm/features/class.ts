@@ -7,7 +7,14 @@
  */
 
 import { buildClass } from "../class.js";
-import { addBrand, hasBrand, stPeek, stPop, stPush } from "../helpers.js";
+import { addBrand, stPeek, stPop, stPush } from "../helpers.js";
+import {
+  checkPrivateBrand,
+  hasPrivateField,
+  initPrivateField,
+  readPrivateField,
+  writePrivateField,
+} from "../private.js";
 import type { OpcodeHandler, Value } from "../types.js";
 
 /**
@@ -48,7 +55,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const proto = stPop(frame);
     stPush(
       frame,
-      buildClass(rt, proto, mc, undefined, frame.environment, proto),
+      buildClass(rt, proto, mc, undefined, frame.environment, frame.brand),
     );
   },
   // MAKE_DERIVED_CLASS：弹出父类与原型，构造派生类句柄。
@@ -57,7 +64,10 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const c65 = r.readU32();
     const sc65 = stPop(frame);
     const pr65 = stPop(frame);
-    stPush(frame, buildClass(rt, pr65, c65, sc65, frame.environment, pr65));
+    stPush(
+      frame,
+      buildClass(rt, pr65, c65, sc65, frame.environment, frame.brand),
+    );
   },
   // CHECK_CONSTRUCTOR：类继承值必须是构造器或 null，否则抛 TypeError。
   106: (ctx) => {
@@ -67,55 +77,20 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
       throw new TypeError("Class extends value is not a constructor or null");
     }
   },
-  // GET_PRIV：读取实例私有字段 / 访问器。
+  // GET_PRIV：读取实例私有字段。
   66: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p66 = r.readOperand();
-    const rec66 = stPop(frame);
-    const sl66 = rt.privMap(p66).get(rec66);
-    if (sl66 === undefined || !(p66 in sl66)) {
-      throw new TypeError(
-        "Byteveil VM: cannot read private field without an instance from the declaring class",
-      );
-    }
-    const val66 = sl66[p66];
-    // 槽存在即证明该对象是声明类的实例（字段只由 INIT_PRIV 安装），无需再按
-    // 当前帧的 brand 校验——嵌套类的方法访问外层私有名时帧 brand 属于嵌套类。
-    if (
-      val66 &&
-      typeof val66 === "object" &&
-      "get" in val66 &&
-      typeof val66.get === "function"
-    ) {
-      stPush(frame, val66.get.call(rec66));
-    } else {
-      stPush(frame, val66);
-    }
+    const pid = r.readOperand();
+    const receiver = stPop(frame);
+    stPush(frame, readPrivateField(rt, frame.brand, pid, receiver));
   },
-  // SET_PRIV：写入实例私有字段 / 访问器。
+  // SET_PRIV：写入实例私有字段。
   67: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p67 = r.readOperand();
-    const v67 = stPop(frame);
-    const rec67 = stPop(frame);
-    const m67 = rt.privMap(p67);
-    const sl67 = m67.get(rec67);
-    if (sl67 === undefined || !(p67 in sl67)) {
-      throw new TypeError(
-        "Byteveil VM: cannot set private field without an instance from the declaring class",
-      );
-    }
-    const cur67 = sl67[p67];
-    if (
-      cur67 &&
-      typeof cur67 === "object" &&
-      "set" in cur67 &&
-      typeof cur67.set === "function"
-    ) {
-      cur67.set.call(rec67, v67);
-    } else {
-      sl67[p67] = v67;
-    }
+    const pid = r.readOperand();
+    const value = stPop(frame);
+    const receiver = stPop(frame);
+    writePrivateField(rt, frame.brand, pid, receiver, value);
   },
   // GET_PRIV_STATIC
   68: (ctx) => {
@@ -145,19 +120,10 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // INIT_PRIV：初始化实例私有字段槽。
   86: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p86 = r.readOperand();
-    const v86 = stPop(frame);
-    const rec86 = stPop(frame);
-    const m86 = rt.privMap(p86);
-    let sl86 = m86.get(rec86);
-    if (sl86 !== undefined && p86 in sl86) {
-      throw new TypeError("Byteveil VM: cannot initialize private field twice");
-    }
-    if (sl86 === undefined) {
-      sl86 = {};
-      m86.set(rec86, sl86);
-    }
-    sl86[p86] = v86;
+    const pid = r.readOperand();
+    const value = stPop(frame);
+    const receiver = stPop(frame);
+    initPrivateField(rt, frame.brand, pid, receiver, value);
   },
   // SET_HANDLE_BRAND：把品牌装到类句柄 / 实例上。
   90: (ctx) => {
@@ -174,45 +140,15 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // BRAND_CHECK：校验接收者品牌（st 通过 u16 读取）。
   92: (ctx) => {
     const { frame, reader: r } = ctx;
-    const st92 = r.readOperand() === 1;
-    const r92 = stPop(frame);
-    const bd92 = frame.brand;
-    if (bd92 !== undefined) {
-      const ex92 =
-        typeof bd92 === "function"
-          ? st92
-            ? bd92
-            : bd92.prototype
-          : st92
-            ? bd92.constructor
-            : bd92;
-      if (!hasBrand(r92, ex92)) {
-        throw new TypeError(
-          "Byteveil VM: cannot access private member on non-instance",
-        );
-      }
-    }
+    const isStatic = r.readOperand() === 1;
+    const receiver = stPop(frame);
+    checkPrivateBrand(frame.brand, receiver, isStatic);
   },
   // HAS_PRIV：`#x in obj` —— 对象不是对象时抛 TypeError，否则返回存在性布尔。
   100: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const privId = r.readOperand();
+    const pid = r.readOperand();
     const obj = stPop(frame);
-    if (
-      obj === null ||
-      (typeof obj !== "object" && typeof obj !== "function")
-    ) {
-      throw new TypeError(
-        "Byteveil VM: cannot use 'in' operator to search for private name in non-object",
-      );
-    }
-    const slot = rt.privMap(privId).get(obj);
-    let present = slot !== undefined && privId in slot;
-    if (!present && frame.brand !== undefined) {
-      const expected =
-        typeof frame.brand === "function" ? frame.brand.prototype : frame.brand;
-      present = hasBrand(obj, expected);
-    }
-    stPush(frame, present);
+    stPush(frame, hasPrivateField(rt, frame.brand, pid, obj));
   },
 };

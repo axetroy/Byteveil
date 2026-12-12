@@ -12,6 +12,7 @@ import type {
   FunctionHandle,
   ImportFn,
   OpcodeHandler,
+  PrivateSlot,
   RuntimeHandle,
   Task,
   Value,
@@ -128,7 +129,7 @@ export class Runtime {
     Map<number, FunctionHandle>
   >();
   private readonly globalHandlesNoEnv = new Map<number, FunctionHandle>();
-  privMaps: WeakMap<object, Record<number, Value>>[] = [];
+  privMaps: WeakMap<object, Record<number, PrivateSlot>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
   readonly __byteveilDynamicHome: symbol;

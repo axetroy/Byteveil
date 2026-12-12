@@ -528,7 +528,12 @@ function getHandlerBucket(
   let byFn = handlerBuckets.get(module);
   if (byFn === undefined) {
     const building = new Map<number, ExceptionEntry[]>();
-    for (const entry of module.exceptions) {
+    // 下标遍历而非 for...of：这张表是在**用户代码执行中**首次构建的，而用户代码
+    // 可以删掉 Array.prototype[Symbol.iterator]。宿主侧一旦依赖迭代器协议，就会
+    // 用「module.exceptions is not iterable」替换掉用户本来要抛的异常。
+    const entries = module.exceptions;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
       const list = building.get(entry.functionId);
       if (list === undefined) building.set(entry.functionId, [entry]);
       else list.push(entry);
