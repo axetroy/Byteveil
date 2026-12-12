@@ -1,6 +1,17 @@
 /* eslint-disable eqeqeq */
 /**
- * 运行时内部辅助：栈操作、类型判断、私有品牌、宿主调用与查找。
+ * 运行时内部辅助：栈操作、类型转换、句柄判断、宿主调用、异常查找。
+ *
+ * 分节约定（新增函数请按语义归入对应节）：
+ * - 栈操作与参数：stPush / stPop / copyArgs / makeArgumentsObject
+ * - 类型转换：toPropertyKey / toNumeric / forInKeys
+ * - 句柄与品牌：isHandle / isClassHandle / addBrand / hasBrand / brands
+ * - 宿主调用：callHost / getPrivateMember
+ * - 异常表与函数元数据：findHandler / isAsync / isGenerator / foldDisposeErrors
+ *
+ * 品牌与 isClassHandle 虽服务 class 语义，但核心的 CONSTRUCT / SUPER_CALL /
+ * GET_PROP_CONST 也直接调用（构造、super、mangled 私有键读取是通用对象语义），
+ * 因此留在 core 共享，不搬进 classes 特性，否则会形成 core → 特性的反向依赖。
  */
 
 import type {
@@ -437,7 +448,8 @@ export function isHandle(v: Value): v is FunctionHandle {
   );
 }
 
-// 私有品牌映射：对象（实例 / 类句柄）→ 品牌列表。
+// ── 句柄与品牌 ──
+// 对象（实例 / 类句柄）→ 品牌列表。核心构造路径与各特性共用，见文件头说明。
 export const brands = new WeakMap<object, Value[]>();
 
 export function hasBrand(target: Value, brand: Value): boolean {
