@@ -2425,8 +2425,10 @@ export class IRBuilder {
     if (operator === "delete") {
       const argument = asNode(field(node, "argument"))!;
       if (argument.type === "MemberExpression") {
-        // delete super.x：规范要求先求值键，再抛 ReferenceError。
+        // delete super.x：规范要求先取 this 绑定（未初始化即抛 ReferenceError），
+        // 再求值键，最后才抛「不可删除 super 引用」的 ReferenceError。
         if (asNode(field(argument, "object"))?.type === "Super") {
+          this.emit({ op: "super-check-this" });
           this.compileComputedKey(argument);
           this.emit({ op: "pop" });
           this.emitThrowExpression(

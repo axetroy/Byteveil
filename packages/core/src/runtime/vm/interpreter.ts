@@ -297,9 +297,12 @@ function ensureGlobalLex(rt: Runtime): Map<string, Cell> {
 /**
  * CreateGlobalVarBinding：在全局对象上创建 / 收紧 var 绑定对应的属性。
  *
- * - 属性不存在：创建 { writable, enumerable, configurable } 的数据属性，值按
- *   属性链现值播种（宿主的 realm 内建在宿主侧可能不可见，直接定义 undefined
- *   会让 `var eval` 把 eval 抹掉）。
+ * - 属性不存在（按自有属性判断，原型链上的同名属性不算）：创建
+ *   { writable, enumerable, configurable } 的数据属性，值按宿主词法绑定播种
+ *   （宿主的 realm 内建在宿主侧可能不可见，直接定义 undefined 会让 `var eval`
+ *   把 eval 抹掉）。
+ *   必须是自有属性判断：像 `var __proto__ = 2` 这样的声明不能被 Object.prototype
+ *   上继承来的 `__proto__` 访问器拦下，否则会漏建自有属性。
  * - 属性已存在且可配置：configurableBindings 为 false 时收紧为不可配置。
  *   只传 configurable 的部分 defineProperty 会抹掉属性值，必须完整重建描述符。
  * - 同名全局词法绑定（let / const / class）已存在时抛 SyntaxError：规范里
@@ -314,7 +317,7 @@ function declareGlobalVar(
     throw new SyntaxError(`Identifier '${name}' has already been declared`);
   }
   const globals = rt.globals as Record<string, unknown>;
-  if (!(name in globals)) {
+  if (!Object.prototype.hasOwnProperty.call(globals, name)) {
     if (!Object.isExtensible(globals)) {
       throw new TypeError(
         "Cannot declare global property on a non-extensible object",
