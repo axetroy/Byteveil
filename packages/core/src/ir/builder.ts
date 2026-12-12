@@ -2808,7 +2808,17 @@ export class IRBuilder {
       // 目标对象与键只求值一次，存入临时槽。
       this.compileExpression(asNode(field(left, "object"))!);
       this.emit({ op: "store-local", binding: obj });
-      this.compileReusablePropertyKey(left, obj);
+      if (operator === "=") {
+        // 简单赋值：规范把 base 的 ToObject 与键的 ToPropertyKey 都推迟到
+        // PutValue（set-property），此时只求值键表达式、保留原始值，
+        // 等 RHS 求值完成后再由 set-property 转换 —— 这样键的副作用
+        // （如 toString 抛错）发生在 RHS 之后。
+        this.compileComputedKey(left);
+      } else {
+        // 复合赋值 / 逻辑赋值需要先 GetValue：空值检查与键转换必须在
+        // RHS 之前完成，并缓存转换后的键供写回复用。
+        this.compileReusablePropertyKey(left, obj);
+      }
       this.emit({ op: "store-local", binding: key });
 
       if (operator === "=") {
