@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-12T09:12:21.964Z",
+  "generatedAt": "2026-12-12T09:43:26.035Z",
   "counts": {
     "total": 17460,
-    "pass": 17038,
-    "failed": 422
+    "pass": 17067,
+    "failed": 393
   }
 }

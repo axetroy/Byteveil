@@ -186,6 +186,11 @@ for (let i = 0; i < selected.length; i += batchSize) {
       body: info.body,
       includes: loadHarness(info.includes),
       modes: strictModes(info.flags),
+      // module 用例要按 module 解析：脚本模式下 import/export 本身就是
+      // SyntaxError，会让「解析期拒绝」的判定变成无条件通过。
+      module: info.flags.includes("module"),
+      // raw 用例必须整文件解析（首行 #! 等位于 frontmatter 之前）。
+      raw: info.flags.includes("raw"),
       async,
       negative: info.negative,
     })),

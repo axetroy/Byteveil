@@ -2,6 +2,7 @@
  * Test262 worker：在独立线程中执行 native + VM 测试。
  * 由 runner.mjs 通过 worker_threads 调度。
  */
+import { readFileSync } from "node:fs";
 import { parentPort } from "node:worker_threads";
 import vm from "node:vm";
 import { pathToFileURL } from "node:url";
@@ -115,15 +116,32 @@ function createContext() {
   return ctx;
 }
 
+/**
+ * 是否 SyntaxError。
+ *
+ * 跨 realm 时 `instanceof` 不可靠（vm context 里的 SyntaxError 不是宿主构造器
+ * 的实例），而且 V8 的 stack 首行对部分早期错误不带「SyntaxError:」前缀
+ * （例如 `Illegal return statement`），所以只能按错误对象的 name 判定。
+ */
+function isSyntaxErrorValue(err) {
+  if (err === undefined || err === null) return false;
+  if (typeof err === "string") return false;
+  return err.name === "SyntaxError";
+}
+
 const failResult = (err) => ({
   ok: false,
   error: String((err && err.stack) || err).slice(0, 400),
   message: String((err && err.message) || err).slice(0, 300),
+  // 保留类型：后续判定要看「是不是解析期错误」，不能只靠 message 正则。
+  syntaxError: isSyntaxErrorValue(err),
 });
 
 /**
- * 检查错误是否是语法错误（SyntaxError）
- * 语法错误的测试用例，VM 应该也能正确抛出语法错误，应视为 pass
+ * 兜底：按 message 猜语法错误。
+ *
+ * 只用于没有错误对象的路径（历史数据 / 字符串超时信息）。类型可用时一律走
+ * {@link isSyntaxErrorValue}。
  */
 function isSyntaxError(errorStr) {
   if (!errorStr) return false;
@@ -141,7 +159,7 @@ async function runInFreshRealm(prelude, source, waitForDone = false) {
     context.__bvDone = (err) => {
       finish(
         err === undefined || err === null
-          ? { ok: true, error: "", message: "" }
+          ? { ok: true, error: "", message: "", syntaxError: false }
           : failResult(err),
       );
     };
@@ -183,6 +201,8 @@ parentPort.on("message", async (batch) => {
     modes,
     async: isAsync,
     negative,
+    module: isModule,
+    raw: isRaw,
   } of batch) {
     const prelude = hostStub + includes;
     // 每个测试可能要在严格 / 非严格两种模式下各执行一次；只有全部模式通过
@@ -198,12 +218,56 @@ parentPort.on("message", async (batch) => {
 
       const isTco = /\/tco-/.test(rel) || (body || "").includes("$MAX_ITERATIONS");
 
+      // negative 且要求「解析期就失败」的用例：这里判的是前端能否拒绝这段源码，
+      // 不涉及 VM 执行。必须用原始源码判，不能用下面包进 __bv_main 的版本 ——
+      // 包装会把顶层 return / await 变成合法语句，正好绕过用例要考察的早期错误。
+      const expectsParseError =
+        negative !== undefined &&
+        negative !== null &&
+        negative.type === "SyntaxError" &&
+        (negative.phase === "parse" || negative.phase === "early");
+      if (expectsParseError) {
+        // raw 用例必须整文件解析：真正触发早期错误的内容（如首行 #!）位于
+        // frontmatter 之前，已经在 body 里被剥掉了，只看 body 会得出相反结论。
+        let source = strictPrefix + body;
+        if (isRaw) {
+          try {
+            source = readFileSync(
+              join(repo, "test262", "test", "language", rel),
+              "utf8",
+            );
+          } catch {
+            // 读不到就退回 body，至少不比原来更差。
+          }
+        }
+        let rejected = false;
+        try {
+          obfuscate(source, {
+            format: "iife",
+            sourceType: isModule ? "module" : "script",
+          });
+        } catch (err) {
+          rejected = isSyntaxErrorValue(err);
+        }
+        if (!rejected) {
+          // 我们接受了规范要求拒绝的源码。native 也接受时没有基准可比，记
+          // native-fail；native 却在解析期拒绝了，就是我们的真实缺陷。
+          failed = {
+            mode,
+            status: native.ok ? "native-fail" : "mismatch",
+            error: "",
+            message: "期望解析期抛出 SyntaxError，但前端接受了该源码",
+          };
+          if (mode === "strict") break;
+        }
+        continue;
+      }
+
       let vmResult = { ok: false, error: "", message: "" };
       let compileError = "";
-      let compileErr;
 
       // 检查 native 是否是语法错误：如果是，也要运行 VM 验证它是否也抛出语法错误
-      const nativeIsSyntaxError = !native.ok && isSyntaxError(native.error);
+      const nativeIsSyntaxError = !native.ok && native.syntaxError === true;
 
       if (native.ok || isTco || nativeIsSyntaxError) {
         try {
@@ -223,33 +287,20 @@ parentPort.on("message", async (batch) => {
           });
           vmResult = await runInFreshRealm(prelude, code, isAsync);
         } catch (err) {
-          compileErr = err;
           compileError = String((err && err.message) || err).slice(0, 400);
         }
       }
 
-      // negative 且要求解析期失败的用例：Acorn 拒绝它正是预期结果，
-      // 与「本引擎不支持该语法」是两回事，不能记成 unsupported。
-      const expectsParseError =
-        negative !== undefined &&
-        negative !== null &&
-        negative.type === "SyntaxError" &&
-        (negative.phase === "parse" || negative.phase === "early");
-      const compileIsSyntaxError =
-        compileErr instanceof SyntaxError ||
-        (compileErr !== undefined &&
-          compileErr !== null &&
-          compileErr.name === "SyntaxError");
-
       const status = compileError
-        ? expectsParseError && compileIsSyntaxError
-          ? "pass"
-          : "unsupported"
+        ? "unsupported"
         : (native.ok || isTco) && vmResult.ok
           ? "pass"
           : native.ok
             ? "mismatch"
-            : native.ok === false && nativeIsSyntaxError && !vmResult.ok && isSyntaxError(vmResult.error)
+            : native.ok === false &&
+                nativeIsSyntaxError &&
+                !vmResult.ok &&
+                (vmResult.syntaxError === true || isSyntaxError(vmResult.error))
               ? "pass"
               : "native-fail";
       if (status !== "pass") {
