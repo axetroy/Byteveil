@@ -2,22 +2,24 @@
 /**
  * 扫描 test262/test/language 目录，生成可发布测试文件列表和排除列表。
  *
- * 使用 Acorn AST 解析，精确检测以下语法特征，包含者将被排除：
+ * 使用 Acorn AST 解析，精确检测以下语法特征，包含者将被排除到 invalid-list：
  * - eval( 调用（CallExpression，callee 为标识符 eval）
  * - with ( 语句（WithStatement）
  * - new Function(...) 构造函数（NewExpression，callee 为标识符 Function）
  * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
  * - 动态 import()（ImportExpression，尚未进入 ECMAScript 标准）
  *
- * 解析失败的文件（语法错误）也会被排除，因为它们不是有效的 ECMAScript。
+ * 解析失败的文件（语法错误）被排除到 syntax-error-list，
+ * 因为它们本身包含语法错误，不是有效的 ECMAScript 测试用例。
  *
  * 用法：
  *   pnpm run test:262:list
  *   node scripts/scan-test262.mjs --help
  *
  * 输出：
- *   tests/test262/valid-list.txt   - 可发布测试文件列表（一行一个，相对仓库根目录）
- *   tests/test262/invalid-list.txt - 排除文件列表（每行：相对路径<TAB>排除原因）
+ *   tests/test262/valid-list.txt         - 可发布测试文件列表（一行一个，相对仓库根目录）
+ *   tests/test262/invalid-list.txt       - 排除文件列表（每行：相对路径<TAB>排除原因）
+ *   tests/test262/syntax-error-list.txt  - 语法错误文件列表（每行：相对路径<TAB>错误信息）
  */
 
 import {
@@ -32,6 +34,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_LANG_DIR = join(ROOT, "test262", "test", "language");
 const DEFAULT_OUT_FILE = join(ROOT, "tests", "test262", "valid-list.txt");
 const DEFAULT_INVALID_FILE = join(ROOT, "tests", "test262", "invalid-list.txt");
+const DEFAULT_SYNTAX_ERROR_FILE = join(ROOT, "tests", "test262", "syntax-error-list.txt");
 
 // ---------------------------------------------------------------------------
 // 正则表达式
@@ -45,27 +48,21 @@ const WITH_RE = /(^|[;{}]|\n)\s*with\s*\(/;
 
 /**
  * eval() 调用：单词边界，避免误伤 1eval() 或 myeval()
- * 同时排除字符串字面量和注释中的 eval
  */
 const EVAL_RE = /\beval\s*\(/;
 
 /**
  * new Function(...) 构造函数：仅匹配内置的 Function 构造函数
- * 排除 new myFunction() 等自定义构造函数
  */
 const NEW_FUNC_RE = /new\s+Function\s*\(/;
 
 /**
  * 装饰器语法：@identifier 或 @identifier(args)
- * 装饰器尚未进入 ECMAScript 标准，暂不支持
- * 匹配：@后跟标识符，如 @decorator、@log('msg') 等
  */
 const DECORATOR_RE = /@\w+\s*\(?/;
 
 /**
  * 动态 import() 表达式
- * 动态导入尚未进入 ECMAScript 标准，暂不支持
- * 匹配：import(...) 调用
  */
 const DYNAMIC_IMPORT_RE = /import\s*\(/;
 
@@ -97,24 +94,22 @@ function getBody(source) {
 }
 
 /**
- * 使用 Acorn 解析源码，检测是否包含不支持的语法特征。
+ * 分类单个文件。
  *
- * 返回排除原因字符串，或 null 表示保留。
- * 解析失败的文件（语法错误）不视为不支持语法——它们本身就是测试用例，
- * VM 应该正确抛出语法错误。只有真正不支持的语法特性（装饰器、动态 import）
- * 才会被排除。
+ * 返回值：
+ * - { kind: "valid" }
+ * - { kind: "invalid", reason: string }
+ * - { kind: "syntax-error", message: string }
  */
-function isExcluded(source) {
+function classify(source) {
   const body = getBody(source);
 
   // 先检查不支持的语法特征（不受解析成功与否影响）
-  // 注意：with 等 sloppy 模式语法在 module/严格模式下解析会失败，
-  // 因此必须在解析之前检查，否则会被误判为"保留的语法错误用例"。
-  if (WITH_RE.test(body)) return "with-statement";
-  if (EVAL_RE.test(body)) return "eval-call";
-  if (NEW_FUNC_RE.test(body)) return "new-function";
-  if (DECORATOR_RE.test(body)) return "decorator";
-  if (DYNAMIC_IMPORT_RE.test(body)) return "dynamic-import";
+  if (WITH_RE.test(body)) return { kind: "invalid", reason: "with-statement" };
+  if (EVAL_RE.test(body)) return { kind: "invalid", reason: "eval-call" };
+  if (NEW_FUNC_RE.test(body)) return { kind: "invalid", reason: "new-function" };
+  if (DECORATOR_RE.test(body)) return { kind: "invalid", reason: "decorator" };
+  if (DYNAMIC_IMPORT_RE.test(body)) return { kind: "invalid", reason: "dynamic-import" };
 
   try {
     parse(body, {
@@ -124,11 +119,10 @@ function isExcluded(source) {
       allowAwaitOutsideFunction: true,
       allowHashBang: true,
     });
-    return null; // 解析成功
+    return { kind: "valid" };
   } catch (err) {
-    // 解析失败（语法错误）—— 这些文件本身就是测试用例，
-    // VM 应该正确抛出语法错误，不视为不支持语法，保留
-    return null;
+    // 解析失败（语法错误）—— 文件本身包含语法错误，不是有效测试用例
+    return { kind: "syntax-error", message: (err && err.message) || String(err) };
   }
 }
 
@@ -141,6 +135,7 @@ function parseArgs(argv) {
     langDir: DEFAULT_LANG_DIR,
     outFile: DEFAULT_OUT_FILE,
     invalidFile: DEFAULT_INVALID_FILE,
+    syntaxErrorFile: DEFAULT_SYNTAX_ERROR_FILE,
     help: false,
   };
 
@@ -160,6 +155,9 @@ function parseArgs(argv) {
       case "--invalid-file":
         options.invalidFile = argv[++i];
         break;
+      case "--syntax-error-file":
+        options.syntaxErrorFile = argv[++i];
+        break;
       default:
         console.error(`Unknown argument: ${arg}`);
         process.exit(1);
@@ -173,25 +171,26 @@ function printHelp() {
 Usage: node scripts/scan-test262.mjs [options]
 
 Options:
-  --lang-dir <path>   Specify the test262 language directory
-                      (default: test262/test/language)
-  --out-file <path>   Specify the output file path for valid list
-                      (default: tests/test262/valid-list.txt)
-  --invalid-file <path>  Specify the output file path for invalid list
-                      (default: tests/test262/invalid-list.txt)
-  --help, -h          Show this help message
+  --lang-dir <path>          Specify the test262 language directory
+                             (default: test262/test/language)
+  --out-file <path>          Specify the output file path for valid list
+                             (default: tests/test262/valid-list.txt)
+  --invalid-file <path>      Specify the output file path for invalid list
+                             (default: tests/test262/invalid-list.txt)
+  --syntax-error-file <path> Specify the output file path for syntax error list
+                             (default: tests/test262/syntax-error-list.txt)
+  --help, -h                 Show this help message
 
 Description:
-  Scan test262 language tests and generate a list of publishable test files.
-  Excludes test cases containing eval(, with (, new Function(,
-  decorator syntax, or dynamic import().
+  Scan test262 language tests and generate three lists:
+  - valid: publishable test files
+  - invalid: files containing unsupported syntax (eval/with/new Function/decorator/dynamic import)
+  - syntax-error: files with actual syntax errors (not valid ECMAScript)
 
-  Uses Acorn AST parser for accurate syntax detection.
-  Files with syntax errors (invalid ECMAScript) are also excluded.
-
-Output:
-  One relative file path per line, sorted alphabetically.
-  Invalid list format: <relative_path>\t<reason>
+Output format:
+  valid list:       one relative path per line
+  invalid list:     <relative_path>\\t<reason>
+  syntax-error list: <relative_path>\\t<error_message>
 `);
 }
 
@@ -207,29 +206,36 @@ function main(argv) {
     process.exit(0);
   }
 
-  const { langDir, outFile, invalidFile } = options;
+  const { langDir, outFile, invalidFile, syntaxErrorFile } = options;
 
   // 收集所有 .js 文件
   const files = walk(langDir);
   const valid = [];
   const invalid = [];
+  const syntaxErrors = [];
   const skipped = {};
   let skipTotal = 0;
 
   for (const file of files) {
     try {
       const content = readFileSync(file, "utf8");
-      const reason = isExcluded(content);
-      if (reason) {
+      const result = classify(content);
+      const relPath = relative(ROOT, file).split(sep).join("/");
+
+      if (result.kind === "invalid") {
         skipTotal++;
-        skipped[reason] = (skipped[reason] || 0) + 1;
-        invalid.push({
-          path: relative(ROOT, file).split(sep).join("/"),
-          reason,
+        skipped[result.reason] = (skipped[result.reason] || 0) + 1;
+        invalid.push({ path: relPath, reason: result.reason });
+      } else if (result.kind === "syntax-error") {
+        skipTotal++;
+        skipped["syntax-error"] = (skipped["syntax-error"] || 0) + 1;
+        syntaxErrors.push({
+          path: relPath,
+          message: result.message.replace(/\s+/g, " ").slice(0, 200),
         });
-        continue;
+      } else {
+        valid.push(relPath);
       }
-      valid.push(relative(ROOT, file).split(sep).join("/"));
     } catch (err) {
       console.error(`Warning: failed to read ${file}: ${err.message}`);
     }
@@ -238,6 +244,7 @@ function main(argv) {
   // 按字母顺序排序
   valid.sort();
   invalid.sort((a, b) => a.path.localeCompare(b.path));
+  syntaxErrors.sort((a, b) => a.path.localeCompare(b.path));
 
   // 写入有效文件列表
   writeFileSync(outFile, valid.join("\n") + "\n", "utf8");
@@ -246,6 +253,13 @@ function main(argv) {
   writeFileSync(
     invalidFile,
     invalid.map((item) => `${item.path}\t${item.reason}`).join("\n") + "\n",
+    "utf8"
+  );
+
+  // 写入语法错误文件列表
+  writeFileSync(
+    syntaxErrorFile,
+    syntaxErrors.map((item) => `${item.path}\t${item.message}`).join("\n") + "\n",
     "utf8"
   );
 
@@ -258,8 +272,10 @@ function main(argv) {
   }
   console.log(`Valid:              ${valid.length}`);
   console.log(`Invalid:            ${invalid.length}`);
+  console.log(`Syntax errors:      ${syntaxErrors.length}`);
   console.log(`Valid output:       ${outFile}`);
   console.log(`Invalid output:     ${invalidFile}`);
+  console.log(`SyntaxErr output:   ${syntaxErrorFile}`);
 }
 
 main(process.argv);
