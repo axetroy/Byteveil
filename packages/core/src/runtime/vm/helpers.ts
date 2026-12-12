@@ -573,3 +573,25 @@ export function isGenerator(module: BytecodeModule, fid: number): boolean {
   const fn = module.functions[fid];
   return !!fn && (fn.flags & 4) !== 0;
 }
+
+/**
+ * 按 DisposeResources 规范折叠 using 释放异常。
+ * completion 为 undefined 表示 body 正常完成：首个释放异常直接成为 completion，
+ * 后续异常逐个包成 SuppressedError（completion 永远是最内层 suppressed）。
+ */
+export function foldDisposeErrors(
+  globals: object,
+  completion: Value | undefined,
+  errors: Value[],
+): Value | undefined {
+  const SuppressedError = (globals as Record<string, unknown>).SuppressedError;
+  let result = completion;
+  for (const disposeErr of errors) {
+    if (result === undefined) {
+      result = disposeErr;
+    } else if (typeof SuppressedError === "function") {
+      result = Reflect.construct(SuppressedError, [disposeErr, result]);
+    }
+  }
+  return result;
+}

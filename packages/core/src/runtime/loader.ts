@@ -8,7 +8,6 @@
 
 import { createCoreRuntime } from "./vm/runtime.js";
 import { classesFeature } from "./vm/features/classes/index.js";
-import { delegationFeature } from "./vm/features/delegation/index.js";
 import { iteratorsFeature } from "./vm/features/iterators/index.js";
 import { methodsFeature } from "./vm/features/methods/index.js";
 import type {
@@ -20,10 +19,12 @@ import type {
 export { createCoreRuntime };
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle };
 
-/** 全部可选特性，顺序即注入顺序。 */
+/**
+ * 可选语法特性。yield* 委托与 using 释放属于核心控制流，由 createCoreRuntime
+ * 自带，不在此列。
+ */
 export const ALL_RUNTIME_FEATURES = [
   classesFeature,
-  delegationFeature,
   iteratorsFeature,
   methodsFeature,
 ];

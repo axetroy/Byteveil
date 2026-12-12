@@ -1,0 +1,111 @@
+/**
+ * using / await using 的 opcode 处理器与恢复钩子。
+ *
+ * USING(70) 解析 dispose 方法；DISPOSE(71) 调用它，异步释放时挂起等待；
+ * CHECK_DISPOSE_ERROR(102) 在正常完成路径抛出折叠后的释放异常。
+ */
+
+import { foldDisposeErrors, isHandle, stPop, stPush } from "../../helpers.js";
+import type {
+  OpcodeContext,
+  OpcodeHandler,
+  ResumeHandler,
+  Value,
+} from "../../types.js";
+
+/** DISPOSE（op 71）的异步释放等待续点。 */
+export const RESUME_DISPOSE = 3;
+
+export const resourceHandlers: Record<number, OpcodeHandler> = {
+  // USING：解析并压入 dispose 方法。
+  70: (ctx) => {
+    const isAsync = ctx.reader.readOperand() === 1;
+    const res = stPop(ctx.frame);
+    if (res === null || res === undefined) {
+      // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
+      stPush(ctx.frame, null);
+      return;
+    }
+    // 非对象原始值不能作为 using 资源：CreateDisposableResource 会抛 TypeError。
+    // 函数也是对象，允许通过。
+    if (typeof res !== "object" && typeof res !== "function") {
+      throw new TypeError(
+        "Byteveil VM: resource must be an object or null/undefined",
+      );
+    }
+    const key = isAsync ? Symbol.asyncDispose : Symbol.dispose;
+    let dispose = (res as Record<PropertyKey, Value>)[key];
+    // await using 在缺少 Symbol.asyncDispose 时回退到 Symbol.dispose，
+    // 同步释放方法也满足异步释放协议。
+    if (isAsync && (dispose === undefined || dispose === null)) {
+      dispose = (res as Record<PropertyKey, Value>)[Symbol.dispose];
+    }
+    if (!isHandle(dispose) && typeof dispose !== "function") {
+      throw new TypeError(
+        "Byteveil VM: resource has no " +
+          (isAsync ? "Symbol.asyncDispose" : "Symbol.dispose") +
+          " method",
+      );
+    }
+    stPush(ctx.frame, dispose);
+  },
+
+  // DISPOSE：调用 dispose 方法；异步释放时挂起等待结果。
+  71: (ctx) => {
+    const isAsync = ctx.reader.readOperand() === 1;
+    const dispose = stPop(ctx.frame);
+    const receiver = stPop(ctx.frame);
+    // using 初始化失败时资源未登记，清理阶段直接跳过。
+    if (dispose === undefined || dispose === null) return;
+    let result: Value;
+    try {
+      if (isHandle(dispose)) {
+        result = ctx.rt.callSync(
+          dispose.functionId,
+          dispose.environment,
+          receiver,
+          [],
+        );
+      } else if (typeof dispose === "function") {
+        result = dispose.call(receiver);
+      } else {
+        return;
+      }
+      if (isAsync) {
+        // 异步释放：等待释放结果，reject 计入 disposeErrors。
+        ctx.suspend(RESUME_DISPOSE, result);
+        return "suspend";
+      }
+      void result;
+    } catch (disposeErr) {
+      // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
+      // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
+      if (ctx.frame.disposeErrors === undefined) ctx.frame.disposeErrors = [];
+      ctx.frame.disposeErrors.push(disposeErr);
+    }
+  },
+
+  // CHECK_DISPOSE_ERROR：正常完成路径释放阶段若捕获到异常，按规范
+  // 折叠成 SuppressedError 链后抛出；body 正常完成（completion=undefined）
+  // 时首个异常直接成为最终异常，不会自抑制。
+  102: (ctx) => {
+    const pending = ctx.frame.disposeErrors;
+    if (pending !== undefined && pending.length > 0) {
+      ctx.frame.disposeErrors = undefined;
+      throw foldDisposeErrors(ctx.rt.globals, undefined, pending);
+    }
+  },
+};
+
+/** 异步释放等待恢复：异常并入 disposeErrors，正常完成则继续。 */
+export const resumeDispose: ResumeHandler = (
+  ctx: OpcodeContext,
+  isThrow: boolean,
+  value: Value,
+): boolean => {
+  if (isThrow) {
+    if (ctx.frame.disposeErrors === undefined) ctx.frame.disposeErrors = [];
+    ctx.frame.disposeErrors.push(value);
+  }
+  return false;
+};

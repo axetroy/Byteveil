@@ -137,6 +137,8 @@ export interface RuntimeLike {
 
 /** 可选特性处理器可见的运行时能力（类 / 私有成员等）。 */
 export interface RuntimeApi extends RuntimeLike {
+  /** 宿主全局对象（含 SuppressedError 等内建）。 */
+  readonly globals: object;
   /** 每个私有字段编号对应一张“实例 → 槽”弱映射。 */
   privMap(pid: number): WeakMap<object, Record<number, PrivateSlot>>;
   /** 静态私有字段槽。 */

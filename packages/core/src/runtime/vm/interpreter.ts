@@ -18,6 +18,7 @@ import {
   addBrand,
   callHost,
   findHandler,
+  foldDisposeErrors,
   isAsync,
   isClassHandle,
   isGenerator,
@@ -1496,40 +1497,6 @@ OP_HANDLERS[57] = (ctx) => {
   }
 };
 
-OP_HANDLERS[70] = (ctx) => {
-  {
-    const isAsync70 = ctx.r.readOperand() === 1;
-    const res70 = stPop(ctx.frame);
-    if (res70 === null || res70 === undefined) {
-      // null/undefined 的 sync-dispose 资源不登记（规范 AddDisposableResource 早退）。
-      stPush(ctx.frame, null);
-      return;
-    }
-    // 非对象原始值不能作为 using 资源：CreateDisposableResource 会抛 TypeError。
-    // 函数也是对象，允许通过。
-    if (typeof res70 !== "object" && typeof res70 !== "function") {
-      throw new TypeError(
-        "Byteveil VM: resource must be an object or null/undefined",
-      );
-    }
-    const dispKey70 = isAsync70 ? Symbol.asyncDispose : Symbol.dispose;
-    let disp70 = res70[dispKey70];
-    // await using 在缺少 Symbol.asyncDispose 时回退到 Symbol.dispose，
-    // 同步释放方法也满足异步释放协议。
-    if (isAsync70 && (disp70 === undefined || disp70 === null)) {
-      disp70 = res70[Symbol.dispose];
-    }
-    if (!isHandle(disp70) && typeof disp70 !== "function") {
-      throw new TypeError(
-        "Byteveil VM: resource has no " +
-          (isAsync70 ? "Symbol.asyncDispose" : "Symbol.dispose") +
-          " method",
-      );
-    }
-    stPush(ctx.frame, disp70);
-  }
-};
-
 OP_HANDLERS[58] = (ctx) => {
   {
     let ai = ctx.frames.length - 1;
@@ -1559,19 +1526,6 @@ OP_HANDLERS[58] = (ctx) => {
       );
     }
     stPush(ctx.frame, af.argumentsObject);
-  }
-};
-
-OP_HANDLERS[102] = (ctx) => {
-  {
-    // CHECK_DISPOSE_ERROR：正常完成路径释放阶段若捕获到异常，按规范
-    // 折叠成 SuppressedError 链后抛出；body 正常完成（completion=undefined）
-    // 时首个异常直接成为最终异常，不会自抑制。
-    const pending = ctx.frame.disposeErrors;
-    if (pending !== undefined && pending.length > 0) {
-      ctx.frame.disposeErrors = undefined;
-      throw foldDisposeErrors(ctx.rt, undefined, pending);
-    }
   }
 };
 
@@ -2061,29 +2015,6 @@ export function pushFrame(
 }
 
 /**
- * 按 DisposeResources 规范折叠 using 释放异常。
- * completion 为 undefined 表示 body 正常完成：首个释放异常直接成为 completion，
- * 后续异常逐个包成 SuppressedError（completion 永远是最内层 suppressed）。
- */
-function foldDisposeErrors(
-  rt: Runtime,
-  completion: Value | undefined,
-  errors: Value[],
-): Value | undefined {
-  const SuppressedError = (rt.globals as Record<string, unknown>)
-    .SuppressedError;
-  let result = completion;
-  for (const disposeErr of errors) {
-    if (result === undefined) {
-      result = disposeErr;
-    } else if (typeof SuppressedError === "function") {
-      result = Reflect.construct(SuppressedError, [disposeErr, result]);
-    }
-  }
-  return result;
-}
-
-/**
  * 同步入口遇到挂起指令时的收口。
  *
  * runSync 只服务非生成器函数，正常字节码里不会出现 AWAIT / YIELD /
@@ -2108,10 +2039,8 @@ function syncSuspend(): never {
 const RESUME_NONE = 0;
 /** AWAIT / YIELD（op 42 / 61）：恢复值压回操作数栈。 */
 const RESUME_VALUE = 1;
-/** DISPOSE（op 71）：异步释放的等待，异常并入 disposeErrors。 */
-const RESUME_DISPOSE = 3;
-// 续点 2（YIELD_DELEGATE）随委托状态机定义在 delegate.ts：那个值的含义只有
-// 状态机能解释，放在这里会和实现分家。
+// 续点 2（yield*）与 3（异步释放）的含义分别由 delegation / resources 特性
+// 自己解释，核心不定义这些常量。
 
 /** 解释器执行状态：一次 run / runSync 调用一份，跨挂起存活。 */
 interface ExecState extends OpDispatchContext {
@@ -2249,12 +2178,6 @@ function step(vm: ExecState): boolean {
           ctx.frame = frame;
           ctx.reader = frame.reader;
           if (resume(ctx, isThrow, value)) return false;
-        } else if (site === RESUME_DISPOSE) {
-          // 释放阶段的异常按发生顺序追加，继续释放其余资源；正常完成则继续。
-          if (isThrow) {
-            if (frame.disposeErrors === undefined) frame.disposeErrors = [];
-            frame.disposeErrors.push(value);
-          }
         } else {
           // RESUME_VALUE：await / yield 的恢复值回到操作数栈，异常与完成
           // 信号照常抛给下面的异常分发。
@@ -2430,41 +2353,6 @@ function step(vm: ExecState): boolean {
           vm.suspValue = { type: "yield", value: yv };
           return false;
         }
-        case 71: {
-          const isAsync71 = r.readOperand() === 1;
-          const disp71 = stPop(frame);
-          const rec71 = stPop(frame);
-          // using 初始化失败时资源未登记，清理阶段直接跳过。
-          if (disp71 === undefined || disp71 === null) break;
-          let dres71;
-          try {
-            if (isHandle(disp71)) {
-              dres71 = vm.rt.callSync(
-                disp71.functionId,
-                disp71.environment,
-                rec71,
-                [],
-              );
-            } else if (typeof disp71 === "function") {
-              dres71 = disp71.call(rec71);
-            } else {
-              break;
-            }
-            if (isAsync71) {
-              // 异步释放：等待释放结果，reject 计入 disposeErrors。
-              vm.site = RESUME_DISPOSE;
-              vm.suspValue = dres71;
-              return false;
-            }
-            void dres71;
-          } catch (disposeErr) {
-            // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
-            // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
-            if (frame.disposeErrors === undefined) frame.disposeErrors = [];
-            frame.disposeErrors.push(disposeErr);
-          }
-          break;
-        }
         default: {
           vm.frame = frame;
           vm.r = r;
@@ -2507,7 +2395,8 @@ function step(vm: ExecState): boolean {
           let completedErr = err;
           if (pending !== undefined && pending.length > 0) {
             fr.disposeErrors = undefined;
-            completedErr = foldDisposeErrors(vm.rt, err, pending) ?? err;
+            completedErr =
+              foldDisposeErrors(vm.rt.globals, err, pending) ?? err;
           }
           // 异常可能从表达式求值中途抛出，此时帧的操作数栈上还留着
           // 已求值的部分操作数（例如 `f(a, boom())` 的接收者与已算好的实参）。

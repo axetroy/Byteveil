@@ -22,6 +22,8 @@ import type {
 } from "./types.js";
 
 import { pushFrame, makeGeneratorObject, run, runSync } from "./interpreter.js";
+import { delegationFeature } from "./features/delegation/index.js";
+import { resourcesFeature } from "./features/resources/index.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 
@@ -694,7 +696,17 @@ const ByteveilRuntime = {
   },
 };
 
-/** 创建“核心”运行时实例：仅内联核心 Opcode，特性 Opcode 需通过 `featureHandlers` 注入。 */
+/**
+ * 核心运行时必备的特性：yield* 委托与 using 释放是语言控制流的一部分，
+ * 与 await / yield 同级，任何运行时都要能执行。它们在代码组织上是独立的
+ * RuntimeFeature 模块，但不属于按需可选的语法特性。
+ */
+const CORE_FEATURES: readonly RuntimeFeature[] = [
+  delegationFeature,
+  resourcesFeature,
+];
+
+/** 创建“核心”运行时实例：内联核心 Opcode + 必备控制流特性。 */
 export function createCoreRuntime(
   bytes: Uint8Array | string,
   options: CreateRuntimeOptions = {},
@@ -705,6 +717,8 @@ export function createCoreRuntime(
     options.importMeta ?? {},
     options.importFn,
     options.featureHandlers,
-    options.features,
+    options.features === undefined
+      ? CORE_FEATURES
+      : [...CORE_FEATURES, ...options.features],
   );
 }
