@@ -22,11 +22,7 @@
  *   tests/test262/syntax-error-list.txt  - 语法错误文件列表（每行：相对路径<TAB>错误信息）
  */
 
-import {
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, join, relative, sep } from "node:path";
 import { parse } from "../packages/core/node_modules/acorn/dist/acorn.js";
 
@@ -34,7 +30,12 @@ const ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_LANG_DIR = join(ROOT, "test262", "test", "language");
 const DEFAULT_OUT_FILE = join(ROOT, "tests", "test262", "valid-list.txt");
 const DEFAULT_INVALID_FILE = join(ROOT, "tests", "test262", "invalid-list.txt");
-const DEFAULT_SYNTAX_ERROR_FILE = join(ROOT, "tests", "test262", "syntax-error-list.txt");
+const DEFAULT_SYNTAX_ERROR_FILE = join(
+  ROOT,
+  "tests",
+  "test262",
+  "syntax-error-list.txt",
+);
 
 // ---------------------------------------------------------------------------
 // 正则表达式
@@ -107,9 +108,11 @@ function classify(source) {
   // 先检查不支持的语法特征（不受解析成功与否影响）
   if (WITH_RE.test(body)) return { kind: "invalid", reason: "with-statement" };
   if (EVAL_RE.test(body)) return { kind: "invalid", reason: "eval-call" };
-  if (NEW_FUNC_RE.test(body)) return { kind: "invalid", reason: "new-function" };
+  if (NEW_FUNC_RE.test(body))
+    return { kind: "invalid", reason: "new-function" };
   if (DECORATOR_RE.test(body)) return { kind: "invalid", reason: "decorator" };
-  if (DYNAMIC_IMPORT_RE.test(body)) return { kind: "invalid", reason: "dynamic-import" };
+  if (DYNAMIC_IMPORT_RE.test(body))
+    return { kind: "invalid", reason: "dynamic-import" };
 
   try {
     parse(body, {
@@ -122,7 +125,10 @@ function classify(source) {
     return { kind: "valid" };
   } catch (err) {
     // 解析失败（语法错误）—— 文件本身包含语法错误，不是有效测试用例
-    return { kind: "syntax-error", message: (err && err.message) || String(err) };
+    return {
+      kind: "syntax-error",
+      message: (err && err.message) || String(err),
+    };
   }
 }
 
@@ -253,14 +259,15 @@ function main(argv) {
   writeFileSync(
     invalidFile,
     invalid.map((item) => `${item.path}\t${item.reason}`).join("\n") + "\n",
-    "utf8"
+    "utf8",
   );
 
   // 写入语法错误文件列表
   writeFileSync(
     syntaxErrorFile,
-    syntaxErrors.map((item) => `${item.path}\t${item.message}`).join("\n") + "\n",
-    "utf8"
+    syntaxErrors.map((item) => `${item.path}\t${item.message}`).join("\n") +
+      "\n",
+    "utf8",
   );
 
   // 打印统计信息
