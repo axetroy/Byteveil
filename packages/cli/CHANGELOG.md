@@ -1,5 +1,12 @@
 # byteveil
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [15e520d]
+  - @byteveil/core@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes
