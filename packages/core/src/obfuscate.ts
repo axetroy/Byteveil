@@ -180,17 +180,21 @@ function makeWrapper(
   functionId: number,
   source: string,
   runtimeVar = "__byteveil",
+  strict = false,
 ): string {
   const params = paramListText(fn, source);
   const call = `${runtimeVar}.call(${functionId}, Array.prototype.slice.call(arguments), this)`;
   const id = field(fn, "id") as { name?: unknown } | null;
   const name = id && typeof id.name === "string" ? id.name : "";
+  // 严格函数要在包装器里保留严格性：否则 `this` 在到达运行时前就被
+  // 改写为全局对象（包装器自身的函数体是新建的，不继承原函数的严格标志）。
+  const body = strict ? `"use strict"; return ${call};` : `return ${call};`;
 
   if (fn.type === "FunctionDeclaration") {
-    return `function ${name}(${params}) { return ${call}; }`;
+    return `function ${name}(${params}) { ${body} }`;
   }
   if (fn.type === "FunctionExpression") {
-    return `(function${name ? ` ${name}` : ""}(${params}) { return ${call}; })`;
+    return `(function${name ? ` ${name}` : ""}(${params}) { ${body} })`;
   }
   throw new Error("M3: arrow function virtualization is not supported");
 }
@@ -443,18 +447,21 @@ function buildTarget(
   const name = functionName(target);
   let bytes: Uint8Array;
   let module: BytecodeModule;
+  let strict = false;
 
   if (options.bytecode) {
     // 外部字节码（插件 / 编程式）：直接使用，不再编译。
     bytes = options.bytecode;
     module = decode(bytes);
   } else {
-    module = compileFunctionNode(
+    const compiled = compileFunctionNode(
       target,
       0,
       hasUseStrictDirective(ast),
       options.globalCode === true,
-    ).module;
+    );
+    module = compiled.module;
+    strict = compiled.ir.strict;
     if (
       options.obfuscation?.constantPoolShuffle &&
       options.seed !== undefined
@@ -480,6 +487,7 @@ function buildTarget(
     options.functionId ?? 0,
     source,
     runtimeVar,
+    strict,
   );
 
   return {

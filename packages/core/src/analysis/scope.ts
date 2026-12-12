@@ -1711,6 +1711,41 @@ export class ScopeAnalyzer {
         }
         continue;
       }
+      // for / for-in / for-of 头部的 var 也提升到函数作用域；否则循环前的
+      // 同名引用会被当成未声明标识符（globalCode=false 时直接抛 ReferenceError）。
+      if (
+        node.type === "ForStatement" ||
+        node.type === "ForInStatement" ||
+        node.type === "ForOfStatement"
+      ) {
+        const head = asNode(
+          field(node, node.type === "ForStatement" ? "init" : "left"),
+        );
+        if (
+          head?.type === "VariableDeclaration" &&
+          String(field(head, "kind")) === "var"
+        ) {
+          const declarations = field(head, "declarations");
+          for (const declaration of Array.isArray(declarations)
+            ? declarations
+            : []) {
+            const declarator = asNode(declaration);
+            const idNode = declarator && asNode(field(declarator, "id"));
+            if (!idNode || this.predeclared.has(idNode)) continue;
+            this.predeclared.add(idNode);
+            const pattern = this.declarePattern(
+              idNode,
+              ctx,
+              ctx.functionScope,
+              "var",
+            );
+            if (idNode.type !== "Identifier") {
+              ctx.analyzed.declarationPatterns.set(idNode, pattern);
+            }
+          }
+        }
+        continue;
+      }
       if (node.type !== "VariableDeclaration") continue;
       const kind = String(field(node, "kind"));
       // var 提升到函数作用域（declare 内部处理），块入口预声明以支持提升读取。

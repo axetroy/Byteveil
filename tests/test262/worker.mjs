@@ -286,7 +286,10 @@ parentPort.on("message", async (batch) => {
     // 才记为 pass，任一模式失败则把该模式的失败信息带回报告。
     let failed = null;
     for (const mode of modes) {
-      const strictPrefix = mode === "strict" ? '"use strict";\n' : "";
+      // module 用例始终是严格代码，且顶层 var / 函数声明是模块级绑定，
+      // 不是全局对象属性；选项见下方 globalCode。
+      const strictPrefix =
+        mode === "strict" || isModule ? '"use strict";\n' : "";
       const native = await runInFreshRealm(
         prelude,
         strictPrefix + body,
@@ -344,11 +347,18 @@ parentPort.on("message", async (batch) => {
       // native 失败时也要运行 VM：宿主引擎可能落后于规范（如 ToPropertyKey 只调用
       // 一次的新语义），此时 VM 按规范通过就应记为 pass，而不是被 native 失败掩盖。
       try {
+        // module 用例：顶层 this 是 undefined，顶层 var / 函数声明留在
+        // 模块作用域，不挂到全局对象上。
         const wrapped =
           strictPrefix +
           "(function __bv_main(){\n" +
+          // 模块代码整体是严格代码，严格指令放进函数体内，保证函数自身的
+          // strict 标志正确（否则 undefined 的 this 会被替换成全局对象）。
+          (isModule ? '"use strict";\n' : "") +
           body +
-          "\n}).call(globalThis);";
+          "\n}).call(" +
+          (isModule ? "undefined" : "globalThis") +
+          ");";
         const { code } = obfuscate(wrapped, {
           fallback: "error",
           format: "iife",
@@ -356,7 +366,7 @@ parentPort.on("message", async (batch) => {
           functionName: "__bv_main",
           // 脚本体被包进函数后仍按全局代码语义执行：
           // 顶层 var / 函数声明要成为全局对象属性。
-          globalCode: true,
+          globalCode: !isModule,
         });
         vmResult = await runInFreshRealm(prelude, code, isAsync);
       } catch (err) {
