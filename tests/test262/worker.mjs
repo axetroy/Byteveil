@@ -121,6 +121,15 @@ const failResult = (err) => ({
   message: String((err && err.message) || err).slice(0, 300),
 });
 
+/**
+ * 检查错误是否是语法错误（SyntaxError）
+ * 语法错误的测试用例，VM 应该也能正确抛出语法错误，应视为 pass
+ */
+function isSyntaxError(errorStr) {
+  if (!errorStr) return false;
+  return /SyntaxError|Unexpected token|Unexpected identifier|Invalid or unexpected token/.test(errorStr);
+}
+
 async function runInFreshRealm(prelude, source, waitForDone = false) {
   const context = createContext();
   let finish;
@@ -184,7 +193,11 @@ parentPort.on("message", async (batch) => {
 
       let vmResult = { ok: false, error: "", message: "" };
       let compileError = "";
-      if (native.ok || isTco) {
+
+      // 检查 native 是否是语法错误：如果是，也要运行 VM 验证它是否也抛出语法错误
+      const nativeIsSyntaxError = !native.ok && isSyntaxError(native.error);
+
+      if (native.ok || isTco || nativeIsSyntaxError) {
         try {
           const wrapped =
             strictPrefix +
@@ -212,7 +225,9 @@ parentPort.on("message", async (batch) => {
           ? "pass"
           : native.ok
             ? "mismatch"
-            : "native-fail";
+            : native.ok === false && nativeIsSyntaxError && !vmResult.ok && isSyntaxError(vmResult.error)
+              ? "pass"
+              : "native-fail";
       if (status !== "pass") {
         failed = {
           mode,
