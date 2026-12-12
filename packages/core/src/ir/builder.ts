@@ -2710,7 +2710,7 @@ export class IRBuilder {
         this.emit({ op: "super-check-this" });
         this.emit({ op: "load-home" });
         this.emit({ op: "store-local", binding: home });
-        this.compileComputedKey(left);
+        this.compileReusablePropertyKey(left, home);
         this.emit({ op: "store-local", binding: key });
         if (operator === "=") {
           this.compileExpression(right);
@@ -2808,7 +2808,7 @@ export class IRBuilder {
       // 目标对象与键只求值一次，存入临时槽。
       this.compileExpression(asNode(field(left, "object"))!);
       this.emit({ op: "store-local", binding: obj });
-      this.compileComputedKey(left);
+      this.compileReusablePropertyKey(left, obj);
       this.emit({ op: "store-local", binding: key });
 
       if (operator === "=") {
@@ -2903,7 +2903,7 @@ export class IRBuilder {
         this.emit({ op: "super-check-this" });
         this.emit({ op: "load-home" });
         this.emit({ op: "store-local", binding: obj });
-        this.compileComputedKey(left);
+        this.compileReusablePropertyKey(left, obj);
         this.emit({ op: "store-local", binding: key });
         this.emit({ op: "load-local", binding: obj });
         this.emit({ op: "load-local", binding: key });
@@ -2911,7 +2911,7 @@ export class IRBuilder {
       } else {
         this.compileExpression(asNode(field(left, "object"))!);
         this.emit({ op: "store-local", binding: obj });
-        this.compileComputedKey(left);
+        this.compileReusablePropertyKey(left, obj);
         this.emit({ op: "store-local", binding: key });
         this.emit({ op: "load-local", binding: obj });
         this.emit({ op: "load-local", binding: key });
@@ -3083,7 +3083,7 @@ export class IRBuilder {
         this.compileExpression(asNode(field(argument, "object"))!);
       }
       this.emit({ op: "store-local", binding: obj });
-      this.compileComputedKey(argument);
+      this.compileReusablePropertyKey(argument, obj);
       this.emit({ op: "store-local", binding: key });
 
       this.emit({ op: "load-local", binding: obj });
@@ -3243,6 +3243,25 @@ export class IRBuilder {
       const property = asNode(field(node, "property"))!;
       this.emit({ op: "push-const", value: String(field(property, "name")) });
     }
+  }
+
+  /**
+   * 计算键并转成 property key，供后续读取与写回复用。
+   *
+   * get-property / set-property 会对传入的对象键各自做一次 ToPropertyKey；
+   * 复合赋值、逻辑赋值与 ++/-- 复用同一个键读后写，必须把转换后的键缓存，
+   * 否则带 toString 副作用的键会被转换两次。prepare-ref-key 先检查 base
+   * 非空再做转换，保持 GetValue 的错误优先级（base 为 null 时抛 TypeError）。
+   */
+  private compileReusablePropertyKey(node: Node, obj: number): void {
+    if (field(node, "computed") !== true) {
+      this.compileComputedKey(node);
+      return;
+    }
+    // 栈顺序须为 [base, key]：prepare-ref-key 先弹出 key，再弹出 base 做空值检查。
+    this.emit({ op: "load-local", binding: obj });
+    this.compileComputedKey(node);
+    this.emit({ op: "prepare-ref-key" });
   }
 
   /** 去掉 ChainExpression 外壳，返回内部表达式（括号不破坏引用语义）。 */

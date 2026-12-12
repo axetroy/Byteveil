@@ -297,6 +297,9 @@ function emitInstruction(
     case "to-property-key":
       builder.toPropertyKey();
       return;
+    case "prepare-ref-key":
+      builder.prepareRefKey();
+      return;
     case "to-numeric":
       builder.toNumeric();
       return;

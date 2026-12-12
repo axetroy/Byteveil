@@ -273,8 +273,6 @@ parentPort.on("message", async (batch) => {
         isAsync,
       );
 
-      const isTco = /\/tco-/.test(rel) || (body || "").includes("$MAX_ITERATIONS");
-
       // negative 且要求「解析期就失败」的用例：这里判的是前端能否拒绝这段源码，
       // 不涉及 VM 执行。必须用原始源码判，不能用下面包进 __bv_main 的版本 ——
       // 包装会把顶层 return / await 变成合法语句，正好绕过用例要考察的早期错误。
@@ -323,42 +321,42 @@ parentPort.on("message", async (batch) => {
       let vmResult = { ok: false, error: "", message: "" };
       let compileError = "";
 
-      // 检查 native 是否是语法错误：如果是，也要运行 VM 验证它是否也抛出语法错误
-      const nativeIsSyntaxError = !native.ok && native.syntaxError === true;
-
-      if (native.ok || isTco || nativeIsSyntaxError) {
-        try {
-          const wrapped =
-            strictPrefix +
-            "(function __bv_main(){\n" +
-            body +
-            "\n}).call(globalThis);";
-          const { code } = obfuscate(wrapped, {
-            fallback: "error",
-            format: "iife",
-            sourceType: "script",
-            functionName: "__bv_main",
-            // 脚本体被包进函数后仍按全局代码语义执行：
-            // 顶层 var / 函数声明要成为全局对象属性。
-            globalCode: true,
-          });
-          vmResult = await runInFreshRealm(prelude, code, isAsync);
-        } catch (err) {
-          compileError = String((err && err.message) || err).slice(0, 400);
-        }
+      // native 失败时也要运行 VM：宿主引擎可能落后于规范（如 ToPropertyKey 只调用
+      // 一次的新语义），此时 VM 按规范通过就应记为 pass，而不是被 native 失败掩盖。
+      try {
+        const wrapped =
+          strictPrefix +
+          "(function __bv_main(){\n" +
+          body +
+          "\n}).call(globalThis);";
+        const { code } = obfuscate(wrapped, {
+          fallback: "error",
+          format: "iife",
+          sourceType: "script",
+          functionName: "__bv_main",
+          // 脚本体被包进函数后仍按全局代码语义执行：
+          // 顶层 var / 函数声明要成为全局对象属性。
+          globalCode: true,
+        });
+        vmResult = await runInFreshRealm(prelude, code, isAsync);
+      } catch (err) {
+        compileError = String((err && err.message) || err).slice(0, 400);
       }
 
+      // native 语法错误仍要求 VM 也以语法错误拒绝；其余情况只要 VM 通过即为 pass
+      // （native 失败可能是宿主引擎落后于规范，不能掩盖 VM 的正确行为）。
+      const nativeIsSyntaxError = !native.ok && native.syntaxError === true;
       const status = compileError
         ? "unsupported"
-        : (native.ok || isTco) && vmResult.ok
-          ? "pass"
-          : native.ok
-            ? "mismatch"
-            : native.ok === false &&
-                nativeIsSyntaxError &&
-                !vmResult.ok &&
-                (vmResult.syntaxError === true || isSyntaxError(vmResult.error))
-              ? "pass"
+        : nativeIsSyntaxError
+          ? !vmResult.ok &&
+            (vmResult.syntaxError === true || isSyntaxError(vmResult.error))
+            ? "pass"
+            : "native-fail"
+          : vmResult.ok
+            ? "pass"
+            : native.ok
+              ? "mismatch"
               : "native-fail";
       if (status !== "pass") {
         failed = {

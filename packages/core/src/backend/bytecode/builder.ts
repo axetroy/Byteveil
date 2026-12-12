@@ -343,6 +343,11 @@ export class BytecodeBuilder {
     this.emit(OP.TO_PROPERTY_KEY);
     return this;
   }
+  /** 栈 [base, key] → [propertyKey]：base 为空时抛 TypeError。 */
+  prepareRefKey(): this {
+    this.emit(OP.PREPARE_REF_KEY);
+    return this;
+  }
   toNumeric(): this {
     this.emit(OP.TO_NUMERIC);
     return this;

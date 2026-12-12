@@ -144,6 +144,8 @@ export type IRInstruction =
   | { readonly op: "dynamic-import"; readonly argc: number }
   | { readonly op: "typeof-global" }
   | { readonly op: "to-property-key" }
+  /** 栈 [base, key] → [propertyKey]：先检查 base 非空，再转换并缓存键。 */
+  | { readonly op: "prepare-ref-key" }
   | { readonly op: "to-numeric" }
   | { readonly op: "update-numeric"; readonly delta: 1 | -1 }
   | { readonly op: "load-template-cache"; readonly site: number }

@@ -446,6 +446,17 @@ OP_HANDLERS[88] = (ctx) => {
   stPush(ctx.frame, toPropertyKey(stPop(ctx.frame)));
 };
 
+OP_HANDLERS[132] = (ctx) => {
+  // 先按 GetValue 顺序检查 base，再转换键：base 为 null/undefined 时抛
+  // TypeError 的优先级高于 key 的 ToPropertyKey 副作用。
+  const key = stPop(ctx.frame);
+  const base = stPop(ctx.frame);
+  if (base === null || base === undefined) {
+    throw new TypeError("cannot read property of " + base);
+  }
+  stPush(ctx.frame, toPropertyKey(key));
+};
+
 OP_HANDLERS[93] = (ctx) => {
   {
     // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。

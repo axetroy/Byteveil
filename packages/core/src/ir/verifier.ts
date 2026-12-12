@@ -139,6 +139,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出名字字符串，压入 "undefined" 或类型字符串
     case "to-property-key":
       return 0; // 弹出任意值，压入 ToPropertyKey 结果
+    case "prepare-ref-key":
+      return -1; // 弹出 [base, key]，压入转换后的 key
     case "to-numeric":
       return 0; // 弹出任意值，压入 ToNumeric 结果
     case "update-numeric":
