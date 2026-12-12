@@ -560,6 +560,11 @@ export class BytecodeBuilder {
     this.emitOperand(priv);
     return this;
   }
+  initPrivStatic(priv: number): this {
+    this.emit(OP.INIT_PRIV_STATIC);
+    this.emitOperand(priv);
+    return this;
+  }
   construct(argc: number): this {
     this.emit(OP.CONSTRUCT);
     this.emitOperand(argc);

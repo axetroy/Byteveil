@@ -111,6 +111,26 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     stPush(frame, rt.privStatic[p68]);
   },
+  // INIT_PRIV_STATIC：类定义时安装静态私有字段。栈上为 [类对象, 值]，
+  // 类对象在类定义的局部绑定里（初始化器里可先 preventExtensions(类)），
+  // 无法从运行帧品牌反推，所以由生成代码显式压栈。
+  133: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const pid = r.readOperand();
+    const value = stPop(frame);
+    const owner = stPop(frame);
+    if (
+      owner !== null &&
+      owner !== undefined &&
+      (typeof owner === "object" || typeof owner === "function") &&
+      !Object.isExtensible(owner)
+    ) {
+      throw new TypeError(
+        "Byteveil VM: cannot add private field to a non-extensible object",
+      );
+    }
+    rt.privStatic[pid] = value;
+  },
   // SET_PRIV_STATIC
   69: (ctx) => {
     const { rt, frame, reader: r } = ctx;
@@ -118,7 +138,14 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const value = stPop(frame);
     // 静态私有字段同样受 PrivateFieldAdd 的不可扩展检查约束：
     // 初始化表达式里先 preventExtensions(类) 时，写入必须抛 TypeError。
-    const owner = frame.thisValue;
+    // 静态字段初始化帧里 thisValue 可能不是类对象，退回帧品牌（类句柄）。
+    const owner =
+      frame.thisValue !== null &&
+      frame.thisValue !== undefined &&
+      (typeof frame.thisValue === "object" ||
+        typeof frame.thisValue === "function")
+        ? frame.thisValue
+        : frame.brand;
     if (
       owner !== null &&
       owner !== undefined &&

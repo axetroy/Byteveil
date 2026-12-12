@@ -3952,7 +3952,10 @@ export class IRBuilder {
       this.emit({ op: "load-this" });
       this.emit({ op: "store-local", binding: savedThis });
       for (const init of info.staticInits) {
-        if (init.type === "field" && init.privId === undefined) {
+        // 静态字段初始化器的 this 是类（含私有静态字段）：set-priv-static 的
+        // 不可扩展检查需要拿到类对象，初始化器里 Object.preventExtensions(C)
+        // 之后写私有字段必须抛 TypeError。
+        if (init.type === "field") {
           this.emit({ op: "load-local", binding: classTemp });
           this.emit({ op: "store-local", binding: this.analyzed.thisBinding! });
         }
@@ -5017,7 +5020,11 @@ export class IRBuilder {
           if (isAnonymousFunctionLike(init.value)) {
             this.emitSetFunctionName(`#${init.name}`);
           }
-          this.emit({ op: "set-priv-static", priv: init.privId });
+          const valueTemp = this.newTemp();
+          this.emit({ op: "store-local", binding: valueTemp });
+          this.emit({ op: "load-local", binding: classTemp });
+          this.emit({ op: "load-local", binding: valueTemp });
+          this.emit({ op: "init-priv-static", priv: init.privId });
           return;
         }
         if (
@@ -5041,7 +5048,12 @@ export class IRBuilder {
         if (isAnonymousFunctionLike(init.value)) {
           this.emitSetFunctionName(`#${init.name}`);
         }
-        this.emit({ op: "set-priv-static", priv: init.privId });
+        const valueTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: valueTemp });
+        // 初始化表达式里可能已经 preventExtensions(类)：PrivateFieldAdd 必须抛。
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "load-local", binding: valueTemp });
+        this.emit({ op: "init-priv-static", priv: init.privId });
         return;
       }
       this.emit({ op: "load-local", binding: classTemp });

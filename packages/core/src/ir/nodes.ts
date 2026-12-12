@@ -84,6 +84,7 @@ export type IRInstruction =
   | { readonly op: "init-priv"; readonly priv: number }
   | { readonly op: "get-priv-static"; readonly priv: number }
   | { readonly op: "set-priv-static"; readonly priv: number }
+  | { readonly op: "init-priv-static"; readonly priv: number }
   | { readonly op: "await" }
   | { readonly op: "yield" }
   | { readonly op: "delete" }

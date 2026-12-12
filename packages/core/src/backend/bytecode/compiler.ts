@@ -252,6 +252,9 @@ function emitInstruction(
     case "set-priv-static":
       builder.setPrivStatic(instruction.priv);
       return;
+    case "init-priv-static":
+      builder.initPrivStatic(instruction.priv);
+      return;
     case "construct":
       builder.construct(instruction.argc);
       return;

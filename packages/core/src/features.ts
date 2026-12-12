@@ -39,6 +39,7 @@ export const RUNTIME_FEATURES: readonly RuntimeFeatureDef[] = [
       OP.SET_PRIV,
       OP.GET_PRIV_STATIC,
       OP.SET_PRIV_STATIC,
+      OP.INIT_PRIV_STATIC,
       OP.INIT_PRIV,
       OP.SET_HANDLE_BRAND,
       OP.INIT_BRAND,

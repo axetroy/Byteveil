@@ -92,6 +92,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1;
     case "set-priv-static":
       return -1;
+    case "init-priv-static":
+      return -2; // 弹出类对象与值
     case "construct":
       return -instruction.argc;
     case "store-local":

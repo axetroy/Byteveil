@@ -436,6 +436,54 @@ export function getPrivateMember(target: Value, key: PropertyKey): Value {
   );
 }
 
+/**
+ * 从品牌对象（原型 / 类句柄）读取私有方法或访问器。
+ *
+ * 私有元素按规范应装在实例上；本运行时把方法 / 访问器装在原型或类句柄上。
+ * 构造器 return override 等情况下实例可能不在原型链上（`super()` 返外部
+ * 对象），沿接收者原型链找不到 mangled 键。此时改用帧品牌定位声明位置，
+ * 但仍要求接收者持有该品牌，保持 PrivateBrandCheck 语义。
+ */
+export function readPrivateElementFromBrand(
+  brand: Value,
+  receiver: Value,
+  key: PropertyKey,
+): { found: boolean; value?: Value } {
+  if (brand === undefined || brand === null) return { found: false };
+  const candidates: Value[] = [];
+  if (typeof brand === "function") {
+    candidates.push(brand);
+    const proto = (brand as { prototype?: Value }).prototype;
+    if (proto !== undefined) candidates.push(proto);
+  } else {
+    candidates.push(brand);
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const owner = candidates[i];
+    if (
+      owner === null ||
+      (typeof owner !== "object" && typeof owner !== "function")
+    ) {
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(owner, key)) continue;
+    const expected =
+      typeof brand === "function"
+        ? owner === brand
+          ? brand
+          : (brand as { prototype?: Value }).prototype
+        : brand;
+    if (!hasBrand(receiver, expected)) return { found: false };
+    const desc = Object.getOwnPropertyDescriptor(owner as object, key)!;
+    if ("value" in desc) return { found: true, value: desc.value };
+    if (desc.get) {
+      return { found: true, value: Reflect.apply(desc.get, receiver, []) };
+    }
+    return { found: true, value: undefined };
+  }
+  return { found: false };
+}
+
 export function isHandle(v: Value): v is FunctionHandle {
   // 必须判定自有属性：句柄的标记是可继承的普通属性，若用属性读取，任何以句柄
   // 为原型的对象（new F() 且 F.prototype = 某个函数）都会被误判成句柄，进而沿
@@ -466,6 +514,25 @@ export function hasBrand(target: Value, brand: Value): boolean {
   return !!list && list.indexOf(brand) !== -1;
 }
 
+/** 品牌对象自身上是否装了私有方法 / 访问器（mangled 键）。结果缓存：这段在
+ * 每次实例构造时运行，不能每次枚举键。 */
+const privateElementCache = new WeakMap<object, boolean>();
+function brandHasPrivateElements(brand: object): boolean {
+  const cached = privateElementCache.get(brand);
+  if (cached !== undefined) return cached;
+  let found = false;
+  const keys = Reflect.ownKeys(brand);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (typeof key === "string" && key.startsWith("__bvP")) {
+      found = true;
+      break;
+    }
+  }
+  privateElementCache.set(brand, found);
+  return found;
+}
+
 /** 把类品牌记到对象上。同一品牌重复记录会抛 TypeError，对应规范中
  * PrivateMethodOrAccessorAdd 的重复安装检查。 */
 export function addBrand(target: Value, brand: Value): void {
@@ -477,6 +544,17 @@ export function addBrand(target: Value, brand: Value): void {
     return;
   }
   const obj = target as object;
+  // PrivateMethodOrAccessorAdd：私有方法 / 访问器要装到实例（静态侧是类）
+  // 上，不可扩展对象不能新增，必须在登记品牌之前拒绝。
+  if (
+    (typeof brand === "object" || typeof brand === "function") &&
+    brandHasPrivateElements(brand as object) &&
+    !Object.isExtensible(obj)
+  ) {
+    throw new TypeError(
+      "Byteveil VM: cannot add private method or accessor to a non-extensible object",
+    );
+  }
   const list = brands.get(obj);
   if (!list) {
     brands.set(obj, [brand]);

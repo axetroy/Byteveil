@@ -25,6 +25,7 @@ import {
   isHandle,
   forInKeys,
   getPrivateMember,
+  readPrivateElementFromBrand,
   makeArgumentsObject,
   createOperandStack,
   resolveCell,
@@ -512,9 +513,19 @@ OP_HANDLERS[94] = (ctx) => {
         p94 = Object.getPrototypeOf(p94);
       }
       if (!owns94) {
-        throw new TypeError(
-          "Byteveil VM: cannot access private member on non-instance",
+        // return override 等情况下实例不在原型链上：按帧品牌定位声明位置。
+        const viaBrand94 = readPrivateElementFromBrand(
+          ctx.frame.brand,
+          obj94,
+          key94,
         );
+        if (!viaBrand94.found) {
+          throw new TypeError(
+            "Byteveil VM: cannot access private member on non-instance",
+          );
+        }
+        stPush(ctx.frame, viaBrand94.value);
+        return;
       }
       stPush(ctx.frame, getPrivateMember(obj94, key94));
       return;
@@ -579,9 +590,14 @@ OP_HANDLERS[6] = (ctx) => {
         proto6 = Object.getPrototypeOf(proto6);
       }
       if (!owns6) {
-        throw new TypeError(
-          "Byteveil VM: cannot access private member on non-instance",
-        );
+        const viaBrand6 = readPrivateElementFromBrand(ctx.frame.brand, o6, k6);
+        if (!viaBrand6.found) {
+          throw new TypeError(
+            "Byteveil VM: cannot access private member on non-instance",
+          );
+        }
+        stPush(ctx.frame, viaBrand6.value);
+        return;
       }
       stPush(ctx.frame, getPrivateMember(o6, k6));
       return;
