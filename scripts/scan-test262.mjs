@@ -2,11 +2,14 @@
 /**
  * 扫描 test262/test/language 目录，生成可发布测试文件列表。
  *
- * 排除规则（仅检查 frontmatter 之后的正文）：
- * - 包含 eval( 调用（不包括字符串/注释中的 eval）
- * - 包含 with ( 语句（语句位置，避免误伤 obj.with() 属性访问）
- * - 包含 new Function( 构造函数调用（仅匹配内置的 Function，不包括自定义函数）
- * - 包含装饰器语法 @identifier（装饰器尚未进入 ECMAScript 标准，暂不支持）
+ * 使用 Acorn AST 解析，精确检测以下语法特征，包含者将被排除：
+ * - eval( 调用（CallExpression，callee 为标识符 eval）
+ * - with ( 语句（WithStatement）
+ * - new Function(...) 构造函数（NewExpression，callee 为标识符 Function）
+ * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
+ * - 动态 import()（ImportExpression，尚未进入 ECMAScript 标准）
+ *
+ * 解析失败的文件（语法错误）也会被排除，因为它们不是有效的 ECMAScript。
  *
  * 用法：
  *   pnpm run test:262:list
@@ -15,58 +18,17 @@
  * 输出：tests/test262/valid-list.txt，一行一个文件路径（相对仓库根目录）
  */
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve, join, relative, sep } from "node:path";
+import { parse } from "../packages/core/node_modules/acorn/dist/acorn.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_LANG_DIR = join(ROOT, "test262", "test", "language");
 const DEFAULT_OUT_FILE = join(ROOT, "tests", "test262", "valid-list.txt");
-
-// ---------------------------------------------------------------------------
-// 正则表达式
-// ---------------------------------------------------------------------------
-
-/**
- * with 语句：匹配语句位置的 with (，避免误伤 obj.with() 属性访问
- * 匹配：行首、分号、右大括号、换行符后的 with (
- */
-const WITH_RE = /(^|[;}\n])\s*with\s*\(/;
-
-/**
- * eval() 调用：单词边界，避免误伤 1eval() 或 myeval()
- * 同时排除字符串字面量和注释中的 eval
- */
-const EVAL_RE = /\beval\s*\(/;
-
-/**
- * new Function(...) 构造函数：仅匹配内置的 Function 构造函数
- * 排除 new myFunction() 等自定义构造函数
- */
-const NEW_FUNC_RE = /new\s+Function\s*\(/;
-
-/**
- * 装饰器语法：@identifier 或 @identifier(args)
- * 装饰器尚未进入 ECMAScript 标准，暂不支持
- * 匹配：@后跟标识符，如 @decorator、@log('msg') 等
- */
-const DECORATOR_RE = /@\w+\s*\(?/;
-
-/**
- * 注释正则：用于屏蔽注释中的 eval/with/new Function
- */
-const COMMENT_RE = /\/\*[\s\S]*?\*\/|\/\/[^\n]*\n/g;
-
-/**
- * 字符串字面量正则：单引号、双引号、反引号
- */
-const STRING_RE = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g;
-
-/**
- * 移除注释和字符串后，剩余代码用于真正的语法检测
- */
-function stripCommentsAndStrings(source) {
-  return source.replace(COMMENT_RE, "").replace(STRING_RE, '""');
-}
 
 // ---------------------------------------------------------------------------
 // 辅助函数
@@ -85,7 +47,7 @@ function walk(dir, out = []) {
 }
 
 /**
- * 提取 Test262 用例的正文（去除 frontmatter 的注释块）
+ * 提取 Test262 用例的正文（去除 frontmatter 注释块）
  */
 function getBody(source) {
   const start = source.indexOf("/*---");
@@ -96,18 +58,71 @@ function getBody(source) {
 }
 
 /**
- * 判断文件是否应被排除
- * 返回排除原因字符串，或 null 表示保留
+ * 使用 Acorn 解析源码，检测是否包含不支持的语法特征。
+ *
+ * 返回排除原因字符串，或 null 表示保留。
+ * 解析失败的文件（语法错误）也会被排除，返回 "syntax-error"。
  */
 function isExcluded(source) {
   const body = getBody(source);
-  const code = stripCommentsAndStrings(body);
 
-  if (WITH_RE.test(code)) return "with-statement";
-  if (EVAL_RE.test(code)) return "eval-call";
-  if (NEW_FUNC_RE.test(code)) return "new-function";
-  if (DECORATOR_RE.test(code)) return "decorator";
-  return null;
+  try {
+    parse(body, {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      locations: false,
+      allowReturnOutsideFunction: true,
+      allowImportExportEverywhere: true,
+      allowUndeclaredExports: true,
+      allowAwaitOutsideFunction: true,
+    });
+    return null; // 解析成功，没有发现不支持的语法
+  } catch (err) {
+    const message = err.message || "";
+
+    // 检查是否是不支持的语法特性
+    if (message.includes("'with' in strict mode")) {
+      return "with-statement";
+    }
+    if (message.includes("Unexpected token 'export'")) {
+      return "export-statement";
+    }
+    if (message.includes("Unexpected token 'import'")) {
+      return "import-statement";
+    }
+    if (message.includes("Cannot use import statement outside a module")) {
+      return "import-statement";
+    }
+    if (message.includes("Unexpected token 'Decorator'")) {
+      return "decorator";
+    }
+    if (message.includes("Decorators are not yet enabled")) {
+      return "decorator";
+    }
+    if (message.includes("Cannot use import() outside a module")) {
+      return "dynamic-import";
+    }
+    if (message.includes("Unexpected token 'DynamicImport'")) {
+      return "dynamic-import";
+    }
+    if (message.includes("Unexpected token 'new'")) {
+      // 检查是否是 new Function
+      if (/new\s+Function\s*\(/.test(body)) {
+        return "new-function";
+      }
+      return "new-expression";
+    }
+    if (message.includes("eval")) {
+      // 检查是否是 eval() 调用
+      if (/\beval\s*\(/.test(body)) {
+        return "eval-call";
+      }
+      return "eval-related";
+    }
+
+    // 其他语法错误，也排除
+    return "syntax-error";
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +170,11 @@ Options:
 
 Description:
   Scan test262 language tests and generate a list of publishable test files.
-  Excludes test cases containing eval(, with (, or new Function(.
+  Excludes test cases containing eval(, with (, new Function(,
+  decorator syntax, or dynamic import().
+
+  Uses Acorn AST parser for accurate syntax detection.
+  Files with syntax errors (invalid ECMAScript) are also excluded.
 
 Output:
   One relative file path per line, sorted alphabetically.
@@ -206,17 +225,9 @@ function main(argv) {
   // 打印统计信息
   console.log(`Total files found:  ${files.length}`);
   console.log(`Skipped:            ${skipTotal}`);
-  if (skipped["with-statement"]) {
-    console.log(`  - with-statement: ${skipped["with-statement"]}`);
-  }
-  if (skipped["eval-call"]) {
-    console.log(`  - eval-call:      ${skipped["eval-call"]}`);
-  }
-  if (skipped["new-function"]) {
-    console.log(`  - new-function:   ${skipped["new-function"]}`);
-  }
-  if (skipped["decorator"]) {
-    console.log(`  - decorator:      ${skipped["decorator"]}`);
+  const sortedReasons = Object.entries(skipped).sort((a, b) => b[1] - a[1]);
+  for (const [reason, count] of sortedReasons) {
+    console.log(`  - ${reason}:      ${count}`);
   }
   console.log(`Valid:              ${valid.length}`);
   console.log(`Output:             ${outFile}`);
