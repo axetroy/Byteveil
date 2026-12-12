@@ -175,7 +175,8 @@ const labels = computed(() =>
           class: "Class & private fields",
           esm: "ESM import & export",
         },
-        unsavedChanges: "You have unsaved changes. Are you sure you want to switch examples?",
+        unsavedChanges:
+          "You have unsaved changes. Are you sure you want to switch examples?",
       },
 );
 
@@ -415,7 +416,10 @@ interface MonacoDiffEditorLike {
 interface MonacoModuleLike {
   editor: {
     create(element: HTMLElement, options: unknown): MonacoEditorLike;
-    createDiffEditor(element: HTMLElement, options: unknown): MonacoDiffEditorLike;
+    createDiffEditor(
+      element: HTMLElement,
+      options: unknown,
+    ): MonacoDiffEditorLike;
     createModel(value: string, language: string): unknown;
     setTheme(theme: string): void;
   };
@@ -1521,7 +1525,9 @@ onMounted(() => {
       <section class="bv-pg-pane bv-pg-pane-console">
         <header>
           {{ t.console }}
-          <button class="bv-pg-btn-clear" @click="logs = []">{{ t.clearConsole }}</button>
+          <button class="bv-pg-btn-clear" @click="logs = []">
+            {{ t.clearConsole }}
+          </button>
           <span class="bv-pg-times"
             >{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }}
             {{ vmTime.toFixed(2) }} ms</span

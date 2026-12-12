@@ -6,6 +6,7 @@
  * - 包含 eval( 调用（不包括字符串/注释中的 eval）
  * - 包含 with ( 语句（语句位置，避免误伤 obj.with() 属性访问）
  * - 包含 new Function( 构造函数调用（仅匹配内置的 Function，不包括自定义函数）
+ * - 包含装饰器语法 @identifier（装饰器尚未进入 ECMAScript 标准，暂不支持）
  *
  * 用法：
  *   pnpm run test:262:list
@@ -14,11 +15,7 @@
  * 输出：tests/test262/valid-list.txt，一行一个文件路径（相对仓库根目录）
  */
 
-import {
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, join, relative, sep } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -48,6 +45,13 @@ const EVAL_RE = /\beval\s*\(/;
 const NEW_FUNC_RE = /new\s+Function\s*\(/;
 
 /**
+ * 装饰器语法：@identifier 或 @identifier(args)
+ * 装饰器尚未进入 ECMAScript 标准，暂不支持
+ * 匹配：@后跟标识符，如 @decorator、@log('msg') 等
+ */
+const DECORATOR_RE = /@\w+\s*\(?/;
+
+/**
  * 注释正则：用于屏蔽注释中的 eval/with/new Function
  */
 const COMMENT_RE = /\/\*[\s\S]*?\*\/|\/\/[^\n]*\n/g;
@@ -61,9 +65,7 @@ const STRING_RE = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g;
  * 移除注释和字符串后，剩余代码用于真正的语法检测
  */
 function stripCommentsAndStrings(source) {
-  return source
-    .replace(COMMENT_RE, "")
-    .replace(STRING_RE, '""');
+  return source.replace(COMMENT_RE, "").replace(STRING_RE, '""');
 }
 
 // ---------------------------------------------------------------------------
@@ -104,6 +106,7 @@ function isExcluded(source) {
   if (WITH_RE.test(code)) return "with-statement";
   if (EVAL_RE.test(code)) return "eval-call";
   if (NEW_FUNC_RE.test(code)) return "new-function";
+  if (DECORATOR_RE.test(code)) return "decorator";
   return null;
 }
 
@@ -211,6 +214,9 @@ function main(argv) {
   }
   if (skipped["new-function"]) {
     console.log(`  - new-function:   ${skipped["new-function"]}`);
+  }
+  if (skipped["decorator"]) {
+    console.log(`  - decorator:      ${skipped["decorator"]}`);
   }
   console.log(`Valid:              ${valid.length}`);
   console.log(`Output:             ${outFile}`);

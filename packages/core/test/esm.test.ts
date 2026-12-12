@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  compile,
-  createRuntime,
-  obfuscate,
-  serialize,
-} from "@byteveil/core";
+import { compile, createRuntime, obfuscate, serialize } from "@byteveil/core";
 
 describe("ESM 模块边界", () => {
   it("导入名作为宿主全局在 VM 中解析", () => {
@@ -39,7 +34,10 @@ describe("ESM 模块边界", () => {
     `;
 
     // 1. 生成虚拟化产物，显式开启 emitRuntimeImport 让产物带上 createRuntime import
-    const { code } = obfuscate(src, { format: "module", emitRuntimeImport: true });
+    const { code } = obfuscate(src, {
+      format: "module",
+      emitRuntimeImport: true,
+    });
 
     // 2. 产物层面快照（任何意外的代码结构改动都会被捕获）
     expect(code).toMatchSnapshot();
