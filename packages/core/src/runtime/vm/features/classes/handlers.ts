@@ -115,7 +115,21 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   69: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p69 = r.readOperand();
-    rt.privStatic[p69] = stPop(frame);
+    const value = stPop(frame);
+    // 静态私有字段同样受 PrivateFieldAdd 的不可扩展检查约束：
+    // 初始化表达式里先 preventExtensions(类) 时，写入必须抛 TypeError。
+    const owner = frame.thisValue;
+    if (
+      owner !== null &&
+      owner !== undefined &&
+      (typeof owner === "object" || typeof owner === "function") &&
+      !Object.isExtensible(owner)
+    ) {
+      throw new TypeError(
+        "Byteveil VM: cannot add private field to a non-extensible object",
+      );
+    }
+    rt.privStatic[p69] = value;
   },
   // INIT_PRIV：初始化实例私有字段槽。
   86: (ctx) => {

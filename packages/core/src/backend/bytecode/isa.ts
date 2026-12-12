@@ -188,11 +188,9 @@ export const OP = {
   DECLARE_GLOBAL_LEX: 130,
   /** 弹出同步迭代器，压入 AsyncFromSyncIterator 包装（for-await 回退路径）。 */
   ASYNC_FROM_SYNC: 131,
-  /**
-   * 引用键规范化：栈 [base, key] → [propertyKey]。
+  /** 引用键规范化：栈 [base, key] → [propertyKey]。
    * 先做 base 的 null/undefined 检查（规范 GetValue 顺序），再把 key 转成 property key。
-   * 供复合赋值 / 逻辑赋值 / ++ 复用同一个已转换的键，避免读写各做一次 ToPropertyKey。
-   */
+   * 供复合赋值 / 逻辑赋值 / ++ 复用同一个已转换的键，避免读写各做一次 ToPropertyKey。 */
   PREPARE_REF_KEY: 132,
 } as const;
 

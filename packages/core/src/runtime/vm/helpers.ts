@@ -466,6 +466,8 @@ export function hasBrand(target: Value, brand: Value): boolean {
   return !!list && list.indexOf(brand) !== -1;
 }
 
+/** 把类品牌记到对象上。同一品牌重复记录会抛 TypeError，对应规范中
+ * PrivateMethodOrAccessorAdd 的重复安装检查。 */
 export function addBrand(target: Value, brand: Value): void {
   if (
     target === null ||

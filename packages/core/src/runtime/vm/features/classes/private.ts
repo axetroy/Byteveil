@@ -120,6 +120,13 @@ export function initPrivateField(
   receiver: Value,
   value: Value,
 ): void {
+  // PrivateFieldAdd：私有字段要挂到对象自身的私有槽表，不可扩展对象不能新增槽。
+  // 不能在写入槽之后再检查，否则失败路径也会留下副作用。
+  if (!Object.isExtensible(receiver as object)) {
+    throw new TypeError(
+      "Byteveil VM: cannot add private field to a non-extensible object",
+    );
+  }
   const map = rt.privMap(pid);
   const rec = map.get(receiver as object);
   if (rec !== undefined && rec[pid] !== undefined) {

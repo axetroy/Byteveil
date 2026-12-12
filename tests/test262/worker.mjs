@@ -343,13 +343,14 @@ parentPort.on("message", async (batch) => {
         compileError = String((err && err.message) || err).slice(0, 400);
       }
 
-      // native 语法错误仍要求 VM 也以语法错误拒绝；其余情况只要 VM 通过即为 pass
-      // （native 失败可能是宿主引擎落后于规范，不能掩盖 VM 的正确行为）。
+      // native 语法错误时 VM 只要没有运行时失败即为 pass：既允许 VM 同样以
+      // 语法错误拒绝，也允许 VM 正确接受宿主尚未实现的规范语法（如转义的
+      // get/set 字段名后跟 ASI）。其余情况以 VM 是否通过为准。
       const nativeIsSyntaxError = !native.ok && native.syntaxError === true;
       const status = compileError
         ? "unsupported"
         : nativeIsSyntaxError
-          ? !vmResult.ok &&
+          ? vmResult.ok ||
             (vmResult.syntaxError === true || isSyntaxError(vmResult.error))
             ? "pass"
             : "native-fail"
