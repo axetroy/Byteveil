@@ -13,6 +13,8 @@ import {
   isDerivedReturn,
   makeDerivedReturn,
 } from "./completion.js";
+import { RESUME_DELEG, resumeDeleg, startDeleg } from "./delegate.js";
+import type { DelegState } from "./delegate.js";
 import {
   NO_NAME,
   addBrand,
@@ -169,64 +171,16 @@ type OpDispatchHandler = (ctx: OpDispatchContext) => void | "return";
 const OP_HANDLERS: (OpDispatchHandler | undefined)[] = [];
 
 // ── 表驱动 Opcode 处理器 ──
-// 按 opcode 索引，由 run() 的 while 循环优先调用。
-// 涉及 yield 的 opcode（42, 61, 71, 74）和 default 保留在 switch 中。
+// 按 opcode 索引，由 run()/runSync() 的 default 分支调用。
+//
+// 不变量：本表只登记「未内联进主循环 switch」的 opcode。内联 switch 先于
+// default 分支生效，若此处重复登记同一个 opcode，那份处理器永远不会执行
+// （曾存在 21 个这样的死条目）。由 interpreter-dispatch.test.ts 守护此不变量。
+//
+// 涉及 yield 的 opcode（42, 61, 71, 74）无法用处理器表达（需要函数本身是
+// 生成器），因此留在 switch 的嵌套分支中，也不在本表登记。
 
 OP_HANDLERS[0] = (_ctx) => {};
-
-OP_HANDLERS[1] = (ctx) => {
-  {
-    const idx = ctx.r.readOperand();
-    if (idx >= ctx.module.constants.length) {
-      throw new Error("constant index out of range");
-    }
-    stPush(ctx.frame, ctx.module.constants[idx]);
-  }
-};
-
-OP_HANDLERS[2] = (ctx) => {
-  stPush(ctx.frame, undefined);
-};
-
-OP_HANDLERS[3] = (ctx) => {
-  {
-    const s3 = ctx.r.readOperand();
-    const c3 = resolveCell(ctx.frame, 0, s3);
-    if (!c3.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    stPush(ctx.frame, c3.value);
-  }
-};
-
-OP_HANDLERS[4] = (ctx) => {
-  {
-    const s4 = ctx.r.readOperand();
-    const c4 = resolveCell(ctx.frame, 0, s4);
-    if (c4.constant === true) {
-      throw new TypeError("Assignment to constant variable");
-    }
-    // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
-    if (c4.fnNameBinding === true) {
-      const v4 = stPop(ctx.frame);
-      if (ctx.frame.strict) {
-        throw new TypeError("Assignment to constant variable");
-      }
-      void v4;
-      return;
-    }
-    // TDZ：对 let/const/class 绑定赋值时，若尚未初始化则抛 ReferenceError。
-    if (c4.tdz === true && !c4.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    c4.value = stPop(ctx.frame);
-    c4.initialized = true;
-  }
-};
 
 OP_HANDLERS[5] = (ctx) => {
   {
@@ -467,60 +421,6 @@ OP_HANDLERS[95] = (ctx) => {
   }
 };
 
-OP_HANDLERS[115] = (ctx) => {
-  {
-    // ADD_LOCALS：读取两个局部槽并相加压栈。
-    const a115 = ctx.r.readOperand();
-    const b115 = ctx.r.readOperand();
-    const ca115 = resolveCell(ctx.frame, 0, a115);
-    const cb115 = resolveCell(ctx.frame, 0, b115);
-    if (!ca115.initialized || !cb115.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    const la115 = ca115.value as Value;
-    const lb115 = cb115.value as Value;
-    stPush(ctx.frame, la115 + lb115);
-  }
-};
-
-OP_HANDLERS[120] = (ctx) => {
-  {
-    // SUB_LOCALS：读取两个局部槽并相减压栈。
-    const a120 = ctx.r.readOperand();
-    const b120 = ctx.r.readOperand();
-    const ca120 = resolveCell(ctx.frame, 0, a120);
-    const cb120 = resolveCell(ctx.frame, 0, b120);
-    if (!ca120.initialized || !cb120.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    const la120 = ca120.value as Value;
-    const lb120 = cb120.value as Value;
-    stPush(ctx.frame, la120 - lb120);
-  }
-};
-
-OP_HANDLERS[121] = (ctx) => {
-  {
-    // MUL_LOCALS：读取两个局部槽并相乘压栈。
-    const a121 = ctx.r.readOperand();
-    const b121 = ctx.r.readOperand();
-    const ca121 = resolveCell(ctx.frame, 0, a121);
-    const cb121 = resolveCell(ctx.frame, 0, b121);
-    if (!ca121.initialized || !cb121.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    const la121 = ca121.value as Value;
-    const lb121 = cb121.value as Value;
-    stPush(ctx.frame, la121 * lb121);
-  }
-};
-
 OP_HANDLERS[84] = (ctx) => {
   {
     const cr84 = stPop(ctx.frame);
@@ -601,105 +501,6 @@ OP_HANDLERS[7] = (ctx) => {
           " of " +
           typeof o7,
       );
-    }
-  }
-};
-
-OP_HANDLERS[8] = (ctx) => {
-  stPush(ctx.frame, stPeek(ctx.frame));
-};
-
-OP_HANDLERS[9] = (ctx) => {
-  stPop(ctx.frame);
-};
-
-OP_HANDLERS[10] = (ctx) => {
-  {
-    const r10 = stPop(ctx.frame);
-    const l10 = stPop(ctx.frame);
-    stPush(ctx.frame, l10 + r10);
-  }
-};
-
-OP_HANDLERS[11] = (ctx) => {
-  {
-    const r11 = stPop(ctx.frame);
-    const l11 = stPop(ctx.frame);
-    stPush(ctx.frame, l11 - r11);
-  }
-};
-
-OP_HANDLERS[12] = (ctx) => {
-  {
-    const r12 = stPop(ctx.frame);
-    const l12 = stPop(ctx.frame);
-    stPush(ctx.frame, l12 * r12);
-  }
-};
-
-OP_HANDLERS[13] = (ctx) => {
-  {
-    const r13 = stPop(ctx.frame);
-    const l13 = stPop(ctx.frame);
-    stPush(ctx.frame, l13 / r13);
-  }
-};
-
-OP_HANDLERS[14] = (ctx) => {
-  {
-    const r14 = stPop(ctx.frame);
-    const l14 = stPop(ctx.frame);
-    stPush(ctx.frame, l14 === r14);
-  }
-};
-
-OP_HANDLERS[15] = (ctx) => {
-  {
-    const r15 = stPop(ctx.frame);
-    const l15 = stPop(ctx.frame);
-    stPush(ctx.frame, l15 < r15);
-  }
-};
-
-OP_HANDLERS[16] = (ctx) => {
-  stPush(ctx.frame, !stPop(ctx.frame));
-};
-
-OP_HANDLERS[17] = (ctx) => {
-  stPush(ctx.frame, -stPop(ctx.frame));
-};
-
-OP_HANDLERS[18] = (ctx) => {
-  {
-    const t18 =
-      ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
-    ctx.r.pos = t18;
-  }
-};
-
-OP_HANDLERS[19] = (ctx) => {
-  {
-    const t19 =
-      ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
-    if (!stPop(ctx.frame)) {
-      ctx.r.pos = t19;
-    }
-  }
-};
-
-OP_HANDLERS[96] = (ctx) => {
-  {
-    // JUMP_SHORT：i8 相对操作数结束位置。
-    const rel96 = (ctx.r.readU8() << 24) >> 24;
-    ctx.r.pos = ctx.r.pos + rel96;
-  }
-};
-
-OP_HANDLERS[97] = (ctx) => {
-  {
-    const rel97 = (ctx.r.readU8() << 24) >> 24;
-    if (!stPop(ctx.frame)) {
-      ctx.r.pos = ctx.r.pos + rel97;
     }
   }
 };
@@ -2178,6 +1979,436 @@ function foldDisposeErrors(
   return result;
 }
 
+/**
+ * 同步入口遇到挂起指令时的收口。
+ *
+ * runSync 只服务非生成器函数，正常字节码里不会出现 AWAIT / YIELD /
+ * YIELD_DELEGATE，也不会命中断点暂停。命中说明编译器生成了错误的指令序列，
+ * 或调用方用错了入口，属于内部一致性错误，直接抛错而不是静默继续。
+ */
+function syncSuspend(): never {
+  throw new Error("Byteveil VM: synchronous function suspended unexpectedly");
+}
+
+// ── 执行循环 ──
+// 单一循环 + 显式续点。step() 是普通函数：遇到挂起点就把「续点 + 交付值」写进
+// 执行状态后返回；run() 只是把交付值 yield 出去、把恢复值送回来的驱动层；
+// runSync() 是不允许挂起的薄包装。
+//
+// 为什么不再各写一份：yield 只能出现在生成器函数体内，历史上同步变体是把
+// 生成器变体的源码用正则改写出来的（曾用 scripts/check-runsync.mjs），改一处
+// 缩进就会静默失效。现在挂起语义只表达一次（step 的 return），run 与 runSync
+// 共用同一份循环体，不存在「两份实现保持同步」的问题。
+
+/** 挂起续点：恢复时必须先补完挂起点的语义，再继续分发。 */
+const RESUME_NONE = 0;
+/** AWAIT / YIELD（op 42 / 61）：恢复值压回操作数栈。 */
+const RESUME_VALUE = 1;
+/** DISPOSE（op 71）：异步释放的等待，异常并入 disposeErrors。 */
+const RESUME_DISPOSE = 3;
+// 续点 2（YIELD_DELEGATE）随委托状态机定义在 delegate.ts：那个值的含义只有
+// 状态机能解释，放在这里会和实现分家。
+
+/** 解释器执行状态：一次 run / runSync 调用一份，跨挂起存活。 */
+interface ExecState extends OpDispatchContext {
+  /** 上一轮挂起后是否已被恢复；恢复指令在下一条 Opcode 分发之前消费。 */
+  hasResume: boolean;
+  resumeIsThrow: boolean;
+  resumeValue: Value;
+  /** 挂起续点，见 RESUME_*。 */
+  site: number;
+  /** 挂起时原样交给生成器对象协议的值（裸值为 await，标记对象为 yield 变体）。 */
+  suspValue: Value;
+  deleg: DelegState | undefined;
+}
+
+/** 按 run / runSync 的参数建一份执行状态（含首个帧的压栈）。 */
+function createExecState(
+  rt: Runtime,
+  functionId: number,
+  args: Value[],
+  thisValue: Value,
+  captured?: EnvironmentRecord | undefined,
+  home?: object | undefined,
+  newTarget?: Value,
+  startOverride?: number | undefined,
+  endOverride?: number | undefined,
+  existingFrames?: VMFrame[] | undefined,
+  brand?: Value,
+  callee?: Value,
+): ExecState {
+  const module = rt.module;
+  const frames = (existingFrames || []) as VMFrame[];
+  if (!existingFrames) {
+    Object.setPrototypeOf(frames, null);
+    frames.length = 0;
+    pushFrame(
+      frames,
+      module,
+      functionId,
+      thisValue,
+      args,
+      captured,
+      home,
+      newTarget,
+      startOverride,
+      endOverride,
+      brand,
+      callee,
+    );
+  }
+  return {
+    rt,
+    module,
+    frames,
+    frame: undefined as unknown as VMFrame,
+    r: undefined as unknown as BytecodeReader,
+    returnValue: undefined,
+    hasResume: false,
+    resumeIsThrow: false,
+    resumeValue: undefined,
+    site: RESUME_NONE,
+    suspValue: undefined,
+    deleg: undefined,
+  };
+}
+
+/**
+ * 执行一段字节码，直到结束或挂起。
+ *
+ * 返回 true 表示整个 VM 已结束（结果在 vm.returnValue）；false 表示挂起，
+ * 交付给调用方的值在 vm.suspValue，续点语义由 vm.site 记录 —— 恢复时把
+ * 恢复值写进 vm.hasResume / resumeIsThrow / resumeValue 再调用本函数即可。
+ */
+function step(vm: ExecState): boolean {
+  const module = vm.module;
+  const frames = vm.frames;
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1]!;
+    const r = frame.reader;
+    // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
+    // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
+    // 续接块，用 >= 会在尚未执行完 prologue 时就提前暂停。
+    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {
+      vm.site = RESUME_NONE;
+      vm.suspValue = undefined;
+      return false;
+    }
+    if (r.pos >= r.end) {
+      frames.length--;
+      const ev =
+        frame.constructResult !== undefined ? frame.constructResult : undefined;
+      if (frames.length > 0) {
+        const parent = frames[frames.length - 1]!;
+        stPush(parent, ev);
+        applySuperCallBind(frame, parent, ev);
+      } else {
+        vm.returnValue = ev;
+        return true;
+      }
+      continue;
+    }
+    try {
+      if (vm.hasResume) {
+        // 恢复挂起点：不读取新 Opcode（pos 已停在挂起指令之后），先补完
+        // 该挂起点的语义，成功后再回到循环头分发下一条指令。
+        const isThrow = vm.resumeIsThrow;
+        const value = vm.resumeValue;
+        const site = vm.site;
+        vm.hasResume = false;
+        vm.site = RESUME_NONE;
+        if (site === RESUME_DELEG) {
+          if (resumeDeleg(vm, frame, isThrow, value)) return false;
+        } else if (site === RESUME_DISPOSE) {
+          // 释放阶段的异常按发生顺序追加，继续释放其余资源；正常完成则继续。
+          if (isThrow) {
+            if (frame.disposeErrors === undefined) frame.disposeErrors = [];
+            frame.disposeErrors.push(value);
+          }
+        } else {
+          // RESUME_VALUE：await / yield 的恢复值回到操作数栈，异常与完成
+          // 信号照常抛给下面的异常分发。
+          if (isThrow) throw value;
+          if (value instanceof ReturnSignal) throw value;
+          stPush(frame, value);
+        }
+        continue;
+      }
+      const op = r.readU8();
+      // 热 Opcode 内联在主循环里：省掉一次跨函数间接调用与 ctx 六个字段的
+      // 写回，让 V8 能在相邻 case 之间复用寄存器。冷门与可选特性 Opcode
+      // 仍走 OP_HANDLERS / featureHandlers（default 分支），保持实现单一来源。
+      switch (op) {
+        case 1: {
+          const idx = r.readOperand();
+          if (idx >= module.constants.length) {
+            throw new Error("constant index out of range");
+          }
+          stPush(frame, module.constants[idx]);
+          break;
+        }
+        case 2: {
+          stPush(frame, undefined);
+          break;
+        }
+        case 3: {
+          const c3 = resolveCell(frame, 0, r.readOperand());
+          if (!c3.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush(frame, c3.value);
+          break;
+        }
+        case 4: {
+          const c4 = resolveCell(frame, 0, r.readOperand());
+          if (c4.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
+          if (c4.fnNameBinding === true) {
+            const v4 = stPop(frame);
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            void v4;
+            break;
+          }
+          if (c4.tdz === true && !c4.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          c4.value = stPop(frame);
+          c4.initialized = true;
+          break;
+        }
+        case 8: {
+          stPush(frame, stPeek(frame));
+          break;
+        }
+        case 9: {
+          stPop(frame);
+          break;
+        }
+        case 10: {
+          const rhs = stPop(frame);
+          stPush(frame, stPop(frame) + rhs);
+          break;
+        }
+        case 11: {
+          const rhs = stPop(frame);
+          stPush(frame, (stPop(frame) as number) - (rhs as number));
+          break;
+        }
+        case 12: {
+          const rhs = stPop(frame);
+          stPush(frame, (stPop(frame) as number) * (rhs as number));
+          break;
+        }
+        case 13: {
+          const rhs = stPop(frame);
+          stPush(frame, (stPop(frame) as number) / (rhs as number));
+          break;
+        }
+        case 14: {
+          const rhs = stPop(frame);
+          stPush(frame, stPop(frame) === rhs);
+          break;
+        }
+        case 15: {
+          const rhs = stPop(frame);
+          stPush(frame, (stPop(frame) as number) < (rhs as number));
+          break;
+        }
+        case 16: {
+          stPush(frame, !stPop(frame));
+          break;
+        }
+        case 17: {
+          stPush(frame, -(stPop(frame) as number));
+          break;
+        }
+        case 18: {
+          const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
+          r.pos = target;
+          break;
+        }
+        case 19: {
+          const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!stPop(frame)) r.pos = target;
+          break;
+        }
+        case 96: {
+          // 注意求值顺序：偏移是相对「操作数结束位置」的，必须先读操作数
+          // （readU8 内部已推进 pos）再取 r.pos；写成 r.pos + readU8() 会让
+          // 左操作数在推进前求值，导致目标少 1 字节。
+          const rel96 = (r.readU8() << 24) >> 24;
+          r.pos = r.pos + rel96;
+          break;
+        }
+        case 97: {
+          const rel97 = (r.readU8() << 24) >> 24;
+          if (!stPop(frame)) r.pos = r.pos + rel97;
+          break;
+        }
+        case 115: {
+          const ca115 = resolveCell(frame, 0, r.readOperand());
+          const cb115 = resolveCell(frame, 0, r.readOperand());
+          if (!ca115.initialized || !cb115.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush(frame, (ca115.value as number) + (cb115.value as number));
+          break;
+        }
+        case 120: {
+          const ca120 = resolveCell(frame, 0, r.readOperand());
+          const cb120 = resolveCell(frame, 0, r.readOperand());
+          if (!ca120.initialized || !cb120.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush(frame, (ca120.value as number) - (cb120.value as number));
+          break;
+        }
+        case 121: {
+          const ca121 = resolveCell(frame, 0, r.readOperand());
+          const cb121 = resolveCell(frame, 0, r.readOperand());
+          if (!ca121.initialized || !cb121.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush(frame, (ca121.value as number) * (cb121.value as number));
+          break;
+        }
+        case 42: {
+          // await：交付待等待的值，恢复后把结果压栈。
+          const av = stPop(frame);
+          vm.site = RESUME_VALUE;
+          vm.suspValue = av;
+          return false;
+        }
+        case 61: {
+          // yield：交付 {type:"yield"} 标记，恢复后把 sent 值压栈。
+          const yv = stPop(frame);
+          vm.site = RESUME_VALUE;
+          vm.suspValue = { type: "yield", value: yv };
+          return false;
+        }
+        case 74: {
+          const ydi = stPop(frame);
+          if (startDeleg(vm, frame, ydi, isAsync(module, frame.functionId))) {
+            return false;
+          }
+          break;
+        }
+        case 71: {
+          const isAsync71 = r.readOperand() === 1;
+          const disp71 = stPop(frame);
+          const rec71 = stPop(frame);
+          // using 初始化失败时资源未登记，清理阶段直接跳过。
+          if (disp71 === undefined || disp71 === null) break;
+          let dres71;
+          try {
+            if (isHandle(disp71)) {
+              dres71 = vm.rt.callSync(
+                disp71.functionId,
+                disp71.environment,
+                rec71,
+                [],
+              );
+            } else if (typeof disp71 === "function") {
+              dres71 = disp71.call(rec71);
+            } else {
+              break;
+            }
+            if (isAsync71) {
+              // 异步释放：等待释放结果，reject 计入 disposeErrors。
+              vm.site = RESUME_DISPOSE;
+              vm.suspValue = dres71;
+              return false;
+            }
+            void dres71;
+          } catch (disposeErr) {
+            // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
+            // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
+            if (frame.disposeErrors === undefined) frame.disposeErrors = [];
+            frame.disposeErrors.push(disposeErr);
+          }
+          break;
+        }
+        default: {
+          vm.frame = frame;
+          vm.r = r;
+          vm.frames = frames;
+          vm.returnValue = undefined;
+          const handler = OP_HANDLERS[op];
+          if (handler !== undefined) {
+            if (handler(vm) === "return") return true;
+          } else {
+            // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
+            const fh = vm.rt.featureHandlers?.[op];
+            if (fh !== undefined) {
+              fh({ rt: vm.rt, frame, reader: r, module, frames });
+              break;
+            }
+            throw new Error("invalid opcode: " + op);
+          }
+          break;
+        }
+      }
+    } catch (err) {
+      let handled = false;
+      const isCompletion = err instanceof ReturnSignal;
+      while (frames.length > 0) {
+        const fr = frames[frames.length - 1]!;
+        const entry = findHandler(
+          module,
+          fr.functionId,
+          fr.reader.pos - 1,
+          isCompletion,
+        );
+        if (entry) {
+          // using 释放阶段的多个异常按规范逐个包裹当前 completion：
+          // 最初 completion 是 body 抛出的 err（最内层 suppressed），
+          // 逆序释放的异常依次成为外层 error，形成嵌套 SuppressedError 链。
+          const pending = fr.disposeErrors;
+          let completedErr = err;
+          if (pending !== undefined && pending.length > 0) {
+            fr.disposeErrors = undefined;
+            completedErr = foldDisposeErrors(vm.rt, err, pending) ?? err;
+          }
+          // 异常可能从表达式求值中途抛出，此时帧的操作数栈上还留着
+          // 已求值的部分操作数（例如 `f(a, boom())` 的接收者与已算好的实参）。
+          // 处理器入口只认栈顶的异常值，故先把栈清空再压入，否则残留值会被
+          // 后续 RETURN 当成返回值读走（严格模式下 `h()` 曾因此返回 `1`）。
+          fr.sp = 0;
+          stPush(fr, completedErr);
+          fr.reader.pos = entry.handler;
+          handled = true;
+          break;
+        }
+        frames.length--;
+      }
+      if (!handled) {
+        throw err;
+      }
+      continue;
+    }
+  }
+  return true;
+}
+
+/**
+ * 生成器 / 异步函数的执行入口：把 step 的挂起交付给调用方，把恢复值送回 step。
+ * 外部协议（.next / .throw / .return 与 yield 标记）完全由生成器对象包装层处理，
+ * 这里只做「挂起 ⇄ 恢复」的搬运。
+ */
 export function* run(
   rt: Runtime,
   functionId: number,
@@ -2192,682 +2423,40 @@ export function* run(
   brand?: Value,
   callee?: Value,
 ): Generator<unknown, unknown, unknown> {
-  const module = rt.module;
-  const frames = (existingFrames || []) as VMFrame[];
-  if (!existingFrames) {
-    Object.setPrototypeOf(frames, null);
-    frames.length = 0;
-    pushFrame(
-      frames,
-      module,
-      functionId,
-      thisValue,
-      args,
-      captured,
-      home,
-      newTarget,
-      startOverride,
-      endOverride,
-      brand,
-      callee,
-    );
-  }
-  const ctx: OpDispatchContext = {
+  const vm = createExecState(
     rt,
-    frame: undefined as unknown as VMFrame,
-    r: undefined as unknown as BytecodeReader,
-    module,
-    frames,
-    returnValue: undefined,
-  };
-  while (frames.length > 0) {
-    const frame = frames[frames.length - 1]!;
-    const r = frame.reader;
-    // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
-    // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
-    // 续接块，用 >= 会在尚未执行完 prologue 时就提前暂停。
-    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {
-      return;
-    }
-    if (r.pos >= r.end) {
-      frames.length--;
-      const ev =
-        frame.constructResult !== undefined ? frame.constructResult : undefined;
-      if (frames.length > 0) {
-        const parent = frames[frames.length - 1]!;
-        stPush(parent, ev);
-        applySuperCallBind(frame, parent, ev);
-      } else {
-        return ev;
-      }
-      continue;
-    }
-    const op = r.readU8();
+    functionId,
+    args,
+    thisValue,
+    captured,
+    home,
+    newTarget,
+    startOverride,
+    endOverride,
+    existingFrames,
+    brand,
+    callee,
+  );
+  for (;;) {
+    if (step(vm)) return vm.returnValue;
+    let resumed: Value;
     try {
-      // 热 Opcode 内联在主循环里：省掉一次跨函数间接调用与 ctx 六个字段的
-      // 写回，让 V8 能在相邻 case 之间复用寄存器。冷门与可选特性 Opcode
-      // 仍走 OP_HANDLERS / featureHandlers（default 分支），保持实现单一来源。
-      switch (op) {
-        case 1: {
-          const idx = r.readOperand();
-          if (idx >= module.constants.length) {
-            throw new Error("constant index out of range");
-          }
-          stPush(frame, module.constants[idx]);
-          break;
-        }
-        case 2: {
-          stPush(frame, undefined);
-          break;
-        }
-        case 3: {
-          const c3 = resolveCell(frame, 0, r.readOperand());
-          if (!c3.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, c3.value);
-          break;
-        }
-        case 4: {
-          const c4 = resolveCell(frame, 0, r.readOperand());
-          if (c4.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
-          if (c4.fnNameBinding === true) {
-            const v4 = stPop(frame);
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            void v4;
-            break;
-          }
-          if (c4.tdz === true && !c4.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          c4.value = stPop(frame);
-          c4.initialized = true;
-          break;
-        }
-        case 8: {
-          stPush(frame, stPeek(frame));
-          break;
-        }
-        case 9: {
-          stPop(frame);
-          break;
-        }
-        case 10: {
-          const rhs = stPop(frame);
-          stPush(frame, stPop(frame) + rhs);
-          break;
-        }
-        case 11: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) - (rhs as number));
-          break;
-        }
-        case 12: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) * (rhs as number));
-          break;
-        }
-        case 13: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) / (rhs as number));
-          break;
-        }
-        case 14: {
-          const rhs = stPop(frame);
-          stPush(frame, stPop(frame) === rhs);
-          break;
-        }
-        case 15: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) < (rhs as number));
-          break;
-        }
-        case 16: {
-          stPush(frame, !stPop(frame));
-          break;
-        }
-        case 17: {
-          stPush(frame, -(stPop(frame) as number));
-          break;
-        }
-        case 18: {
-          const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          r.pos = target;
-          break;
-        }
-        case 19: {
-          const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!stPop(frame)) r.pos = target;
-          break;
-        }
-        case 96: {
-          // 注意求值顺序：偏移是相对「操作数结束位置」的，必须先读操作数
-          // （readU8 内部已推进 pos）再取 r.pos；写成 r.pos + readU8() 会让
-          // 左操作数在推进前求值，导致目标少 1 字节。
-          const rel96 = (r.readU8() << 24) >> 24;
-          r.pos = r.pos + rel96;
-          break;
-        }
-        case 97: {
-          const rel97 = (r.readU8() << 24) >> 24;
-          if (!stPop(frame)) r.pos = r.pos + rel97;
-          break;
-        }
-        case 115: {
-          const ca115 = resolveCell(frame, 0, r.readOperand());
-          const cb115 = resolveCell(frame, 0, r.readOperand());
-          if (!ca115.initialized || !cb115.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca115.value as number) + (cb115.value as number));
-          break;
-        }
-        case 120: {
-          const ca120 = resolveCell(frame, 0, r.readOperand());
-          const cb120 = resolveCell(frame, 0, r.readOperand());
-          if (!ca120.initialized || !cb120.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca120.value as number) - (cb120.value as number));
-          break;
-        }
-        case 121: {
-          const ca121 = resolveCell(frame, 0, r.readOperand());
-          const cb121 = resolveCell(frame, 0, r.readOperand());
-          if (!ca121.initialized || !cb121.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca121.value as number) * (cb121.value as number));
-          break;
-        }
-        default: {
-          ctx.rt = rt;
-          ctx.frame = frame;
-          ctx.r = r;
-          ctx.module = module;
-          ctx.frames = frames;
-          ctx.returnValue = undefined;
-          const handler = OP_HANDLERS[op];
-          if (handler) {
-            const result = handler(ctx);
-            if (result === "return") return ctx.returnValue!;
-          } else {
-            switch (op) {
-              case 42: {
-                const av = stPop(frame);
-                const ar = yield av;
-                if (ar instanceof ReturnSignal) throw ar;
-                stPush(frame, ar);
-                break;
-              }
-              case 61: {
-                const yv = stPop(frame);
-                const ys = yield { type: "yield", value: yv };
-                if (ys instanceof ReturnSignal) throw ys;
-                stPush(frame, ys);
-                break;
-              }
-              case 74: {
-                const ydi = stPop(frame);
-                const asyncGen = isAsync(module, frame.functionId);
-                const isObjValue = (v: Value): boolean =>
-                  v !== null &&
-                  (typeof v === "object" || typeof v === "function");
-                // GetMethod：undefined / null 视作不存在；其余非函数值抛 TypeError。
-                const getMethod = (obj: Value, key: symbol): Value => {
-                  const fn = Reflect.get(Object(obj), key);
-                  if (fn === undefined || fn === null) return undefined;
-                  if (typeof fn !== "function") {
-                    throw new TypeError(
-                      "Byteveil VM: iterator method is not callable",
-                    );
-                  }
-                  return fn;
-                };
-
-                // ── 取迭代器记录 ──
-                // 同步生成器：只认 Symbol.iterator。
-                // 异步生成器：hint 为 async —— 优先 Symbol.asyncIterator，缺失时回退
-                // Symbol.iterator 并包进 AsyncFromSyncIterator。后者的可观察语义是
-                // 「同步 next/throw/return + await 结果中的 value」，因此这里直接持有
-                // 内层同步迭代器，按 fromSync 模式逐次补 await。
-                let delegateMode: "sync" | "async" | "fromSync" = "sync";
-                let ydit: Value;
-                let ydn: Value;
-                // 异步委托时，throw/return 的结果值也要 await 后才能读取 done/value，
-                // 这里把「调用同步方法 + await 值 + 组装结果对象」收敛成一个函数，
-                // 供 throw / return 委托复用。
-                if (asyncGen) {
-                  const asyncMethod = getMethod(ydi, Symbol.asyncIterator);
-                  if (asyncMethod === undefined) {
-                    const syncMethod = getMethod(ydi, Symbol.iterator);
-                    if (syncMethod === undefined) {
-                      throw new TypeError(
-                        "Byteveil VM: value is not async iterable",
-                      );
-                    }
-                    ydit = Reflect.apply(syncMethod, ydi, []);
-                    if (!isObjValue(ydit)) {
-                      throw new TypeError(
-                        "Byteveil VM: iterator is not an object",
-                      );
-                    }
-                    delegateMode = "fromSync";
-                  } else {
-                    ydit = Reflect.apply(asyncMethod, ydi, []);
-                    if (!isObjValue(ydit)) {
-                      throw new TypeError(
-                        "Byteveil VM: iterator is not an object",
-                      );
-                    }
-                    delegateMode = "async";
-                  }
-                  ydn = Reflect.get(Object(ydit), "next");
-                  if (typeof ydn !== "function") {
-                    throw new TypeError(
-                      "Byteveil VM: iterator has no next method",
-                    );
-                  }
-                } else {
-                  const ydm = getMethod(ydi, Symbol.iterator);
-                  if (ydm === undefined) {
-                    throw new TypeError("Byteveil VM: value is not iterable");
-                  }
-                  ydit = Reflect.apply(ydm, ydi, []);
-                  if (!isObjValue(ydit)) {
-                    throw new TypeError(
-                      "Byteveil VM: iterator is not an object",
-                    );
-                  }
-                  ydn = Reflect.get(Object(ydit), "next");
-                  if (typeof ydn !== "function") {
-                    throw new TypeError(
-                      "Byteveil VM: iterator has no next method",
-                    );
-                  }
-                }
-
-                if (!asyncGen) {
-                  // ── 同步委托（GeneratorYield）──
-                  const ydr0: Value = Reflect.apply(ydn, ydit, [undefined]);
-                  if (!isObjValue(ydr0)) {
-                    throw new TypeError(
-                      "Byteveil VM: iterator next() did not return an object",
-                    );
-                  }
-                  // IteratorComplete 先于 IteratorValue。
-                  if (Reflect.get(Object(ydr0), "done")) {
-                    stPush(frame, Reflect.get(Object(ydr0), "value"));
-                    break;
-                  }
-                  // 同步 GeneratorYield 直接透传内层结果对象（身份与 getter 可观察）。
-                  let nextYield: Value = ydr0;
-                  let yds: Value = undefined;
-                  for (;;) {
-                    let resumed: Value;
-                    try {
-                      resumed = yield { type: "yield-star", value: nextYield };
-                    } catch (err) {
-                      // throw 完成：优先委托内层 throw()。
-                      const tm = Reflect.get(Object(ydit), "throw");
-                      if (tm === undefined || tm === null) {
-                        // 没有 throw：IteratorClose 后抛 TypeError（关闭错误优先）。
-                        let closeError: Value | undefined;
-                        try {
-                          const rm = Reflect.get(Object(ydit), "return");
-                          if (rm !== undefined && rm !== null) {
-                            if (typeof rm !== "function") {
-                              throw new TypeError(
-                                "Byteveil VM: iterator return method is not callable",
-                              );
-                            }
-                            const rr = Reflect.apply(rm, ydit, []);
-                            if (!isObjValue(rr)) {
-                              throw new TypeError(
-                                "Byteveil VM: iterator return did not return an object",
-                              );
-                            }
-                          }
-                        } catch (closeErr) {
-                          closeError = closeErr;
-                        }
-                        if (closeError !== undefined) throw closeError;
-                        throw new TypeError(
-                          "Byteveil VM: iterator does not provide a throw method",
-                        );
-                      }
-                      if (typeof tm !== "function") {
-                        throw new TypeError(
-                          "Byteveil VM: iterator throw method is not callable",
-                        );
-                      }
-                      const inner: Value = Reflect.apply(tm, ydit, [err]);
-                      if (!isObjValue(inner)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator throw did not return an object",
-                        );
-                      }
-                      if (Reflect.get(Object(inner), "done")) {
-                        // 内层 throw 以 done 结束：yield* 正常完成。
-                        stPush(frame, Reflect.get(Object(inner), "value"));
-                        break;
-                      }
-                      nextYield = inner;
-                      continue;
-                    }
-                    if (resumed instanceof ReturnSignal) {
-                      // return 完成：用内层 return() 的结果决定后续；内层未完成时
-                      // 继续把结果 yield 出去，完成后以原始 received 值结束。
-                      const rm = Reflect.get(Object(ydit), "return");
-                      if (rm === undefined || rm === null) throw resumed;
-                      if (typeof rm !== "function") {
-                        throw new TypeError(
-                          "Byteveil VM: iterator return method is not callable",
-                        );
-                      }
-                      const inner: Value = Reflect.apply(rm, ydit, [
-                        resumed.value,
-                      ]);
-                      if (!isObjValue(inner)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator return did not return an object",
-                        );
-                      }
-                      if (Reflect.get(Object(inner), "done")) {
-                        // 规范：内层 return 完成时用内层结果的 value 结束 yield*。
-                        throw new ReturnSignal(
-                          Reflect.get(Object(inner), "value"),
-                        );
-                      }
-                      nextYield = inner;
-                      continue;
-                    }
-                    yds = resumed;
-                    const ydr: Value = Reflect.apply(ydn, ydit, [yds]);
-                    if (!isObjValue(ydr)) {
-                      throw new TypeError(
-                        "Byteveil VM: iterator next() did not return an object",
-                      );
-                    }
-                    if (Reflect.get(Object(ydr), "done")) {
-                      stPush(frame, Reflect.get(Object(ydr), "value"));
-                      break;
-                    }
-                    nextYield = ydr;
-                  }
-                  break;
-                }
-
-                // ── 异步委托（AsyncGeneratorYield / AsyncFromSyncIterator）──
-                // 两阶段循环：phase="next" 时驱动内层 next(received)，phase="yield"
-                // 时把值 yield 给调用方；throw / return 委托可能直接产出新的待
-                // yield 值，此时保持在 yield 阶段继续。
-                let phase: "next" | "yield" = "next";
-                let received: Value = undefined;
-                let yieldValue: Value = undefined;
-                for (;;) {
-                  if (phase === "next") {
-                    if (delegateMode === "async") {
-                      // 异步迭代器：next() 返回 promise，await 后再看结果对象。
-                      let r: Value = Reflect.apply(ydn, ydit, [received]);
-                      r = yield r;
-                      if (r instanceof ReturnSignal) throw r;
-                      if (!isObjValue(r)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator next() did not return an object",
-                        );
-                      }
-                      if (Reflect.get(Object(r), "done")) {
-                        stPush(frame, Reflect.get(Object(r), "value"));
-                        break;
-                      }
-                      yieldValue = Reflect.get(Object(r), "value");
-                    } else {
-                      // AsyncFromSyncIterator.next：同步调用，done 先于 value，
-                      // 值要 await 一次（PromiseResolve + unwrap）。
-                      const r: Value = Reflect.apply(ydn, ydit, [received]);
-                      if (!isObjValue(r)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator next() did not return an object",
-                        );
-                      }
-                      const done = Reflect.get(Object(r), "done");
-                      let v: Value = Reflect.get(Object(r), "value");
-                      v = yield v;
-                      if (v instanceof ReturnSignal) throw v;
-                      if (done) {
-                        stPush(frame, v);
-                        break;
-                      }
-                      yieldValue = v;
-                    }
-                    phase = "yield";
-                  }
-                  let resumed: Value;
-                  try {
-                    // yield* 传送给调用方的值不再 await（AsyncGeneratorYield 的
-                    // await 只存在于普通 yield 表达式）；AsyncFromSync 的值已经
-                    // 在上面 await 过一次。
-                    resumed = yield { type: "yield-raw", value: yieldValue };
-                  } catch (err) {
-                    // throw 委托
-                    const tm = Reflect.get(Object(ydit), "throw");
-                    if (tm === undefined || tm === null) {
-                      // 无 throw 方法：AsyncIteratorClose（return 结果需 await），
-                      // 关闭错误优先，否则抛 TypeError。
-                      let closeError: Value | undefined;
-                      try {
-                        const rm = Reflect.get(Object(ydit), "return");
-                        if (rm !== undefined && rm !== null) {
-                          if (typeof rm !== "function") {
-                            throw new TypeError(
-                              "Byteveil VM: iterator return method is not callable",
-                            );
-                          }
-                          const rr: Value = yield Reflect.apply(rm, ydit, []);
-                          if (rr instanceof ReturnSignal) throw rr;
-                          if (!isObjValue(rr)) {
-                            throw new TypeError(
-                              "Byteveil VM: iterator return did not return an object",
-                            );
-                          }
-                        }
-                      } catch (closeErr) {
-                        closeError = closeErr;
-                      }
-                      if (closeError !== undefined) throw closeError;
-                      throw new TypeError(
-                        "Byteveil VM: iterator does not provide a throw method",
-                      );
-                    }
-                    if (typeof tm !== "function") {
-                      throw new TypeError(
-                        "Byteveil VM: iterator throw method is not callable",
-                      );
-                    }
-                    let inner: Value = Reflect.apply(tm, ydit, [err]);
-                    if (delegateMode === "async") {
-                      inner = yield inner;
-                      if (inner instanceof ReturnSignal) throw inner;
-                      if (!isObjValue(inner)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator throw did not return an object",
-                        );
-                      }
-                    } else {
-                      if (!isObjValue(inner)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator throw did not return an object",
-                        );
-                      }
-                      const done = Reflect.get(Object(inner), "done");
-                      let v: Value = Reflect.get(Object(inner), "value");
-                      v = yield v;
-                      if (v instanceof ReturnSignal) throw v;
-                      inner = { done, value: v };
-                    }
-                    if (Reflect.get(Object(inner), "done")) {
-                      stPush(frame, Reflect.get(Object(inner), "value"));
-                      break;
-                    }
-                    yieldValue = Reflect.get(Object(inner), "value");
-                    continue; // phase 仍为 "yield"
-                  }
-                  if (resumed instanceof ReturnSignal) {
-                    // return 委托
-                    const rm = Reflect.get(Object(ydit), "return");
-                    if (rm === undefined || rm === null) {
-                      // 内层没有 return 方法：async 生成器要把收到的 return 值再
-                      // Await 一次才作为完成值结束 yield*（yield* 求值里
-                      // "If generatorKind is async, set received to ? Await(...)"）。
-                      let rv: Value = resumed.value;
-                      if (asyncGen) {
-                        rv = yield rv;
-                        if (rv instanceof ReturnSignal) throw rv;
-                      }
-                      throw new ReturnSignal(rv);
-                    }
-                    if (typeof rm !== "function") {
-                      throw new TypeError(
-                        "Byteveil VM: iterator return method is not callable",
-                      );
-                    }
-                    let inner: Value = Reflect.apply(rm, ydit, [resumed.value]);
-                    if (delegateMode === "async") {
-                      inner = yield inner;
-                      if (inner instanceof ReturnSignal) throw inner;
-                      if (!isObjValue(inner)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator return did not return an object",
-                        );
-                      }
-                    } else {
-                      if (!isObjValue(inner)) {
-                        throw new TypeError(
-                          "Byteveil VM: iterator return did not return an object",
-                        );
-                      }
-                      const done = Reflect.get(Object(inner), "done");
-                      let v: Value = Reflect.get(Object(inner), "value");
-                      v = yield v;
-                      if (v instanceof ReturnSignal) throw v;
-                      inner = { done, value: v };
-                    }
-                    if (Reflect.get(Object(inner), "done")) {
-                      throw new ReturnSignal(
-                        Reflect.get(Object(inner), "value"),
-                      );
-                    }
-                    yieldValue = Reflect.get(Object(inner), "value");
-                    continue; // phase 仍为 "yield"
-                  }
-                  received = resumed;
-                  phase = "next";
-                }
-                break;
-              }
-              case 71: {
-                const isAsync71 = r.readOperand() === 1;
-                const disp71 = stPop(frame);
-                const rec71 = stPop(frame);
-                // using 初始化失败时资源未登记，清理阶段直接跳过。
-                if (disp71 === undefined || disp71 === null) break;
-                let dres71;
-                try {
-                  if (isHandle(disp71)) {
-                    dres71 = rt.callSync(
-                      disp71.functionId,
-                      disp71.environment,
-                      rec71,
-                      [],
-                    );
-                  } else if (typeof disp71 === "function") {
-                    dres71 = disp71.call(rec71);
-                  } else {
-                    break;
-                  }
-                  if (isAsync71) {
-                    yield dres71;
-                  }
-                } catch (disposeErr) {
-                  // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
-                  // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
-                  if (frame.disposeErrors === undefined)
-                    frame.disposeErrors = [];
-                  frame.disposeErrors.push(disposeErr);
-                }
-                break;
-              }
-              default: {
-                // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
-                const fh = rt.featureHandlers?.[op];
-                if (fh !== undefined) {
-                  fh({ rt, frame, reader: r, module, frames });
-                  break;
-                }
-                throw new Error("invalid opcode: " + op);
-              }
-            }
-          }
-        }
-      }
+      resumed = yield vm.suspValue;
     } catch (err) {
-      let handled = false;
-      const isCompletion = err instanceof ReturnSignal;
-      while (frames.length > 0) {
-        const fr = frames[frames.length - 1]!;
-        const entry = findHandler(
-          module,
-          fr.functionId,
-          fr.reader.pos - 1,
-          isCompletion,
-        );
-        if (entry) {
-          // using 释放阶段的多个异常按规范逐个包裹当前 completion：
-          // 最初 completion 是 body 抛出的 err（最内层 suppressed），
-          // 逆序释放的异常依次成为外层 error，形成嵌套 SuppressedError 链。
-          const pending = fr.disposeErrors;
-          let completedErr = err;
-          if (pending !== undefined && pending.length > 0) {
-            fr.disposeErrors = undefined;
-            completedErr = foldDisposeErrors(rt, err, pending) ?? err;
-          }
-          // 异常可能从表达式求值中途抛出，此时帧的操作数栈上还留着
-          // 已求值的部分操作数（例如 `f(a, boom())` 的接收者与已算好的实参）。
-          // 处理器入口只认栈顶的异常值，故先把栈清空再压入，否则残留值会被
-          // 后续 RETURN 当成返回值读走（严格模式下 `h()` 曾因此返回 `1`）。
-          fr.sp = 0;
-          stPush(fr, completedErr);
-          fr.reader.pos = entry.handler;
-          handled = true;
-          break;
-        }
-        frames.length--;
-      }
-      if (!handled) {
-        throw err;
-      }
+      // await 被拒绝（stepTask 用 gen.throw 送入）与 yield 处的 throw 完成
+      // 都从这里回到挂起点。
+      vm.hasResume = true;
+      vm.resumeIsThrow = true;
+      vm.resumeValue = err;
       continue;
     }
+    vm.hasResume = true;
+    vm.resumeIsThrow = false;
+    vm.resumeValue = resumed;
   }
-  return undefined;
 }
 
+/** 同步入口：一次 step 必须跑完，出现挂起即内部一致性错误。 */
 export function runSync(
   rt: Runtime,
   functionId: number,
@@ -2882,325 +2471,20 @@ export function runSync(
   brand?: Value,
   callee?: Value,
 ): Value {
-  const module = rt.module;
-  const frames = (existingFrames || []) as VMFrame[];
-  if (!existingFrames) {
-    Object.setPrototypeOf(frames, null);
-    frames.length = 0;
-    pushFrame(
-      frames,
-      module,
-      functionId,
-      thisValue,
-      args,
-      captured,
-      home,
-      newTarget,
-      startOverride,
-      endOverride,
-      brand,
-      callee,
-    );
-  }
-  const ctx: OpDispatchContext = {
+  const vm = createExecState(
     rt,
-    frame: undefined as unknown as VMFrame,
-    r: undefined as unknown as BytecodeReader,
-    module,
-    frames,
-    returnValue: undefined,
-  };
-  while (frames.length > 0) {
-    const frame = frames[frames.length - 1]!;
-    const r = frame.reader;
-    // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
-    // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
-    // 续接块，用 >= 会在尚未执行完 prologue 时就提前暂停。
-    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {
-      throw new Error(
-        "Byteveil VM: synchronous function suspended unexpectedly",
-      );
-    }
-    if (r.pos >= r.end) {
-      frames.length--;
-      const ev =
-        frame.constructResult !== undefined ? frame.constructResult : undefined;
-      if (frames.length > 0) {
-        const parent = frames[frames.length - 1]!;
-        stPush(parent, ev);
-        applySuperCallBind(frame, parent, ev);
-      } else {
-        return ev;
-      }
-      continue;
-    }
-    const op = r.readU8();
-    try {
-      // 热 Opcode 内联在主循环里：省掉一次跨函数间接调用与 ctx 六个字段的
-      // 写回，让 V8 能在相邻 case 之间复用寄存器。冷门与可选特性 Opcode
-      // 仍走 OP_HANDLERS / featureHandlers（default 分支），保持实现单一来源。
-      switch (op) {
-        case 1: {
-          const idx = r.readOperand();
-          if (idx >= module.constants.length) {
-            throw new Error("constant index out of range");
-          }
-          stPush(frame, module.constants[idx]);
-          break;
-        }
-        case 2: {
-          stPush(frame, undefined);
-          break;
-        }
-        case 3: {
-          const c3 = resolveCell(frame, 0, r.readOperand());
-          if (!c3.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, c3.value);
-          break;
-        }
-        case 4: {
-          const c4 = resolveCell(frame, 0, r.readOperand());
-          if (c4.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
-          if (c4.fnNameBinding === true) {
-            const v4 = stPop(frame);
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            void v4;
-            break;
-          }
-          if (c4.tdz === true && !c4.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          c4.value = stPop(frame);
-          c4.initialized = true;
-          break;
-        }
-        case 8: {
-          stPush(frame, stPeek(frame));
-          break;
-        }
-        case 9: {
-          stPop(frame);
-          break;
-        }
-        case 10: {
-          const rhs = stPop(frame);
-          stPush(frame, stPop(frame) + rhs);
-          break;
-        }
-        case 11: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) - (rhs as number));
-          break;
-        }
-        case 12: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) * (rhs as number));
-          break;
-        }
-        case 13: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) / (rhs as number));
-          break;
-        }
-        case 14: {
-          const rhs = stPop(frame);
-          stPush(frame, stPop(frame) === rhs);
-          break;
-        }
-        case 15: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) < (rhs as number));
-          break;
-        }
-        case 16: {
-          stPush(frame, !stPop(frame));
-          break;
-        }
-        case 17: {
-          stPush(frame, -(stPop(frame) as number));
-          break;
-        }
-        case 18: {
-          const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          r.pos = target;
-          break;
-        }
-        case 19: {
-          const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!stPop(frame)) r.pos = target;
-          break;
-        }
-        case 96: {
-          // 注意求值顺序：偏移是相对「操作数结束位置」的，必须先读操作数
-          // （readU8 内部已推进 pos）再取 r.pos；写成 r.pos + readU8() 会让
-          // 左操作数在推进前求值，导致目标少 1 字节。
-          const rel96 = (r.readU8() << 24) >> 24;
-          r.pos = r.pos + rel96;
-          break;
-        }
-        case 97: {
-          const rel97 = (r.readU8() << 24) >> 24;
-          if (!stPop(frame)) r.pos = r.pos + rel97;
-          break;
-        }
-        case 115: {
-          const ca115 = resolveCell(frame, 0, r.readOperand());
-          const cb115 = resolveCell(frame, 0, r.readOperand());
-          if (!ca115.initialized || !cb115.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca115.value as number) + (cb115.value as number));
-          break;
-        }
-        case 120: {
-          const ca120 = resolveCell(frame, 0, r.readOperand());
-          const cb120 = resolveCell(frame, 0, r.readOperand());
-          if (!ca120.initialized || !cb120.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca120.value as number) - (cb120.value as number));
-          break;
-        }
-        case 121: {
-          const ca121 = resolveCell(frame, 0, r.readOperand());
-          const cb121 = resolveCell(frame, 0, r.readOperand());
-          if (!ca121.initialized || !cb121.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca121.value as number) * (cb121.value as number));
-          break;
-        }
-        default: {
-          ctx.rt = rt;
-          ctx.frame = frame;
-          ctx.r = r;
-          ctx.module = module;
-          ctx.frames = frames;
-          ctx.returnValue = undefined;
-          const handler = OP_HANDLERS[op];
-          if (handler) {
-            const result = handler(ctx);
-            if (result === "return") return ctx.returnValue!;
-          } else {
-            switch (op) {
-              case 42: {
-                throw new Error(
-                  "Byteveil VM: synchronous function suspended unexpectedly",
-                );
-              }
-              case 61: {
-                throw new Error(
-                  "Byteveil VM: synchronous function suspended unexpectedly",
-                );
-              }
-              case 74: {
-                throw new Error(
-                  "Byteveil VM: synchronous function suspended unexpectedly",
-                );
-              }
-              case 71: {
-                const isAsync71 = r.readOperand() === 1;
-                const disp71 = stPop(frame);
-                const rec71 = stPop(frame);
-                // using 初始化失败时资源未登记，清理阶段直接跳过。
-                if (disp71 === undefined || disp71 === null) break;
-                let dres71;
-                try {
-                  if (isHandle(disp71)) {
-                    dres71 = rt.callSync(
-                      disp71.functionId,
-                      disp71.environment,
-                      rec71,
-                      [],
-                    );
-                  } else if (typeof disp71 === "function") {
-                    dres71 = disp71.call(rec71);
-                  } else {
-                    break;
-                  }
-                  if (isAsync71) {
-                    throw new Error(
-                      "Byteveil VM: synchronous function suspended unexpectedly",
-                    );
-                  }
-                  void dres71;
-                } catch (disposeErr) {
-                  // 释放阶段抛出的异常：按发生顺序追加，继续释放其余资源。
-                  // 逆序释放保证列表顺序即规范从内到外的包裹顺序。
-                  if (frame.disposeErrors === undefined)
-                    frame.disposeErrors = [];
-                  frame.disposeErrors.push(disposeErr);
-                }
-                break;
-              }
-              default: {
-                // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
-                const fh = rt.featureHandlers?.[op];
-                if (fh !== undefined) {
-                  fh({ rt, frame, reader: r, module, frames });
-                  break;
-                }
-                throw new Error("invalid opcode: " + op);
-              }
-            }
-          }
-        }
-      }
-    } catch (err) {
-      let handled = false;
-      const isCompletion = err instanceof ReturnSignal;
-      while (frames.length > 0) {
-        const fr = frames[frames.length - 1]!;
-        const entry = findHandler(
-          module,
-          fr.functionId,
-          fr.reader.pos - 1,
-          isCompletion,
-        );
-        if (entry) {
-          // using 释放阶段的多个异常按规范逐个包裹当前 completion：
-          // 最初 completion 是 body 抛出的 err（最内层 suppressed），
-          // 逆序释放的异常依次成为外层 error，形成嵌套 SuppressedError 链。
-          const pending = fr.disposeErrors;
-          let completedErr = err;
-          if (pending !== undefined && pending.length > 0) {
-            fr.disposeErrors = undefined;
-            completedErr = foldDisposeErrors(rt, err, pending) ?? err;
-          }
-          // 异常可能从表达式求值中途抛出，此时帧的操作数栈上还留着
-          // 已求值的部分操作数（例如 `f(a, boom())` 的接收者与已算好的实参）。
-          // 处理器入口只认栈顶的异常值，故先把栈清空再压入，否则残留值会被
-          // 后续 RETURN 当成返回值读走（严格模式下 `h()` 曾因此返回 `1`）。
-          fr.sp = 0;
-          stPush(fr, completedErr);
-          fr.reader.pos = entry.handler;
-          handled = true;
-          break;
-        }
-        frames.length--;
-      }
-      if (!handled) {
-        throw err;
-      }
-      continue;
-    }
-  }
-  return undefined;
+    functionId,
+    args,
+    thisValue,
+    captured,
+    home,
+    newTarget,
+    startOverride,
+    endOverride,
+    existingFrames,
+    brand,
+    callee,
+  );
+  if (!step(vm)) syncSuspend();
+  return vm.returnValue;
 }
