@@ -190,9 +190,29 @@ const failResult = (err) => ({
   ok: false,
   error: String((err && err.stack) || err).slice(0, 400),
   message: String((err && err.message) || err).slice(0, 300),
+  // 错误类型名：negative 用例要核对「抛出的类型对不对」。宿主内建的 name
+  // 与构造器同名；Test262Error 这类自定义错误只有构造器名可靠，所以优先
+  // 取构造器名。跨 realm 时对象来自 vm 上下文，同样带 name / constructor。
+  errorName: errorTypeName(err),
   // 保留类型：后续判定要看「是不是解析期错误」，不能只靠 message 正则。
   syntaxError: isSyntaxErrorValue(err),
 });
+
+/** 取错误对象可比较的类型名（优先构造器名，其次是 name）。 */
+function errorTypeName(err) {
+  if (err === null || err === undefined) return "";
+  if (typeof err !== "object" && typeof err !== "function") return typeof err;
+  const ctorName = err.constructor && err.constructor.name;
+  if (typeof ctorName === "string" && ctorName && ctorName !== "Object")
+    return ctorName;
+  return typeof err.name === "string" ? err.name : "";
+}
+
+/** negative 用例的抛出类型是否与 frontmatter 声明一致。 */
+function matchesErrorType(result, expected) {
+  if (result.errorName === expected) return true;
+  return new RegExp("\\b" + expected + "\\b").test(String(result.error || ""));
+}
 
 /**
  * 兜底：按 message 猜语法错误。
@@ -341,6 +361,27 @@ parentPort.on("message", async (batch) => {
         vmResult = await runInFreshRealm(prelude, code, isAsync);
       } catch (err) {
         compileError = String((err && err.message) || err).slice(0, 400);
+      }
+
+      // negative（运行期）用例：用例本身就应当在执行时抛错，抛出的类型必须与
+      // frontmatter 一致。这里只以 VM 行为为准 —— 宿主可能尚未实现该语法。
+      if (negative !== undefined && negative !== null) {
+        const expected = negative.type;
+        if (!compileError && !vmResult.ok && matchesErrorType(vmResult, expected)) {
+          continue;
+        }
+        failed = {
+          mode,
+          status: compileError ? "unsupported" : vmResult.ok ? "native-fail" : "mismatch",
+          error: compileError || vmResult.error,
+          message: compileError
+            ? compileError
+            : vmResult.ok
+              ? `期望抛出 ${expected}，但用例正常完成`
+              : `期望抛出 ${expected}，实际抛出 ${vmResult.errorName || vmResult.message}`,
+        };
+        if (mode === "strict") break;
+        continue;
       }
 
       // native 语法错误时 VM 只要没有运行时失败即为 pass：既允许 VM 同样以

@@ -8,7 +8,8 @@
  * - new Function(...) 构造函数（NewExpression，callee 为标识符 Function）
  * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
  * - 动态 import()（ImportExpression，尚未进入 ECMAScript 标准）
- * - frontmatter 标记 top-level-await 特性的模块用例（Byteveil 不支持顶层 await）
+ * - frontmatter 标记 top-level-await 特性的模块用例，以及模块用例里顶层直接
+ *   使用 await / await using 的文件（Byteveil 不支持顶层 await）
  *
  * 解析失败的文件（语法错误）被排除到 syntax-error-list，
  * 因为它们本身包含语法错误，不是有效的 ECMAScript 测试用例。
@@ -76,6 +77,38 @@ const DYNAMIC_IMPORT_RE = /import\s*\(/;
 const TOP_LEVEL_AWAIT_FEATURE_RE =
   /features\s*:\s*\[[^\]]*\btop-level-await\b[^\]]*\]/i;
 
+/** frontmatter 声明为模块用例（module 标记）。 */
+const MODULE_FLAG_RE = /flags\s*:\s*\[[^\]]*\bmodule\b[^\]]*\]/i;
+
+/** 函数边界：进入这些节点后，内部 await 已属于函数体，不是顶层 await。 */
+const FUNCTION_NODE_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
+/**
+ * 是否含顶层 await（含 `await using` 声明 / for-of 头部）。
+ *
+ * 只在函数边界之外查找：函数体内的 await 与模块顶层无关。`await using`
+ * 在 AST 里表现为 kind 为 "await using" 的 VariableDeclaration。
+ */
+function hasTopLevelAwait(node) {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some(hasTopLevelAwait);
+  if (typeof node.type === "string") {
+    if (FUNCTION_NODE_TYPES.has(node.type)) return false;
+    if (node.type === "AwaitExpression") return true;
+    if (node.type === "VariableDeclaration" && node.kind === "await using")
+      return true;
+  }
+  for (const key of Object.keys(node)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    if (hasTopLevelAwait(node[key])) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // 辅助函数
 // ---------------------------------------------------------------------------
@@ -129,13 +162,18 @@ function classify(source) {
     return { kind: "invalid", reason: "dynamic-import" };
 
   try {
-    parse(body, {
+    const ast = parse(body, {
       ecmaVersion: "latest",
       sourceType: "script",
       allowReturnOutsideFunction: true,
       allowAwaitOutsideFunction: true,
       allowHashBang: true,
     });
+    // 有些模块用例没在 frontmatter 里标 top-level-await，却在顶层直接使用了
+    // await（典型是 `for (await using x of ...)`）。模块标记 + 顶层 await
+    // 同样没法在不支持顶层 await 的前提下运行，一并排除。
+    if (MODULE_FLAG_RE.test(source) && hasTopLevelAwait(ast))
+      return { kind: "invalid", reason: "top-level-await" };
     return { kind: "valid" };
   } catch (err) {
     // 解析失败（语法错误）—— 文件本身包含语法错误，不是有效测试用例

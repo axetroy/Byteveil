@@ -1763,6 +1763,7 @@ test262/test/language/statements/for-of/cptn-decl-no-itr.js	eval-call
 test262/test/language/statements/for-of/cptn-expr-abrupt-empty.js	eval-call
 test262/test/language/statements/for-of/cptn-expr-itr.js	eval-call
 test262/test/language/statements/for-of/cptn-expr-no-itr.js	eval-call
+test262/test/language/statements/for-of/head-await-using-fresh-binding-per-iteration.js	top-level-await
 test262/test/language/statements/for-of/scope-head-var-none.js	eval-call
 test262/test/language/statements/for/cptn-decl-expr-iter.js	eval-call
 test262/test/language/statements/for/cptn-decl-expr-no-iter.js	eval-call

@@ -15579,7 +15579,6 @@ test262/test/language/statements/for-of/generator-next-error.js
 test262/test/language/statements/for-of/generator.js
 test262/test/language/statements/for-of/generic-iterable.js
 test262/test/language/statements/for-of/head-await-using-bound-names-fordecl-tdz.js
-test262/test/language/statements/for-of/head-await-using-fresh-binding-per-iteration.js
 test262/test/language/statements/for-of/head-const-bound-names-fordecl-tdz.js
 test262/test/language/statements/for-of/head-const-fresh-binding-per-iteration.js
 test262/test/language/statements/for-of/head-expr-obj-iterator-method.js
