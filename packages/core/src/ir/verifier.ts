@@ -177,6 +177,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出值，压入迭代器
     case "iterator-step":
       return 0; // 弹出迭代器，压入 next() 结果
+    case "async-from-sync":
+      return 0; // 弹出同步迭代器，压入 AsyncFromSyncIterator 包装
     case "iterator-close":
       return -1; // 弹出迭代器
     case "iterator-close-throw":

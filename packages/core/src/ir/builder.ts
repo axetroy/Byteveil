@@ -1802,8 +1802,6 @@ export class IRBuilder {
     const nextTemp = this.newTemp();
     const resultTemp = this.newTemp();
     const valueTemp = this.newTemp();
-    // 是否走了同步回退路径：只有回退时才需要按 AsyncFromSyncIterator 语义再 await 一次 value。
-    const syncIterTemp = this.newTemp();
     // iterator = right[Symbol.asyncIterator|iterator]()
     this.compileExpression(right);
     this.emit({ op: "store-local", binding: iterTemp });
@@ -1835,11 +1833,10 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: iterTemp });
       this.emit({ op: "load-local", binding: asyncMethod });
       this.emit({ op: "call", argc: 0 });
-      this.emit({ op: "push-const", value: false });
-      this.emit({ op: "store-local", binding: syncIterTemp });
       this.terminate({ op: "jump", target: endBlock.id });
 
-      // 回退：it = iter[Symbol.iterator]()
+      // 回退：it = AsyncFromSyncIterator(iter[Symbol.iterator]())
+      // 包装层负责 await result.value，next() 返回的 Promise 交给循环入口的 await。
       this.start(fallbackBlock.id);
       this.emit({ op: "load-local", binding: iterTemp });
       this.emit({ op: "dup" });
@@ -1848,8 +1845,7 @@ export class IRBuilder {
       this.emit({ op: "get-property" });
       this.emit({ op: "get-property" });
       this.emit({ op: "call", argc: 0 });
-      this.emit({ op: "push-const", value: true });
-      this.emit({ op: "store-local", binding: syncIterTemp });
+      this.emit({ op: "async-from-sync" });
       this.terminate({ op: "jump", target: endBlock.id });
 
       this.start(endBlock.id);
@@ -1938,25 +1934,8 @@ export class IRBuilder {
     this.emit({ op: "push-const", value: "value" });
     this.emit({ op: "get-property" });
     this.emit({ op: "store-local", binding: valueTemp });
-    // 异步迭代器交出的 value 不再 await（规范只对 AsyncFromSyncIterator 做这一层封装，
-    // 而它自己已经 await 过）；同步回退时才需要在这里补一次 await，否则
-    // `for await (const v of [Promise.resolve(1)])` 拿到的会是 Promise 而不是 1。
-    if (isAwait) {
-      const awaitValueBlock = this.newBlock();
-      const valueDoneBlock = this.newBlock();
-      this.emit({ op: "load-local", binding: syncIterTemp });
-      this.terminate({
-        op: "branch",
-        then: awaitValueBlock.id,
-        else: valueDoneBlock.id,
-      });
-      this.start(awaitValueBlock.id);
-      this.emit({ op: "load-local", binding: valueTemp });
-      this.emit({ op: "await" });
-      this.emit({ op: "store-local", binding: valueTemp });
-      this.terminate({ op: "jump", target: valueDoneBlock.id });
-      this.start(valueDoneBlock.id);
-    }
+    // IteratorResult.value 的 Await 已由 AsyncFromSyncIterator 包装层或异步迭代器
+    // 自身完成，循环体拿到的直接是解包后的值。
     this.terminate({ op: "jump", target: bodyBlock.id });
 
     this.start(bodyBlock.id);

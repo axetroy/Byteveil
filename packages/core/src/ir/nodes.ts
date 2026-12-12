@@ -173,6 +173,8 @@ export type IRInstruction =
   | { readonly op: "iterator-step" }
   | { readonly op: "iterator-close" }
   | { readonly op: "iterator-close-throw" }
+  /** 同步迭代器 → AsyncFromSyncIterator（for-await 回退路径）。 */
+  | { readonly op: "async-from-sync" }
   | { readonly op: "prologue-end" }
   | { readonly op: "using"; readonly isAsync: boolean }
   | { readonly op: "dispose"; readonly isAsync: boolean };

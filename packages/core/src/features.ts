@@ -56,6 +56,7 @@ export const RUNTIME_FEATURES: readonly RuntimeFeatureDef[] = [
       OP.ITERATOR_STEP,
       OP.ITERATOR_CLOSE,
       OP.ITERATOR_CLOSE_THROW,
+      OP.ASYNC_FROM_SYNC,
     ],
     handlerExport: "iteratorFeatureHandlers",
     modulePath: "features/iterator",

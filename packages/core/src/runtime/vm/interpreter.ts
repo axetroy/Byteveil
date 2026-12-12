@@ -15,6 +15,7 @@ import {
 } from "./completion.js";
 import { RESUME_DELEG, resumeDeleg, startDeleg } from "./delegate.js";
 import type { DelegState } from "./delegate.js";
+import { makeAsyncFromSyncIterator } from "./async-iterator.js";
 import {
   NO_NAME,
   addBrand,
@@ -435,6 +436,10 @@ OP_HANDLERS[130] = (ctx) => {
     cell130.initialized = false;
     lex130.set(n130, cell130);
   }
+};
+
+OP_HANDLERS[131] = (ctx) => {
+  stPush(ctx.frame, makeAsyncFromSyncIterator(stPop(ctx.frame)));
 };
 
 OP_HANDLERS[80] = (ctx) => {

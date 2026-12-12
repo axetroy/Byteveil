@@ -679,6 +679,10 @@ export class BytecodeBuilder {
     this.emit(OP.ITERATOR_STEP);
     return this;
   }
+  asyncFromSync(): this {
+    this.emit(OP.ASYNC_FROM_SYNC);
+    return this;
+  }
   iteratorClose(): this {
     this.emit(OP.ITERATOR_CLOSE);
     return this;

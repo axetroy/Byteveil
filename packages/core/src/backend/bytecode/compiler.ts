@@ -375,6 +375,9 @@ function emitInstruction(
     case "iterator-step":
       builder.iteratorStep();
       return;
+    case "async-from-sync":
+      builder.asyncFromSync();
+      return;
     case "iterator-close":
       builder.iteratorClose();
       return;

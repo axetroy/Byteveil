@@ -72,4 +72,16 @@ describe("for await...of（含同步可迭代回退）", () => {
       }`;
     await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
+
+  it("AsyncFromSyncIterator 只取一次 next 且解包 value", async () => {
+    const src = `
+      async function f() {
+        var n = 0;
+        var it = { next: function(){ n++; return { value: Promise.resolve(n), done: n > 2 }; } };
+        var a = [];
+        for await (const v of { [Symbol.iterator]: function(){ return it; } }) a.push(v);
+        return [n, a];
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
 });

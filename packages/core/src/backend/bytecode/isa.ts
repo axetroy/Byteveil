@@ -186,6 +186,8 @@ export const OP = {
   DECLARE_EVAL_GLOBAL_VAR: 129,
   /** 全局代码顶层词法声明：把槽位绑定登记到 realm 的全局词法环境（操作数：名字索引 + 槽位）。 */
   DECLARE_GLOBAL_LEX: 130,
+  /** 弹出同步迭代器，压入 AsyncFromSyncIterator 包装（for-await 回退路径）。 */
+  ASYNC_FROM_SYNC: 131,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -368,6 +370,10 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.DECLARE_GLOBAL_LEX]: {
     name: "DECLARE_GLOBAL_LEX",
     operand: "depth-index",
+  },
+  [OP.ASYNC_FROM_SYNC]: {
+    name: "ASYNC_FROM_SYNC",
+    operand: "none",
   },
 };
 
