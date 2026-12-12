@@ -8,6 +8,7 @@
 
 import { createCoreRuntime } from "./vm/runtime.js";
 import { classesFeature } from "./vm/features/classes/index.js";
+import { delegationFeature } from "./vm/features/delegation/index.js";
 import { iteratorsFeature } from "./vm/features/iterators/index.js";
 import { methodsFeature } from "./vm/features/methods/index.js";
 import type {
@@ -22,6 +23,7 @@ export type { CreateRuntimeOptions, ImportFn, RuntimeHandle };
 /** 全部可选特性，顺序即注入顺序。 */
 export const ALL_RUNTIME_FEATURES = [
   classesFeature,
+  delegationFeature,
   iteratorsFeature,
   methodsFeature,
 ];

@@ -6,15 +6,13 @@
 import { BytecodeReader } from "../../backend/bytecode/reader.js";
 import type { BytecodeModule } from "../../backend/bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
-import type { Value, VMFrame } from "./types.js";
+import type { OpcodeContext, Value, VMFrame } from "./types.js";
 import { CLASS_META } from "./types.js";
 import {
   ReturnSignal,
   isDerivedReturn,
   makeDerivedReturn,
 } from "./completion.js";
-import { RESUME_DELEG, resumeDeleg, startDeleg } from "./delegate.js";
-import type { DelegState } from "./delegate.js";
 import {
   NO_NAME,
   addBrand,
@@ -2125,7 +2123,10 @@ interface ExecState extends OpDispatchContext {
   site: number;
   /** 挂起时原样交给生成器对象协议的值（裸值为 await，标记对象为 yield 变体）。 */
   suspValue: Value;
-  deleg: DelegState | undefined;
+  /** 挂起续点的特性私有状态，由各特性的 resumeSite 自己解释。 */
+  resumeState?: unknown;
+  /** 特性处理器复用的上下文对象，避免每条特性 Opcode 分配。 */
+  featureCtx: OpcodeContext;
 }
 
 /** 按 run / runSync 的参数建一份执行状态（含首个帧的压栈）。 */
@@ -2163,7 +2164,7 @@ function createExecState(
       callee,
     );
   }
-  return {
+  const vm: ExecState = {
     rt,
     module,
     frames,
@@ -2175,8 +2176,26 @@ function createExecState(
     resumeValue: undefined,
     site: RESUME_NONE,
     suspValue: undefined,
-    deleg: undefined,
+    featureCtx: undefined as unknown as OpcodeContext,
   };
+  vm.featureCtx = {
+    rt,
+    frame: vm.frame,
+    reader: vm.r,
+    module,
+    frames,
+    suspend: (site, value) => {
+      vm.site = site;
+      vm.suspValue = value;
+    },
+    get resumeState() {
+      return vm.resumeState;
+    },
+    set resumeState(state: unknown) {
+      vm.resumeState = state;
+    },
+  };
+  return vm;
 }
 
 /**
@@ -2226,10 +2245,10 @@ function step(vm: ExecState): boolean {
         // 特性自带恢复钩子时优先交由它补完语义，核心只保留通用续点。
         const resume = vm.rt.resumeSites[site];
         if (resume !== undefined) {
-          if (resume(vm, frame, isThrow, value)) return false;
-        } else if (site === RESUME_DELEG) {
-          // 未注入 delegation 特性的兜底：保持核心运行时对 yield* 的兼容。
-          if (resumeDeleg(vm, frame, isThrow, value)) return false;
+          const ctx = vm.featureCtx;
+          ctx.frame = frame;
+          ctx.reader = frame.reader;
+          if (resume(ctx, isThrow, value)) return false;
         } else if (site === RESUME_DISPOSE) {
           // 释放阶段的异常按发生顺序追加，继续释放其余资源；正常完成则继续。
           if (isThrow) {
@@ -2411,13 +2430,6 @@ function step(vm: ExecState): boolean {
           vm.suspValue = { type: "yield", value: yv };
           return false;
         }
-        case 74: {
-          const ydi = stPop(frame);
-          if (startDeleg(vm, frame, ydi, isAsync(module, frame.functionId))) {
-            return false;
-          }
-          break;
-        }
         case 71: {
           const isAsync71 = r.readOperand() === 1;
           const disp71 = stPop(frame);
@@ -2465,7 +2477,10 @@ function step(vm: ExecState): boolean {
             // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
             const fh = vm.rt.featureHandlers?.[op];
             if (fh !== undefined) {
-              fh({ rt: vm.rt, frame, reader: r, module, frames });
+              const ctx = vm.featureCtx;
+              ctx.frame = frame;
+              ctx.reader = r;
+              if (fh(ctx) === "suspend") return false;
               break;
             }
             throw new Error("invalid opcode: " + op);

@@ -9,9 +9,9 @@
  * 窄接口声明依赖，不反向引用 interpreter 的执行循环。
  */
 
-import type { Value, VMFrame } from "./types.js";
-import { ReturnSignal } from "./completion.js";
-import { stPush } from "./helpers.js";
+import type { Value, VMFrame } from "../../types.js";
+import { ReturnSignal } from "../../completion.js";
+import { stPush } from "../../helpers.js";
 
 /** YIELD_DELEGATE（op 74）：恢复值交给 yield* 委托状态机。 */
 export const RESUME_DELEG = 2;

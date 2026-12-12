@@ -166,21 +166,29 @@ export interface OpcodeContext {
   reader: BytecodeReader;
   module: BytecodeModule;
   frames: VMFrame[];
+  /**
+   * 发起挂起：记录续点与交付值，处理器返回 "suspend" 后 step 停止本轮执行。
+   * 这让特性（如 yield*）无需把自己的状态机塞进核心 switch。
+   */
+  suspend(site: number, value: Value): void;
+  /**
+   * 挂起状态的宿主槽位。跨挂起存活，核心不解释其内容，由各特性的
+   * resumeSite 自己读写。
+   */
+  resumeState?: unknown;
 }
 
-/** 单个 Opcode 的特性处理器。 */
-export type OpcodeHandler = (ctx: OpcodeContext) => void;
+/** 单个 Opcode 的特性处理器。返回 "suspend" 表示已发起挂起。 */
+export type OpcodeHandler = (ctx: OpcodeContext) => void | "suspend";
 
 /**
  * 挂起点的恢复钩子。
  *
- * `host` 是执行状态对象，本契约层不认识它的结构；需要读写执行状态的特性
- * （如 yield*）自己用窄接口声明。返回 true 表示补完恢复语义后再次挂起，
- * false 表示继续分发下一条指令。
+ * 接收特性上下文，返回 true 表示补完恢复语义后再次挂起，false 表示继续
+ * 分发下一条指令。特性通过 ctx.resumeState 读写自己的跨挂起状态。
  */
 export type ResumeHandler = (
-  host: object,
-  frame: VMFrame,
+  ctx: OpcodeContext,
   isThrow: boolean,
   value: Value,
 ) => boolean;
