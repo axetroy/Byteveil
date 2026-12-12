@@ -8,6 +8,7 @@
  * - new Function(...) 构造函数（NewExpression，callee 为标识符 Function）
  * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
  * - 动态 import()（ImportExpression，尚未进入 ECMAScript 标准）
+ * - frontmatter 标记 top-level-await 特性的模块用例（Byteveil 不支持顶层 await）
  *
  * 解析失败的文件（语法错误）被排除到 syntax-error-list，
  * 因为它们本身包含语法错误，不是有效的 ECMAScript 测试用例。
@@ -67,6 +68,14 @@ const DECORATOR_RE = /@\w+\s*\(?/;
  */
 const DYNAMIC_IMPORT_RE = /import\s*\(/;
 
+/**
+ * frontmatter 的 features 列表中的 top-level-await 标记。
+ * Test262 要求使用该特性标记的用例必须声明，所以按标记排除即可覆盖所有顶层 await 用例，
+ * 包括散落在 class / object 等目录下的 procedurally generated 用例。
+ */
+const TOP_LEVEL_AWAIT_FEATURE_RE =
+  /features\s*:\s*\[[^\]]*\btop-level-await\b[^\]]*\]/i;
+
 // ---------------------------------------------------------------------------
 // 辅助函数
 // ---------------------------------------------------------------------------
@@ -109,6 +118,8 @@ function classify(source) {
   const body = getBody(source);
 
   // 先检查不支持的语法特征（不受解析成功与否影响）
+  if (TOP_LEVEL_AWAIT_FEATURE_RE.test(source))
+    return { kind: "invalid", reason: "top-level-await" };
   if (WITH_RE.test(body)) return { kind: "invalid", reason: "with-statement" };
   if (EVAL_RE.test(body)) return { kind: "invalid", reason: "eval-call" };
   if (NEW_FUNC_RE.test(body))
@@ -193,7 +204,7 @@ Options:
 Description:
   Scan test262 language tests and generate three lists:
   - valid: publishable test files
-  - invalid: files containing unsupported syntax (eval/with/new Function/decorator/dynamic import)
+  - invalid: files containing unsupported syntax (eval/with/new Function/decorator/dynamic import/top-level-await)
   - syntax-error: files with actual syntax errors (not valid ECMAScript)
 
 Output format:
