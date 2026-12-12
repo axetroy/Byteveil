@@ -3,7 +3,8 @@
  * 扫描 test262/test/language 目录，生成可发布测试文件列表和排除列表。
  *
  * 使用 Acorn AST 解析，精确检测以下语法特征，包含者将被排除到 invalid-list：
- * - eval( 调用（CallExpression，callee 为标识符 eval）
+ * - 任何对标识符 eval 的引用（直接 / 间接调用、当值传递、同名声明等，
+ *   只排除属性名 obj.eval 这类非引用位置）
  * - with ( 语句（WithStatement）
  * - new Function(...) 构造函数（NewExpression，callee 为标识符 Function）
  * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
@@ -50,11 +51,6 @@ const DEFAULT_SYNTAX_ERROR_FILE = join(
 const WITH_RE = /(^|[;{}]|\n)\s*with\s*\(/;
 
 /**
- * eval() 调用：单词边界，避免误伤 1eval() 或 myeval()
- */
-const EVAL_RE = /\beval\s*\(/;
-
-/**
  * new Function(...) 构造函数：仅匹配内置的 Function 构造函数
  */
 const NEW_FUNC_RE = /new\s+Function\s*\(/;
@@ -86,6 +82,37 @@ const FUNCTION_NODE_TYPES = new Set([
   "FunctionExpression",
   "ArrowFunctionExpression",
 ]);
+
+/**
+ * 是否引用了标识符 eval。
+ *
+ * 按 AST 判断而不是正则：`(0,eval)(...)`、`eval?.(...)`、`var e = eval`
+ * 这些形式都算引用，必须排除；`other.eval` 这种读取 eval 函数的成员访问
+ * 同样排除（它可能是间接 eval 的来源）。对象字面量的 `{ eval: 1 }` 键
+ * 只是在定义同名属性，不算引用。
+ */
+function hasEvalReference(node, parent, key) {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) {
+    return node.some((child) => hasEvalReference(child, parent, key));
+  }
+  if (typeof node.type === "string") {
+    if (node.type === "Identifier" && node.name === "eval") {
+      const isPropertyName =
+        (parent?.type === "Property" || parent?.type === "MethodDefinition") &&
+        key === "key" &&
+        !parent.computed &&
+        parent.shorthand !== true;
+      if (!isPropertyName) return true;
+    }
+  }
+  for (const childKey of Object.keys(node)) {
+    if (childKey === "type" || childKey === "start" || childKey === "end")
+      continue;
+    if (hasEvalReference(node[childKey], node, childKey)) return true;
+  }
+  return false;
+}
 
 /**
  * 是否含顶层 await（含 `await using` 声明 / for-of 头部）。
@@ -154,7 +181,6 @@ function classify(source) {
   if (TOP_LEVEL_AWAIT_FEATURE_RE.test(source))
     return { kind: "invalid", reason: "top-level-await" };
   if (WITH_RE.test(body)) return { kind: "invalid", reason: "with-statement" };
-  if (EVAL_RE.test(body)) return { kind: "invalid", reason: "eval-call" };
   if (NEW_FUNC_RE.test(body))
     return { kind: "invalid", reason: "new-function" };
   if (DECORATOR_RE.test(body)) return { kind: "invalid", reason: "decorator" };
@@ -174,6 +200,8 @@ function classify(source) {
     // 同样没法在不支持顶层 await 的前提下运行，一并排除。
     if (MODULE_FLAG_RE.test(source) && hasTopLevelAwait(ast))
       return { kind: "invalid", reason: "top-level-await" };
+    if (hasEvalReference(ast, null, ""))
+      return { kind: "invalid", reason: "eval-call" };
     return { kind: "valid" };
   } catch (err) {
     // 解析失败（语法错误）—— 文件本身包含语法错误，不是有效测试用例
