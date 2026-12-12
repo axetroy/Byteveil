@@ -189,6 +189,21 @@ OP_HANDLERS[5] = (ctx) => {
     if (typeof gname !== "string") {
       throw new Error("invalid global name index");
     }
+    // 全局词法环境（脚本顶层 let / const / class）在标识符解析中优先于全局对象
+    // 属性与全局函数声明：`let x` 与同名的可配置全局属性可以共存，读取取词法绑定。
+    const lex5 = lookupGlobalLex(ctx.rt);
+    if (lex5 !== undefined) {
+      const cell5 = lex5.get(gname);
+      if (cell5 !== undefined) {
+        if (!cell5.initialized) {
+          throw new ReferenceError(
+            "Byteveil VM: cannot access binding before initialization",
+          );
+        }
+        stPush(ctx.frame, cell5.value);
+        return;
+      }
+    }
     if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, gname)) {
       const fid5 = ctx.rt.nameToFunc[gname]!;
       stPush(
@@ -239,6 +254,48 @@ OP_HANDLERS[118] = (ctx) => {
 };
 
 /**
+ * realm 全局词法环境的存储键。
+ *
+ * 用 `Symbol.for` 而不是模块级 WeakMap：同一 realm 里可能跑多个运行时实例
+ * （测试运行器把每段脚本编译成独立产物，各自内联一份运行时），但按规范全局
+ * 词法环境属于 realm，必须跨实例共享。
+ */
+const GLOBAL_LEX_KEY: symbol = Symbol.for("byteveil.realm.globalLex");
+
+/** 读取 realm 的全局词法环境；该 realm 尚未创建时返回 undefined（不建属性）。 */
+function lookupGlobalLex(rt: Runtime): Map<string, Cell> | undefined {
+  // 每次都回查全局对象：同一 realm 里另一个运行时实例可能刚创建词法环境，
+  // 缓存「不存在」会让本实例永远看不到它。
+  const existing = (rt.globals as Record<symbol, unknown>)[GLOBAL_LEX_KEY];
+  const lex =
+    existing instanceof Map ? (existing as Map<string, Cell>) : undefined;
+  rt.globalLexCache = lex ?? null;
+  return lex;
+}
+
+/** 取（必要时创建）realm 的全局词法环境。 */
+function ensureGlobalLex(rt: Runtime): Map<string, Cell> {
+  const existing = lookupGlobalLex(rt);
+  if (existing !== undefined) return existing;
+  const created = new Map<string, Cell>();
+  try {
+    // 不可枚举、不可写、不可配置：对用户代码不可见，也不会被 for-in 枚举到。
+    // 全局对象已被 preventExtensions 时无法挂载，退回本实例私有（跨脚本共享
+    // 失效，但不会因为宿主限制而让脚本无法运行）。
+    Object.defineProperty(rt.globals, GLOBAL_LEX_KEY, {
+      value: created,
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
+  } catch {
+    // 忽略：退化成本实例独占。
+  }
+  rt.globalLexCache = created;
+  return created;
+}
+
+/**
  * CreateGlobalVarBinding：在全局对象上创建 / 收紧 var 绑定对应的属性。
  *
  * - 属性不存在：创建 { writable, enumerable, configurable } 的数据属性，值按
@@ -246,12 +303,17 @@ OP_HANDLERS[118] = (ctx) => {
  *   会让 `var eval` 把 eval 抹掉）。
  * - 属性已存在且可配置：configurableBindings 为 false 时收紧为不可配置。
  *   只传 configurable 的部分 defineProperty 会抹掉属性值，必须完整重建描述符。
+ * - 同名全局词法绑定（let / const / class）已存在时抛 SyntaxError：规范里
+ *   HasVarDeclaration / HasLexicalDeclaration 都会拦下这种冲突。
  */
 function declareGlobalVar(
   rt: Runtime,
   name: string,
   configurableBindings: boolean,
 ): void {
+  if (lookupGlobalLex(rt)?.has(name) === true) {
+    throw new SyntaxError(`Identifier '${name}' has already been declared`);
+  }
   const globals = rt.globals as Record<string, unknown>;
   if (!(name in globals)) {
     if (!Object.isExtensible(globals)) {
@@ -320,6 +382,20 @@ OP_HANDLERS[129] = (ctx) => {
 OP_HANDLERS[77] = (ctx) => {
   {
     const tn = stPop(ctx.frame);
+    // 全局词法绑定优先；未初始化（TDZ）时 `typeof` 同样抛 ReferenceError。
+    const lex77 = lookupGlobalLex(ctx.rt);
+    if (lex77 !== undefined) {
+      const cell77 = lex77.get(String(tn));
+      if (cell77 !== undefined) {
+        if (!cell77.initialized) {
+          throw new ReferenceError(
+            "Byteveil VM: cannot access binding before initialization",
+          );
+        }
+        stPush(ctx.frame, typeof cell77.value);
+        return;
+      }
+    }
     if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, tn)) {
       stPush(ctx.frame, "function");
     } else if (tn in ctx.rt.globals) {
@@ -328,6 +404,36 @@ OP_HANDLERS[77] = (ctx) => {
       const lx77 = readHostLexical(String(tn));
       stPush(ctx.frame, lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77);
     }
+  }
+};
+
+/**
+ * DECLARE_GLOBAL_LEX：把脚本顶层的 let / const / class 绑定登记到 realm 的
+ * 全局词法环境。
+ *
+ * 操作数：名字常量索引 + 槽位。槽位单元此刻仍处于未初始化状态（TDZ），值由
+ * 声明语句的初始化写入；同名重声明、或与不可配置的全局属性（var / 内建）冲突
+ * 时在入口抛 SyntaxError —— 规范要求在任何语句执行之前完成这些检查。
+ */
+OP_HANDLERS[130] = (ctx) => {
+  {
+    const n130 = ctx.module.constants[ctx.r.readOperand()];
+    const slot130 = ctx.r.readOperand();
+    if (typeof n130 !== "string") {
+      throw new Error("invalid global name index");
+    }
+    const lex130 = ensureGlobalLex(ctx.rt);
+    if (lex130.has(n130)) {
+      throw new SyntaxError(`Identifier '${n130}' has already been declared`);
+    }
+    const desc130 = Object.getOwnPropertyDescriptor(ctx.rt.globals, n130);
+    if (desc130 !== undefined && desc130.configurable === false) {
+      throw new SyntaxError(`Identifier '${n130}' has already been declared`);
+    }
+    const cell130 = resolveCell(ctx.frame, 0, slot130);
+    cell130.tdz = true;
+    cell130.initialized = false;
+    lex130.set(n130, cell130);
   }
 };
 

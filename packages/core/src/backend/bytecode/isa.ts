@@ -184,6 +184,8 @@ export const OP = {
   EVAL_ENTER: 127,
   COPY_DATA_EXCLUDED: 128,
   DECLARE_EVAL_GLOBAL_VAR: 129,
+  /** 全局代码顶层词法声明：把槽位绑定登记到 realm 的全局词法环境（操作数：名字索引 + 槽位）。 */
+  DECLARE_GLOBAL_LEX: 130,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -360,6 +362,12 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.DECLARE_EVAL_GLOBAL_VAR]: {
     name: "DECLARE_EVAL_GLOBAL_VAR",
     operand: "name",
+  },
+  // 两个 u16：名字常量索引 + 槽位。复用 depth-index 的编码形状（常量池打乱时
+  // 由 transform 负责重映射第一个操作数）。
+  [OP.DECLARE_GLOBAL_LEX]: {
+    name: "DECLARE_GLOBAL_LEX",
+    operand: "depth-index",
   },
 };
 

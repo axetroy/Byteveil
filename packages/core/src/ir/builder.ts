@@ -259,6 +259,19 @@ export class IRBuilder {
     if (this.analyzed.generator) {
       this.emit({ op: "prologue-end" });
     }
+    // 顶层 let / const / class 属于 realm 的全局词法环境：在入口先登记（未初始化，
+    // 即 TDZ），重声明冲突在此抛出 SyntaxError。登记必须早于 var / 用户代码，
+    // 这样「声明冲突」不会伴随任何副作用（规范要求先完成全部声明检查）。
+    const lexicals = this.analyzed.globalLexicals;
+    if (lexicals !== undefined) {
+      for (const lexical of lexicals) {
+        this.emit({
+          op: "declare-global-lex",
+          name: lexical.name,
+          binding: lexical.binding,
+        });
+      }
+    }
     // 全局代码模式：顶层 var / 函数声明须在全局对象上创建不可配置属性。
     // 先于用户代码声明，保证 `typeof x` 与 `this.x` 在声明前也是可观察的。
     // 例外是 sloppy 直接 eval 引入的 var：它们只在 eval 执行时才创建。

@@ -183,6 +183,12 @@ function emitInstruction(
     case "declare-global-var":
       builder.declareGlobalVar(instruction.name);
       return;
+    case "declare-global-lex":
+      builder.declareGlobalLex(
+        instruction.name,
+        requireSlot(slotOf, instruction.binding),
+      );
+      return;
     case "declare-eval-global-var":
       builder.declareEvalGlobalVar(instruction.name);
       return;

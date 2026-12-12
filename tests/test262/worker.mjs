@@ -8,6 +8,7 @@ import vm from "node:vm";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { AcornParserAdapter } from "../../packages/core/dist/frontend/parser/acorn-adapter.js";
 
 // 用例可能留下未处理的 rejection（如 async 函数体内的同步异常），
 // 与 runner.mjs 一致地吞掉，避免单个用例击穿整个 worker。
@@ -33,6 +34,60 @@ const runtimeBundle = await build({
 });
 const runtimeScript = `${runtimeBundle.outputFiles[0].text}\nthis.createRuntime = __bv_runtime.createRuntime;\n`;
 
+const GLOBAL_LEX_KEY = Symbol.for("byteveil.realm.globalLex");
+const parser = new AcornParserAdapter();
+
+/** 取脚本顶层的 let / const / class 声明名（解构模式逐个展开）。 */
+function topLevelLexicalNames(src) {
+  let program;
+  try {
+    program = parser.parse(src, { ecmaVersion: 2022, sourceType: "script" }).ast;
+  } catch {
+    // 源码本身有语法错误时交给 native evalScript 报告，此处不干预。
+    return [];
+  }
+  const names = [];
+  const collect = (node) => {
+    if (!node) return;
+    if (node.type === "Identifier") names.push(node.name);
+    else if (node.type === "RestElement") collect(node.argument);
+    else if (node.type === "AssignmentPattern") collect(node.left);
+    else if (node.type === "ArrayPattern") {
+      for (const element of node.elements) collect(element);
+    } else if (node.type === "ObjectPattern") {
+      for (const property of node.properties) {
+        collect(property.type === "RestElement" ? property.argument : property.value);
+      }
+    }
+  };
+  for (const stmt of program.body) {
+    if (stmt.type === "VariableDeclaration" && stmt.kind !== "var") {
+      for (const decl of stmt.declarations) collect(decl.id);
+    } else if (stmt.type === "ClassDeclaration" && stmt.id) {
+      names.push(stmt.id.name);
+    }
+  }
+  return names;
+}
+
+/**
+ * $262.evalScript 用 native vm.runInContext 执行，看不到 Byteveil 运行时维护的
+ * realm 全局词法环境（顶层 let / const / class 存在全局对象的一个 Symbol 键上）。
+ * 在调用 native 之前补一次重声明检查，让「同一 realm 再执行一段脚本」的语义与
+ * 被测代码一致；冲突时抛出的 SyntaxError 由 realm 内的函数创建，保证 instanceof。
+ */
+function evalScriptConflict(ctx, src) {
+  const lex = ctx[GLOBAL_LEX_KEY];
+  // 这张 Map 是在 realm 内创建的，跨 realm 的 `instanceof Map` 为 false，按接口判定。
+  if (lex === null || typeof lex !== "object" || typeof lex.has !== "function") {
+    return null;
+  }
+  for (const name of topLevelLexicalNames(src)) {
+    if (lex.has(name)) return name;
+  }
+  return null;
+}
+
 const hostStub =
   'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){}, receiveBroadcast: function(){}, sleep: function(){}, leaving: function(){}, monotonicNow: function(){return 0;} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
   // $262.global：最初定义 $262 的全局对象引用（createRealm 新 realm 会覆盖为各自的 global）。
@@ -40,7 +95,7 @@ const hostStub =
   // createRealm / evalScript：宿主注入的 __createRealm 由 worker.mjs 提供；evalScript 用间接 eval
   // 在当前 realm 的全局作用域执行脚本（含 GlobalDeclarationInstantiation 语义）。
   'if (typeof __createRealm === "function") $262.createRealm = function(){ return __createRealm(); };\n' +
-  '$262.evalScript = function(s){ return __evalScript(s); };\n' +
+  '$262.evalScript = function(s){ var c = __evalScriptConflict(s); if (c) throw new SyntaxError("Identifier " + c + " has already been declared"); return __evalScript(s); };\n' +
   'var Test262Error = Test262Error || function Test262Error(m){ this.message = m || ""; };\n' +
   'Test262Error.prototype = Object.create(Error.prototype);\n' +
   'Test262Error.prototype.constructor = Test262Error;\n' +
@@ -74,6 +129,7 @@ function makeRealm() {
   const newCtx = vm.createContext(sandbox);
   // 绑定当前 realm 的脚本执行入口（host 侧 vm.runInContext），供 evalScript 使用。
   newCtx.__evalScript = (src) => vm.runInContext(src, newCtx);
+  newCtx.__evalScriptConflict = (src) => evalScriptConflict(newCtx, src);
   // 先注入宿主桩（Test262Error 等），再覆盖 $262 的 createRealm/evalScript/global。
   try {
     vm.runInContext(hostStub, newCtx, { timeout: 3000, filename: "hostStub.js" });
@@ -85,7 +141,7 @@ function makeRealm() {
     vm.runInContext(
       '$262.global = globalThis;\n' +
         'if (typeof __createRealm === "function") $262.createRealm = function(){ return __createRealm(); };\n' +
-        '$262.evalScript = function(s){ return __evalScript(s); };\n',
+        '$262.evalScript = function(s){ var c = __evalScriptConflict(s); if (c) throw new SyntaxError("Identifier " + c + " has already been declared"); return __evalScript(s); };\n',
       newCtx,
       { timeout: 3000, filename: "realm-setup.js" },
     );
@@ -113,6 +169,7 @@ function createContext() {
   const ctx = vm.createContext(sandbox);
   // 绑定当前 realm 的脚本执行入口。
   ctx.__evalScript = (src) => vm.runInContext(src, ctx);
+  ctx.__evalScriptConflict = (src) => evalScriptConflict(ctx, src);
   return ctx;
 }
 

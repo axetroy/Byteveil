@@ -235,6 +235,13 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  /** 全局代码顶层词法声明：名字常量索引 + 槽位（复用 depth-index 编码）。 */
+  declareGlobalLex(name: string, slot: number): this {
+    this.emit(OP.DECLARE_GLOBAL_LEX);
+    this.emitOperand(this.addConstant(name));
+    this.emitOperand(slot);
+    return this;
+  }
   /** CopyDataProperties：弹出 count 个排除键与源对象，压入新对象。 */
   copyDataExcluded(count: number): this {
     this.emit(OP.COPY_DATA_EXCLUDED);

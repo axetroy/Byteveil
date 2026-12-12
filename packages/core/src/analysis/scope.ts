@@ -197,6 +197,13 @@ export interface AnalyzedFunction {
   readonly globalCode?: boolean;
   /** 全局代码模式的绑定 → 全局属性名（子函数共享父函数的映射）。 */
   readonly globalBindings: Map<BindingId, string>;
+  /**
+   * 全局代码顶层的 let / const / class 绑定。
+   *
+   * 它们属于 realm 的全局词法环境（不在全局对象上），因此要在脚本入口登记到
+   * 运行时的全局词法环境表，供后续脚本 / 间接 eval 解析与重声明检查。
+   */
+  globalLexicals?: { readonly name: string; readonly binding: BindingId }[];
   /** 是否为 async 函数。 */
   readonly async: boolean;
   /** 是否为严格模式函数（自身含 "use strict" 指令）。 */
@@ -1700,6 +1707,7 @@ export class ScopeAnalyzer {
           );
           // 登记引用：类声明语句处按此复用绑定，避免重复声明。
           ctx.analyzed.references.set(idNode, { binding, depth: 0 });
+          this.recordGlobalLexical(ctx, String(field(idNode, "name")), binding);
         }
         continue;
       }
@@ -1725,7 +1733,59 @@ export class ScopeAnalyzer {
         if (idNode.type !== "Identifier") {
           ctx.analyzed.declarationPatterns.set(idNode, pattern);
         }
+        if (kind === "let" || kind === "const") {
+          this.collectGlobalLexicals(ctx, pattern);
+        }
       }
+    }
+  }
+
+  /**
+   * 登记全局代码顶层的词法绑定。
+   *
+   * 只有「函数体最外层、且该函数按脚本体编译」的 let / const / class 才属于
+   * realm 的全局词法环境；块内的词法绑定仍留在块作用域里。
+   */
+  private recordGlobalLexical(
+    ctx: FuncContext,
+    name: string,
+    binding: BindingId,
+  ): void {
+    if (ctx.analyzed.globalCode !== true) return;
+    if (ctx.currentScope !== ctx.functionScope) return;
+    if (!ctx.analyzed.globalLexicals) ctx.analyzed.globalLexicals = [];
+    ctx.analyzed.globalLexicals.push({ name, binding });
+  }
+
+  /** 解构声明模式里逐个登记词法绑定。 */
+  private collectGlobalLexicals(ctx: FuncContext, pattern: ParamPattern): void {
+    switch (pattern.kind) {
+      case "identifier":
+        this.recordGlobalLexical(
+          ctx,
+          pattern.name ?? this.bindings.get(pattern.binding)?.name ?? "",
+          pattern.binding,
+        );
+        return;
+      case "default":
+        this.collectGlobalLexicals(ctx, pattern.left);
+        return;
+      case "rest":
+        this.collectGlobalLexicals(ctx, pattern.argument);
+        return;
+      case "array":
+        for (const element of pattern.elements) {
+          if (element) this.collectGlobalLexicals(ctx, element);
+        }
+        return;
+      case "object":
+        for (const property of pattern.properties) {
+          this.collectGlobalLexicals(ctx, property.value);
+        }
+        if (pattern.rest) this.collectGlobalLexicals(ctx, pattern.rest);
+        return;
+      default:
+        return;
     }
   }
 

@@ -11,7 +11,7 @@ import {
   type Constant,
   type FunctionEntry,
 } from "./container.js";
-import { instructionSize, isOpcode, OPCODE_INFO } from "./isa.js";
+import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
 
 /** 确定性 PRNG（与 opcode-map 相同的 mulberry32）。 */
 function mulberry32(seed: number): () => number {
@@ -84,6 +84,16 @@ export function permuteConstantPool(
     const size = instructionSize(op, module.targetWidth, module.operandWidth);
     const operand = isOpcode(op) ? OPCODE_INFO[op].operand : undefined;
     if (operand === "const" || operand === "name") {
+      const oldIndex = readOperand(code, pos + 1, module.operandWidth);
+      const newIndex = oldToNew[oldIndex];
+      if (newIndex === undefined) {
+        throw new Error(
+          `constant pool shuffle error: index out of range: ${oldIndex}`,
+        );
+      }
+      writeOperand(code, pos + 1, newIndex, module.operandWidth);
+    } else if (op === OP.DECLARE_GLOBAL_LEX) {
+      // 第一个操作数是名字索引（第二个是槽位，不参与常量池）。
       const oldIndex = readOperand(code, pos + 1, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {

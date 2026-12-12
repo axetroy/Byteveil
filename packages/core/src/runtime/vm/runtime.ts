@@ -6,7 +6,7 @@
 import { decode } from "../../backend/bytecode/decoder.js";
 import { decodeBase64 } from "../../backend/bytecode/base64.js";
 import type { BytecodeModule } from "../../backend/bytecode/container.js";
-import type { EnvironmentRecord } from "../frame.js";
+import type { Cell, EnvironmentRecord } from "../frame.js";
 import type {
   CreateRuntimeOptions,
   FunctionHandle,
@@ -115,6 +115,15 @@ export class Runtime {
    * 需要按需回查宿主词法环境（范围仅限这些名字，避免拖慢普通全局读取）。
    */
   evalGlobalVarNames = new Set<string>();
+  /**
+   * realm 的全局词法环境：脚本顶层 let / const / class 的绑定槽。
+   *
+   * 挂在全局对象上（一个不可枚举的 symbol 属性）而非运行时实例上：同一 realm
+   * 里可以有多个运行时实例（例如测试运行器把每段脚本编译成独立产物），但全局
+   * 词法环境按规范属于 realm，必须共享，否则跨脚本的重声明与解析都不成立。
+   * `undefined` 表示尚未解析，`null` 表示该 realm 还没有词法绑定（不创建属性）。
+   */
+  globalLexCache: Map<string, Cell> | null | undefined;
   /** eval 作用域 → 站点偏移 → 模板对象。 */
   evalTemplateCache = new Map<number, Map<number, Value>>();
   // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。

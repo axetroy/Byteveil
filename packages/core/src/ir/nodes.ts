@@ -91,6 +91,12 @@ export type IRInstruction =
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
   | { readonly op: "declare-global-var"; readonly name: string }
+  /** 全局代码顶层的 let / const / class：登记到 realm 的全局词法环境。 */
+  | {
+      readonly op: "declare-global-lex";
+      readonly name: string;
+      readonly binding: BindingId;
+    }
   /** sloppy 直接 eval 引入的全局 var：执行到 eval 时创建可配置的全局属性。 */
   | { readonly op: "declare-eval-global-var"; readonly name: string }
   /** 进入一次内联 eval 的执行：运行时分配独立作用域（模板对象缓存按实例隔离）。 */
