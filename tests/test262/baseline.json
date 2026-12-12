@@ -1,14 +1,14 @@
 {
-  "generatedAt": "2026-12-11T18:25:47.112Z",
+  "generatedAt": "2026-12-12T06:07:36.371Z",
   "feature": null,
   "filter": null,
   "counts": {
-    "pass": 16996
+    "pass": 17039
   },
   "byFeature": {
     "(未分组)": {
-      "total": 22877,
-      "failed": 5881
+      "total": 22938,
+      "failed": 5899
     }
   }
 }
