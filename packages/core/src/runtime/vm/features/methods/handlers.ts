@@ -8,7 +8,7 @@
  * 只是压入一个标记，亦留在核心。
  */
 
-import { isClassHandle, stPop, stPush } from "../../helpers.js";
+import { isClassHandle, stPop, stPush, toPropertyKey } from "../../helpers.js";
 import type { OpcodeHandler, Value } from "../../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
@@ -37,11 +37,14 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     if (home === null || home === undefined) {
       throw new TypeError("Byteveil VM: cannot set super property on null");
     }
-    const ok98 = Reflect.set(Object(home), key, value, frame.thisValue);
+    // PutValue 顺序：先 ToObject(base)，再 ToPropertyKey(key)。简单赋值的键在
+    // LHS 阶段只求值、不转换，转换点落在这里；复合赋值的键已转换，重复调用无副作用。
+    const propKey98 = toPropertyKey(key);
+    const ok98 = Reflect.set(Object(home), propKey98, value, frame.thisValue);
     if (!ok98 && frame.strict) {
       throw new TypeError(
         "Cannot assign to read only property " +
-          String(key) +
+          String(propKey98) +
           " of " +
           typeof home,
       );

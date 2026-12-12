@@ -2766,11 +2766,15 @@ export class IRBuilder {
         this.emit({ op: "super-check-this" });
         this.emit({ op: "load-home" });
         this.emit({ op: "store-local", binding: home });
-        this.compileReusablePropertyKey(left, home);
-        this.emit({ op: "store-local", binding: key });
         if (operator === "=") {
+          // 简单赋值：键表达式在右值之前求值，但 ToPropertyKey 和 base 空值检查
+          // 都属于 PutValue，须等右值求值完成后在 super-set 内做。
+          this.compileComputedKey(left);
+          this.emit({ op: "store-local", binding: key });
           this.compileExpression(right);
         } else {
+          this.compileReusablePropertyKey(left, home);
+          this.emit({ op: "store-local", binding: key });
           this.emit({ op: "load-local", binding: home });
           this.emit({ op: "load-local", binding: key });
           this.emit({ op: "super-get" });
