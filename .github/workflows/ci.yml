@@ -12,12 +12,8 @@ concurrency:
 
 jobs:
   test:
-    name: Test (Node ${{ matrix.node }})
+    name: Test (Node 26)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [24, 26]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -29,10 +25,12 @@ jobs:
           version: 12.4.1
           cache: true
 
-      - name: Use Node.js ${{ matrix.node }}
+      # 只跑 Node 26：测试用例使用 `using` / `await using` 等新语法，
+      # 低版本 Node 无法解析，多版本矩阵没有意义。
+      - name: Use Node.js 26
         uses: actions/setup-node@v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 26
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

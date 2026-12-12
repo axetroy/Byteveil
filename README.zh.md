@@ -111,7 +111,8 @@ console.log(code);
 | `pnpm run test:coverage` | Vitest + V8 覆盖率           |
 | `pnpm run release`       | 构建并通过 Changesets 发布   |
 
-CI 在 Node 20 / 22 / 24 上执行 `format → lint → typecheck → test → build`。
+CI 只在 Node 26 上执行 `format → lint → typecheck → test → build`（测试用例使用
+`using` / `await using`）。
 
 ## 关于 test262 子模块（可选）
 

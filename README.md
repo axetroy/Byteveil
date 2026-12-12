@@ -111,7 +111,8 @@ More usage:
 | `pnpm run test:coverage` | Vitest + V8 coverage                    |
 | `pnpm run release`       | Build and release via Changesets        |
 
-CI runs `format → lint → typecheck → test → build` on Node 20 / 22 / 24.
+CI runs `format → lint → typecheck → test → build` on Node 26 only (the test
+suite uses `using` / `await using`).
 
 ## About test262 Submodule (Optional)
 

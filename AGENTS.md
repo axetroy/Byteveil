@@ -51,7 +51,9 @@ pnpm run test:coverage  # Vitest + V8 覆盖率
 pnpm run release        # 构建并通过 Changesets 发布
 ```
 
-约束：Node.js >= 20。CI 在 Node 20 / 22 / 24 上执行 `format → lint → typecheck → test → build`。
+约束：**开发与测试统一使用 Node.js 26**（测试用例使用 `using` / `await using`，低版本无法解析），
+CI 只在 Node 26 上执行 `format → lint → typecheck → test → build`，再跑 Test262 门禁。
+发布产物的 `engines` 仍为 `node >= 20`，运行时本身不依赖新版本特性。
 
 ## 4. 代码与注释约定
 
