@@ -4,7 +4,8 @@ import {
   mkdtemp,
   readdir,
   readFile,
-  rm,
+  rmdir,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -38,6 +39,7 @@ console.log(JSON.stringify({ sum: sumTo(100), spread: spreadSum([1, 2, 3, 4]) })
 const EXPECTED = { sum: 5050, spread: 10 };
 const SEED = 2026;
 
+/** 临时工程必须留在仓库内：打包器要从 monorepo 的 node_modules 解析 `byteveil/runtime/*`。 */
 const tmpRoot = join(import.meta.dirname, "..", ".tmp");
 let workDir: string;
 
@@ -46,8 +48,25 @@ beforeAll(async () => {
   workDir = await mkdtemp(join(tmpRoot, "bundlers-"));
 });
 
+/**
+ * 逐层删除目录树。
+ *
+ * `rm(recursive: true)` 整目录删除在 Windows 上容易撞上「句柄未释放」，
+ * 在把删除重定向到回收站的受限环境里还会整批失败——清理失败不该让用例判错，
+ * 所以这里按条目自底向上删，每个文件独立成功或失败。
+ */
+async function removeTree(dir: string): Promise<void> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const target = join(dir, entry.name);
+    if (entry.isDirectory()) await removeTree(target);
+    else await unlink(target).catch(() => undefined);
+  }
+  await rmdir(dir).catch(() => undefined);
+}
+
 afterAll(async () => {
-  await rm(workDir, { recursive: true, force: true });
+  await removeTree(workDir);
 });
 
 async function makeProject(name: string): Promise<{
