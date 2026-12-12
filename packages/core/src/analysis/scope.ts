@@ -1615,7 +1615,11 @@ export class ScopeAnalyzer {
         right,
         // 标记为「字段声明初始化」：私有字段须先在接收者上安装品牌，
         // 与普通赋值（要求品牌已存在）区分，否则声明前的访问无法按规范抛错。
-        ...(f.isPrivate === true ? { bvPrivInit: true } : {}),
+        ...(f.isPrivate === true
+          ? { bvPrivInit: true }
+          : // 公共字段走 DefineField（CreateDataPropertyOrThrow），不是 [[Set]]：
+            // 原型链上的 setter 不能被触发，`__proto__` 也要建成普通自有属性。
+            { bvFieldInit: true }),
       }),
     });
   }

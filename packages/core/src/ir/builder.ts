@@ -2835,7 +2835,13 @@ export class IRBuilder {
       this.emit({ op: "load-local", binding: obj });
       this.emit({ op: "load-local", binding: key });
       this.emit({ op: "load-local", binding: value });
-      this.emit({ op: "set-property" });
+      // 字段声明初始化按 DefineField 语义（CreateDataPropertyOrThrow）定义自有属性：
+      // 走 [[Set]] 会触发原型链上的 setter，`__proto__` 也会被当成原型改写。
+      if (field(node, "bvFieldInit") === true) {
+        this.emit({ op: "define-field" });
+      } else {
+        this.emit({ op: "set-property" });
+      }
       this.emit({ op: "load-local", binding: value });
       return;
     }

@@ -1,6 +1,6 @@
 import { describe, it } from "vitest";
 
-import { expectVM } from "./helpers.js";
+import { expectVM, expectVMMatchesNative } from "./helpers.js";
 
 describe("类实例字段 class C { x = 1 }", () => {
   it("基本实例字段（无显式构造器）", () => {
@@ -95,5 +95,64 @@ describe("类实例字段 class C { x = 1 }", () => {
         return new C().v;
       }`;
     expectVM(src, "f", 6);
+  });
+});
+
+describe("字段初始化按 DefineField 定义（不走 [[Set]]）", () => {
+  it("父类原型上的 setter 不被触发", () => {
+    const src = `
+      function f() {
+        var calls = 0;
+        class Super { set x(v) { calls++; } }
+        class C extends Super { x = 1; }
+        var c = new C();
+        return [calls, c.x, Object.hasOwn(c, "x")];
+      }`;
+    expectVM(src, "f", [0, 1, true]);
+  });
+
+  it("原型上的不可写同名属性不阻止定义", () => {
+    const src = `
+      function f() {
+        class Super {}
+        Object.defineProperty(Super.prototype, "x", {
+          value: 1, writable: false, enumerable: true, configurable: true,
+        });
+        class C extends Super { x = 2; }
+        return new C().x;
+      }`;
+    expectVM(src, "f", 2);
+  });
+
+  it("字段名 __proto__ 建成普通自有属性，不改写原型", () => {
+    const src = `
+      function f() {
+        class C { __proto__ = 42; }
+        var c = new C();
+        return [Object.getPrototypeOf(c) === C.prototype, c.__proto__,
+                Object.hasOwn(c, "__proto__")];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("计算键字段同样按 DefineField 定义", () => {
+    const src = `
+      function f() {
+        var key = "x";
+        class Super { set x(v) { throw new Error("setter hit"); } }
+        class C extends Super { [key] = 3; }
+        return new C().x;
+      }`;
+    expectVM(src, "f", 3);
+  });
+
+  it("属性描述符与原生一致", () => {
+    const src = `
+      function f() {
+        class C { x = 1; }
+        var d = Object.getOwnPropertyDescriptor(new C(), "x");
+        return [d.value, d.writable, d.enumerable, d.configurable];
+      }`;
+    expectVMMatchesNative(src, "f");
   });
 });
