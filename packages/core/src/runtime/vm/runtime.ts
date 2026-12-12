@@ -85,10 +85,16 @@ export class Runtime {
   importMeta: object;
   importFn: ImportFn;
   tasks: Task[] = [];
-  /** drive() 的挂起等待者：任务 settle 时唤醒，避免轮询。 */
-  private idleWaiters: Array<() => void> = [];
-  /** 异步任务泵是否已经启动：保证一个 Runtime 同时只有一个 drive 循环。 */
-  private driving = false;
+  /**
+   * 异步任务泵的挂起 promise 与其 resolve。
+   *
+   * 旧实现每轮唤醒都新建一个 idle promise 再 `await`，收尾用 `.finally`：
+   * `await` 与 `.finally` 都会读 `constructor`（PromiseResolve / SpeciesConstructor），
+   * 用户改写 `Promise.prototype.constructor` 时能观察到多余读取，也白付了每次
+   * 唤醒一个 Promise 的分配。现在一个泵只建一个 promise，全部任务结束时 resolve。
+   */
+  private drivePromise: Promise<void> | null = null;
+  private driveResolve: (() => void) | null = null;
   nameToFunc: Record<string, number> = {};
   /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
   templateCache = new Map<number, Value>();
@@ -152,7 +158,8 @@ export class Runtime {
         throw new Error("Byteveil VM: dynamic import is not configured");
       };
     this.tasks = [];
-    this.idleWaiters = [];
+    this.drivePromise = null;
+    this.driveResolve = null;
     this.nameToFunc = {};
     this.funcEnvByFid = {};
     this.privMaps = [];
@@ -300,14 +307,15 @@ export class Runtime {
     return promise;
   }
 
-  /** 启动异步任务泵；drive() 退出后若又有新任务则重新启动。 */
+  /**
+   * 启动异步任务泵。
+   *
+   * 泵用 `drivePromise` 自身做「是否已在运行」的判据，不再需要 `.finally`：
+   * 后者会走 SpeciesConstructor（读 `constructor`），在用户改写
+   * `Promise.prototype.constructor` 时是可观察的副作用。
+   */
   kick(): void {
-    if (this.driving) return;
-    this.driving = true;
-    void this.drive().finally(() => {
-      this.driving = false;
-      if (this.tasks.some((task) => !task.done)) this.kick();
-    });
+    void this.drive();
   }
   makeMethod(
     fid: number,
@@ -546,14 +554,14 @@ export class Runtime {
       // async 函数体内的异常不会同步抛出：转为 rejected promise。
       task.done = true;
       task.reject(err);
-      this.notifyIdle();
+      this.settleDrive();
       return;
     }
     task.hasResume = false;
     if (step.done) {
       task.done = true;
       task.resolve(step.value);
-      this.notifyIdle();
+      this.settleDrive();
       return;
     }
     // 内层 await：settle 后直接 resume。reject 以 throw 完成送回生成器内部，
@@ -577,34 +585,34 @@ export class Runtime {
     // PromiseResolve 做 thenable 解包。
     awaitSettle(step.value, onFulfilled, onRejected);
   }
-  /** 等待任意任务被唤醒；仅用于让 drive() 保持挂起，不影响任务恢复时机。 */
-  private idle(): Promise<void> {
-    return new NativePromise<void>((resolve) => {
-      this.idleWaiters.push(resolve);
+  /**
+   * 等待当前批次所有异步任务结束。
+   *
+   * 泵本身不用 async 循环：不用每次唤醒重建 promise，也不用 `.finally` 收尾，
+   * 因而在用户改写 `Promise.prototype.constructor` 时不会产生额外可观察读取。
+   */
+  drive(): Promise<void> {
+    if (this.drivePromise !== null) return this.drivePromise;
+    const promise = new NativePromise<void>((resolve) => {
+      this.driveResolve = resolve;
     });
+    this.drivePromise = promise;
+    // 任务可能已经全部结束：同步 resolve，避免多挂一个微任务。
+    this.settleDrive();
+    return promise;
   }
-  private notifyIdle(): void {
-    if (this.idleWaiters.length === 0) return;
-    const waiters = this.idleWaiters;
-    this.idleWaiters = [];
-    for (const resolve of waiters) resolve();
-  }
-  async drive() {
-    for (;;) {
-      let allDone = true;
-      for (let k = 0; k < this.tasks.length; k++) {
-        if (!this.tasks[k]!.done) {
-          allDone = false;
-          break;
-        }
-      }
-      if (allDone) {
-        // 清掉已完成的任务，避免长时间运行时 tasks 无限增长。
-        this.tasks = this.tasks.filter((task) => !task.done);
-        return;
-      }
-      await this.idle();
+  /** 任务全部完成时结束本轮驱动；没有挂起的泵时为幂等空操作。 */
+  private settleDrive(): void {
+    const resolve = this.driveResolve;
+    if (resolve === null) return;
+    for (const task of this.tasks) {
+      if (!task.done) return;
     }
+    this.driveResolve = null;
+    this.drivePromise = null;
+    // 清掉已完成的任务，避免长时间运行时 tasks 无限增长。
+    this.tasks = this.tasks.filter((task) => !task.done);
+    resolve();
   }
 }
 
