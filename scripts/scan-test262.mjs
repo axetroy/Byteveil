@@ -6,7 +6,8 @@
  * - 任何对标识符 eval 的引用（直接 / 间接调用、当值传递、同名声明等，
  *   只排除属性名 obj.eval 这类非引用位置）
  * - with ( 语句（WithStatement）
- * - new Function(...) 构造函数（NewExpression，callee 为标识符 Function）
+ * - 调用 / 构造 Function 构造器（callee 或 tag 为标识符 Function），
+ *   与编译期拒绝的动态代码范围一致
  * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
  * - 动态 import()（ImportExpression，尚未进入 ECMAScript 标准）
  * - frontmatter 标记 top-level-await 特性的模块用例，以及模块用例里顶层直接
@@ -49,11 +50,6 @@ const DEFAULT_SYNTAX_ERROR_FILE = join(
  * 匹配：行首、分号、左右大括号、换行符后的 with (
  */
 const WITH_RE = /(^|[;{}]|\n)\s*with\s*\(/;
-
-/**
- * new Function(...) 构造函数：仅匹配内置的 Function 构造函数
- */
-const NEW_FUNC_RE = /new\s+Function\s*\(/;
 
 /**
  * 装饰器语法：@identifier 或 @identifier(args)
@@ -113,6 +109,46 @@ function hasEvalReference(node, parent, key) {
   }
   return false;
 }
+
+/**
+ * 是否调用 / 构造内建 Function 构造器。
+ *
+ * 与编译期规则一致：只有作为调用 / 构造 / 标签模板目标时才生成动态代码，
+ * `Function.prototype`、`fn instanceof Function` 这类只读引用不受影响。
+ */
+function hasFunctionConstructorCall(node, parent, key) {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) {
+    return node.some((child) => hasFunctionConstructorCall(child, parent, key));
+  }
+  if (typeof node.type === "string") {
+    if (node.type === "Identifier" && node.name === "Function") {
+      const isCallTarget =
+        parent !== undefined &&
+        ((parent.type === "CallExpression" && key === "callee") ||
+          (parent.type === "NewExpression" && key === "callee") ||
+          (parent.type === "TaggedTemplateExpression" && key === "tag"));
+      if (isCallTarget) return true;
+    }
+  }
+  for (const childKey of Object.keys(node)) {
+    if (childKey === "type" || childKey === "start" || childKey === "end")
+      continue;
+    if (hasFunctionConstructorCall(node[childKey], node, childKey)) return true;
+  }
+  return false;
+}
+
+/**
+ * 静态规则判不出来、但确定与「动态代码不支持」冲突的用例（相对 test/language）。
+ *
+ * 典型是运行期从函数对象上取构造器再调用（`(function(){}).constructor(...)`）：
+ * 源码里只有值位置的 Function 引用，编译期不会拒绝，但运行期守卫会拦截，
+ * 差分比对必然不成立。
+ */
+const EXTRA_INVALID = new Map([
+  ["comments/hashbang/function-constructor.js", "dynamic-code-indirect"],
+]);
 
 /**
  * 是否含顶层 await（含 `await using` 声明 / for-of 头部）。
@@ -181,8 +217,6 @@ function classify(source) {
   if (TOP_LEVEL_AWAIT_FEATURE_RE.test(source))
     return { kind: "invalid", reason: "top-level-await" };
   if (WITH_RE.test(body)) return { kind: "invalid", reason: "with-statement" };
-  if (NEW_FUNC_RE.test(body))
-    return { kind: "invalid", reason: "new-function" };
   if (DECORATOR_RE.test(body)) return { kind: "invalid", reason: "decorator" };
   if (DYNAMIC_IMPORT_RE.test(body))
     return { kind: "invalid", reason: "dynamic-import" };
@@ -202,6 +236,8 @@ function classify(source) {
       return { kind: "invalid", reason: "top-level-await" };
     if (hasEvalReference(ast, null, ""))
       return { kind: "invalid", reason: "eval-call" };
+    if (hasFunctionConstructorCall(ast, null, ""))
+      return { kind: "invalid", reason: "function-constructor" };
     return { kind: "valid" };
   } catch (err) {
     // 解析失败（语法错误）—— 文件本身包含语法错误，不是有效测试用例
@@ -270,7 +306,7 @@ Options:
 Description:
   Scan test262 language tests and generate three lists:
   - valid: publishable test files
-  - invalid: files containing unsupported syntax (eval/with/new Function/decorator/dynamic import/top-level-await)
+  - invalid: files containing unsupported syntax (eval/Function constructor/with/decorator/dynamic import/top-level-await)
   - syntax-error: files with actual syntax errors (not valid ECMAScript)
 
 Output format:
@@ -307,8 +343,15 @@ function main(argv) {
       const content = readFileSync(file, "utf8");
       const result = classify(content);
       const relPath = relative(ROOT, file).split(sep).join("/");
+      const extraReason = EXTRA_INVALID.get(
+        relative(langDir, file).split(sep).join("/"),
+      );
 
-      if (result.kind === "invalid") {
+      if (extraReason !== undefined) {
+        skipTotal++;
+        skipped[extraReason] = (skipped[extraReason] || 0) + 1;
+        invalid.push({ path: relPath, reason: extraReason });
+      } else if (result.kind === "invalid") {
         skipTotal++;
         skipped[result.reason] = (skipped[result.reason] || 0) + 1;
         invalid.push({ path: relPath, reason: result.reason });

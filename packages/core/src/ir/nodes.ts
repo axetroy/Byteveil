@@ -98,10 +98,6 @@ export type IRInstruction =
       readonly name: string;
       readonly binding: BindingId;
     }
-  /** sloppy 直接 eval 引入的全局 var：执行到 eval 时创建可配置的全局属性。 */
-  | { readonly op: "declare-eval-global-var"; readonly name: string }
-  /** 进入一次内联 eval 的执行：运行时分配独立作用域（模板对象缓存按实例隔离）。 */
-  | { readonly op: "eval-enter" }
   /** CopyDataProperties：栈上为 [源对象, 排除键…]，弹出后压入新对象。 */
   | { readonly op: "copy-data-excluded"; readonly count: number }
   | { readonly op: "set-global-var"; readonly name: string }

@@ -90,9 +90,4 @@ describe("P0 语义修复", () => {
       [5],
     );
   });
-
-  it("字面量 eval 的 var 声明内联到当前作用域", () => {
-    expectVM(`function f(){ eval('var z = 7;'); return z; }`, "f", 7);
-    expectVM(`function f(){ return eval('1 + 2'); }`, "f", 3);
-  });
 });

@@ -45,6 +45,29 @@ import type { Runtime } from "./runtime.js";
 const LEXICAL_NOT_FOUND: unique symbol = Symbol("byteveil.lexicalNotFound");
 
 /**
+ * 动态代码守卫。
+ *
+ * 编译期已拒绝引用 `eval` / `Function` 的函数；这里兜住运行期动态取得的入口
+ * （如 `globalThis["ev" + "al"]`）。只按内建函数身份判断，`Reflect.apply`
+ * 之类的反射路径拦不住；这是已知边界，静态可见的引用由编译期保证。
+ */
+// 宿主禁止代码生成时 eval 仍存在（调用才失败），因此用 null 而非 undefined 兜底：
+// 否则 callee 恰好为 undefined 的正常 TypeError 会被误报成动态代码。
+const HOST_EVAL: Value = typeof eval === "function" ? eval : null;
+const HOST_FUNCTION: Value = Function;
+
+function assertNoDynamicCode(callee: Value): void {
+  if (HOST_EVAL !== null && callee === HOST_EVAL) {
+    throw new EvalError("Byteveil VM: eval is not supported");
+  }
+  if (callee === HOST_FUNCTION) {
+    throw new EvalError(
+      "Byteveil VM: the Function constructor is not supported",
+    );
+  }
+}
+
+/**
  * super() / super.x 的「home 所属对象」。
  *
  * 规范里 super 的基对象是 GetSuperBase() = GetPrototypeOf(HomeObject)，而 super()
@@ -219,16 +242,6 @@ OP_HANDLERS[5] = (ctx) => {
         ),
       );
     } else if (gname in ctx.rt.globals) {
-      // 全局词法绑定与同名全局属性可以共存，且标识符解析优先取词法绑定。
-      // 该词法绑定只存在于宿主侧的全局词法环境里，因此只对「可能被宿主脚本
-      // 写入」的名字（sloppy eval 引入的全局 var / 函数）先回查一次。
-      if (ctx.rt.evalGlobalVarNames.has(gname)) {
-        const lx = readHostLexical(gname);
-        if (lx !== LEXICAL_NOT_FOUND) {
-          stPush(ctx.frame, lx as Value);
-          return;
-        }
-      }
       stPush(ctx.frame, Reflect.get(ctx.rt.globals, gname));
     } else {
       // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
@@ -280,9 +293,8 @@ OP_HANDLERS[135] = (ctx) => {
   }
   const value135 = stPop(ctx.frame);
   const globals135 = ctx.rt.globals;
-  // sloppy eval 引入的名字在读取侧优先宿主词法绑定，写入侧保持一致。
-  const preferLexical = ctx.rt.evalGlobalVarNames.has(name135);
-  if (!preferLexical && name135 in globals135) {
+  // 全局对象上有同名属性时按属性写入（保留 setter / 只读语义）。
+  if (name135 in globals135) {
     if (!Reflect.set(globals135, name135, value135) && ctx.frame.strict) {
       throw new TypeError(
         "Cannot assign to read only property " + name135 + " of global object",
@@ -343,22 +355,17 @@ function ensureGlobalLex(rt: Runtime): Map<string, Cell> {
 /**
  * CreateGlobalVarBinding：在全局对象上创建 / 收紧 var 绑定对应的属性。
  *
- * - 属性不存在（按自有属性判断，原型链上的同名属性不算）：创建
- *   { writable, enumerable, configurable } 的数据属性，值按宿主词法绑定播种
- *   （宿主的 realm 内建在宿主侧可能不可见，直接定义 undefined 会让 `var eval`
- *   把 eval 抹掉）。
+ * - 属性不存在（按自有属性判断，原型链上的同名属性不算）：创建不可配置的数据
+ *   属性，值按宿主词法绑定播种（宿主的 realm 内建在宿主侧可能不可见，直接定义
+ *   undefined 会让 `var eval` 把 eval 抹掉）。
  *   必须是自有属性判断：像 `var __proto__ = 2` 这样的声明不能被 Object.prototype
  *   上继承来的 `__proto__` 访问器拦下，否则会漏建自有属性。
- * - 属性已存在且可配置：configurableBindings 为 false 时收紧为不可配置。
- *   只传 configurable 的部分 defineProperty 会抹掉属性值，必须完整重建描述符。
+ * - 属性已存在且可配置：收紧为不可配置。只传 configurable 的部分 defineProperty
+ *   会抹掉属性值，必须完整重建描述符。
  * - 同名全局词法绑定（let / const / class）已存在时抛 SyntaxError：规范里
  *   HasVarDeclaration / HasLexicalDeclaration 都会拦下这种冲突。
  */
-function declareGlobalVar(
-  rt: Runtime,
-  name: string,
-  configurableBindings: boolean,
-): void {
+function declareGlobalVar(rt: Runtime, name: string): void {
   if (lookupGlobalLex(rt)?.has(name) === true) {
     throw new SyntaxError(`Identifier '${name}' has already been declared`);
   }
@@ -376,11 +383,10 @@ function declareGlobalVar(
       value: seeded,
       writable: true,
       enumerable: true,
-      configurable: configurableBindings,
+      configurable: false,
     });
     return;
   }
-  if (configurableBindings) return;
   const desc = Object.getOwnPropertyDescriptor(globals, name);
   if (desc?.configurable !== true) return;
   Object.defineProperty(
@@ -409,21 +415,7 @@ OP_HANDLERS[117] = (ctx) => {
     if (typeof n117 !== "string") {
       throw new Error("invalid global name index");
     }
-    declareGlobalVar(ctx.rt, n117, false);
-  }
-};
-
-// DECLARE_EVAL_GLOBAL_VAR：sloppy 直接 eval 引入的全局 var。
-// 绑定在 eval 执行时才创建（不能像脚本顶层 var 那样在入口提升），且属性可配置
-// （后续脚本 / 后续 eval 声明同名 let 不算冲突）。
-OP_HANDLERS[129] = (ctx) => {
-  {
-    const n129 = ctx.module.constants[ctx.r.readOperand()];
-    if (typeof n129 !== "string") {
-      throw new Error("invalid global name index");
-    }
-    declareGlobalVar(ctx.rt, n129, true);
-    ctx.rt.evalGlobalVarNames.add(n129);
+    declareGlobalVar(ctx.rt, n117);
   }
 };
 
@@ -793,9 +785,7 @@ OP_HANDLERS[20] = (ctx) => {
         );
       }
     } else {
-      // 严格性不在这里按「被调值是否等于全局 eval」推断：间接 eval
-      // （`var s = eval; s(code)`）不继承调用方的严格模式，而直接 eval 的
-      // 字面量体已在编译期内联并按调用方严格性解析，无需运行期启发式判断。
+      assertNoDynamicCode(callee);
       stPush(ctx.frame, callHost(callee, thisArg, argv));
     }
   }
@@ -1103,19 +1093,8 @@ OP_HANDLERS[38] = (ctx) => {
         ).__bvSuperThisBox = box38;
       }
     }
-    // eval 体里创建的闭包带上本次 eval 的执行编号：在 eval 内联后
-    // 它们与模块里其它函数共用字节码偏移，模板对象缓存需按执行实例区分。
-    if (ctx.frame.evalScope !== undefined) {
-      (handle38 as { __bvEvalScope?: number }).__bvEvalScope =
-        ctx.frame.evalScope;
-    }
     stPush(ctx.frame, handle38);
   }
-};
-
-// EVAL_ENTER：进入一次内联 eval 的执行，分配独立作用域编号。
-OP_HANDLERS[127] = (ctx) => {
-  ctx.frame.evalScope = ++ctx.rt.evalScopeSeq;
 };
 
 // COPY_DATA_EXCLUDED：CopyDataProperties(target = {}, source, excludedNames)。
@@ -1243,6 +1222,7 @@ OP_HANDLERS[41] = (ctx) => {
         stPush(ctx.frame, inst);
       }
     } else if (typeof ccallee === "function") {
+      assertNoDynamicCode(ccallee);
       // 生成器 / 异步函数不可作为构造器：new g() 抛 TypeError。
       if (
         isHandle(ccallee) &&
@@ -1391,21 +1371,15 @@ OP_HANDLERS[111] = (ctx) => {
   }
 };
 
-/** 模板对象缓存表：eval 代码按执行实例隔离，其余代码共用模块级站点表。 */
-function templateStore(rt: Runtime, frame: VMFrame): Map<number, Value> {
-  if (frame.evalScope === undefined) return rt.templateCache;
-  let store = rt.evalTemplateCache.get(frame.evalScope);
-  if (store === undefined) {
-    store = new Map<number, Value>();
-    rt.evalTemplateCache.set(frame.evalScope, store);
-  }
-  return store;
+/** 模板对象缓存表：按字节码站点缓存，每次运行共享同一个模板对象。 */
+function templateStore(rt: Runtime): Map<number, Value> {
+  return rt.templateCache;
 }
 
 OP_HANDLERS[112] = (ctx) => {
   {
     const site112 = ctx.r.readOperand();
-    stPush(ctx.frame, templateStore(ctx.rt, ctx.frame).get(site112));
+    stPush(ctx.frame, templateStore(ctx.rt).get(site112));
   }
 };
 
@@ -1413,7 +1387,7 @@ OP_HANDLERS[113] = (ctx) => {
   {
     const site113 = ctx.r.readOperand();
     const tmpl113 = stPop(ctx.frame);
-    templateStore(ctx.rt, ctx.frame).set(site113, tmpl113);
+    templateStore(ctx.rt).set(site113, tmpl113);
     stPush(ctx.frame, tmpl113);
   }
 };
@@ -2149,9 +2123,6 @@ export function pushFrame(
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
     callee: callee,
-    // eval 体里创建的闭包带着创建时的 eval 执行编号，调用时一路继承下去。
-    evalScope: (callee as { __bvEvalScope?: number } | undefined)
-      ?.__bvEvalScope,
     disposeErrors: undefined,
   };
   // 盒子里回指所属构造器帧：箭头经栈帧无法定位词法外层的构造器（中间可能

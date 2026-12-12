@@ -13,8 +13,8 @@ import {
   type FunctionLikeNode,
   type Node,
 } from "../frontend/parser/ast-types.js";
-import { AcornParserAdapter } from "../frontend/parser/acorn-adapter.js";
 import { fnNameBindingIds } from "./binding.js";
+import { assertNoDynamicCode } from "./dynamic-code.js";
 import type { Binding, BindingId, BindingKind, ScopeId } from "./binding.js";
 
 export type ScopeKind = "function" | "block" | "class";
@@ -201,7 +201,7 @@ export interface AnalyzedFunction {
    * 全局代码顶层的 let / const / class 绑定。
    *
    * 它们属于 realm 的全局词法环境（不在全局对象上），因此要在脚本入口登记到
-   * 运行时的全局词法环境表，供后续脚本 / 间接 eval 解析与重声明检查。
+   * 运行时的全局词法环境表，供后续脚本解析同名标识符与重声明检查。
    */
   globalLexicals?: { readonly name: string; readonly binding: BindingId }[];
   /** 是否为 async 函数。 */
@@ -224,21 +224,6 @@ export interface AnalyzedFunction {
   fnNameBindingId?: BindingId;
   /** 是否为命名函数表达式。 */
   isNamedFunctionExpression?: boolean;
-  /** 编译期可内联的直接 eval（字面量参数 → 解析后的语句）。 */
-  evalBodies?: Map<Node, Node[]>;
-  /** 严格 eval 的 var 绑定：每次执行 eval 时重新初始化为 undefined。 */
-  evalVars?: Map<Node, BindingId[]>;
-  /**
-   * sloppy 直接 eval 在全局代码里引入的 var 绑定。
-   *
-   * 这些绑定对应全局对象属性，但必须在 eval 执行时才创建（`eval("var x")`
-   * 之前的标识符引用仍应抛 ReferenceError），且属性可配置。
-   */
-  evalGlobalVars?: Map<Node, BindingId[]>;
-  /** 内联 eval 在运行时应抛出的早错（执行到该 eval 时抛出）。 */
-  evalErrors?: Map<Node, Error>;
-  /** 类字段初始化器内联 eval 中的 new.target 节点：求值恒为 undefined。 */
-  fieldInitNewTargets?: Set<Node>;
   /** 编译期检测到的早错（如重复 let/const、var 与词法绑定同名等）。
    * 由运行时在函数入口抛出，避免编译期直接失败导致测试无法捕获。 */
   earlyError?: Error;
@@ -254,20 +239,8 @@ interface FuncContext {
   nextSlot: number;
   analyzed: AnalyzedFunction;
   isArrow: boolean;
-  /** 正在分析形参初始化器（默认值 / 解构）：其中的直接 eval 受参数环境限制。 */
-  inParams?: boolean;
-  /** 本函数所有形参名，供参数位置 eval 的 var 冲突早错检测。 */
-  paramNames?: Set<string>;
-  /** 严格 eval 的 var 目标作用域（仅分析 eval 体期间设置，不泄漏到外层）。 */
-  evalVarScope?: Scope;
-  /** 正在分析的 eval 节点：其体内的早错须延迟到 eval 执行时抛出。 */
-  evalNode?: Node;
-  /** 正在分析类字段初始化器：其中的直接 eval 受"Eval Inside Initializer"早错规则限制。 */
-  inFieldInit?: boolean;
   /** 处于方法 / 构造器 / 静态块等允许 `super` 的上下文中（箭头函数继承）。 */
   superContext?: boolean;
-  /** 正在分析类字段初始化器里的内联 eval 体：其中 new.target 恒为 undefined。 */
-  inFieldInitEval?: boolean;
   /** 正在分析类 heritage（extends）表达式：其中定义的函数处于严格模式。 */
   inClassHeritage?: boolean;
 }
@@ -281,52 +254,12 @@ function synNode(type: string, extra: Record<string, unknown>): Node {
   return { type, start: 0, end: 0, ...extra } as unknown as Node;
 }
 
-/**
- * 检测源码文本中是否出现 `arguments` 标识符（忽略字符串与注释）。
- * 用于类字段初始化器内直接 eval 的早错判定：该规则会穿透箭头函数体。
- */
-function containsArgumentsReference(text: string): boolean {
-  let inString = false;
-  let stringChar = "";
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === stringChar && text[i - 1] !== "\\") inString = false;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      inString = true;
-      stringChar = ch;
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "*") {
-      i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
-      i += 2;
-      continue;
-    }
-    if (text.startsWith("arguments", i)) {
-      const before = i === 0 || !/[\w$]/.test(text.charAt(i - 1));
-      const after = i + 9 >= text.length || !/[\w$]/.test(text.charAt(i + 9));
-      if (before && after) return true;
-      i += 8;
-    }
-  }
-  return false;
-}
-
 export class ScopeAnalyzer {
   private readonly scopes: Scope[] = [];
   private readonly bindings = new Map<BindingId, Binding>();
   private readonly functions: AnalyzedFunction[] = [];
   /** 已在块入口预声明的 let/const 绑定节点。 */
   private readonly predeclared = new Set<Node>();
-  /** 类字段初始化值表达式：访问这些节点时临时打开 inFieldInit。 */
-  private readonly fieldInitNodes = new WeakSet<Node>();
 
   private nextBindingId = 0;
   private nextScopeId = 0;
@@ -341,6 +274,8 @@ export class ScopeAnalyzer {
     strictContext = false,
     globalCode = false,
   ): AnalyzedFunction {
+    // 动态代码整体不支持：在任何分析前拒绝，避免编译出语义错误的代码。
+    assertNoDynamicCode(fn);
     // 绑定编号在每次分析中从 0 重新分配；清空上一轮的 NFE 集合，避免优化器
     // 把复用编号的普通绑定误判为 NFE 名称绑定。
     fnNameBindingIds.clear();
@@ -386,8 +321,7 @@ export class ScopeAnalyzer {
     // var / 函数声明提升到本函数的函数作用域；同名 var 复用既有绑定。
     let target = scope;
     if (kind === "var" || kind === "function") {
-      // 严格 eval 的 var/函数声明落在 eval 自己的变量环境，不污染外层函数。
-      target = ctx.evalVarScope ?? ctx.functionScope;
+      target = ctx.functionScope;
       const existing = target.bindings.get(name);
       if (existing !== undefined) {
         const existingBinding = this.bindings.get(existing)!;
@@ -439,7 +373,7 @@ export class ScopeAnalyzer {
     }
 
     // 全局代码模式：根函数作用域的 var / 函数声明同时是全局对象属性。
-    // 块级函数声明是 let 绑定，不计入；eval 变量环境中的声明也不计入。
+    // 块级函数声明是 let 绑定，不计入。
     const isGlobalCodeBinding =
       (kind === "var" || kind === "function") &&
       target === ctx.functionScope &&
@@ -460,24 +394,13 @@ export class ScopeAnalyzer {
     target.bindings.set(name, id);
     ctx.analyzed.bindings.set(id, binding);
     if (isGlobalCodeBinding) ctx.analyzed.globalBindings.set(id, name);
-    // eval 局部 var 由 eval 入口初始化，不能提升到函数入口。
-    if (kind === "var" && ctx.evalVarScope === undefined)
-      ctx.analyzed.hoistedVars.push(id);
+    if (kind === "var") ctx.analyzed.hoistedVars.push(id);
     if (kind !== "parameter") ctx.analyzed.locals.push(id);
     return id;
   }
 
   /** 记录早错（仅记录第一个，后续编译继续，由运行时抛出）。 */
   private recordEarlyError(ctx: FuncContext, message: string): void {
-    // eval 体内的早错属于该 eval 代码本身：须在 eval 执行时抛出，
-    // 不能提前到外层函数入口（否则调用函数就抛错）。
-    if (ctx.evalNode !== undefined) {
-      if (!ctx.analyzed.evalErrors) ctx.analyzed.evalErrors = new Map();
-      if (!ctx.analyzed.evalErrors.has(ctx.evalNode)) {
-        ctx.analyzed.evalErrors.set(ctx.evalNode, new SyntaxError(message));
-      }
-      return;
-    }
     if (!ctx.analyzed.earlyError) {
       ctx.analyzed.earlyError = new SyntaxError(message);
     }
@@ -552,8 +475,6 @@ export class ScopeAnalyzer {
     classInfo?: ClassInfo,
     strictContext = false,
     globalCode = false,
-    /** 新建的函数体是否就是类字段初始化上下文（静态块）。 */
-    inFieldInit = false,
     /** 新建的函数体是否拥有 home 对象（方法 / 构造器 / 静态块）。 */
     superContext = false,
   ): AnalyzedFunction {
@@ -616,16 +537,6 @@ export class ScopeAnalyzer {
       nextSlot: 0,
       analyzed,
       isArrow: fn.type === "ArrowFunctionExpression",
-      // 只有箭头函数继承字段初始化上下文（箭头没有自己的函数环境，eval 仍属于
-      // 初始化器）；普通函数 / 方法体中的 eval 只是普通 eval。
-      inFieldInit:
-        inFieldInit ||
-        (fn.type === "ArrowFunctionExpression" &&
-          (parent?.inFieldInit ?? false)),
-      // 同理，new.target 恒为 undefined 的规则只沿箭头函数向下传递。
-      inFieldInitEval:
-        fn.type === "ArrowFunctionExpression" &&
-        (parent?.inFieldInitEval ?? false),
       // 箭头函数继承外层方法的 super 能力；普通函数没有自己的 home。
       superContext:
         superContext ||
@@ -645,50 +556,6 @@ export class ScopeAnalyzer {
         if (p) paramNodes.push(p);
       }
     }
-    // 收集全部形参名：eval 在形参初始化器中声明同名 var 属早错，
-    // 即使冲突的形参在文本上位于 eval 之后也要能检测到。
-    ctx.paramNames = new Set<string>();
-    const collectParamNames = (p: Node): void => {
-      switch (p.type) {
-        case "Identifier":
-          ctx.paramNames!.add(String(field(p, "name")));
-          return;
-        case "AssignmentPattern":
-          collectParamNames(asNode(field(p, "left"))!);
-          return;
-        case "RestElement":
-          collectParamNames(asNode(field(p, "argument"))!);
-          return;
-        case "ArrayPattern": {
-          const elements = field(p, "elements");
-          if (Array.isArray(elements)) {
-            for (const item of elements) {
-              const e = asNode(item);
-              if (e) collectParamNames(e);
-            }
-          }
-          return;
-        }
-        case "ObjectPattern": {
-          const properties = field(p, "properties");
-          if (Array.isArray(properties)) {
-            for (const item of properties) {
-              const prop = asNode(item);
-              if (!prop) continue;
-              if (prop.type === "RestElement") {
-                collectParamNames(asNode(field(prop, "argument"))!);
-              } else {
-                collectParamNames(asNode(field(prop, "value"))!);
-              }
-            }
-          }
-          return;
-        }
-        default:
-          return;
-      }
-    };
-    for (const p of paramNodes) collectParamNames(p);
 
     // 第一遍：为所有固定形参分配连续的隐藏临时槽（0..fixed-1）。
     const temps: (BindingId | undefined)[] = [];
@@ -745,94 +612,6 @@ export class ScopeAnalyzer {
       fnNameBindingIds.add(bid);
     }
 
-    ctx.inParams = true;
-    // 预扫描：提前注册参数默认值中直接 eval 引入的 var 绑定。
-    // sloppy 直接 eval 在形参列表中声明的 var 落在变量环境，必须对所有参数
-    // 闭包（包括 eval 之前的闭包）可见。若在常规参数遍历时才声明，eval 之前
-    // 的闭包会把该名字错误解析到外层全局。literalEvalBody 带缓存，后续遍历
-    // 到同一 eval 时直接返回，不会重复声明。
-    const preScanEval = (node: Node | undefined): void => {
-      if (!node) return;
-      switch (node.type) {
-        case "CallExpression":
-          if (!this.literalEvalBody(node, ctx)) {
-            preScanEval(asNode(field(node, "callee")));
-            const callArgs = field(node, "arguments");
-            if (Array.isArray(callArgs))
-              for (const a of callArgs) preScanEval(asNode(a));
-          }
-          return;
-        case "SequenceExpression": {
-          const exprs = field(node, "expressions");
-          if (Array.isArray(exprs))
-            for (const e of exprs) preScanEval(asNode(e));
-          return;
-        }
-        case "AssignmentExpression":
-        case "BinaryExpression":
-        case "LogicalExpression":
-          preScanEval(asNode(field(node, "right")));
-          if (node.type !== "AssignmentExpression")
-            preScanEval(asNode(field(node, "left")));
-          return;
-        case "UnaryExpression":
-        case "UpdateExpression":
-        case "AwaitExpression":
-        case "SpreadElement":
-        case "RestElement":
-        case "YieldExpression":
-          preScanEval(asNode(field(node, "argument")));
-          return;
-        case "ConditionalExpression":
-          preScanEval(asNode(field(node, "test")));
-          preScanEval(asNode(field(node, "consequent")));
-          preScanEval(asNode(field(node, "alternate")));
-          return;
-        case "MemberExpression":
-          preScanEval(asNode(field(node, "object")));
-          if (field(node, "computed") === true)
-            preScanEval(asNode(field(node, "property")));
-          return;
-        case "AssignmentPattern":
-          preScanEval(asNode(field(node, "left")));
-          preScanEval(asNode(field(node, "right")));
-          return;
-        case "ArrayPattern":
-        case "ArrayExpression": {
-          const elements = field(node, "elements");
-          if (Array.isArray(elements))
-            for (const item of elements) preScanEval(asNode(item));
-          return;
-        }
-        case "ObjectPattern":
-        case "ObjectExpression": {
-          const properties = field(node, "properties");
-          if (Array.isArray(properties))
-            for (const item of properties) {
-              const prop = asNode(item);
-              if (!prop) continue;
-              if (prop.type === "RestElement")
-                preScanEval(asNode(field(prop, "argument")));
-              else preScanEval(asNode(field(prop, "value")));
-            }
-          return;
-        }
-        case "TaggedTemplateExpression":
-          preScanEval(asNode(field(node, "tag")));
-          return;
-        case "TemplateLiteral": {
-          const exprs = field(node, "expressions");
-          if (Array.isArray(exprs))
-            for (const e of exprs) preScanEval(asNode(e));
-          return;
-        }
-        default:
-          // 标识符 / 字面量 / 嵌套函数体不属于参数列表作用域，无需预扫描。
-          return;
-      }
-    };
-    for (const p of paramNodes) preScanEval(p);
-
     // 第二遍：声明模式中的具名绑定并生成初始化描述。
     // 普通标识符形参直接复用实参临时槽（结合名字并登记到函数作用域），
     // 省去 prologue 的“实参 → 具名绑定”拷贝，也不额外占用槽位。
@@ -858,7 +637,6 @@ export class ScopeAnalyzer {
       if (p.type === "RestElement" || p.type === "AssignmentPattern") break;
       analyzed.length++;
     }
-    ctx.inParams = false;
 
     const body = asNode(field(fn, "body"));
     if (!body) throw new Error("M4: missing function body");
@@ -1242,8 +1020,6 @@ export class ScopeAnalyzer {
       if (method.type === "PropertyDefinition") {
         const keyNode = asNode(field(method, "key"))!;
         const value = asNode(field(method, "value"));
-        // 字段初始化值（实例 / 静态）中的直接 eval 受初始化器早错规则约束。
-        if (value) this.fieldInitNodes.add(value);
         if (keyNode.type === "PrivateIdentifier") {
           // 私有字段（#x）：复用预扫描条目，补充初始值。
           const pName = String(field(keyNode, "name"));
@@ -1332,7 +1108,6 @@ export class ScopeAnalyzer {
           true,
           false,
           true,
-          true,
         );
         child.classInfo = info;
         child.strict = true;
@@ -1355,7 +1130,6 @@ export class ScopeAnalyzer {
           classScope,
           info,
           true,
-          false,
           false,
           true,
         );
@@ -1411,7 +1185,6 @@ export class ScopeAnalyzer {
         info,
         true,
         false,
-        false,
         true,
       );
       const kind = String(field(method, "kind"));
@@ -1449,7 +1222,6 @@ export class ScopeAnalyzer {
         info,
         true,
         false,
-        false,
         true,
       );
       // 派生类构造器在 super() 之前 this 未初始化，运行期据此做 TDZ 检查。
@@ -1463,7 +1235,7 @@ export class ScopeAnalyzer {
 
   /**
    * 把静态字段初始化值包成独立函数：以类句柄为 this 求值。
-   * 字段初始化器里的 this / super / new.target / 直接 eval 都按初始化器上下文处理。
+   * 字段初始化器里的 this / super / new.target 都按初始化器上下文处理。
    */
   private wrapStaticFieldValue(
     value: Node | undefined,
@@ -1488,7 +1260,6 @@ export class ScopeAnalyzer {
       info,
       true,
       false,
-      true,
       true,
     );
     child.classInfo = info;
@@ -1893,7 +1664,7 @@ export class ScopeAnalyzer {
         const idNode = asNode(field(node, "id"));
         const name = idNode ? String(field(idNode, "name")) : "<anonymous>";
         // 已预声明的函数绑定须复用（否则闭包存入新绑定、调用读到未初始化的旧绑定）：
-        // 绑定可能位于当前块，也可能位于变量环境（eval 顶层函数声明）。
+        // 绑定可能位于当前块，也可能已被提升到变量环境。
         const hoisted = idNode
           ? ctx.analyzed.references.get(idNode)
           : undefined;
@@ -2102,409 +1873,10 @@ export class ScopeAnalyzer {
   }
 
   // —— 表达式遍历 ——
-  /**
-   * 把直接 eval("字面量") 在编译期内联：eval 体与当前函数共享词法环境，
-   * 因此可读写外层绑定；sloppy 的 var / 顶层函数声明进入当前变量环境，
-   * 严格 eval 则落在 eval 自己的变量环境。非字面量参数、间接 eval、
-   * 块级函数声明与 try 语句仍交给宿主 eval。
-   */
-  private literalEvalBody(node: Node, ctx: FuncContext): boolean {
-    if (ctx.analyzed.evalBodies?.has(node)) return true;
-    // 严格调用方的直接 eval 也是严格模式；eval 体中自带的 "use strict"
-    // 需要切换内联代码的严格语义，暂仍交给宿主 eval。
-    const callerStrict = ctx.analyzed.strict;
-    const callee = asNode(field(node, "callee"));
-    if (
-      callee?.type !== "Identifier" ||
-      String(field(callee, "name")) !== "eval" ||
-      this.resolve(ctx, "eval") !== null
-    ) {
-      return false;
-    }
-    // 直接 eval 只使用第一个实参，其余实参仍会被求值（为副作用）后丢弃，
-    // 因此多实参形式同样可以内联。
-    const args = field(node, "arguments");
-    if (!Array.isArray(args) || args.length < 1) return false;
-    const arg = asNode(args[0]);
-    if (arg?.type !== "Literal" || typeof field(arg, "value") !== "string") {
-      return false;
-    }
-    const raw = String(field(arg, "value"));
-    if (raw.length === 0 || raw.length > 65536) return false;
-    // hashbang（#!）只在解析文本的开头有效。内联时源码会被包进容器或加前置
-    // 指令，位置不再为 0；当作行注释改写以保留原语义。
-    const text = raw.startsWith("#!") ? "//" + raw.slice(2) : raw;
-    // 类字段初始化器中的直接 eval 不得包含 `arguments` 引用（含箭头函数体）。
-    // Acorn 对静态块只在语句层拒绝，箭头函数体仍会放行，所以先自行判定，
-    // 直接登记为“执行到 eval 时抛 SyntaxError”。
-    if (ctx.inFieldInit && containsArgumentsReference(text)) {
-      if (!ctx.analyzed.evalBodies) ctx.analyzed.evalBodies = new Map();
-      ctx.analyzed.evalBodies.set(node, []);
-      if (!ctx.analyzed.evalErrors) ctx.analyzed.evalErrors = new Map();
-      ctx.analyzed.evalErrors.set(
-        node,
-        new SyntaxError("Invalid or unexpected token"),
-      );
-      return true;
-    }
-    // 分析 eval 体期间会临时切换到 eval 作用域；任何提前退出都须恢复，
-    // 否则后续语句会被错误地解析到 eval 内部的绑定。
-    const savedScope = ctx.currentScope;
-    const savedEvalVarScope = ctx.evalVarScope;
-    const savedEvalNode = ctx.evalNode;
-    try {
-      // 严格调用方的 eval 代码也按严格模式解析：借助指令前缀让 Acorn
-      // 拒绝严格模式保留字（如 var let = 1），失败时仍交给宿主 eval 抛错。
-      const prefix = callerStrict ? '"use strict";\n' : "";
-      // 类字段初始化器里的 eval 代码“像方法内部一样”求值：super 属性和
-      // new.target 合法。用静态块作为解析容器获得正确的作用域标记；super()
-      // 调用仍会被 Acorn 拒绝，符合规范（此时回退到宿主 eval 抛 SyntaxError）。
-      // 选择解析容器：字段初始化器 -> 静态块；方法 -> 派生类方法；派生构造器
-      // -> 派生类构造器（允许 super()）。super 只有在这些上下文中才合法。
-      const wrap: "static" | "method" | "ctor" | "none" = ctx.inFieldInit
-        ? "static"
-        : ctx.superContext
-          ? ctx.analyzed.isDerivedConstructor
-            ? "ctor"
-            : "method"
-          : "none";
-      const wrapped = wrap !== "none";
-      let source: string;
-      if (wrap === "static") {
-        source = `class __bvEvalInit { static {\n${prefix}${text}\n} }`;
-      } else if (wrap === "method") {
-        source =
-          `class __bvEvalBase {}\n` +
-          `class __bvEvalInit extends __bvEvalBase { m() {\n${prefix}${text}\n} }`;
-      } else if (wrap === "ctor") {
-        source =
-          `class __bvEvalBase {}\n` +
-          `class __bvEvalInit extends __bvEvalBase { constructor() {\n${prefix}${text}\n} }`;
-      } else {
-        source = prefix + text;
-      }
-      let ast: Node;
-      try {
-        ast = new AcornParserAdapter().parse(source, {
-          sourceType: "script",
-          ecmaVersion: "latest",
-          preserveComments: false,
-          // eval 体可能引用外层类的私有成员（#m），Acorn 默认要求私有名在
-          // 包围类中声明；内联 eval 共享类作用域，由 Byteveil 自身解析私有名，
-          // 因此关闭 Acorn 的私有字段存在性校验。
-          checkPrivateFields: false,
-        }).ast;
-      } catch (err) {
-        // eval 代码本身语法错误：必须在执行到该 eval 时抛 SyntaxError。回退到
-        // 宿主 eval 会用不同的作用域 / 严格模式重新解析，可能不报错。
-        if (!ctx.analyzed.evalBodies) ctx.analyzed.evalBodies = new Map();
-        ctx.analyzed.evalBodies.set(node, []);
-        if (!ctx.analyzed.evalErrors) ctx.analyzed.evalErrors = new Map();
-        ctx.analyzed.evalErrors.set(
-          node,
-          err instanceof Error
-            ? err
-            : new SyntaxError("Invalid or unexpected token"),
-        );
-        return true;
-      }
-      let parsedBody = field(ast, "body");
-      if (wrapped) {
-        const programBody = parsedBody;
-        const classNode = Array.isArray(programBody)
-          ? asNode(programBody[wrap === "static" ? 0 : 1])
-          : undefined;
-        const classBody = classNode
-          ? asNode(field(classNode, "body"))
-          : undefined;
-        const members = classBody ? field(classBody, "body") : undefined;
-        const member = Array.isArray(members) ? asNode(members[0]) : undefined;
-        if (wrap === "static") {
-          parsedBody = member ? field(member, "body") : undefined;
-        } else {
-          const fnBody = member ? asNode(field(member, "value")) : undefined;
-          const stmtList = fnBody ? asNode(field(fnBody, "body")) : undefined;
-          parsedBody = stmtList ? field(stmtList, "body") : undefined;
-        }
-      }
-      if (!Array.isArray(parsedBody)) return false;
-      const body = prefix ? parsedBody.slice(1) : parsedBody;
-      // eval 自身的 "use strict" 指令使其成为严格 eval：变量/函数声明不泄漏，
-      // 暂不内联，保留宿主 eval 的独立变量环境语义。
-      for (const stmt of body) {
-        const s = asNode(stmt);
-        if (!s || s.type !== "ExpressionStatement") break;
-        const expr = asNode(field(s, "expression"));
-        if (!expr || expr.type !== "Literal") break;
-        const raw = field(expr, "raw");
-        const isDirective =
-          typeof raw === "string"
-            ? raw === '"use strict"' || raw === "'use strict'"
-            : field(expr, "value") === "use strict";
-        if (isDirective && !callerStrict) return false;
-      }
-
-      // 收集 eval 代码的 VarDeclaredNames（不进入嵌套函数）。
-      const varNames: string[] = [];
-      const collectNames = (pattern: Node): void => {
-        switch (pattern.type) {
-          case "Identifier":
-            varNames.push(String(field(pattern, "name")));
-            return;
-          case "AssignmentPattern":
-            collectNames(asNode(field(pattern, "left"))!);
-            return;
-          case "RestElement":
-            collectNames(asNode(field(pattern, "argument"))!);
-            return;
-          case "ArrayPattern": {
-            const elements = field(pattern, "elements");
-            if (Array.isArray(elements)) {
-              for (const item of elements) {
-                const e = asNode(item);
-                if (e) collectNames(e);
-              }
-            }
-            return;
-          }
-          case "ObjectPattern": {
-            const properties = field(pattern, "properties");
-            if (Array.isArray(properties)) {
-              for (const item of properties) {
-                const prop = asNode(item);
-                if (!prop) continue;
-                if (prop.type === "RestElement") {
-                  collectNames(asNode(field(prop, "argument"))!);
-                } else {
-                  collectNames(asNode(field(prop, "value"))!);
-                }
-              }
-            }
-            return;
-          }
-          default:
-            return;
-        }
-      };
-      // 块级函数声明（Annex B 提升语义）暂不支持，交给宿主 eval。
-      let hasNestedFunctionDeclaration = false;
-      let hasTryStatement = false;
-      const visitVarDecls = (statement: Node, topLevel: boolean): void => {
-        if (statement.type === "FunctionDeclaration") {
-          if (!topLevel) {
-            hasNestedFunctionDeclaration = true;
-            return;
-          }
-          // 顶层函数声明与 var 一样进入变量环境，须参与同名冲突检查。
-          const idNode = asNode(field(statement, "id"));
-          if (idNode) varNames.push(String(field(idNode, "name")));
-          return;
-        }
-        if (statement.type === "TryStatement") hasTryStatement = true;
-        if (
-          statement.type === "FunctionExpression" ||
-          statement.type === "ArrowFunctionExpression"
-        ) {
-          return;
-        }
-        if (
-          statement.type === "VariableDeclaration" &&
-          String(field(statement, "kind")) === "var"
-        ) {
-          const declarations = field(statement, "declarations");
-          if (Array.isArray(declarations)) {
-            for (const item of declarations) {
-              const declarator = asNode(item);
-              const id = declarator
-                ? asNode(field(declarator, "id"))
-                : undefined;
-              if (id) collectNames(id);
-            }
-          }
-        }
-        for (const key of [
-          "body",
-          "init",
-          "consequent",
-          "alternate",
-          "block",
-          "handler",
-          "finalizer",
-          "cases",
-        ]) {
-          const child = field(statement, key);
-          if (Array.isArray(child)) {
-            for (const item of child) {
-              const c = asNode(item);
-              if (c) visitVarDecls(c, false);
-            }
-          } else {
-            const c = asNode(child);
-            if (c) visitVarDecls(c, false);
-          }
-        }
-      };
-      for (const stmt of body) {
-        const s = asNode(stmt);
-        if (s) visitVarDecls(s, true);
-      }
-      if (hasNestedFunctionDeclaration) return false;
-      // finally/break/continue 的完成值合并规则较细，交给宿主 eval 处理。
-      if (hasTryStatement) return false;
-      // 与已存在的 let/const 同名时，规范在 eval 执行时抛 SyntaxError。
-      let conflictName: string | undefined;
-      if (!callerStrict) {
-        for (const name of varNames) {
-          // 参数初始化器中的 eval 声明同名 var 是早错（参数环境与 var 环境冲突）。
-          if (ctx.inParams && ctx.paramNames?.has(name)) {
-            this.recordEarlyError(
-              ctx,
-              `Identifier '${name}' has already been declared`,
-            );
-            continue;
-          }
-          if (ctx.paramNames?.has(name)) continue;
-          // 从当前作用域向外查找同名词法绑定（含函数体的独立词法环境）。
-          let scope: Scope | undefined = ctx.currentScope;
-          while (scope) {
-            const existing = scope.bindings.get(name);
-            if (existing) {
-              const info = this.bindings.get(existing);
-              if (info?.kind === "let" || info?.kind === "const") {
-                conflictName = name;
-              }
-              break;
-            }
-            scope =
-              scope.parentId === undefined
-                ? undefined
-                : this.scopes[scope.parentId];
-          }
-        }
-      }
-
-      if (!ctx.analyzed.evalBodies) ctx.analyzed.evalBodies = new Map();
-      ctx.analyzed.evalBodies.set(node, body as Node[]);
-      // eval 的 let/const 使用独立词法作用域；sloppy var 仍提升到当前函数
-      // 作用域，严格 eval 的 var 则落在 eval 自己的变量环境。
-      const evalScope = this.createScope("block", ctx.currentScope.id, ctx.id);
-      const prevScope = ctx.currentScope;
-      const prevEvalVarScope = ctx.evalVarScope;
-      const prevEvalNode = ctx.evalNode;
-      // 冲突时 var 隔离在 eval 作用域，避免被早错检查当作与词法绑定重复声明。
-      if (callerStrict || conflictName !== undefined) {
-        ctx.evalVarScope = evalScope;
-      }
-      ctx.currentScope = evalScope;
-      // 此后的早错属于 eval 代码本身，须在 eval 执行时抛出。
-      ctx.evalNode = node;
-      if (conflictName !== undefined) {
-        this.recordEarlyError(
-          ctx,
-          `Identifier '${conflictName}' has already been declared`,
-        );
-      }
-      // eval 顶层函数声明提升到变量环境（sloppy）或 eval 自己的变量环境
-      // （strict），运行期在 eval 开始时创建闭包；提前登记也避免了
-      // visitStatements 把它当作块级函数预声明成 let。
-      for (const stmt of body) {
-        const s = asNode(stmt);
-        if (s?.type !== "FunctionDeclaration") continue;
-        const idNode = asNode(field(s, "id"));
-        if (!idNode) continue;
-        const binding = this.declare(
-          ctx,
-          evalScope,
-          String(field(idNode, "name")),
-          "function",
-        );
-        ctx.analyzed.references.set(idNode, { binding, depth: 0 });
-        this.predeclared.add(idNode);
-      }
-      const prevInFieldInitEval = ctx.inFieldInitEval;
-      if (ctx.inFieldInit) ctx.inFieldInitEval = true;
-      this.visitStatements(body, ctx, false);
-      ctx.inFieldInitEval = prevInFieldInitEval;
-      // eval 声明的函数不能以名字出现在模块函数表中：运行时的未声明标识符
-      // 回退会按名字查找模块函数，否则 `func(); eval("function func(){}")`
-      // 会在声明前就解析到函数（原生应抛 ReferenceError）。这里改登记为
-      // 匿名，运行期创建闭包后再用 set-function-name 还原真正的 name。
-      for (const stmt of body) {
-        const s = asNode(stmt);
-        if (s?.type !== "FunctionDeclaration") continue;
-        const child = ctx.analyzed.childByNode.get(s);
-        if (child) child.name = "";
-      }
-      ctx.currentScope = prevScope;
-      ctx.evalVarScope = prevEvalVarScope;
-      // sloppy 下 var/函数与 eval 自身顶层词法声明同名也是早错；
-      // 严格 eval 共用同一变量环境，declare 已检测。
-      if (!callerStrict && conflictName === undefined) {
-        for (const name of varNames) {
-          const existing = evalScope.bindings.get(name);
-          const info =
-            existing === undefined ? undefined : this.bindings.get(existing);
-          if (info?.kind === "let" || info?.kind === "const") {
-            this.recordEarlyError(
-              ctx,
-              `Identifier '${name}' has already been declared`,
-            );
-            break;
-          }
-        }
-      }
-      ctx.evalNode = prevEvalNode;
-      if (!callerStrict && ctx.analyzed.globalCode === true) {
-        // sloppy eval 的 var 落在当前变量环境（此处即全局环境）：登记成
-        // 「eval 执行时声明」，避免被脚本入口当成顶层 var 提前创建。
-        const evalGlobalVars: BindingId[] = [];
-        for (const name of varNames) {
-          const bid = ctx.functionScope.bindings.get(name);
-          const info = bid === undefined ? undefined : this.bindings.get(bid);
-          if (bid !== undefined && info?.globalCode === true) {
-            evalGlobalVars.push(bid);
-          }
-        }
-        if (evalGlobalVars.length > 0) {
-          if (!ctx.analyzed.evalGlobalVars)
-            ctx.analyzed.evalGlobalVars = new Map();
-          ctx.analyzed.evalGlobalVars.set(node, evalGlobalVars);
-        }
-      }
-      if (callerStrict) {
-        const evalVars: BindingId[] = [];
-        for (const binding of evalScope.bindings.values()) {
-          const info = this.bindings.get(binding);
-          if (info && info.kind === "var") evalVars.push(binding);
-        }
-        if (!ctx.analyzed.evalVars) ctx.analyzed.evalVars = new Map();
-        ctx.analyzed.evalVars.set(node, evalVars);
-      }
-      return true;
-    } catch {
-      // 分析失败时恢复上下文，交给宿主 eval 处理。
-      ctx.currentScope = savedScope;
-      ctx.evalVarScope = savedEvalVarScope;
-      ctx.evalNode = savedEvalNode;
-      ctx.inFieldInitEval = false;
-      return false;
-    }
-  }
 
   private visitExpression(node: Node | undefined, ctx: FuncContext): void {
     if (!node) return;
-    if (!this.fieldInitNodes.has(node)) {
-      this.visitExpressionInner(node, ctx);
-      return;
-    }
-    // 字段初始化值表达式：其内部（含箭头函数）的直接 eval 走初始化器规则。
-    const prev = ctx.inFieldInit;
-    ctx.inFieldInit = true;
-    try {
-      this.visitExpressionInner(node, ctx);
-    } finally {
-      ctx.inFieldInit = prev;
-    }
+    this.visitExpressionInner(node, ctx);
   }
 
   private visitExpressionInner(node: Node | undefined, ctx: FuncContext): void {
@@ -2563,9 +1935,7 @@ export class ScopeAnalyzer {
         if (field(node, "computed") === true) {
           this.visitExpression(propNode, ctx);
         } else if (propNode?.type === "PrivateIdentifier") {
-          // eval 体中引用的私有名须在包围类中声明；否则 Acorn 原会在解析期
-          // 抛 SyntaxError，此处内联 eval 共享类作用域，由 Byteveil 自身校验
-          // 并延迟到 eval 执行时抛出（recordEarlyError）。
+          // 私有名必须在包围类中声明，否则是语法错误。
           const name = String(field(propNode, "name"));
           const info = ctx.analyzed.classInfo;
           let found = false;
@@ -2578,26 +1948,17 @@ export class ScopeAnalyzer {
             cur = cur.parent;
           }
           if (!found) {
-            if (ctx.evalNode !== undefined) {
-              this.recordEarlyError(
-                ctx,
-                `Private field '#${name}' must be declared in an enclosing class`,
-              );
-            } else {
-              throw new SyntaxError(
-                `Private field '#${name}' must be declared in an enclosing class`,
-              );
-            }
+            throw new SyntaxError(
+              `Private field '#${name}' must be declared in an enclosing class`,
+            );
           }
         }
         return;
       }
 
       case "CallExpression":
-        if (!this.literalEvalBody(node, ctx)) {
-          this.visitExpression(asNode(field(node, "callee")), ctx);
-          this.visitArguments(field(node, "arguments"), ctx);
-        }
+        this.visitExpression(asNode(field(node, "callee")), ctx);
+        this.visitArguments(field(node, "arguments"), ctx);
         return;
 
       case "ConditionalExpression":
@@ -2617,15 +1978,6 @@ export class ScopeAnalyzer {
           String(field(asNode(field(node, "meta"))!, "name")) === "new" &&
           String(field(asNode(field(node, "property"))!, "name")) === "target"
         ) {
-          // 类字段初始化器内联 eval 中的 new.target 恒为 undefined（规范中
-          // eval 代码的 [[NewTarget]] 为空），不能捕获外层构造器的 new.target。
-          if (ctx.inFieldInitEval) {
-            if (!ctx.analyzed.fieldInitNewTargets) {
-              ctx.analyzed.fieldInitNewTargets = new Set();
-            }
-            ctx.analyzed.fieldInitNewTargets.add(node);
-            return;
-          }
           this.recordRead(node, ctx, this.resolve(ctx, "@newTarget"));
         }
         return;
@@ -2668,7 +2020,7 @@ export class ScopeAnalyzer {
             }
             const value = asNode(field(prop, "value"));
             // 对象字面量的方法简写 / 访问器拥有 home 对象（按接收者动态解析），
-            // 其 eval 体与箭头闭包可以合法使用 super；普通函数表达式没有 home。
+            // 其箭头闭包可以合法使用 super；普通函数表达式没有 home。
             if (
               value?.type === "FunctionExpression" &&
               (field(prop, "method") === true ||
@@ -2847,7 +2199,7 @@ export class ScopeAnalyzer {
 
   /**
    * 分析对象字面量的方法 / 访问器：除常规嵌套函数分析外，标记为「拥有 home
-   * 对象」，使 eval 体与箭头闭包里的 super 合法（super 的基对象按接收者原型
+   * 对象」，使箭头闭包里的 super 合法（super 的基对象按接收者原型
    * 动态解析，运行期由动态 home 提供）。
    */
   private visitObjectMethod(fn: FunctionLikeNode, ctx: FuncContext): void {
@@ -2856,7 +2208,6 @@ export class ScopeAnalyzer {
       ctx,
       ctx.currentScope,
       ctx.analyzed.classInfo,
-      false,
       false,
       false,
       true,

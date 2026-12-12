@@ -24,49 +24,49 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 - Meta: `new.target`
 - Other: optional catch binding, `debugger` (no-op), template / tagged templates, `#!` hashbang (parse level), ES2023–2025 host APIs
 - 🟡 `arguments`: no parameter aliasing
-- 🟡 `eval` / `Function`: direct eval with a string literal argument is inlined at compile time (shares the current lexical environment; supports `var` / `let` / `const` / `class` / top-level function declarations). Other forms (indirect eval, non-literal arguments, block-level function declarations, eval containing `try`) go through the host and cannot see VM locals
 
 **❌ Unsupported**
 
 - Statements: `with`
+- Dynamic code: `eval` / the `Function` constructor. A function that references `eval` (direct or indirect) or calls / constructs `Function` is not virtualized; entry points obtained at runtime (for example `globalThis["ev" + "al"]`) throw `EvalError` from the VM call guard
 - Top-level `await` (the VM uses a function entry model)
 - Proposals: decorators, `import defer` / `import source`
 
 ## ES5
 
-| Syntax                              | Status | Notes                                                                         |
-| ----------------------------------- | ------ | ----------------------------------------------------------------------------- |
-| `var`                               | ✅     |                                                                               |
-| Identifiers / literals              | ✅     |                                                                               |
-| Regex literal `/re/`                | ✅     |                                                                               |
-| Unary `- + ! typeof void`           | ✅     |                                                                               |
-| Unary `~`                           | ✅     |                                                                               |
-| Unary `delete`                      | ✅     |                                                                               |
-| Binary `+ - * / %`                  | ✅     |                                                                               |
-| Binary `=== !== == != < > <= >=`    | ✅     |                                                                               |
-| Bitwise `& ^ << >> >>>`             | ✅     |                                                                               |
-| `instanceof` / `in`                 | ✅     |                                                                               |
-| Logical and / or                    | ✅     |                                                                               |
-| Assignment and compound assignment  | ✅     |                                                                               |
-| Increment / decrement               | ✅     |                                                                               |
-| Member `a.b` / `a[b]`               | ✅     |                                                                               |
-| Calls `fn()` / `obj.method()`       | ✅     |                                                                               |
-| Conditional `?:`                    | ✅     |                                                                               |
-| Comma operator                      | ✅     |                                                                               |
-| `this`                              | ✅     |                                                                               |
-| Object / array literals             | ✅     |                                                                               |
-| `if / else`, `while`, `for(;;)`     | ✅     |                                                                               |
-| `do...while`                        | ✅     |                                                                               |
-| `switch`                            | ✅     |                                                                               |
-| `break` / `continue`                | ✅     |                                                                               |
-| `return` / `throw`                  | ✅     |                                                                               |
-| `try / catch / finally`             | ✅     |                                                                               |
-| `with`                              | ❌     |                                                                               |
-| `debugger`                          | ✅     | no-op                                                                         |
-| Function declarations / expressions | ✅     |                                                                               |
-| `new` with host constructors        | ✅     |                                                                               |
-| `eval` / `Function`                 | 🟡     | literal direct eval inlined (shared lexical environment), otherwise host call |
-| `arguments`                         | 🟡     | no parameter aliasing                                                         |
+| Syntax                              | Status | Notes                                                        |
+| ----------------------------------- | ------ | ------------------------------------------------------------ |
+| `var`                               | ✅     |                                                              |
+| Identifiers / literals              | ✅     |                                                              |
+| Regex literal `/re/`                | ✅     |                                                              |
+| Unary `- + ! typeof void`           | ✅     |                                                              |
+| Unary `~`                           | ✅     |                                                              |
+| Unary `delete`                      | ✅     |                                                              |
+| Binary `+ - * / %`                  | ✅     |                                                              |
+| Binary `=== !== == != < > <= >=`    | ✅     |                                                              |
+| Bitwise `& ^ << >> >>>`             | ✅     |                                                              |
+| `instanceof` / `in`                 | ✅     |                                                              |
+| Logical and / or                    | ✅     |                                                              |
+| Assignment and compound assignment  | ✅     |                                                              |
+| Increment / decrement               | ✅     |                                                              |
+| Member `a.b` / `a[b]`               | ✅     |                                                              |
+| Calls `fn()` / `obj.method()`       | ✅     |                                                              |
+| Conditional `?:`                    | ✅     |                                                              |
+| Comma operator                      | ✅     |                                                              |
+| `this`                              | ✅     |                                                              |
+| Object / array literals             | ✅     |                                                              |
+| `if / else`, `while`, `for(;;)`     | ✅     |                                                              |
+| `do...while`                        | ✅     |                                                              |
+| `switch`                            | ✅     |                                                              |
+| `break` / `continue`                | ✅     |                                                              |
+| `return` / `throw`                  | ✅     |                                                              |
+| `try / catch / finally`             | ✅     |                                                              |
+| `with`                              | ❌     |                                                              |
+| `debugger`                          | ✅     | no-op                                                        |
+| Function declarations / expressions | ✅     |                                                              |
+| `new` with host constructors        | ✅     |                                                              |
+| `eval` / `Function`                 | ❌     | virtualization refused; runtime entry points throw EvalError |
+| `arguments`                         | 🟡     | no parameter aliasing                                        |
 
 ## ES2015 (ES6)
 
@@ -158,21 +158,22 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 ## Explicitly unsupported
 
 - **Statements**: `with`
+- **Dynamic code**: `eval` / the `Function` constructor
 - **Top level**: `await` (the VM uses a function entry model)
 - **Proposals / non-standard**: decorators, `import defer` / `import source`
 
 ## Known limitations
 
-| Feature             | Limitation                                                                                                                                                                                                                                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `arguments`         | No parameter aliasing; `arguments[i]` is not linked to parameters                                                                                                                                                                                                                                                              |
-| `eval` / `Function` | Direct eval with a string literal argument is inlined at compile time (sloppy and strict, supporting `var`, `let` / `const` / `class` and top-level function declarations); indirect eval, non-literal arguments, block-level function declarations and eval containing `try` go through the host (global scope, no VM locals) |
+| Feature     | Limitation                                                        |
+| ----------- | ----------------------------------------------------------------- |
+| `arguments` | No parameter aliasing; `arguments[i]` is not linked to parameters |
 
 ## Boundaries by design
 
 These gaps are architectural trade-offs under the "runtime may only grow slightly" constraint:
 
-- **Direct eval**: full eval requires a mutable runtime environment record that previously created closures can observe. The compiler uses a flat Cell array with static binding resolution, so this is not expressible; only direct eval whose argument is a string literal is inlined, and every other form falls back to the host `eval`.
+- **Direct eval**: full eval requires a mutable runtime environment record that previously created closures can observe. The compiler uses a flat Cell array with static binding resolution, so this is not expressible. Inlining only string-literal arguments left the remaining forms running through the host: they could not see VM locals, and they escaped protection by running native code. Dynamic code is now refused outright.
+- **The runtime guard covers common reflection paths only**: the compiler rejects static references; the runtime blocks `eval` / `Function` calls by builtin identity. Paths that bypass the identity check, such as `Reflect.apply(eval, ...)` or `Function.prototype.call`, are not covered.
 - **Mapped arguments**: requires a true arguments exotic object. Plain-object and Proxy emulation break array semantics and increase runtime size.
 
 ## Notes

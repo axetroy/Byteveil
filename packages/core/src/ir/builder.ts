@@ -59,8 +59,6 @@ function isAnonymousFunctionLike(node: Node | undefined): boolean {
  *
  * 用于判断对象字面量的方法 / 访问器是否需要 home 对象：`m(x = super.y) {}`
  * 的 super 在参数初始化时就会求值，漏掉参数会导致 home 缺失。
- * 直接 eval 也算命中：`m() { return eval("super.x"); }` 的方法体里没有 Super
- * 节点，但内联的 eval 体会在同一个帧里求值 super，同样需要 home。
  */
 function functionContainsSuper(node: FunctionLikeNode): boolean {
   let hasSuper = false;
@@ -68,15 +66,6 @@ function functionContainsSuper(node: FunctionLikeNode): boolean {
     if (!root) return;
     walk(root, (n) => {
       if (n.type === "Super") hasSuper = true;
-      else if (n.type === "CallExpression") {
-        const callee = asNode(field(n, "callee"));
-        if (
-          callee?.type === "Identifier" &&
-          String(field(callee, "name")) === "eval"
-        ) {
-          hasSuper = true;
-        }
-      }
     });
   };
   const params = field(node, "params");
@@ -135,8 +124,6 @@ export class IRBuilder {
   }[] = [];
 
   private prologueInstructionCount = 0;
-  /** 正在内联的 eval 体：表达式语句的完成值写入该槽（eval 返回最后完成值）。 */
-  private evalCompletionTemp?: BindingId;
   /**
    * NamedEvaluation 为下一个匿名类表达式推断出的名字。
    *
@@ -216,9 +203,6 @@ export class IRBuilder {
       this.emit({ op: "init-fn-name", binding: this.analyzed.fnNameBindingId });
     }
     // var 提升：函数入口初始化为 undefined（块内 var 在块外仍可见）。
-    // 必须先于参数初始化（compilePrologue）：参数默认值中的 sloppy 直接 eval
-    // 可以声明 var（如 eval('var x = 1')），该 var 与函数体共享变量环境；
-    // 若提升在参数初始化之后执行，会把 eval 写入的值重置为 undefined。
     for (const binding of this.analyzed.hoistedVars) {
       // `var arguments` 重复声明已有的 arguments 绑定，不是新变量，
       // 不能把它重置为 undefined。
@@ -274,13 +258,10 @@ export class IRBuilder {
     }
     // 全局代码模式：顶层 var / 函数声明须在全局对象上创建不可配置属性。
     // 先于用户代码声明，保证 `typeof x` 与 `this.x` 在声明前也是可观察的。
-    // 例外是 sloppy 直接 eval 引入的 var：它们只在 eval 执行时才创建。
-    const evalGlobal = this.evalGlobalBindings();
     for (const binding of this.analyzed.bindings.values()) {
       if (
         binding.functionId === this.analyzed.id &&
-        binding.globalCode === true &&
-        !evalGlobal.has(binding.id)
+        binding.globalCode === true
       ) {
         this.emit({ op: "declare-global-var", name: binding.name });
       }
@@ -870,34 +851,6 @@ export class IRBuilder {
     return this.closed.has(id);
   }
 
-  /** eval 体内 break/continue 等空完成会清除已记录的完成值。 */
-  private resetEvalCompletion(): void {
-    if (this.evalCompletionTemp === undefined) return;
-    this.emit({ op: "push-undefined" });
-    this.emit({ op: "store-local", binding: this.evalCompletionTemp });
-  }
-
-  /** 语句的完成值是否需要在使用前清空：内联 eval 未记录这些语句的完成值。 */
-  private statementClearsEvalCompletion(node: Node): boolean {
-    switch (node.type) {
-      case "IfStatement":
-      case "WhileStatement":
-      case "DoWhileStatement":
-      case "ForStatement":
-      case "ForInStatement":
-      case "ForOfStatement":
-      case "SwitchStatement":
-        return true;
-      // 标签语句的完成值同其主体（`l: while (…) ;` 仍是空完成）。
-      case "LabeledStatement": {
-        const body = asNode(field(node, "body"));
-        return body !== undefined && this.statementClearsEvalCompletion(body);
-      }
-      default:
-        return false;
-    }
-  }
-
   private newTemp(): BindingId {
     // 临时绑定 ID 需跨函数唯一（全局 slot 映射按 BindingId 归并）。
     const id =
@@ -913,15 +866,6 @@ export class IRBuilder {
       referenced: false,
     });
     return id;
-  }
-
-  /** sloppy 直接 eval 引入的全局 var 绑定集合（不参与入口提升）。 */
-  private evalGlobalBindings(): Set<BindingId> {
-    const out = new Set<BindingId>();
-    const map = this.analyzed.evalGlobalVars;
-    if (map === undefined) return out;
-    for (const ids of map.values()) for (const id of ids) out.add(id);
-    return out;
   }
 
   /** 全局代码模式下，该绑定对应的全局属性名；普通绑定返回 undefined。 */
@@ -1097,9 +1041,6 @@ export class IRBuilder {
   }
 
   private compileStatement(node: Node): void {
-    // eval 体：if / 循环 / switch 可能以非空完成值结束却未记录该值，
-    // 执行前先清空旧值（UpdateEmpty 语义）；声明与空语句不覆盖旧值。
-    if (this.statementClearsEvalCompletion(node)) this.resetEvalCompletion();
     switch (node.type) {
       case "BlockStatement":
         this.compileBlock(field(node, "body"));
@@ -1222,11 +1163,6 @@ export class IRBuilder {
 
       case "ExpressionStatement":
         this.compileExpression(asNode(field(node, "expression"))!);
-        // eval 体：记录每个表达式语句的完成值，最终作为 eval 的返回值。
-        if (this.evalCompletionTemp !== undefined) {
-          this.emit({ op: "dup" });
-          this.emit({ op: "store-local", binding: this.evalCompletionTemp });
-        }
         this.emit({ op: "pop" });
         return;
 
@@ -1350,11 +1286,7 @@ export class IRBuilder {
     // finally 体封装为 thunk，便于 finally 栈统一处理（含 using 作用域释放）。
     const finallyThunk = hasFinally
       ? () => {
-          // finally 正常完成时的值不参与 try 语句的完成值，抑制记录。
-          const savedCompletion = this.evalCompletionTemp;
-          this.evalCompletionTemp = undefined;
           this.compileStatement(finalizer!);
-          this.evalCompletionTemp = savedCompletion;
         }
       : undefined;
 
@@ -1573,7 +1505,6 @@ export class IRBuilder {
   }
 
   private compileDoWhile(node: Node, label?: string): void {
-    this.resetEvalCompletion();
     // do { body } while (test);  —— 先执行一次再判断。
     const bodyBlock = this.newBlock();
     const testBlock = this.newBlock();
@@ -1743,7 +1674,6 @@ export class IRBuilder {
   }
 
   private compileForIn(node: Node): void {
-    this.resetEvalCompletion();
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
     const body = asNode(field(node, "body"))!;
@@ -1818,7 +1748,6 @@ export class IRBuilder {
   }
 
   private compileForOf(node: Node): void {
-    this.resetEvalCompletion();
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
     const body = asNode(field(node, "body"))!;
@@ -2253,11 +2182,6 @@ export class IRBuilder {
         const propName = property ? String(field(property, "name")) : "";
         // new.target：词法捕获（@newTarget 绑定，箭头函数经 up-scope 取外层）。
         if (metaName === "new" && propName === "target") {
-          // 类字段初始化器内联 eval 中的 new.target 恒为 undefined。
-          if (this.analyzed.fieldInitNewTargets?.has(node)) {
-            this.emit({ op: "push-undefined" });
-            return;
-          }
           const ref = this.analyzed.references.get(node);
           if (ref) this.loadBinding(ref.binding, ref.depth);
           else this.emit({ op: "load-new-target" });
@@ -3339,68 +3263,6 @@ export class IRBuilder {
     const callee = IRBuilder.unwrapChain(calleeNode);
     const args = field(node, "arguments");
     const list = Array.isArray(args) ? args : [];
-
-    // 编译期内联的字面量直接 eval：在当前帧 / 词法环境中执行，
-    // 返回值取最后一个表达式语句的完成值（无则 undefined）。
-    const evalBody = this.analyzed.evalBodies?.get(node);
-    if (evalBody) {
-      // eval 体内的早错（如 var 与已存在的词法绑定同名）：执行到 eval 时抛错。
-      const evalError = this.analyzed.evalErrors?.get(node);
-      if (evalError) {
-        this.emit({ op: "load-global", name: "SyntaxError" });
-        this.emit({ op: "push-const", value: evalError.message });
-        this.emit({ op: "construct", argc: 1 });
-        this.terminate({ op: "throw" });
-        // 后续代码不可达，但表达式仍须产出一个值。
-        this.start(this.newBlock().id);
-        this.emit({ op: "push-undefined" });
-        return;
-      }
-      // 多余实参（只用于副作用）按实参顺序先求值：直接 eval 只取第一个实参
-      // 作为源码，但所有实参都会在 eval 之前求值。
-      for (let ai = 1; ai < list.length; ai++) {
-        this.compileExpression(asNode(list[ai])!);
-        this.emit({ op: "pop" });
-      }
-      const previous = this.evalCompletionTemp;
-      const completion = this.newTemp();
-      this.emit({ op: "push-undefined" });
-      this.emit({ op: "store-local", binding: completion });
-      // 严格 eval 的 var 在每次执行 eval 时重新初始化为 undefined。
-      for (const binding of this.analyzed.evalVars?.get(node) ?? []) {
-        this.emit({ op: "push-undefined" });
-        this.emit({ op: "store-local", binding });
-      }
-      this.evalCompletionTemp = completion;
-      // sloppy 直接 eval 引入的全局 var：执行到 eval 时才在全局对象上创建
-      // （可配置属性），与脚本顶层 var 的入口提升区分开。
-      for (const binding of this.analyzed.evalGlobalVars?.get(node) ?? []) {
-        const info = this.analyzed.bindings.get(binding);
-        if (info !== undefined) {
-          this.emit({ op: "declare-eval-global-var", name: info.name });
-        }
-      }
-      // 每次执行内联 eval 都是一次独立的 Parse Node 实例：分配独立作用域，
-      // 让模板对象缓存与 eval 之外的代码、以及其它 eval 执行互不共享。
-      if (evalBody.length > 0 || this.analyzed.evalVars?.has(node)) {
-        this.emit({ op: "eval-enter" });
-      }
-      // eval 顶层函数声明在 eval 开始时创建（提升），先于任何语句执行。
-      for (const stmt of evalBody) {
-        const s = asNode(stmt);
-        if (s?.type === "FunctionDeclaration")
-          this.compileFunctionDeclaration(s, true);
-      }
-      for (const stmt of evalBody) {
-        const s = asNode(stmt);
-        // 函数声明已提升；其完成值为 empty，直接跳过。
-        if (!s || s.type === "FunctionDeclaration") continue;
-        this.compileStatement(s);
-      }
-      this.evalCompletionTemp = previous;
-      this.emit({ op: "load-local", binding: completion });
-      return;
-    }
 
     // super(...args)：以当前 this 为接收者调用父构造（home.constructor）。
     if (callee.type === "Super") {

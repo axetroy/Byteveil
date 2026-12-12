@@ -68,10 +68,6 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 仅在全局对象上创建/收紧属性，不影响操作数栈
     case "declare-global-lex":
       return 0; // 只登记全局词法绑定，不影响操作数栈
-    case "declare-eval-global-var":
-      return 0; // 只在全局对象上创建属性，不影响操作数栈
-    case "eval-enter":
-      return 0; // 只给当前帧打上独立的 eval 作用域，不影响操作数栈
     case "copy-data-excluded":
       return -instruction.count; // 弹出源对象与排除键，压入结果对象
     case "set-global-var":

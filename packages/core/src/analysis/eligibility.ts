@@ -1,4 +1,5 @@
 import type { FunctionLikeNode } from "../frontend/parser/ast-types.js";
+import { DynamicCodeError, assertNoDynamicCode } from "./dynamic-code.js";
 
 export interface EligibilityResult {
   readonly eligible: boolean;
@@ -36,6 +37,17 @@ export function checkEligibility(fn: FunctionLikeNode): EligibilityResult {
       eligible: false,
       reason: "expression-bodied functions are not supported",
     };
+  }
+
+  // 动态代码（eval / Function 构造器）无法虚拟化。这里与编译期判定保持一致，
+  // 让候选函数报告不必等到真正编译才暴露拒绝原因。
+  try {
+    assertNoDynamicCode(fn);
+  } catch (error) {
+    if (error instanceof DynamicCodeError) {
+      return { eligible: false, reason: error.message };
+    }
+    throw error;
   }
 
   return { eligible: true };

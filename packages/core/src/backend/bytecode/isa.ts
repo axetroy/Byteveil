@@ -181,9 +181,7 @@ export const OP = {
   ARRAY_PUSH: 125,
   /** 栈顶函数句柄的 name 按固定描述符设置：[fn] → [fn]。操作数为常量池索引。 */
   SET_FUNCTION_NAME: 126,
-  EVAL_ENTER: 127,
   COPY_DATA_EXCLUDED: 128,
-  DECLARE_EVAL_GLOBAL_VAR: 129,
   /** 全局代码顶层词法声明：把槽位绑定登记到 realm 的全局词法环境（操作数：名字索引 + 槽位）。 */
   DECLARE_GLOBAL_LEX: 130,
   /** 弹出同步迭代器，压入 AsyncFromSyncIterator 包装（for-await 回退路径）。 */
@@ -368,12 +366,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   },
   [OP.ARRAY_PUSH]: { name: "ARRAY_PUSH", operand: "none" },
   [OP.SET_FUNCTION_NAME]: { name: "SET_FUNCTION_NAME", operand: "const" },
-  [OP.EVAL_ENTER]: { name: "EVAL_ENTER", operand: "none" },
   [OP.COPY_DATA_EXCLUDED]: { name: "COPY_DATA_EXCLUDED", operand: "argc" },
-  [OP.DECLARE_EVAL_GLOBAL_VAR]: {
-    name: "DECLARE_EVAL_GLOBAL_VAR",
-    operand: "name",
-  },
   // 两个 u16：名字常量索引 + 槽位。复用 depth-index 的编码形状（常量池打乱时
   // 由 transform 负责重映射第一个操作数）。
   [OP.DECLARE_GLOBAL_LEX]: {

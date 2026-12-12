@@ -248,17 +248,6 @@ export class BytecodeBuilder {
     this.emitOperand(count);
     return this;
   }
-  /** 标记进入一次内联 eval 的执行：运行时为其分配独立的 eval 作用域。 */
-  evalEnter(): this {
-    this.emit(OP.EVAL_ENTER);
-    return this;
-  }
-  /** sloppy 直接 eval 引入的全局 var：执行到 eval 时创建可配置属性。 */
-  declareEvalGlobalVar(name: string): this {
-    this.emit(OP.DECLARE_EVAL_GLOBAL_VAR);
-    this.emitOperand(this.addConstant(name));
-    return this;
-  }
   setGlobalVar(name: string): this {
     this.emit(OP.SET_GLOBAL_VAR);
     this.emitOperand(this.addConstant(name));

@@ -189,12 +189,6 @@ function emitInstruction(
         requireSlot(slotOf, instruction.binding),
       );
       return;
-    case "declare-eval-global-var":
-      builder.declareEvalGlobalVar(instruction.name);
-      return;
-    case "eval-enter":
-      builder.evalEnter();
-      return;
     case "copy-data-excluded":
       builder.copyDataExcluded(instruction.count);
       return;

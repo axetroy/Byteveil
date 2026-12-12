@@ -16,6 +16,16 @@ function makeFunction(partial: Partial<FunctionLikeNode>): FunctionLikeNode {
   } as FunctionLikeNode;
 }
 
+/** 造一个只含单条表达式语句的函数体，供动态代码判定用例使用。 */
+function stmtBody(expression: unknown): FunctionLikeNode["body"] {
+  return {
+    type: "BlockStatement",
+    start: 0,
+    end: 1,
+    body: [{ type: "ExpressionStatement", start: 0, end: 1, expression }],
+  } as unknown as FunctionLikeNode["body"];
+}
+
 describe("checkEligibility", () => {
   it("accepts a simple function with identifier params", () => {
     const result = checkEligibility(
@@ -53,5 +63,33 @@ describe("checkEligibility", () => {
       }),
     );
     expect(result.eligible).toBe(false);
+  });
+
+  it("rejects functions that reference eval", () => {
+    const result = checkEligibility(
+      makeFunction({
+        body: stmtBody({
+          type: "CallExpression",
+          callee: { type: "Identifier", name: "eval" },
+          arguments: [],
+        }),
+      }),
+    );
+    expect(result.eligible).toBe(false);
+    expect(result.reason).toContain("eval is not supported");
+  });
+
+  it("rejects functions that construct Function", () => {
+    const result = checkEligibility(
+      makeFunction({
+        body: stmtBody({
+          type: "NewExpression",
+          callee: { type: "Identifier", name: "Function" },
+          arguments: [],
+        }),
+      }),
+    );
+    expect(result.eligible).toBe(false);
+    expect(result.reason).toContain("Function constructor is not supported");
   });
 });

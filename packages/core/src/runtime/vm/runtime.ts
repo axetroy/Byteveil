@@ -105,22 +105,6 @@ export class Runtime {
   /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
   templateCache = new Map<number, Value>();
   /**
-   * 内联 eval 每次执行的作用域编号（自增）。
-   *
-   * 规范里模板对象按「Parse Node」缓存：同一次 eval 执行内共享，跨执行不共享。
-   * 内联后的 eval 体属于同一个字节码模块，站点偏移在执行之间是稳定的，
-   * 因此必须再叠一个「eval 执行编号」才能区分不同实例。
-   */
-  evalScopeSeq = 0;
-  /**
-   * sloppy 直接 eval 在全局引入的 var 名。
-   *
-   * 这些名字的全局属性可能与宿主脚本创建的全局词法绑定同名：规范里词法绑定
-   * 在标识符解析时优先于全局对象属性，而词法绑定只在宿主侧可见，故读取时
-   * 需要按需回查宿主词法环境（范围仅限这些名字，避免拖慢普通全局读取）。
-   */
-  evalGlobalVarNames = new Set<string>();
-  /**
    * realm 的全局词法环境：脚本顶层 let / const / class 的绑定槽。
    *
    * 挂在全局对象上（一个不可枚举的 symbol 属性）而非运行时实例上：同一 realm
@@ -129,8 +113,6 @@ export class Runtime {
    * `undefined` 表示尚未解析，`null` 表示该 realm 还没有词法绑定（不创建属性）。
    */
   globalLexCache: Map<string, Cell> | null | undefined;
-  /** eval 作用域 → 站点偏移 → 模板对象。 */
-  evalTemplateCache = new Map<number, Map<number, Value>>();
   // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。
   funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
   /**

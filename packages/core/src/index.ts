@@ -27,6 +27,7 @@ export type { DirectiveKind } from "./frontend/ast/directives.js";
 
 export { checkEligibility } from "./analysis/eligibility.js";
 export type { EligibilityResult } from "./analysis/eligibility.js";
+export { DynamicCodeError } from "./analysis/dynamic-code.js";
 
 export {
   ByteveilError,

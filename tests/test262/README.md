@@ -78,8 +78,11 @@ frontmatter features 标签、原始错误与归一化签名，供后续排序�
 ## 排除范围
 
 - 明确不支持 / runner 无法承载：`module` 标志，`negative`、`raw`，
-  `eval` / `with`、动态 import、`import-defer`、`module-code` / 顶层 await、
-  atomics、temporal，以及超大用例。
+  `eval`、`Function` 构造器、`with`、动态 import、`import-defer`、
+  `module-code` / 顶层 await、atomics、temporal，以及超大用例。
+- 静态规则判不出来、但会在运行期触发动态代码守卫的用例
+  （如 `(function(){}).constructor(...)`），由 `scripts/scan-test262.mjs`
+  的 `EXTRA_INVALID` 表逐条登记。
 - 原生执行自身失败、无法归因于 VM：装饰器语法、转义关键字字段、`toPropertyKey`
   单次调用的新版语义、旧 S11.13.x 赋值顺序用例、module fixture、`arguments-label`
   类字段早错用例。

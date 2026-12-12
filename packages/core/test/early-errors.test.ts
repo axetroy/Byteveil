@@ -46,11 +46,6 @@ describe("早错（Early Errors）：编译期/调用期抛 SyntaxError", () => 
     expect(outcome(src, "f").error).toBe("SyntaxError");
   });
 
-  it("eval 中的 var 与外层 let 同名抛 SyntaxError", () => {
-    const src = `function f() { let x; eval('var x;'); return x; }`;
-    expect(outcome(src, "f").error).toBe("SyntaxError");
-  });
-
   it("var 与参数同名在非严格模式下不抛错（var 被忽略）", () => {
     const src = `function f(x) { var x; return typeof x; }`;
     const r = outcome(src, "f");

@@ -190,7 +190,7 @@ Acorn 不会自动进入用户最终执行的 VM 文件。真正影响浏览器�
 
 - 密码学意义上的机密性，或对运行时 Hook、断点、内存检查的绝对防护。
 - 任意 JavaScript 程序的无损虚拟化；未列入支持矩阵的语法默认不支持。
-- `with`、完整的 direct eval 等动态作用域语义。
+- `with`、`eval` / `Function` 构造器等动态代码语义（一律拒绝虚拟化）。
 - 任意 `Proxy` / `Reflect` 组合的透明兼容保证。
 - 对依赖 `Function.prototype.toString()`、精确栈轨迹或引擎内部细节的代码作透明兼容承诺。
 - 与原生 V8、SpiderMonkey 或 JavaScriptCore 相当的执行性能。
@@ -484,7 +484,7 @@ interface Binding {
 - 读写引用和未解析标识符。
 - `this`、`arguments`、`new.target` 等特殊引用。
 - `return`、`throw` 和控制流可达性。
-- direct eval、`with` 等动态作用域风险。
+- `eval` / `Function` 构造器、`with` 等动态作用域风险。
 
 ### 7.4 闭包实现建议
 
