@@ -17,16 +17,12 @@ const parser = new AcornParserAdapter();
 
 /** 把脚本体包成函数，按 globalCode 语义编译。 */
 function compileGlobal(body: string) {
-  const program = parser.parse(`function __wrap__(){\n${body}\n}`, {
-    ecmaVersion: 2022,
-  }).ast as { body: { body: { body: unknown[] } }[] };
-  const fn = {
-    type: "FunctionDeclaration",
-    id: { type: "Identifier", name: "__bv_main" },
-    params: [],
-    body: { type: "BlockStatement", body: program.body[0].body.body },
-  };
-  return serialize(compileFunctionNode(fn as never, 0, false, true).module);
+  const { ast } = parser.parse(`function __bv_main(){\n${body}\n}`, {
+    sourceType: "script",
+    ecmaVersion: "latest",
+  });
+  const fn = ast.body[0] as never;
+  return serialize(compileFunctionNode(fn, 0, false, true).module);
 }
 
 function run(bytes: string | Uint8Array, globals: object): unknown {
