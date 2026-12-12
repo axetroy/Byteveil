@@ -176,7 +176,14 @@ async function runInFreshRealm(prelude, source, waitForDone = false) {
 
 parentPort.on("message", async (batch) => {
   const results = [];
-  for (const { rel, body, includes, modes, async: isAsync } of batch) {
+  for (const {
+    rel,
+    body,
+    includes,
+    modes,
+    async: isAsync,
+    negative,
+  } of batch) {
     const prelude = hostStub + includes;
     // 每个测试可能要在严格 / 非严格两种模式下各执行一次；只有全部模式通过
     // 才记为 pass，任一模式失败则把该模式的失败信息带回报告。
@@ -193,6 +200,7 @@ parentPort.on("message", async (batch) => {
 
       let vmResult = { ok: false, error: "", message: "" };
       let compileError = "";
+      let compileErr;
 
       // 检查 native 是否是语法错误：如果是，也要运行 VM 验证它是否也抛出语法错误
       const nativeIsSyntaxError = !native.ok && isSyntaxError(native.error);
@@ -215,12 +223,28 @@ parentPort.on("message", async (batch) => {
           });
           vmResult = await runInFreshRealm(prelude, code, isAsync);
         } catch (err) {
+          compileErr = err;
           compileError = String((err && err.message) || err).slice(0, 400);
         }
       }
 
+      // negative 且要求解析期失败的用例：Acorn 拒绝它正是预期结果，
+      // 与「本引擎不支持该语法」是两回事，不能记成 unsupported。
+      const expectsParseError =
+        negative !== undefined &&
+        negative !== null &&
+        negative.type === "SyntaxError" &&
+        (negative.phase === "parse" || negative.phase === "early");
+      const compileIsSyntaxError =
+        compileErr instanceof SyntaxError ||
+        (compileErr !== undefined &&
+          compileErr !== null &&
+          compileErr.name === "SyntaxError");
+
       const status = compileError
-        ? "unsupported"
+        ? expectsParseError && compileIsSyntaxError
+          ? "pass"
+          : "unsupported"
         : (native.ok || isTco) && vmResult.ok
           ? "pass"
           : native.ok

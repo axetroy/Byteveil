@@ -78,7 +78,10 @@ function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, entry.name);
     if (entry.isDirectory()) walk(p, out);
-    else if (entry.name.endsWith(".js")) out.push(p);
+    // *_FIXTURE.js 是 test262 的辅助模块片段（常含 import / 顶层 await），
+    // 规范里不参与计分；收进列表只会制造永远失败的死用例。
+    else if (entry.name.endsWith(".js") && !entry.name.endsWith("_FIXTURE.js"))
+      out.push(p);
   }
   return out;
 }

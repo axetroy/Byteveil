@@ -697,7 +697,6 @@ test262/test/language/expressions/dynamic-import/import-attributes/trailing-comm
 test262/test/language/expressions/dynamic-import/import-errored-module.js	dynamic-import
 test262/test/language/expressions/dynamic-import/import-fulfilled-member-of-errored-cycle.js	dynamic-import
 test262/test/language/expressions/dynamic-import/imported-self-update.js	dynamic-import
-test262/test/language/expressions/dynamic-import/indirect-resolution-1_FIXTURE.js	dynamic-import
 test262/test/language/expressions/dynamic-import/indirect-resolution.js	dynamic-import
 test262/test/language/expressions/dynamic-import/namespace/await-ns-define-own-property.js	dynamic-import
 test262/test/language/expressions/dynamic-import/namespace/await-ns-delete-exported-init-no-strict.js	dynamic-import
@@ -1032,7 +1031,6 @@ test262/test/language/expressions/dynamic-import/syntax/valid/top-level-import-a
 test262/test/language/expressions/dynamic-import/syntax/valid/top-level-import-attributes-trailing-comma-second.js	dynamic-import
 test262/test/language/expressions/dynamic-import/syntax/valid/top-level-nested-imports.js	dynamic-import
 test262/test/language/expressions/dynamic-import/syntax/valid/top-level-script-code-valid.js	dynamic-import
-test262/test/language/expressions/dynamic-import/update-to-dynamic-import_FIXTURE.js	dynamic-import
 test262/test/language/expressions/dynamic-import/update-to-dynamic-import.js	dynamic-import
 test262/test/language/expressions/dynamic-import/usage-from-eval.js	eval-call
 test262/test/language/expressions/dynamic-import/usage/nested-arrow-assignment-expression-eval-gtbndng-indirect-update-dflt.js	dynamic-import
@@ -1288,7 +1286,6 @@ test262/test/language/identifier-resolution/S10.2.2_A1_T7.js	with-statement
 test262/test/language/identifier-resolution/S10.2.2_A1_T8.js	with-statement
 test262/test/language/identifier-resolution/S10.2.2_A1_T9.js	with-statement
 test262/test/language/import/import-attributes/json-idempotency.js	dynamic-import
-test262/test/language/import/import-bytes/bytes-from-js_FIXTURE.js	decorator
 test262/test/language/import/import-defer/deferred-namespace-object/exotic-object-behavior.js	decorator
 test262/test/language/import/import-defer/errors/module-throws/defer-import-after-evaluation.js	dynamic-import
 test262/test/language/import/import-defer/errors/module-throws/third-party-evaluation-after-defer-import.js	dynamic-import
@@ -1330,7 +1327,6 @@ test262/test/language/literals/regexp/S7.8.5_A2.5_T6.js	eval-call
 test262/test/language/literals/string/line-separator-eval.js	eval-call
 test262/test/language/literals/string/mongolian-vowel-separator-eval.js	eval-call
 test262/test/language/literals/string/paragraph-separator-eval.js	eval-call
-test262/test/language/module-code/instn-same-global-set_FIXTURE.js	new-function
 test262/test/language/module-code/source-phase-import/import-source.js	dynamic-import
 test262/test/language/module-code/top-level-await/await-dynamic-import-rejection.js	dynamic-import
 test262/test/language/module-code/top-level-await/await-dynamic-import-resolution.js	dynamic-import
@@ -1342,7 +1338,6 @@ test262/test/language/module-code/top-level-await/module-graphs-does-not-hang.js
 test262/test/language/module-code/top-level-await/rejection-order.js	dynamic-import
 test262/test/language/module-code/top-level-await/syntax/await-expr-dyn-import.js	dynamic-import
 test262/test/language/module-code/top-level-await/unobservable-global-async-evaluation-count-reset.js	dynamic-import
-test262/test/language/module-code/verify-dfs-a_FIXTURE.js	dynamic-import
 test262/test/language/reserved-words/ident-name-keyword-accessor.js	dynamic-import
 test262/test/language/statementList/eval-block-array-literal-with-item.js	eval-call
 test262/test/language/statementList/eval-block-array-literal.js	eval-call

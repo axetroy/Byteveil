@@ -47,12 +47,44 @@ if (!existsSync(join(repo, "packages/core/dist/index.js"))) {
   process.exit(1);
 }
 
-/** 解析 Test262 frontmatter 中的 flags / features / includes。 */
+/**
+ * 解析 negative 块：声明该用例**应当**失败。
+ *
+ * `type` 是期望的错误类名，`phase` 指出失败应发生在哪个阶段（缺省 runtime）。
+ * phase 为 parse / early 且 type 为 SyntaxError 时，源码本身就该解析失败 ——
+ * 我们拒绝它属于符合预期，而不是「不支持该语法」。
+ */
+function parseNegative(yaml) {
+  const block = /negative:\s*\n((?:[ \t]+.*\n?)+)/.exec(yaml);
+  if (!block) return null;
+  const type = /type:\s*(\w+)/.exec(block[1])?.[1];
+  if (!type) return null;
+  const phase = /phase:\s*(\w+)/.exec(block[1])?.[1] ?? "runtime";
+  return { type, phase };
+}
+
+/** 解析 Test262 frontmatter 中的 flags / features / includes / negative。 */
 function parseFrontmatter(source) {
   const start = source.indexOf("/*---");
-  if (start < 0) return { flags: [], features: [], includes: [], body: source, yaml: "" };
+  if (start < 0)
+    return {
+      flags: [],
+      features: [],
+      includes: [],
+      negative: null,
+      body: source,
+      yaml: "",
+    };
   const end = source.indexOf("---*/", start + 4);
-  if (end < 0) return { flags: [], features: [], includes: [], body: source, yaml: "" };
+  if (end < 0)
+    return {
+      flags: [],
+      features: [],
+      includes: [],
+      negative: null,
+      body: source,
+      yaml: "",
+    };
   const yaml = source.slice(start + 4, end);
   const list = (key) => {
     const match = new RegExp(`${key}:\\s*\\[([^\\]]*)\\]`).exec(yaml);
@@ -64,6 +96,7 @@ function parseFrontmatter(source) {
     flags: list("flags"),
     features: list("features"),
     includes: list("includes"),
+    negative: parseNegative(yaml),
     body: source.slice(end + 5),
     yaml,
   };
@@ -154,6 +187,7 @@ for (let i = 0; i < selected.length; i += batchSize) {
       includes: loadHarness(info.includes),
       modes: strictModes(info.flags),
       async,
+      negative: info.negative,
     })),
   );
 }
