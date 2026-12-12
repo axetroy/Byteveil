@@ -13,6 +13,8 @@ import type {
   ImportFn,
   OpcodeHandler,
   PrivateSlot,
+  ResumeHandler,
+  RuntimeFeature,
   RuntimeHandle,
   Task,
   Value,
@@ -141,6 +143,8 @@ export class Runtime {
   privMaps: WeakMap<object, Record<number, PrivateSlot>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
+  /** 挂起续点 → 恢复钩子，由结构化特性注入；核心续点仍由解释器直接处理。 */
+  resumeSites: Record<number, ResumeHandler> = {};
   readonly __byteveilDynamicHome: symbol;
   /** %GeneratorFunction.prototype%：继承 Function.prototype，其 prototype 为生成器对象原型。 */
   readonly generatorFunctionProto: object;
@@ -157,6 +161,7 @@ export class Runtime {
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
+    features?: readonly RuntimeFeature[],
   ) {
     this.module = module;
     this.globals =
@@ -174,7 +179,21 @@ export class Runtime {
     this.funcEnvByFid = {};
     this.privMaps = [];
     this.privStatic = [];
-    this.featureHandlers = featureHandlers;
+    // 结构化特性的 handlers 与旧的 featureHandlers 合并：后者优先，保持
+    // 既有调用方传入的覆盖能力。
+    if (features !== undefined) {
+      const merged: Record<number, OpcodeHandler> = {};
+      for (const feature of features) {
+        Object.assign(merged, feature.handlers);
+        if (feature.resumeSites !== undefined) {
+          Object.assign(this.resumeSites, feature.resumeSites);
+        }
+      }
+      Object.assign(merged, featureHandlers);
+      this.featureHandlers = merged;
+    } else {
+      this.featureHandlers = featureHandlers;
+    }
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     // 复用宿主的 %GeneratorFunction% / %AsyncFunction% 内建原型，使 VM 内
@@ -633,10 +652,18 @@ const ByteveilRuntime = {
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
+    features?: readonly RuntimeFeature[],
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
     const m = decode(typeof input === "string" ? decodeBase64(input) : input);
-    const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
+    const rt = new Runtime(
+      m,
+      globals,
+      importMeta,
+      importFn,
+      featureHandlers,
+      features,
+    );
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
         const args = argv || [];
@@ -678,5 +705,6 @@ export function createCoreRuntime(
     options.importMeta ?? {},
     options.importFn,
     options.featureHandlers,
+    options.features,
   );
 }

@@ -171,6 +171,35 @@ export interface OpcodeContext {
 /** 单个 Opcode 的特性处理器。 */
 export type OpcodeHandler = (ctx: OpcodeContext) => void;
 
+/**
+ * 挂起点的恢复钩子。
+ *
+ * `host` 是执行状态对象，本契约层不认识它的结构；需要读写执行状态的特性
+ * （如 yield*）自己用窄接口声明。返回 true 表示补完恢复语义后再次挂起，
+ * false 表示继续分发下一条指令。
+ */
+export type ResumeHandler = (
+  host: object,
+  frame: VMFrame,
+  isThrow: boolean,
+  value: Value,
+) => boolean;
+
+/**
+ * 一个自包含的运行时特性。
+ *
+ * handlers 按逻辑 Opcode 索引；resumeSites 按挂起续点编号索引。核心解释器
+ * 不认识任何具体语义，只按这两张表分派 —— 新增特性无需修改解释器。
+ *
+ * opcode 清单属于编译侧的特性检测契约（见 src/features.ts），运行时不重复
+ * 声明，避免运行时反向依赖编译器工具链。
+ */
+export interface RuntimeFeature {
+  readonly key: string;
+  readonly handlers: Record<number, OpcodeHandler>;
+  readonly resumeSites?: Record<number, ResumeHandler>;
+}
+
 /** 运行时实例：按函数编号调用字节码函数。 */
 export interface RuntimeHandle {
   call(functionId: number, argv?: Value[], thisArg?: Value): Value;
@@ -191,6 +220,8 @@ export interface CreateRuntimeOptions {
   importFn?: ImportFn;
   /** 可选特性处理器（按逻辑 Opcode 索引），用于按需组合运行时能力。 */
   featureHandlers?: Record<number, OpcodeHandler>;
+  /** 结构化特性：同时注入 opcode 处理器与挂起恢复钩子。 */
+  features?: readonly RuntimeFeature[];
 }
 
 /** 供 Cell 复用的类型（环境单元）。 */

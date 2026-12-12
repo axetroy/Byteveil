@@ -8,9 +8,9 @@ import {
   serialize,
 } from "@byteveil/core";
 
-import { classFeatureHandlers } from "../src/runtime/vm/features/class.js";
-import { iteratorFeatureHandlers } from "../src/runtime/vm/features/iterator.js";
-import { methodsFeatureHandlers } from "../src/runtime/vm/features/methods.js";
+import { classFeatureHandlers } from "../src/runtime/vm/features/classes/index.js";
+import { iteratorFeatureHandlers } from "../src/runtime/vm/features/iterators/index.js";
+import { methodsFeatureHandlers } from "../src/runtime/vm/features/methods/index.js";
 
 /** 编译单个函数并序列化为字节码。 */
 function moduleBytes(source: string, name = "f"): Uint8Array {

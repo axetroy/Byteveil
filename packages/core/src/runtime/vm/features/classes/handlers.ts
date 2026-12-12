@@ -1,0 +1,154 @@
+/**
+ * 类 / 私有成员特性处理器。
+ *
+ * 这些 Opcode 仅在源码出现 `class`（尤其继承与私有字段）时才会被编译器发射。
+ * 从核心解释器 switch 中拆出后，未使用类的产物可只打包核心运行时（`byteveil/runtime/core`），
+ * 由打包器摇树剔除本模块。
+ */
+
+import { buildClass } from "./class.js";
+import { addBrand, stPeek, stPop, stPush } from "../../helpers.js";
+import {
+  checkPrivateBrand,
+  hasPrivateField,
+  initPrivateField,
+  readPrivateField,
+  writePrivateField,
+} from "./private.js";
+import type { OpcodeHandler, Value } from "../../types.js";
+
+/**
+ * IsConstructor 近似实现：非函数、或带有 VM 非构造器标记（生成器 / 异步函数）
+ * 的一律为 false；其余用「代理目标 + construct 陷阱」判定。
+ *
+ * Proxy 只在目标带 [[Construct]] 时才拥有 [[Construct]]，因此 `new proxy()`
+ * 能否成功就等价于目标是否为构造器；代理的 construct 陷阱直接返回对象，
+ * 全程不会读取目标的 `prototype`（Reflect.construct 的 newTarget 校验之后会
+ * GetPrototypeFromConstructor，反而会触发被投毒的 prototype getter）。
+ */
+function isConstructor(v: Value): boolean {
+  if (typeof v !== "function") return false;
+  try {
+    // 标记读取也放在 try 里：Proxy 的 get 陷阱可以抛错；同样只看自有属性，
+    // 否则把原型链上挂着生成器函数的普通函数误判成不可构造。
+    if (
+      Object.hasOwn(v, "__byteveilNonConstructor") &&
+      (v as { __byteveilNonConstructor?: boolean }).__byteveilNonConstructor ===
+        true
+    ) {
+      return false;
+    }
+    const probe = new Proxy(v, { construct: () => ({}) });
+    new (probe as new () => unknown)();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Opcode → 处理器（对应核心解释器 switch 中移除的类相关分支）。 */
+export const classFeatureHandlers: Record<number, OpcodeHandler> = {
+  // MAKE_CLASS：弹出原型，构造类句柄。
+  40: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const mc = r.readU32();
+    const proto = stPop(frame);
+    stPush(
+      frame,
+      buildClass(rt, proto, mc, undefined, frame.environment, frame.brand),
+    );
+  },
+  // MAKE_DERIVED_CLASS：弹出父类与原型，构造派生类句柄。
+  65: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const c65 = r.readU32();
+    const sc65 = stPop(frame);
+    const pr65 = stPop(frame);
+    stPush(
+      frame,
+      buildClass(rt, pr65, c65, sc65, frame.environment, frame.brand),
+    );
+  },
+  // CHECK_CONSTRUCTOR：类继承值必须是构造器或 null，否则抛 TypeError。
+  106: (ctx) => {
+    const { frame } = ctx;
+    const v106 = stPop(frame);
+    if (v106 !== null && !isConstructor(v106)) {
+      throw new TypeError("Class extends value is not a constructor or null");
+    }
+  },
+  // GET_PRIV：读取实例私有字段。
+  66: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const pid = r.readOperand();
+    const receiver = stPop(frame);
+    stPush(frame, readPrivateField(rt, frame.brand, pid, receiver));
+  },
+  // SET_PRIV：写入实例私有字段。
+  67: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const pid = r.readOperand();
+    const value = stPop(frame);
+    const receiver = stPop(frame);
+    writePrivateField(rt, frame.brand, pid, receiver, value);
+  },
+  // GET_PRIV_STATIC
+  68: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const p68 = r.readOperand();
+    // 静态私有字段属于声明类：接收者必须是声明类本身。子类（经原型链继承静态
+    // 方法）与 Proxy（外部 handler 下 CLASS_META 查不到）都必须抛 TypeError。
+    // 静态块 / 类字段初始化不是具名静态方法，允许 C.#x 形式，故按 callee 名放行。
+    if (
+      frame.brand !== undefined &&
+      frame.thisValue !== frame.brand &&
+      typeof frame.callee === "function" &&
+      frame.callee.name !== ""
+    ) {
+      throw new TypeError(
+        "Byteveil VM: cannot read private static field without the declaring class",
+      );
+    }
+    stPush(frame, rt.privStatic[p68]);
+  },
+  // SET_PRIV_STATIC
+  69: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const p69 = r.readOperand();
+    rt.privStatic[p69] = stPop(frame);
+  },
+  // INIT_PRIV：初始化实例私有字段槽。
+  86: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const pid = r.readOperand();
+    const value = stPop(frame);
+    const receiver = stPop(frame);
+    initPrivateField(rt, frame.brand, pid, receiver, value);
+  },
+  // SET_HANDLE_BRAND：把品牌装到类句柄 / 实例上。
+  90: (ctx) => {
+    const { frame } = ctx;
+    const b90 = stPop(frame);
+    const h90 = stPeek(frame);
+    h90.brand = b90;
+  },
+  // INIT_BRAND：把当前帧品牌打到 this 上。
+  91: (ctx) => {
+    const { frame } = ctx;
+    addBrand(frame.thisValue, frame.brand);
+  },
+  // BRAND_CHECK：校验接收者品牌（st 通过 u16 读取）。
+  92: (ctx) => {
+    const { frame, reader: r } = ctx;
+    const isStatic = r.readOperand() === 1;
+    const receiver = stPop(frame);
+    checkPrivateBrand(frame.brand, receiver, isStatic);
+  },
+  // HAS_PRIV：`#x in obj` —— 对象不是对象时抛 TypeError，否则返回存在性布尔。
+  100: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const pid = r.readOperand();
+    const obj = stPop(frame);
+    stPush(frame, hasPrivateField(rt, frame.brand, pid, obj));
+  },
+};

@@ -19,8 +19,13 @@
  * - 私有方法 / 访问器走 mangled 属性键 + 品牌列表（`helpers.ts` 的 brands）。
  */
 
-import { hasBrand } from "./helpers.js";
-import type { ClassScope, PrivateSlot, RuntimeApi, Value } from "./types.js";
+import { hasBrand } from "../../helpers.js";
+import type {
+  ClassScope,
+  PrivateSlot,
+  RuntimeApi,
+  Value,
+} from "../../types.js";
 
 /** 品牌对象（原型 / 类句柄）→ 它所属的类求值作用域。 */
 const scopes = new WeakMap<object, ClassScope>();

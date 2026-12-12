@@ -8,8 +8,8 @@
  * next() 的结果，再 await value」——那样第一次 await 拿到普通对象，节拍会错位。
  */
 
-import { callHost } from "./helpers.js";
-import type { Value } from "./types.js";
+import { callHost } from "../../helpers.js";
+import type { Value } from "../../types.js";
 
 /** 内建 Promise 在模块加载时定型，不随用户改写全局 Promise 变化。 */
 const NativePromise: PromiseConstructor = Promise;

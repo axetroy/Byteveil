@@ -3,9 +3,9 @@
  * 类构造器句柄：把类定义求值成运行时可构造的函数。
  */
 
-import type { EnvironmentRecord } from "../frame.js";
-import { isDerivedReturn } from "./completion.js";
-import { NO_NAME, addBrand, copyArgs } from "./helpers.js";
+import type { EnvironmentRecord } from "../../../frame.js";
+import { isDerivedReturn } from "../../completion.js";
+import { NO_NAME, addBrand, copyArgs } from "../../helpers.js";
 import { createClassScope, registerClassScope } from "./private.js";
 import {
   CLASS_META,
@@ -13,7 +13,7 @@ import {
   type ClassMeta,
   type RuntimeLike,
   type Value,
-} from "./types.js";
+} from "../../types.js";
 
 /**
  * 把类定义求值结果包装成可构造的函数。

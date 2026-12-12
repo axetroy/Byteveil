@@ -15,7 +15,6 @@ import {
 } from "./completion.js";
 import { RESUME_DELEG, resumeDeleg, startDeleg } from "./delegate.js";
 import type { DelegState } from "./delegate.js";
-import { makeAsyncFromSyncIterator } from "./async-iterator.js";
 import {
   NO_NAME,
   addBrand,
@@ -436,10 +435,6 @@ OP_HANDLERS[130] = (ctx) => {
     cell130.initialized = false;
     lex130.set(n130, cell130);
   }
-};
-
-OP_HANDLERS[131] = (ctx) => {
-  stPush(ctx.frame, makeAsyncFromSyncIterator(stPop(ctx.frame)));
 };
 
 OP_HANDLERS[80] = (ctx) => {
@@ -2228,7 +2223,12 @@ function step(vm: ExecState): boolean {
         const site = vm.site;
         vm.hasResume = false;
         vm.site = RESUME_NONE;
-        if (site === RESUME_DELEG) {
+        // 特性自带恢复钩子时优先交由它补完语义，核心只保留通用续点。
+        const resume = vm.rt.resumeSites[site];
+        if (resume !== undefined) {
+          if (resume(vm, frame, isThrow, value)) return false;
+        } else if (site === RESUME_DELEG) {
+          // 未注入 delegation 特性的兜底：保持核心运行时对 yield* 的兼容。
           if (resumeDeleg(vm, frame, isThrow, value)) return false;
         } else if (site === RESUME_DISPOSE) {
           // 释放阶段的异常按发生顺序追加，继续释放其余资源；正常完成则继续。
