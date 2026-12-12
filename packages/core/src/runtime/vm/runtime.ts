@@ -22,6 +22,7 @@ import type {
 } from "./types.js";
 
 import { pushFrame, makeGeneratorObject, run, runSync } from "./interpreter.js";
+import { ensureResourceManagementGlobals } from "./realm.js";
 import { delegationFeature } from "./features/delegation/index.js";
 import { resourcesFeature } from "./features/resources/index.js";
 
@@ -168,6 +169,9 @@ export class Runtime {
     this.module = module;
     this.globals =
       globals || (typeof globalThis !== "undefined" ? globalThis : {});
+    // using / await using 依赖 Symbol.dispose / Symbol.asyncDispose 与
+    // SuppressedError，而独立 realm 未必自带；缺失时在此补齐。
+    ensureResourceManagementGlobals(this.globals);
     this.importMeta = importMeta || {};
     this.importFn =
       importFn ||

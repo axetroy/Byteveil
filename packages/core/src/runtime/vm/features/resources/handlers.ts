@@ -55,8 +55,18 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
     const isAsync = ctx.reader.readOperand() === 1;
     const dispose = stPop(ctx.frame);
     const receiver = stPop(ctx.frame);
-    // using 初始化失败时资源未登记，清理阶段直接跳过。
-    if (dispose === undefined || dispose === null) return;
+    // using 初始化失败时资源未登记（槽位保持 undefined），清理阶段直接跳过。
+    if (dispose === undefined) return;
+    if (dispose === null) {
+      // 已登记但没有释放方法（资源为 null/undefined）：Dispose 的第 3 步
+      // 仍要对 async-dispose 执行 Await(undefined) —— 这是 `await using`
+      // 即便资源为空也要产生一次挂起的原因。
+      if (isAsync) {
+        ctx.suspend(RESUME_DISPOSE, undefined);
+        return "suspend";
+      }
+      return;
+    }
     let result: Value;
     try {
       if (isHandle(dispose)) {

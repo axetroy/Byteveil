@@ -1638,7 +1638,15 @@ export class IRBuilder {
   private loopFreshBindings(left: Node): BindingId[] {
     if (left.type !== "VariableDeclaration") return [];
     const kind = field(left, "kind");
-    if (kind !== "let" && kind !== "const") return [];
+    // using / await using 与 let 一样是词法绑定，for-of 每轮迭代都要换新单元，
+    // 否则闭包捕获的是同一个槽位，拿到的永远是最后一轮的值。
+    if (
+      kind !== "let" &&
+      kind !== "const" &&
+      kind !== "using" &&
+      kind !== "await using"
+    )
+      return [];
     const declarations = field(left, "declarations");
     const out: BindingId[] = [];
     const seen = new Set<BindingId>();
@@ -1706,13 +1714,32 @@ export class IRBuilder {
       }
       throw new Error("IR build error: loop variable missing binding");
     }
-    this.storeBinding(ref.binding, ref.depth, isDeclaration);
-    if (isDeclaration && left.type === "VariableDeclaration") {
-      const loopKind = String(field(left, "kind"));
-      if (loopKind === "using" || loopKind === "await using") {
-        this.emit({ op: "mark-const", binding: ref.binding });
-      }
+    const loopKind =
+      isDeclaration && left.type === "VariableDeclaration"
+        ? String(field(left, "kind"))
+        : "";
+    if (loopKind === "using" || loopKind === "await using") {
+      // for (using x of ...)：每轮的迭代值都是独立资源，需在**本轮**结束时释放。
+      // 栈顶是迭代值：先解析释放方法，再写入（全新的）绑定，最后登记到
+      // 循环体包裹的 using 作用域，由该作用域的 finally 逆序释放。
+      const resourceTemp = this.newTemp();
+      const methodTemp = this.newTemp();
+      this.emit({ op: "store-local", binding: resourceTemp });
+      this.emit({ op: "load-local", binding: resourceTemp });
+      this.emit({ op: "using", isAsync: loopKind === "await using" });
+      this.emit({ op: "store-local", binding: methodTemp });
+      this.emit({ op: "load-local", binding: resourceTemp });
+      this.storeBinding(ref.binding, ref.depth, isDeclaration);
+      this.emit({ op: "mark-const", binding: ref.binding });
+      const scope = this.usingScopeStack[this.usingScopeStack.length - 1];
+      scope?.push({
+        resource: resourceTemp,
+        method: methodTemp,
+        isAsync: loopKind === "await using",
+      });
+      return;
     }
+    this.storeBinding(ref.binding, ref.depth, isDeclaration);
   }
 
   private compileForIn(node: Node): void {
@@ -1939,10 +1966,10 @@ export class IRBuilder {
     this.terminate({ op: "jump", target: bodyBlock.id });
 
     this.start(bodyBlock.id);
-    // for-of 的 let/const 声明每轮迭代使用独立绑定，闭包捕获各自的值。
-    this.emitLoopFreshBindings(left);
-    this.emit({ op: "load-local", binding: valueTemp });
-    this.assignLoopTarget(left, left.type === "VariableDeclaration");
+    // for-of 的 let/const/using 声明每轮迭代使用独立绑定，闭包捕获各自的值。
+    const leftKind =
+      left.type === "VariableDeclaration" ? String(field(left, "kind")) : "";
+    const isUsingLoop = leftKind === "using" || leftKind === "await using";
 
     // break / return 退出循环体时关闭迭代器；continue 不关闭（仅在 finally 深度规则下跳过）。
     const closeThunk = () => {
@@ -1951,13 +1978,26 @@ export class IRBuilder {
     };
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(loopBlock.id);
+    // 迭代器的 finally 先入栈：using 作用域的释放 finally 会压在其上，
+    // 因此本轮资源总是先释放、再 IteratorClose，符合规范顺序。
     this.finallyStack.push({
       thunk: closeThunk,
       breakDepth: this.breakStack.length,
       continueDepth: this.continueStack.length - 1,
       handler: closeHandlerBlock.handler,
     });
-    this.compileStatement(body);
+    const runIterationBody = (): void => {
+      this.emitLoopFreshBindings(left);
+      this.emit({ op: "load-local", binding: valueTemp });
+      this.assignLoopTarget(left, left.type === "VariableDeclaration");
+      this.compileStatement(body);
+    };
+    if (isUsingLoop) {
+      // for (using x of ...)：每轮迭代是一个独立释放作用域，本轮结束即释放。
+      this.compileUsingScopeBody(runIterationBody);
+    } else {
+      runIterationBody();
+    }
     this.finallyStack.pop();
     this.breakStack.pop();
     this.continueStack.pop();
@@ -2089,6 +2129,12 @@ export class IRBuilder {
         else: falseTarget,
       });
       nextCheck = i + 1 < testCases.length ? falseTarget : null;
+    }
+
+    // 没有 case 子句（只有 default 或空 switch）：入口块还没有终结指令，
+    // 必须显式跳到 defaultOrExit，否则整个 switch 及其后续语句会被判为不可达。
+    if (testCases.length === 0 && !this.isClosed(this.current.id)) {
+      this.terminate({ op: "jump", target: defaultOrExit.id });
     }
 
     // 无匹配：跳 default 或 exit。
@@ -2586,6 +2632,15 @@ export class IRBuilder {
   ): void {
     const current = this.newTemp();
     const result = this.newTemp();
+    const existed = this.newTemp();
+
+    // ResolveBinding 在求值 LHS 时完成：先把「此刻是否可解析」记下来。
+    // 未解析引用（strict PutValue）无论右值是否顺带创建了同名属性都要抛错，
+    // 不能等到右值之后再看属性是否存在。
+    this.emit({ op: "push-const", value: name });
+    this.emit({ op: "load-global", name: "globalThis" });
+    this.emit({ op: "binary", operator: "in" });
+    this.emit({ op: "store-local", binding: existed });
 
     // 复合/逻辑赋值先读取（可能触发 getter 删除属性）；未解析引用在此抛错。
     if (operator !== "=") {
@@ -2593,8 +2648,6 @@ export class IRBuilder {
       this.emit({ op: "store-local", binding: current });
     }
 
-    // 先求值右值：`x = (delete globalThis.x, 1)` 的删除发生在 PutValue 之前，
-    // 存在性检查必须放在右值求值之后，否则会漏掉这次删除。
     if (operator === "=") {
       this.compileExpression(right);
     } else {
@@ -2604,10 +2657,13 @@ export class IRBuilder {
     }
     this.emit({ op: "store-local", binding: result });
 
-    // has = name in globalThis（PutValue 阶段）
+    // PutValue：existed && stillExists。已解析引用被右值删除时由 SetMutableBinding
+    // 复核（`x = (delete globalThis.x, 1)`），未解析引用直接抛错。
+    this.emit({ op: "load-local", binding: existed });
     this.emit({ op: "push-const", value: name });
     this.emit({ op: "load-global", name: "globalThis" });
     this.emit({ op: "binary", operator: "in" });
+    this.emit({ op: "binary", operator: "&" });
 
     const throwBlock = this.newBlock();
     const assignBlock = this.newBlock();
