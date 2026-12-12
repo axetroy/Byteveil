@@ -39,9 +39,9 @@ const DEFAULT_INVALID_FILE = join(ROOT, "tests", "test262", "invalid-list.txt");
 
 /**
  * with 语句：匹配语句位置的 with (，避免误伤 obj.with() 属性访问
- * 匹配：行首、分号、右大括号、换行符后的 with (
+ * 匹配：行首、分号、左右大括号、换行符后的 with (
  */
-const WITH_RE = /(^|[;}\n])\s*with\s*\(/;
+const WITH_RE = /(^|[;{}]|\n)\s*with\s*\(/;
 
 /**
  * eval() 调用：单词边界，避免误伤 1eval() 或 myeval()
@@ -107,26 +107,27 @@ function getBody(source) {
 function isExcluded(source) {
   const body = getBody(source);
 
+  // 先检查不支持的语法特征（不受解析成功与否影响）
+  // 注意：with 等 sloppy 模式语法在 module/严格模式下解析会失败，
+  // 因此必须在解析之前检查，否则会被误判为"保留的语法错误用例"。
+  if (WITH_RE.test(body)) return "with-statement";
+  if (EVAL_RE.test(body)) return "eval-call";
+  if (NEW_FUNC_RE.test(body)) return "new-function";
+  if (DECORATOR_RE.test(body)) return "decorator";
+  if (DYNAMIC_IMPORT_RE.test(body)) return "dynamic-import";
+
   try {
     parse(body, {
       ecmaVersion: "latest",
-      sourceType: "module",
-      locations: false,
+      sourceType: "script",
       allowReturnOutsideFunction: true,
-      allowImportExportEverywhere: true,
-      allowUndeclaredExports: true,
       allowAwaitOutsideFunction: true,
+      allowHashBang: true,
     });
-    // 解析成功，检查是否包含不支持的语法特征
-    if (WITH_RE.test(body)) return "with-statement";
-    if (EVAL_RE.test(body)) return "eval-call";
-    if (NEW_FUNC_RE.test(body)) return "new-function";
-    if (DECORATOR_RE.test(body)) return "decorator";
-    if (DYNAMIC_IMPORT_RE.test(body)) return "dynamic-import";
-    return null; // 解析成功，没有不支持的语法
+    return null; // 解析成功
   } catch (err) {
     // 解析失败（语法错误）—— 这些文件本身就是测试用例，
-    // VM 应该正确抛出语法错误，不应排除
+    // VM 应该正确抛出语法错误，不视为不支持语法，保留
     return null;
   }
 }
