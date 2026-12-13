@@ -1068,7 +1068,10 @@ OP_HANDLERS[38] = (ctx) => {
   {
     const f38 = ctx.r.readOperand();
     const isArrow38 = (ctx.module.functions[f38]!.flags & 8) !== 0;
-    ctx.rt.funcEnvByFid[f38] = ctx.frame.environment;
+    // 只有模块入口函数（fid 0）会被 nameToFunc 按名字全局解析，它的环境才需要
+    // 记在 funcEnvByFid 上供递归自引用。此前每个闭包创建都写一次数字键，
+    // 会让这个 Record 的元素存储反复增长；改成只对 fid 0 写。
+    if (f38 === 0) ctx.rt.funcEnvByFid[0] = ctx.frame.environment;
     const handle38 = ctx.rt.makeFunction(
       f38,
       ctx.frame.environment,

@@ -1072,6 +1072,31 @@ const METHOD_WRAPPERS: readonly WrapperFactory[] = [
 也小幅下降——所有句柄现在共享稳定的 map，`callee.functionId` / `callee.brand`
 这类字段读取不再落到慢对象上。
 
+#### 11.2.3 实参数组：小参数个数用字面量取，惰性拷贝不划算
+
+每次 `CALL` 都要把实参从操作数栈搬到一个数组里（帧要按位置填参数槽，`arguments` /
+rest 也要它）。原先的实现是 `new Array(n)` + `Object.setPrototypeOf(null)` + 逐槽写入：
+`new Array(n)` 是 HOLEY，零原型只用来避免逐槽写入时沿原型链撞上 `Array.prototype`
+上的数字 setter（Test262 有这类用例）。
+
+改为**参数个数 ≤ 4 时按个数写数组字面量**：字面量的索引由引擎按 `CreateDataProperty`
+安装，不经过 `[[Set]]`，因此既不需要零原型、又能保持 PACKED 元素。实测
+`closure-capture` 5000 轮：622 → 528 ms（−15%），其余场景无回退。
+
+顺带验证了「**惰性拷贝**」（`CALL` 只把 `栈 + 起始下标` 交给帧，等函数真读
+`arguments` 才落成数组）的上限：给 dist 打补丁跳过整个数组构造后只再快约 1%
+（528 → 532 ms，噪声内）。也就是说小数组分配本身已接近免费，为它增加两个帧字段
+和一个取值辅助函数不划算——**不采用**。
+
+同样的道理，`MAKE_CLOSURE` 里 `funcEnvByFid[fid] = frame.environment` 原先每个闭包
+创建都写一次数字键，而这个表只服务模块入口函数（`fid 0`）的按名字全局解析
+（`nameToFunc` 只注册入口函数）。改为 `fid === 0` 才写：`closure-capture`
+528 → 503 ms（−5%）。
+
+两项合计，`bench-suite` 的 `closure-capture` 614 → 496 ms（−19%）、`recursive-fib`
+2021 → 1687 ms、`deep-recursion` 353 → 300 ms，基准总计 5089 → 4486 ms；其余场景在
+噪声内（本机单次运行抖动约 ±10%，基线取两轮里更好的一轮）。
+
 ### 11.3 解释器骨架
 
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：

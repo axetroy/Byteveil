@@ -75,12 +75,16 @@ export function stPeek(f: VMFrame): Value {
 /**
  * 取走栈顶 n 个值（保持原顺序），等价于旧实现的 stack.splice(sp - n, n)。
  *
- * 返回值保持**零原型**：new Array(n) 是 HOLEY 数组，普通原型下逐槽写入会沿
- * 原型链查找，被用户在 Array.prototype 上安装的只读数字属性拦截（Test262 有
- * 此用例）；零原型下写入只创建自有属性。不恢复 Array.prototype 是因为
- * Reflect.apply / Reflect.construct 都只要求 array-like，不要求真数组；省掉
- * 第二次 setPrototypeOf（微基准 5e6 次约省 40%）。真正需要数组方法 / 迭代的
- * 地方（REST、arguments 构造）在各自指令里按需转换。
+ * 参数个数 ≤ 4 时用**数组字面量**直接取：字面量的索引由引擎按
+ * CreateDataProperty 安装，不经过 [[Set]]，因此既不会被用户在
+ * Array.prototype 上安装的只读数字属性 / setter 拦截（Test262 有这类用例），
+ * 又能保持 PACKED 元素。比 `new Array(n)`（HOLEY）再 setPrototypeOf(null) +
+ * 逐槽写入快一档；实测闭包场景 −15%（argv 每个 CALL 都要建一个）。
+ *
+ * 更大的 n 维持零原型 + 逐槽写入：new Array(n) 是 HOLEY，普通原型下逐槽写入
+ * 会走 [[Set]] 并沿原型链查找，必须靠零原型规避。这两个分支语义等价——
+ * 返回值只作为 array-like 传给 pushFrame / 宿主内建，真正的数组方法与迭代
+ * 由 REST、arguments 构造按需转换。
  */
 export function stTakeTop(f: VMFrame, n: number): Value[] {
   const base = f.sp - n;
@@ -88,27 +92,45 @@ export function stTakeTop(f: VMFrame, n: number): Value[] {
     throw new Error("Byteveil VM: operand stack underflow");
   }
   f.sp = base;
-  if (n === 0) return [];
   const stack = f.stack;
+  switch (n) {
+    case 0:
+      return [];
+    case 1:
+      return [stack[base]!];
+    case 2:
+      return [stack[base]!, stack[base + 1]!];
+    case 3:
+      return [stack[base]!, stack[base + 1]!, stack[base + 2]!];
+    case 4:
+      return [
+        stack[base]!,
+        stack[base + 1]!,
+        stack[base + 2]!,
+        stack[base + 3]!,
+      ];
+  }
   const out: Value[] = new Array(n);
   Object.setPrototypeOf(out, null);
   for (let i = 0; i < n; i++) out[i] = stack[base + i]!;
   return out;
 }
 
-/** 把零原型的 array-like 转成可迭代的真数组（仅在 REST / arguments 等需要时调用）。 */
+/** 把 stTakeTop 给出的 array-like 转成可迭代的真数组（仅在 REST / arguments 等需要时调用）。 */
 export function toIterableArgs(args: Value[]): Value[] {
   return Array.prototype.slice.call(args) as Value[];
 }
 
 /**
- * 取走栈顶 n 个值并返回**真数组**（恢复 Array.prototype）。
+ * 取走栈顶 n 个值并返回**真数组**。
  * 只用于会把结果暴露给用户的场景（MAKE_ARRAY）：用户数组必须有 Array.prototype。
- * 内部使用（CALL/参数/对象字面量）用 {@link stTakeTop} 的零原型结果即可。
+ * 内部使用（CALL/参数/对象字面量）用 {@link stTakeTop} 的结果即可：它只被当作
+ * array-like 读，原型是 null 还是 Array.prototype 都不影响语义。
  */
 export function stTakeTopArray(f: VMFrame, n: number): Value[] {
   const out = stTakeTop(f, n);
-  if (n !== 0) Object.setPrototypeOf(out, Array.prototype);
+  // ≤4 个实参时 stTakeTop 返回的已经是带 Array.prototype 的字面量数组，无需再设。
+  if (n > 4) Object.setPrototypeOf(out, Array.prototype);
   return out;
 }
 
@@ -197,8 +219,9 @@ export function makeArgumentsObject(
   const hasMapping =
     !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
 
-  // args 来自 stTakeTop，保持零原型（省一次 setPrototypeOf）。只有需要
-  // 真正的 arguments exotic 对象时才转成可迭代数组，普通对象分支只按下标读。
+  // args 来自 stTakeTop：小参数个数是真数组，更多时是零原型数组，两者都只按
+  // 下标与 length 读。只有需要真正的 arguments exotic 对象时才转成可迭代数组，
+  // 普通对象分支只按下标读。
   let object: Value;
   if (hasMapping) {
     // 使用真正的非严格 arguments exotic 对象作为基底，保留 slice/迭代/toString

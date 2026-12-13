@@ -219,7 +219,11 @@ export class Runtime {
    * `undefined` 表示尚未解析，`null` 表示该 realm 还没有词法绑定（不创建属性）。
    */
   globalLexCache: Map<string, Cell> | null | undefined;
-  // NFE（命名函数表达式）按名称引用时复用创建时捕获的环境，避免 env 丢失。
+  /**
+   * 模块入口函数（fid 0）被自身按名字引用时，复用创建时捕获的环境，
+   * 避免 env 丢失。只有 fid 0 会被 nameToFunc 按名字解析，因此只有它写入
+   * （见 MAKE_CLOSURE 处理器）——其余 fid 永远不读。
+   */
   funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
   /**
    * 全局函数引用缓存：`LOAD_GLOBAL` 命中函数名时，同一 (环境, 函数体) 只建一个

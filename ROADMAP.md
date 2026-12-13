@@ -237,6 +237,14 @@ update-numeric; store-local` → `inc-local`）。
     时才补一次 `length`。只去掉其中一个只快 5%，两个都去掉快 30%（closure-capture），
     见 DESIGN §11.2.2。基准 `closure-capture` 770 → 614 ms（**−20%**），
     `object-property-access` 14.9 → 9.0 ms、`conditional-branch` 10.9 → 8.0 ms。
+  - **实参数组取值**：每次 `CALL` 的 `argv` 由 `new Array(n)` + 零原型 + 逐槽写入
+    改为「≤4 个实参用数组字面量」（字面量索引走 `CreateDataProperty`，不需要零原型、
+    PACKED），`closure-capture` 622 → 528 ms（−15%）。同时把 `MAKE_CLOSURE` 的
+    `funcEnvByFid[fid]` 写入收敛成只对模块入口函数写（该表只服务入口函数的按名字
+    解析），再降 5% 到 503 ms。**已证伪：`CALL` 惰性拷贝实参**——给 dist 打补丁跳过
+    整个 `argv` 构造只再快约 1%，小数组分配已接近免费，为此加两个帧字段不划算，
+    见 DESIGN §11.2.3。基准（`bench-suite`）`closure-capture` 614 → 496 ms（−19%）、
+    `recursive-fib` 2021 → 1687 ms，基准总计 5089 → 4486 ms。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
     主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。

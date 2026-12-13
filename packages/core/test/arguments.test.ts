@@ -20,6 +20,21 @@ describe("arguments 对象", () => {
     expectVM(src, "f", 2, [1, 2]);
   });
 
+  it("实参跨过 4 个的边界（字面量取值与回退取值两条路径）", () => {
+    // stTakeTop 对 ≤4 个实参用数组字面量、>4 用零原型数组，两条路径的
+    // array-like 语义必须一致：长度、下标、超形参的额外实参都不能丢。
+    const src = `function f(a) {
+      return arguments.length + ":" + arguments[2] + ":" + arguments[4];
+    }`;
+    expectVM(src, "f", "4:2:undefined", [0, 1, 2, 3]);
+    expectVM(src, "f", "5:2:4", [0, 1, 2, 3, 4]);
+  });
+
+  it("rest 参数跨过 4 个实参时仍完整", () => {
+    const src = `function f(a, ...rest) { return rest.length + ":" + rest[3]; }`;
+    expectVM(src, "f", "4:4", [0, 1, 2, 3, 4]);
+  });
+
   it("遍历 arguments 求和", () => {
     const src = `
       function f() {
