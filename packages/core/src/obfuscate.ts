@@ -159,7 +159,10 @@ export interface ObfuscateResult {
    * 是否注入了运行时 import 取决于 `emitRuntimeImport` / `inlineRuntime`。
    */
   readonly code: string;
-  /** 编译诊断：`BYV100` 汇总成功数量，`BYV101` 回退原生，`BYV102` 无候选。 */
+  /**
+   * 编译诊断：`BYV100` 汇总成功数量，`BYV101` 回退原生，`BYV102` 无候选，
+   * `BYV103` 命中动态代码，`BYV104` 目标已包含在外层虚拟化范围内。
+   */
   readonly diagnostics: Diagnostic[];
   /** 产物实际需要的运行时特性（供插件选择精简运行时入口）。 */
   readonly runtimeFeatures: RuntimeFeatureSet;
@@ -559,9 +562,18 @@ export function obfuscate(
 
   for (const target of candidates) {
     // 嵌套函数会随外层函数一并编译，不能重复替换重叠的源码范围。
-    if (
-      builds.some((b) => target.start < b.edit.end && b.edit.start < target.end)
-    ) {
+    // 这种情况下也要给出诊断：目标确实被虚拟化了，只是覆盖它的外层在跑。
+    const covering = builds.find(
+      (b) => target.start < b.edit.end && b.edit.start < target.end,
+    );
+    if (covering) {
+      diagnostics.push(
+        info(
+          "BYV104",
+          `函数 "${functionName(target)}" 位于已虚拟化的外层函数 "${covering.name}" 内，随外层一并受保护，未重复处理`,
+          { start: target.start, end: target.end },
+        ),
+      );
       continue;
     }
     try {

@@ -268,10 +268,19 @@ const counts = {
   failed: 0,
 };
 const statusCounts = {};
+/** 目录 → 通过数：总数断言看不出「哪一类语义退化了」，这里按目录留快照。 */
+const passByDirectory = new Map();
+const directoryOf = (rel) => {
+  const parts = rel.split("/");
+  return parts.length >= 3 ? parts.slice(0, 2).join("/") : parts[0];
+};
 for (const r of results) {
   statusCounts[r.status] = (statusCounts[r.status] ?? 0) + 1;
-  if (r.status === "pass") counts.pass++;
-  else counts.failed++;
+  if (r.status === "pass") {
+    counts.pass++;
+    const dir = directoryOf(r.rel);
+    passByDirectory.set(dir, (passByDirectory.get(dir) ?? 0) + 1);
+  } else counts.failed++;
 }
 const failures = results.filter((r) => r.status !== "pass");
 
@@ -358,6 +367,22 @@ if (baseline) {
       `\n[REGRESSION] Test262 pass 回退: ${basePass} → ${curPass} ` +
         `(减少 ${basePass - curPass})`,
     );
+    // 目录级快照：直接指出是哪一类语义退化了，而不是只给一个总数。
+    const baseDirs = baseline?.directories ?? {};
+    const lost = [];
+    for (const [dir, baseCount] of Object.entries(baseDirs)) {
+      const cur = passByDirectory.get(dir) ?? 0;
+      if (cur < baseCount) lost.push({ dir, base: baseCount, cur });
+    }
+    if (lost.length > 0) {
+      lost.sort((a, b) => b.base - b.cur - (a.base - a.cur));
+      console.error("  回退的目录：");
+      for (const { dir, base, cur } of lost.slice(0, 20)) {
+        console.error(`    ${dir.padEnd(38)} ${base} → ${cur}（-${base - cur}）`);
+      }
+    } else {
+      console.error("  目录级快照未发现差异（可能是用例总数变化导致的位移）。");
+    }
   }
 }
 
@@ -369,6 +394,10 @@ if (updateBaselineFile) {
       pass: counts.pass,
       failed: counts.failed,
     },
+    // 每个目录的通过数：总数不变但语义在某一类之间互换时也能被看见。
+    directories: Object.fromEntries(
+      [...passByDirectory].sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+    ),
   };
   writeFileSync(updateBaselineFile, JSON.stringify(baselinePayload, null, 2));
   console.log(`基线已写入：${updateBaselineFile}`);

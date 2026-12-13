@@ -8,8 +8,12 @@ export interface Diagnostic {
   readonly end?: number;
 }
 
-export function info(code: string, message: string): Diagnostic {
-  return { severity: "info", code, message };
+export function info(
+  code: string,
+  message: string,
+  range?: { start: number; end: number },
+): Diagnostic {
+  return { severity: "info", code, message, ...range };
 }
 
 export function warning(

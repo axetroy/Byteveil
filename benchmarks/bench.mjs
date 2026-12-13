@@ -6,8 +6,8 @@
 
 import {
   compile,
+  createExecutor,
   obfuscate,
-  executeFunction,
 } from "../packages/core/dist/index.js";
 
 const src = `function sum(n) { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }`;
@@ -31,8 +31,10 @@ start = performance.now();
 for (let i = 0; i < RUN_ITERS; i++) native(ARG);
 const nativeMs = performance.now() - start;
 
+// 用执行器复用同一个运行时：测的是 VM 执行成本，而不是「序列化 + 建运行时」。
+const executor = createExecutor(module);
 start = performance.now();
-for (let i = 0; i < RUN_ITERS; i++) executeFunction(module, 0, { args: [ARG] });
+for (let i = 0; i < RUN_ITERS; i++) executor.call(0, [ARG]);
 const vmMs = performance.now() - start;
 
 console.log(

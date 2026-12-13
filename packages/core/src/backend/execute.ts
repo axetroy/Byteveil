@@ -60,12 +60,24 @@ function defaultImportFn(): Promise<unknown> {
   throw new Error("Byteveil VM: dynamic import is not configured");
 }
 
-/** 在指定模块中执行某个函数。async 入口返回 Promise，同步入口返回值。 */
-export function executeFunction(
+/** 可重复调用的执行器：模块只序列化、只解码一次，之后复用同一个运行时实例。 */
+export interface Executor {
+  /** 调用模块中的某个函数；`async` 入口返回 Promise，同步入口返回值。 */
+  call(functionId: number, args?: unknown[], thisValue?: unknown): unknown;
+}
+
+/**
+ * 为一个模块创建执行器。
+ *
+ * 与 {@link executeFunction} 的区别只在生命周期：执行器持有同一个运行时实例，
+ * 适合「同一模块反复调用」（基准测试、批量求值）。代价是 VM 侧的全局词法绑定
+ * 与模板缓存会在多次调用间保留——需要每次调用都从干净状态开始的场景（例如
+ * 顶层 `let` 的重复声明检查）应改用 `executeFunction`。
+ */
+export function createExecutor(
   module: BytecodeModule,
-  functionId: number,
   options: ExecuteOptions = {},
-): unknown {
+): Executor {
   if (module.functions.length === 0) {
     throw new ByteveilError("Byteveil VM: module has no executable function");
   }
@@ -74,7 +86,28 @@ export function executeFunction(
     importMeta: options.importMeta ?? {},
     importFn: options.importFn ?? defaultImportFn,
   });
-  return rt.call(functionId, options.args ?? [], options.thisValue);
+  return {
+    call: (functionId, args = [], thisValue) =>
+      rt.call(functionId, args, thisValue),
+  };
+}
+
+/**
+ * 在指定模块中执行某个函数。async 入口返回 Promise，同步入口返回值。
+ *
+ * 每次调用都会序列化模块并新建运行时，因此调用之间不共享任何 VM 状态；
+ * 需要反复调用同一模块时改用 {@link createExecutor}。
+ */
+export function executeFunction(
+  module: BytecodeModule,
+  functionId: number,
+  options: ExecuteOptions = {},
+): unknown {
+  return createExecutor(module, options).call(
+    functionId,
+    options.args ?? [],
+    options.thisValue,
+  );
 }
 
 /** 执行模块入口函数（函数 #0）。 */

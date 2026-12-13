@@ -108,6 +108,7 @@ export type {
 
 export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
+  createExecutor,
   execute,
   executeFunction,
   isVMFunctionHandle,
@@ -115,6 +116,7 @@ export {
 } from "./backend/execute.js";
 export type {
   ExecuteOptions,
+  Executor,
   ImportFn,
   VMFunctionHandle,
 } from "./backend/execute.js";
