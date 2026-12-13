@@ -526,6 +526,10 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
 
     this.start(bodyBlock.id);
+    // 循环体块内的 let/const 若被闭包捕获，每轮迭代换新 Cell（块作用域语义）。
+    const bodyNodeWhile = asNode(field(node, "body"));
+    if (bodyNodeWhile)
+      this.emitFreshBindings(this.blockFreshBindings(bodyNodeWhile));
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(testBlock.id);
     if (label)
@@ -552,6 +556,10 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.terminate({ op: "jump", target: bodyBlock.id });
 
     this.start(bodyBlock.id);
+    // 同 while：块内被捕获的 let/const 每轮换新 Cell。
+    const bodyNodeDoWhile = asNode(field(node, "body"));
+    if (bodyNodeDoWhile)
+      this.emitFreshBindings(this.blockFreshBindings(bodyNodeDoWhile));
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(testBlock.id);
     if (label)
@@ -889,6 +897,10 @@ export abstract class StatementBuilder extends ClassBuilder {
     }
 
     this.start(bodyBlock.id);
+    // 循环体块内的 let/const 若被闭包捕获，每轮迭代都要换新 Cell：
+    // JS 每次进入块创建独立 Environment Record，闭包应捕获各自那一轮的值。
+    const bodyNode = asNode(field(node, "body"));
+    if (bodyNode) this.emitFreshBindings(this.blockFreshBindings(bodyNode));
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
     if (label)

@@ -572,6 +572,65 @@ export abstract class PatternBuilder extends BuilderBase {
   }
 
   /**
+   * 收集循环体块内直接声明、且被嵌套函数捕获的 let/const 绑定。
+   *
+   * JS 语义：每次进入块都创建新的 Environment Record，块内的 `let x` 每轮
+   * 迭代都是新绑定；闭包捕获各自那一轮的值。VM 的 Cell 按帧一次性分配，
+   * 需要在循环体入口用 REFRESH_BINDING 给这些绑定换新 Cell。
+   * 不进入嵌套函数体（那些是独立的帧，有自己的 Cell）。
+   */
+  blockFreshBindings(body: Node): BindingId[] {
+    const out: BindingId[] = [];
+    const seen = new Set<BindingId>();
+    const addById = (b: BindingId) => {
+      if (this.analyzed.bindings.get(b)?.captured && !seen.has(b)) {
+        seen.add(b);
+        out.push(b);
+      }
+    };
+    const add = (id: Node) => {
+      const ref = this.analyzed.references.get(id);
+      if (ref) addById(ref.binding);
+    };
+    const visit = (node: Node | undefined) => {
+      if (!node || typeof node !== "object") return;
+      switch (node.type) {
+        case "BlockStatement": {
+          const stmts = field(node, "body");
+          if (Array.isArray(stmts)) for (const s of stmts) visit(asNode(s));
+          return;
+        }
+        case "VariableDeclaration": {
+          const kind = field(node, "kind");
+          if (kind !== "let" && kind !== "const") return;
+          const decls = field(node, "declarations");
+          if (Array.isArray(decls)) {
+            for (const d of decls) {
+              const id = asNode(field(asNode(d)!, "id"));
+              if (!id) continue;
+              const pattern = this.analyzed.declarationPatterns.get(id);
+              if (pattern) this.collectPatternBindings(pattern, addById);
+              else add(id);
+            }
+          }
+          return;
+        }
+        // 嵌套函数 / 类有独立帧，不扫描其内部声明。
+        case "FunctionDeclaration":
+        case "FunctionExpression":
+        case "ArrowFunctionExpression":
+        case "ClassDeclaration":
+        case "ClassExpression":
+          return;
+        default:
+          return;
+      }
+    };
+    visit(body);
+    return out;
+  }
+
+  /**
    * 在循环体入口刷新 let/const 循环变量绑定。
    *
    * 换新 Cell 的唯一目的是让**此前创建的闭包**各自捕获本轮的值；没有嵌套函数
@@ -582,6 +641,13 @@ export abstract class PatternBuilder extends BuilderBase {
   emitLoopFreshBindings(left: Node): void {
     for (const binding of this.loopFreshBindings(left)) {
       if (!this.analyzed.bindings.get(binding)?.captured) continue;
+      this.emit({ op: "refresh-binding", binding });
+    }
+  }
+
+  /** 对给定的绑定集合发射 REFRESH_BINDING（调用方保证只含被捕获者）。 */
+  emitFreshBindings(bindings: readonly BindingId[]): void {
+    for (const binding of bindings) {
       this.emit({ op: "refresh-binding", binding });
     }
   }

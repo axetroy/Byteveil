@@ -147,4 +147,52 @@ describe("循环变量绑定刷新", () => {
       [[5, 6, 7]],
     );
   });
+
+  // 循环体块内直接声明的 let/const 也属块作用域：每次迭代都是新绑定，
+  // 闭包应捕获各自那一轮的值。此前 VM 的 Cell 按帧一次性分配，所有迭代
+  // 共享同一槽，闭包拿到的都是最后一轮的值（回归测试）。
+  it("循环体块内声明的 let 被闭包捕获时按迭代隔离", () => {
+    expectVMMatchesNative(
+      `function f(n) {
+        const r = [];
+        for (let i = 0; i < n; i++) { let x = i; r.push(() => x); }
+        return r.map((g) => g()).join(',');
+      }`,
+      "f",
+      [4],
+    );
+    expectVMMatchesNative(
+      `function f(n) {
+        const r = [];
+        let i = 0;
+        while (i < n) { let x = i; r.push(() => x); i++; }
+        return r.map((g) => g()).join(',');
+      }`,
+      "f",
+      [4],
+    );
+    expectVMMatchesNative(
+      `function f(n) {
+        const r = [];
+        let i = 0;
+        do { let x = i; r.push(() => x); i++; } while (i < n);
+        return r.map((g) => g()).join(',');
+      }`,
+      "f",
+      [4],
+    );
+    // 块内 let 也被闭包写入时，各轮互不影响。
+    expectVMMatchesNative(
+      `function f(n) {
+        const r = [];
+        for (let i = 0; i < n; i++) {
+          let x = i;
+          r.push((v) => { x += v; return x; });
+        }
+        return r.map((g) => g(10)).join(',');
+      }`,
+      "f",
+      [4],
+    );
+  });
 });
