@@ -31,6 +31,7 @@ import { collectRuntimeFeatures, emptyRuntimeFeatures } from "./features.js";
 import type { RuntimeFeatureSet } from "./features.js";
 import {
   compileFunctionNode,
+  compileFunctionNodes,
   functionName,
   hasUseStrictDirective,
 } from "./compile.js";
@@ -143,6 +144,13 @@ export interface ObfuscateOptions {
    * @default false
    */
   globalCode?: boolean;
+  /**
+   * 产物聚合粒度。`"module"` 会把同一文件里的多个目标编进**同一个模块**：
+   * 共享一份常量池、一张函数表与一个运行时实例（`createRuntime` 只调用一次）。
+   * 目标无法编译时退回逐个编译，以便按函数粒度回退并定位失败者。
+   * @default "function"
+   */
+  aggregate?: "function" | "module";
   /** 字节码层的可选混淆项。 */
   obfuscation?: {
     /**
@@ -250,11 +258,17 @@ function stripExportStatements(source: string): string {
 }
 
 /** 单个目标函数的构建结果（尚未拼装成最终产物）。 */
+/** 一份运行时实例：一个变量名 + 一坨载荷。多目标聚合时被共享。 */
+interface RuntimeInstance {
+  readonly runtimeVar: string;
+  readonly bytes: Uint8Array;
+}
+
 interface TargetBuild {
   readonly name: string;
   readonly edit: SourceEdit;
-  readonly runtimeVar: string;
-  readonly bytes: Uint8Array;
+  /** 该目标的包装器调用哪份运行时实例。 */
+  readonly instance: RuntimeInstance;
   readonly usesImportMeta: boolean;
   readonly usesImportFn: boolean;
   readonly features: RuntimeFeatureSet;
@@ -465,15 +479,7 @@ function buildTarget(
     );
     module = compiled.module;
     strict = compiled.ir.strict;
-    if (
-      options.obfuscation?.constantPoolShuffle &&
-      options.seed !== undefined
-    ) {
-      module = permuteConstantPool(module, options.seed);
-    }
-    // Opcode 随机化种子随容器一起下发，运行时据此还原物理→逻辑映射。
-    module = { ...module, seed: options.seed ?? 0 };
-    bytes = serialize(module, { compression: options.compression === true });
+    bytes = serializeModule(module, options);
   }
 
   const features = collectRuntimeFeatures(module);
@@ -496,12 +502,74 @@ function buildTarget(
   return {
     name,
     edit: { start: target.start, end: target.end, replacement: wrapper },
-    runtimeVar,
-    bytes,
+    instance: { runtimeVar, bytes },
     usesImportMeta: used.has(OP.LOAD_IMPORT_META),
     usesImportFn: used.has(OP.DYNAMIC_IMPORT),
     features,
   };
+}
+
+/** 把整份载荷压成一次序列化所需的字节（含常量池置换与种子下发）。 */
+function serializeModule(
+  module: BytecodeModule,
+  options: ObfuscateOptions,
+): Uint8Array {
+  let prepared = module;
+  if (options.obfuscation?.constantPoolShuffle && options.seed !== undefined) {
+    prepared = permuteConstantPool(prepared, options.seed);
+  }
+  // Opcode 随机化种子随容器一起下发，运行时据此还原物理→逻辑映射。
+  prepared = { ...prepared, seed: options.seed ?? 0 };
+  return serialize(prepared, { compression: options.compression === true });
+}
+
+/**
+ * 多目标聚合：把 `targets` 的全部函数树编译进一个模块，共享一份载荷与运行时实例。
+ *
+ * 各目标的编号空间由 `relocateFunctionGroups` 分开，函数表下标即包装器的调用号。
+ */
+function buildAggregate(
+  source: string,
+  targets: readonly FunctionLikeNode[],
+  options: ObfuscateOptions,
+  ast: ProgramNode,
+  usedNames: Set<string>,
+): TargetBuild[] {
+  const compiled = compileFunctionNodes(
+    targets,
+    hasUseStrictDirective(ast),
+    options.globalCode === true,
+  );
+  const bytes = serializeModule(compiled.module, options);
+  const features = collectRuntimeFeatures(compiled.module);
+  const used = collectUsedOpcodes(compiled.module);
+
+  let runtimeVar = "__byteveil";
+  let nextIdx = 1;
+  while (usedNames.has(runtimeVar)) {
+    runtimeVar = `__byteveil${nextIdx}`;
+    nextIdx++;
+  }
+  const instance: RuntimeInstance = { runtimeVar, bytes };
+
+  return compiled.targets.map((unit, index) => {
+    const target = targets[index]!;
+    const wrapper = makeWrapper(
+      target,
+      unit.functionId,
+      source,
+      runtimeVar,
+      unit.strict,
+    );
+    return {
+      name: unit.name,
+      edit: { start: target.start, end: target.end, replacement: wrapper },
+      instance,
+      usesImportMeta: used.has(OP.LOAD_IMPORT_META),
+      usesImportFn: used.has(OP.DYNAMIC_IMPORT),
+      features,
+    };
+  });
 }
 
 /** 合并多个目标的特性集合（任一目标需要即视为需要）。 */
@@ -560,35 +628,76 @@ export function obfuscate(
   const diagnostics: Diagnostic[] = [];
   const builds: TargetBuild[] = [];
 
-  for (const target of candidates) {
-    // 嵌套函数会随外层函数一并编译，不能重复替换重叠的源码范围。
-    // 这种情况下也要给出诊断：目标确实被虚拟化了，只是覆盖它的外层在跑。
-    const covering = builds.find(
-      (b) => target.start < b.edit.end && b.edit.start < target.end,
-    );
-    if (covering) {
-      diagnostics.push(
-        info(
-          "BYV104",
-          `函数 "${functionName(target)}" 位于已虚拟化的外层函数 "${covering.name}" 内，随外层一并受保护，未重复处理`,
-          { start: target.start, end: target.end },
-        ),
+  // 聚合粒度：多个目标合进一份模块与一份运行时实例。
+  // 聚合失败时退回逐个编译，这样错误能落到具体函数上，`fallback: "native"`
+  // 也仍然只回退失败的那个。
+  if (
+    (options.aggregate ?? "function") === "module" &&
+    !options.bytecode &&
+    candidates.length > 1
+  ) {
+    const roots: FunctionLikeNode[] = [];
+    const nested: FunctionLikeNode[] = [];
+    for (const target of candidates) {
+      const covering = roots.find(
+        (root) => target.start < root.end && root.start < target.end,
       );
-      continue;
+      if (covering) {
+        nested.push(target);
+        continue;
+      }
+      roots.push(target);
     }
-    try {
-      builds.push(
-        buildTarget(source, target, options, ast, builds.length, usedNames),
+    if (roots.length > 1) {
+      try {
+        builds.push(...buildAggregate(source, roots, options, ast, usedNames));
+        for (const target of nested) {
+          diagnostics.push(
+            info(
+              "BYV104",
+              `函数 "${functionName(target)}" 位于已虚拟化的外层函数内，随外层一并受保护，未重复处理`,
+              { start: target.start, end: target.end },
+            ),
+          );
+        }
+      } catch (err) {
+        builds.length = 0;
+        if (fallback === "error") throw err;
+      }
+    }
+  }
+
+  if (builds.length === 0) {
+    for (const target of candidates) {
+      // 嵌套函数会随外层函数一并编译，不能重复替换重叠的源码范围。
+      // 这种情况下也要给出诊断：目标确实被虚拟化了，只是覆盖它的外层在跑。
+      const covering = builds.find(
+        (b) => target.start < b.edit.end && b.edit.start < target.end,
       );
-    } catch (err) {
-      diagnostics.push(
-        warning(
-          "BYV101",
-          `函数 "${functionName(target)}" 无法虚拟化，已保留原生: ${String(err)}`,
-          { start: target.start, end: target.end },
-        ),
-      );
-      if (fallback === "error") throw err;
+      if (covering) {
+        diagnostics.push(
+          info(
+            "BYV104",
+            `函数 "${functionName(target)}" 位于已虚拟化的外层函数 "${covering.name}" 内，随外层一并受保护，未重复处理`,
+            { start: target.start, end: target.end },
+          ),
+        );
+        continue;
+      }
+      try {
+        builds.push(
+          buildTarget(source, target, options, ast, builds.length, usedNames),
+        );
+      } catch (err) {
+        diagnostics.push(
+          warning(
+            "BYV101",
+            `函数 "${functionName(target)}" 无法虚拟化，已保留原生: ${String(err)}`,
+            { start: target.start, end: target.end },
+          ),
+        );
+        if (fallback === "error") throw err;
+      }
     }
   }
 
@@ -673,13 +782,15 @@ return createRuntime;
     createRuntimeRef = "__bv_createRuntime";
   }
 
+  // 同一份运行时实例只初始化一次：聚合模式下多个目标共享同一个实例。
+  const instances = [...new Set(builds.map((b) => b.instance))];
   const runtimeSource =
     inlinePrefix +
     importLine +
     globalsInit +
     runtimeOptionsLine +
-    builds
-      .map((b) => {
+    instances
+      .map((instance) => {
         if (hasCreateRuntimeBinding) {
           // 源码中已有 createRuntime 绑定，不自动生成 __byteveil =
           // createRuntime(...) 行，避免与源码中的导入冲突。用户需要
@@ -687,7 +798,7 @@ return createRuntime;
           return `// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`;
         }
         return (
-          `var ${b.runtimeVar}=${createRuntimeRef}(${toBytecodeLiteral(b.bytes)}` +
+          `var ${instance.runtimeVar}=${createRuntimeRef}(${toBytecodeLiteral(instance.bytes)}` +
           `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`
         );
       })

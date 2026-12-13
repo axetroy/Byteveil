@@ -32,20 +32,21 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 
 ### Options
 
-| Option                            | Default              | Description                                                       |
-| --------------------------------- | -------------------- | ----------------------------------------------------------------- |
-| `sourceType`                      | `"module"`           | `"script"` or `"module"`                                          |
-| `ecmaVersion`                     | `"latest"`           | ECMAScript version passed to the parser                           |
-| `functionName`                    | —                    | Virtualize only the named function                                |
-| `format`                          | `"module"`           | `"module"` or `"iife"`                                            |
-| `seed`                            | `0`                  | Opcode randomization seed; the same seed reproduces the mapping   |
-| `fallback`                        | `"error"`            | `"native"` keeps uncompilable functions; `"error"` throws         |
-| `runtimeSpecifier`                | `"byteveil/runtime"` | Runtime module specifier used for the injected import             |
-| `emitRuntimeImport`               | `false`              | Emit the runtime `import` (only with `format: "module"`)          |
-| `bytecode`                        | —                    | Supply serialized bytecode and skip source compilation            |
-| `functionId`                      | `0`                  | Entry function id when using external bytecode                    |
-| `compression`                     | `false`              | LZSS-compress the container payload when it actually gets smaller |
-| `obfuscation.constantPoolShuffle` | `false`              | Shuffle the constant pool together with `seed`                    |
+| Option                            | Default              | Description                                                                       |
+| --------------------------------- | -------------------- | --------------------------------------------------------------------------------- |
+| `sourceType`                      | `"module"`           | `"script"` or `"module"`                                                          |
+| `ecmaVersion`                     | `"latest"`           | ECMAScript version passed to the parser                                           |
+| `functionName`                    | —                    | Virtualize only the named function                                                |
+| `format`                          | `"module"`           | `"module"` or `"iife"`                                                            |
+| `seed`                            | `0`                  | Opcode randomization seed; the same seed reproduces the mapping                   |
+| `fallback`                        | `"error"`            | `"native"` keeps uncompilable functions; `"error"` throws                         |
+| `runtimeSpecifier`                | `"byteveil/runtime"` | Runtime module specifier used for the injected import                             |
+| `emitRuntimeImport`               | `false`              | Emit the runtime `import` (only with `format: "module"`)                          |
+| `bytecode`                        | —                    | Supply serialized bytecode and skip source compilation                            |
+| `functionId`                      | `0`                  | Entry function id when using external bytecode                                    |
+| `compression`                     | `false`              | LZSS-compress the container payload when it actually gets smaller                 |
+| `aggregate`                       | `"function"`         | `"module"` merges targets into one module with a shared pool and runtime instance |
+| `obfuscation.constantPoolShuffle` | `false`              | Shuffle the constant pool together with `seed`                                    |
 
 ### Result
 

@@ -174,8 +174,20 @@ export type {
 } from "./ir/nodes.js";
 
 export { compileIR, compileFunctionIRs } from "./backend/bytecode/compiler.js";
-export { compile, compileFunctionNode, functionName } from "./compile.js";
-export type { CompileOptions, CompileResult } from "./compile.js";
+export {
+  compile,
+  compileFunctionNode,
+  compileFunctionNodes,
+  functionName,
+} from "./compile.js";
+export type {
+  CompileGroupResult,
+  CompileOptions,
+  CompiledTarget,
+  CompileResult,
+} from "./compile.js";
+export { relocateFunctionGroups } from "./ir/relocate.js";
+export type { RelocationResult } from "./ir/relocate.js";
 
 // —— M3：源码替换与自包含输出 ——
 export { applyEdits } from "./backend/output/source-patcher.js";

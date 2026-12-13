@@ -25,7 +25,7 @@ import {
 } from "./nodes.js";
 
 /** 单个函数内可用的临时槽位数上限（ID 分配按 id * 0x10000 划分空间）。 */
-const MAX_TEMP_SLOTS = 0x10000;
+export const MAX_TEMP_SLOTS = 0x10000;
 
 /** 临时绑定判定：ID 落在 IR 构建期分配的区间内。 */
 function isTempBinding(id: BindingId): boolean {

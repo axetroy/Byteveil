@@ -45,6 +45,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 | `bytecode`                        | —                    | 直接提供已序列化字节码，跳过源码编译（配合 `functionId`）     |
 | `functionId`                      | `0`                  | 使用外部字节码时的入口函数编号                                |
 | `compression`                     | `false`              | 对容器载荷使用 LZSS 压缩，仅在确实变小时采用                  |
+| `aggregate`                       | `"function"`         | `"module"` 把多个目标合进同一模块，共享常量池与一份运行时实例 |
 | `obfuscation.constantPoolShuffle` | `false`              | 配合 `seed` 扰动常量池布局                                    |
 
 ### 返回值
