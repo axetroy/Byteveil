@@ -1,71 +1,87 @@
 {
-  "generatedAt": "2026-12-13T10:24:49.314Z",
+  "generatedAt": "2026-12-13T12:25:39.309Z",
   "compileIters": 100,
   "runIters": 5000,
   "results": [
     {
       "name": "arithmetic-sum",
-      "compileMs": 0.1064,
+      "compileMs": 0.1869,
       "outputBytes": 206,
-      "nativeMs": 1.844,
-      "vmMs": 442.955,
-      "slowdown": 240.19
+      "nativeMs": 2.267,
+      "vmMs": 295.58,
+      "vmMad": 3.235,
+      "vmSamples": [335.601, 295.58, 292.345],
+      "slowdown": 130.37
     },
     {
       "name": "object-property-access",
-      "compileMs": 0.0599,
+      "compileMs": 0.1008,
       "outputBytes": 212,
-      "nativeMs": 0.121,
-      "vmMs": 54.945,
-      "slowdown": 453.72
+      "nativeMs": 0.1,
+      "vmMs": 60.697,
+      "vmMad": 0.838,
+      "vmSamples": [59.859, 61.78, 60.697],
+      "slowdown": 607.58
     },
     {
       "name": "array-sum",
-      "compileMs": 0.0679,
+      "compileMs": 0.1074,
       "outputBytes": 235,
-      "nativeMs": 0.296,
-      "vmMs": 157.373,
-      "slowdown": 531.49
+      "nativeMs": 0.333,
+      "vmMs": 152.343,
+      "vmMad": 1.048,
+      "vmSamples": [151.295, 163.046, 152.343],
+      "slowdown": 457.76
     },
     {
       "name": "nested-loop",
-      "compileMs": 0.1136,
+      "compileMs": 0.1522,
       "outputBytes": 241,
-      "nativeMs": 6.023,
-      "vmMs": 1424.973,
-      "slowdown": 236.58
+      "nativeMs": 5.972,
+      "vmMs": 989.13,
+      "vmMad": 15.927,
+      "vmSamples": [1018.434, 989.13, 973.203],
+      "slowdown": 165.63
     },
     {
       "name": "string-concat",
-      "compileMs": 0.0822,
+      "compileMs": 0.0719,
       "outputBytes": 221,
-      "nativeMs": 1.495,
-      "vmMs": 112.489,
-      "slowdown": 75.23
+      "nativeMs": 1.728,
+      "vmMs": 95.363,
+      "vmMad": 1.685,
+      "vmSamples": [89.215, 97.049, 95.363],
+      "slowdown": 55.19
     },
     {
       "name": "recursive-fib",
-      "compileMs": 0.0665,
+      "compileMs": 0.068,
       "outputBytes": 210,
-      "nativeMs": 5.369,
-      "vmMs": 2190.189,
-      "slowdown": 407.9
+      "nativeMs": 5.627,
+      "vmMs": 2212.952,
+      "vmMad": 94.024,
+      "vmSamples": [2344.231, 2118.928, 2212.952],
+      "slowdown": 393.29
     },
     {
       "name": "conditional-branch",
-      "compileMs": 0.0362,
+      "compileMs": 0.051,
       "outputBytes": 186,
-      "nativeMs": 0.062,
-      "vmMs": 53.201,
-      "slowdown": 856.71
+      "nativeMs": 0.068,
+      "vmMs": 54.379,
+      "vmMad": 1.543,
+      "vmSamples": [55.922, 52.342, 54.379],
+      "slowdown": 796.18
     },
     {
       "name": "logical-ops",
-      "compileMs": 0.0582,
+      "compileMs": 0.0745,
       "outputBytes": 211,
-      "nativeMs": 0.079,
-      "vmMs": 51.229,
-      "slowdown": 645.21
+      "nativeMs": 0.106,
+      "vmMs": 54.16,
+      "vmMad": 0.136,
+      "vmSamples": [54.025, 56.197, 54.16],
+      "slowdown": 512.88
     }
   ]
 }

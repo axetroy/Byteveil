@@ -85,6 +85,25 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+/**
+ * 中位绝对偏差（MAD）：衡量采样噪声，比均值/标准差更抗离群点。
+ * 基准的短场景（native 仅 0.09ms）vmMs 常波动 10–18%，固定 10% 阈值会误报；
+ * 用 MAD 乘一个系数作为噪声带，只有超出它的增长才算真实回退。
+ */
+function mad(values) {
+  if (values.length === 0) return 0;
+  const m = median(values);
+  const deviations = values.map((v) => Math.abs(v - m));
+  return median(deviations);
+}
+
+// 门禁参数：绝对下限吸收极短场景的抖动；相对阈值用于稳定场景；
+// MAD 倍数把「本轮采样自身的噪声」计入容差。三者取最大值。
+const REGRESSION_ABS_FLOOR_MS = 2;
+const REGRESSION_REL = 0.15;
+const REGRESSION_MAD_MULT = 3;
+const SUSPICIOUS_REL = 0.1;
+
 function benchScenario(scenario) {
   const { name, src, fn, args } = scenario;
 
@@ -128,6 +147,7 @@ function benchScenario(scenario) {
     vmSamples.push(performance.now() - start);
   }
   const vmMs = median(vmSamples);
+  const vmMad = mad(vmSamples);
 
   const slowdown = nativeMs > 0 ? vmMs / nativeMs : 0;
 
@@ -137,6 +157,8 @@ function benchScenario(scenario) {
     outputBytes,
     nativeMs,
     vmMs,
+    vmMad,
+    vmSamples,
     slowdown,
   };
 }
@@ -200,6 +222,8 @@ async function main() {
         outputBytes: r.outputBytes,
         nativeMs: Number(r.nativeMs.toFixed(3)),
         vmMs: Number(r.vmMs.toFixed(3)),
+        vmMad: Number(r.vmMad.toFixed(3)),
+        vmSamples: r.vmSamples.map((v) => Number(v.toFixed(3))),
         slowdown: Number(r.slowdown.toFixed(2)),
       })),
     };
@@ -215,21 +239,45 @@ async function main() {
       const base = JSON.parse(raw);
       console.log(`\n基线比对（${base.generatedAt}）：`);
       let regressed = false;
+      let suspicious = 0;
       for (const r of results) {
         const b = base.results.find((x) => x.name === r.name);
         if (!b) continue;
         const compileRatio = r.compileMs / b.compileMs;
         const vmRatio = r.vmMs / b.vmMs;
-        // 仅对 VM 执行时间判定回退（compileMs 微秒级测量噪声大）。
-        const flag = vmRatio > 1.1 ? "  [REGRESSION]" : "";
-        if (flag) regressed = true;
+        const delta = r.vmMs - b.vmMs;
+
+        // 噪声带：本轮 MAD 与基线 MAD 取较大者，避免某一轮偶然的低噪声
+        // 把正常抖动误判为回退。旧基线无 vmMad 时用当前 MAD。
+        const noise = REGRESSION_MAD_MULT * Math.max(r.vmMad, b.vmMad ?? 0);
+        const tolerance = Math.max(
+          REGRESSION_ABS_FLOOR_MS, // 极短场景的绝对抖动下限
+          b.vmMs * REGRESSION_REL, // 稳定场景的相对阈值
+          noise, // 采样噪声带
+        );
+        // 只增不减：VM 执行时间变慢才算回退（compileMs 微秒级噪声大，不参与）。
+        let flag = "";
+        if (delta > tolerance) {
+          flag = "  [REGRESSION]";
+          regressed = true;
+        } else if (
+          delta > Math.max(REGRESSION_ABS_FLOOR_MS, b.vmMs * SUSPICIOUS_REL)
+        ) {
+          flag = "  [suspicious]";
+          suspicious++;
+        }
         console.log(
           `  ${r.name.padEnd(24)} compile x${compileRatio.toFixed(2)} ` +
-            `vm x${vmRatio.toFixed(2)}${flag}`,
+            `vm x${vmRatio.toFixed(2)} (tol ${tolerance.toFixed(1)}ms)${flag}`,
+        );
+      }
+      if (suspicious > 0) {
+        console.log(
+          `\n${suspicious} 个场景落在噪声带内（suspicious），未判为回退。`,
         );
       }
       if (regressed) {
-        console.error("\n检测到性能回退。");
+        console.error("\n检测到性能回退（超出噪声带）。");
         process.exit(1);
       }
     } catch {
