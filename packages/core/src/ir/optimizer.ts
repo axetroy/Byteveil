@@ -39,6 +39,7 @@ function simplifyBlock(
       const current = input[i]!;
       const next = input[i + 1];
       const third = input[i + 2];
+      const fourth = input[i + 3];
 
       // `push-const a; push-const b; binary op` → `push-const (a op b)`
       if (
@@ -184,6 +185,31 @@ function simplifyBlock(
           second: next.binding,
         });
         i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `load-local b; to-numeric; update-numeric d; store-local b` → `inc-local b d`
+      //
+      // 这是结果被丢弃的 `b++` / `++b`（语句位置）的固定形状：先读、ToNumeric、
+      // ±1、写回同一个槽。四条指令 8 字节、四次分发合成为一条 2 字节指令，是
+      // `for (let i = 0; …; i++)` 里最值钱的一条融合。
+      //
+      // 语义必须逐项照搬：读时的 TDZ 检查在前，ToNumeric 可能抛错，落槽时的
+      // 常量 / NFE 检查在后——顺序换了就会改变抛错时机。
+      if (
+        current.op === "load-local" &&
+        next?.op === "to-numeric" &&
+        third?.op === "update-numeric" &&
+        fourth?.op === "store-local" &&
+        fourth.binding === current.binding
+      ) {
+        output.push({
+          op: "inc-local",
+          binding: current.binding,
+          delta: third.delta,
+        });
+        i += 3;
         changed = true;
         continue;
       }

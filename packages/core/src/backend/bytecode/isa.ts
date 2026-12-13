@@ -195,6 +195,17 @@ export const OP = {
   RESOLVE_GLOBAL: 134,
   /** 弹出值写入全局名并压回：优先写全局属性，找不到属性但存在 realm 的全局词法绑定时写该绑定。 */
   SET_GLOBAL_REF: 135,
+  /**
+   * 局部槽自增：把「读取 → ToNumeric → +1 → 写回」合成一条指令，无栈效应。
+   *
+   * 只用于**结果被丢弃**的 `x++` / `++x`（语句位置的更新表达式）。这是
+   * `for (let i = 0; …; i++)` 的固定形状：原先要 4 条指令
+   * （`LOAD_LOCAL` / `TO_NUMERIC` / `INC_NUMERIC` / `STORE_LOCAL`，8 字节），
+   * 合成后 1 条指令 2 字节。
+   */
+  INC_LOCAL: 136,
+  /** 局部槽自减，语义与 INC_LOCAL 对称。 */
+  DEC_LOCAL: 137,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -471,6 +482,8 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   },
   [OP.RESOLVE_GLOBAL]: { name: "RESOLVE_GLOBAL", operand: "name" },
   [OP.SET_GLOBAL_REF]: { name: "SET_GLOBAL_REF", operand: "name" },
+  [OP.INC_LOCAL]: { name: "INC_LOCAL", operand: "slot" },
+  [OP.DEC_LOCAL]: { name: "DEC_LOCAL", operand: "slot" },
 };
 
 /**

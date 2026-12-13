@@ -89,6 +89,7 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.binding;
     case "copy-local":
       return instruction.target;
+    case "inc-local":
     case "init-fn-name":
     case "refresh-binding":
     case "mark-tdz":

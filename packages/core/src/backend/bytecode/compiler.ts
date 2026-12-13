@@ -309,6 +309,12 @@ function emitInstruction(
     case "update-numeric":
       builder.updateNumeric(instruction.delta);
       return;
+    case "inc-local":
+      builder.incLocal(
+        requireSlot(slotOf, instruction.binding),
+        instruction.delta,
+      );
+      return;
     case "load-template-cache":
       builder.loadTemplateCache(instruction.site);
       return;

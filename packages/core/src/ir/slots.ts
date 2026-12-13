@@ -42,6 +42,9 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
   switch (instruction.op) {
     case "store-local":
       return { defs: [instruction.binding], uses: [] };
+    case "inc-local":
+      // 读改写同槽：既是定义也是使用，否则槽位复用会把仍被读取的临时槽回收。
+      return { defs: [instruction.binding], uses: [instruction.binding] };
     case "copy-local":
       return { defs: [instruction.target], uses: [instruction.source] };
     case "load-local":
@@ -191,6 +194,7 @@ function rewriteInstruction(
 ): IRInstruction {
   switch (instruction.op) {
     case "store-local":
+    case "inc-local":
       return { ...instruction, binding: remap(instruction.binding) };
     case "load-local":
     case "load-local-optional":

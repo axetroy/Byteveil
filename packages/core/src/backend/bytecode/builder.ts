@@ -355,6 +355,12 @@ export class BytecodeBuilder {
     this.emit(delta === 1 ? OP.INC_NUMERIC : OP.DEC_NUMERIC);
     return this;
   }
+  /** 结果被丢弃的槽位自增/自减（`for (…; i++)` 的融合形式）。 */
+  incLocal(slot: number, delta: 1 | -1): this {
+    this.emit(delta === 1 ? OP.INC_LOCAL : OP.DEC_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
   loadTemplateCache(site: number): this {
     this.emit(OP.LOAD_TEMPLATE_CACHE);
     this.emitOperand(this.addConstant(site));

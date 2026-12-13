@@ -63,7 +63,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 检查 frame.disposeError，若有值则抛出
     case "refresh-binding":
     case "mark-tdz":
-      return 0;
+    case "inc-local":
+      return 0; // 自增/自减整条指令读写同一槽位，栈上不留值
     case "declare-global-var":
       return 0; // 仅在全局对象上创建/收紧属性，不影响操作数栈
     case "declare-global-lex":
@@ -227,6 +228,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
   for (const block of ir.blocks) {
     for (const instruction of block.instructions) {
       if (instruction.op === "load-local" || instruction.op === "store-local") {
+        assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "inc-local") {
         assertBinding(instruction.binding, `块 ${block.id}`);
       }
       if (instruction.op === "mark-const") {
@@ -421,6 +425,13 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               issues.push({ block: b.id, binding: ins.source });
             }
             current.add(ins.target);
+            break;
+          case "inc-local":
+            // 读改写同一个槽：既要检查「读之前已定义」，也要把槽位标为已定义。
+            if (!current.has(ins.binding)) {
+              issues.push({ block: b.id, binding: ins.binding });
+            }
+            current.add(ins.binding);
             break;
           case "store-local":
           case "init-binding":

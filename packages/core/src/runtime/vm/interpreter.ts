@@ -310,6 +310,48 @@ OP_HANDLERS[135] = (ctx) => {
   stPush(ctx.frame, value135);
 };
 
+OP_HANDLERS[136] = (ctx) => {
+  incLocalSlot(ctx, 1);
+};
+
+OP_HANDLERS[137] = (ctx) => {
+  incLocalSlot(ctx, -1);
+};
+
+/**
+ * INC_LOCAL / DEC_LOCAL：结果被丢弃的 `x++` / `x--`。
+ *
+ * 等价于 `LOAD_LOCAL s; TO_NUMERIC; INC_NUMERIC|DEC_NUMERIC; STORE_LOCAL s`，
+ * 检查顺序必须完全一致：读时的 TDZ 检查在前，`ToNumeric` 可能抛错，落槽时的
+ * 常量 / NFE 检查在后。顺序换了就会改变抛错时机（例如常量被赋值的 TypeError
+ * 必须在 ToNumeric 之后才抛）。
+ */
+function incLocalSlot(ctx: OpDispatchContext, delta: 1 | -1): void {
+  const cell = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+  if (!cell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const value = toNumeric(cell.value);
+  const next: Value =
+    typeof value === "bigint"
+      ? value + (delta === 1 ? 1n : -1n)
+      : value + delta;
+  // 落槽检查，与 STORE_LOCAL 一致。TDZ 分支不可达：上面已确认已初始化。
+  if (cell.constant === true) {
+    throw new TypeError("Assignment to constant variable");
+  }
+  if (cell.fnNameBinding === true) {
+    if (ctx.frame.strict) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    return;
+  }
+  cell.value = next;
+  cell.initialized = true;
+}
+
 /**
  * realm 全局词法环境的存储键。
  *

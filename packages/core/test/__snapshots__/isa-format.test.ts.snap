@@ -134,5 +134,7 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数种类 / 归
 132 PREPARE_REF_KEY none core
 133 INIT_PRIV_STATIC slot classes
 134 RESOLVE_GLOBAL name core
-135 SET_GLOBAL_REF name core"
+135 SET_GLOBAL_REF name core
+136 INC_LOCAL slot core
+137 DEC_LOCAL slot core"
 `;

@@ -85,6 +85,7 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "mark-tdz":
     case "init-binding":
     case "init-fn-name":
+    case "inc-local":
       return [instruction.binding];
     case "add-locals":
     case "sub-locals":
@@ -177,6 +178,8 @@ function remapInstruction(
     case "init-binding":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "init-fn-name":
+      return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "inc-local":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "add-locals":
       return {

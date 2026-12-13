@@ -158,6 +158,17 @@ export type IRInstruction =
   | { readonly op: "prepare-ref-key" }
   | { readonly op: "to-numeric" }
   | { readonly op: "update-numeric"; readonly delta: 1 | -1 }
+  /**
+   * 结果被丢弃的 `slot++` / `slot--`：读取 → ToNumeric → ±1 → 写回，无栈效应。
+   *
+   * 由 `load-local; to-numeric; update-numeric; store-local`（同槽）在优化器里
+   * 融合而来，是 `for (let i = 0; …; i++)` 的固定形状。
+   */
+  | {
+      readonly op: "inc-local";
+      readonly binding: BindingId;
+      readonly delta: 1 | -1;
+    }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
   | { readonly op: "make-template-object" }
