@@ -1,0 +1,34 @@
+/**
+ * 基本块后继的唯一真源。
+ *
+ * 绝大多数控制流由终结符表达，但 `cmp-branch` 是一条**带出边的指令**（比较为假
+ * 时跳到它的 `target`），所以「这个块能到哪」不能再只看终结符。活跃性分析、
+ * 不可达块消除、验证器都要问同一个问题，答案必须只有一处，否则某一条 pass
+ * 漏掉指令级出边，就会把仍被跳转到的块当成不可达删掉、或把仍被读取的临时槽
+ * 判成死值。
+ */
+
+import type { BasicBlock, BlockId } from "./nodes.js";
+
+/** 指令级出边：块内最后一条指令若自带条件跳转，它的目标也是一条正常后继。 */
+export function instructionTargets(block: BasicBlock): BlockId[] {
+  const last = block.instructions[block.instructions.length - 1];
+  return last !== undefined && last.op === "cmp-branch" ? [last.target] : [];
+}
+
+/** 正常控制流后继（不含异常 / finally 处理器入口）。 */
+export function controlSuccessors(block: BasicBlock): BlockId[] {
+  const out = instructionTargets(block);
+  const term = block.terminator;
+  if (term.op === "jump") out.push(term.target);
+  else if (term.op === "branch") out.push(term.then, term.else);
+  return out;
+}
+
+/** 全部后继：正常控制流 + 异常处理器 + finally 清理处理器。 */
+export function blockSuccessors(block: BasicBlock): BlockId[] {
+  const out = controlSuccessors(block);
+  if (block.handler !== undefined) out.push(block.handler);
+  if (block.finallyHandler !== undefined) out.push(block.finallyHandler);
+  return out;
+}

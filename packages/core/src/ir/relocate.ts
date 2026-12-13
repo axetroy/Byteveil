@@ -91,6 +91,7 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "sub-locals":
     case "mul-locals":
     case "load-local2":
+    case "cmp-branch":
       return [instruction.first, instruction.second];
     case "copy-local":
       return [instruction.source, instruction.target];
@@ -200,6 +201,9 @@ function remapInstruction(
         second: mapBinding(instruction.second),
       };
     case "load-local2":
+    case "cmp-branch":
+      // `cmp-branch` 的块目标不属于任何需要平移的命名空间：块编号是函数内的，
+      // 重定位只搬函数 / 绑定 / 私有名。
       return {
         ...instruction,
         first: mapBinding(instruction.first),

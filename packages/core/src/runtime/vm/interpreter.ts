@@ -318,6 +318,111 @@ OP_HANDLERS[137] = (ctx) => {
   incLocalSlot(ctx, -1);
 };
 
+// CMP_*_LOCALS_SHORT：两槽比较，为假时短跳转。
+OP_HANDLERS[138] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left < right);
+};
+
+OP_HANDLERS[140] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left > right);
+};
+
+OP_HANDLERS[142] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left <= right);
+};
+
+OP_HANDLERS[144] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left >= right);
+};
+
+OP_HANDLERS[146] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left === right);
+};
+
+OP_HANDLERS[148] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left !== right);
+};
+
+OP_HANDLERS[150] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left == right);
+};
+
+OP_HANDLERS[152] = (ctx) => {
+  compareLocalsShort(ctx, (left, right) => left != right);
+};
+
+// 同族的绝对跳转形态：短偏移越界时由 build() 升格而来。
+OP_HANDLERS[139] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left < right);
+};
+
+OP_HANDLERS[141] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left > right);
+};
+
+OP_HANDLERS[143] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left <= right);
+};
+
+OP_HANDLERS[145] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left >= right);
+};
+
+OP_HANDLERS[147] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left === right);
+};
+
+OP_HANDLERS[149] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left !== right);
+};
+
+OP_HANDLERS[151] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left == right);
+};
+
+OP_HANDLERS[153] = (ctx) => {
+  compareLocalsLong(ctx, (left, right) => left != right);
+};
+
+/**
+ * CMP_*_LOCALS_SHORT：读两个槽位比较，结果为假时按 i8 相对偏移跳转。
+ *
+ * 等价于 `LOAD_LOCAL2 a b; <cmp>; JUMP_IF_FALSE_SHORT`，求值顺序逐项照搬：
+ * 两个槽位的 TDZ 检查在前（任一无初始化即抛 ReferenceError），比较本身可能
+ * 调用用户代码（`valueOf` / `toString`），最后才按布尔结果决定跳转。
+ */
+function compareLocalsShort(
+  ctx: OpDispatchContext,
+  compare: (left: Value, right: Value) => boolean,
+): void {
+  const first = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+  const second = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+  if (!first.initialized || !second.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const rel = (ctx.r.readU8() << 24) >> 24;
+  if (!compare(first.value, second.value)) ctx.r.pos = ctx.r.pos + rel;
+}
+
+/** 同族的绝对跳转形态：偏移为 u16 / u32 绝对目标。 */
+function compareLocalsLong(
+  ctx: OpDispatchContext,
+  compare: (left: Value, right: Value) => boolean,
+): void {
+  const first = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+  const second = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+  if (!first.initialized || !second.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const target =
+    ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
+  if (!compare(first.value, second.value)) ctx.r.pos = target;
+}
+
 /**
  * INC_LOCAL / DEC_LOCAL：结果被丢弃的 `x++` / `x--`。
  *

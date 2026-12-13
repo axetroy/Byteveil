@@ -46,6 +46,15 @@ export type BinaryOperator =
 
 export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void" | "~";
 
+/**
+ * 可融合进条件跳转的比较运算符。
+ *
+ * 只收比较运算符：它们的结果恒为布尔值，且 `binary` 的实现就是 JS 原生运算符，
+ * 融合时按同一顺序求值即可复现语义。`in` / `instanceof` 不走这条路径。
+ */
+export type CompareOperator =
+  "<" | ">" | "<=" | ">=" | "===" | "!==" | "==" | "!=";
+
 export type IRInstruction =
   | { readonly op: "push-const"; readonly value: Constant }
   | { readonly op: "push-undefined" }
@@ -136,6 +145,24 @@ export type IRInstruction =
     }
   | { readonly op: "set-property" }
   | { readonly op: "binary"; readonly operator: BinaryOperator }
+  /**
+   * 两个槽位比较 + 条件跳转：「`first op second` 为假时跳到 `target`，为真时
+   * 落到终结符指定的块」。
+   *
+   * 由 `load-local2 a b; binary op` + `branch` 终结符在优化器里融合而来，是
+   * `for (…; i < n; …)` / `if (a === b)` 的固定形状。融合后节拍从「两次装载
+   * + 比较 + 条件跳转」压到一条指令，字节从 6 降到 4。
+   *
+   * 这是一条**带出边**的指令：基本块的正常后继包含 `target`，参见
+   * `ir/successors.ts`。终结符只表达「比较为真」那一半的控制流。
+   */
+  | {
+      readonly op: "cmp-branch";
+      readonly operator: CompareOperator;
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly target: BlockId;
+    }
   | {
       readonly op: "binary-const";
       readonly operator: BinaryOperator;

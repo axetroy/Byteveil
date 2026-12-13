@@ -641,6 +641,32 @@ IR 定型后跑两遍：`propagateConstants`（数据流）→ `optimizeFunction
 **死存储删除**：常量传播把某临时槽的读全部消掉后，写它的 `store-local` 只剩
 丢弃语义，换成栈效应相同的 `pop` 交给窥孔清理。
 
+**比较 + 条件跳转融合**（`cmp-branch`）：块尾的 `load-local2 a b; binary <` 加上
+`branch` 终结符，是 `for (…; i < n; …)` / `if (a === b)` 的固定形状。三段展开是
+
+```
+LOAD_LOCAL2 a b     3 字节
+LT                  1 字节
+JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
+```
+
+融合后是一条 `cmp-branch a b target`（4 字节、一次分发），比较结果不再经过操作数
+栈，`branch` 终结符也退化成「比较为真」那一半的 `jump`。运算符只收比较类
+（`< > <= >= === !== == !=`）：它们的结果恒为布尔值，融合不改变可观察行为；两侧
+操作数是槽位而非常量/属性读取，所以形状判定只看两条指令，不需要额外的栈高度条件
+（`binary` 只吃栈顶两个值，块内更早压入的中间值摸不到）。
+
+这条指令**自带一条出边**（比较为假时跳到 `target`），于是「这个块能到哪」不能
+只看终结符：活跃性分析、不可达块消除、验证器栈深度传播、未初始化读分析都要问
+同一个问题。答案只在 `ir/successors.ts` 一处给出（`controlSuccessors` 不含异常
+处理器，`blockSuccessors` 含）。漏掉这条出边会把仍被跳转到的块当成不可达删掉，
+或把仍被读取的临时槽判成死值——这类错误不会立刻崩，只会偶发地错，所以后继
+必须有单一真源。
+
+编码上短偏移（i8）优先，越界时由 `build()` 的松弛逻辑升格为绝对跳转形态。带前置
+操作数的融合指令不能再用「opcode 就在操作数前一个字节」这个假设，`Fixup` 因此多了
+显式的 `opcodePos`。
+
 #### 为什么没有 CSE / 循环不变量外提
 
 不是没做，是**在 JS 语义与当前 IR 形态下收益恒为非正**：
@@ -714,6 +740,19 @@ IR 定型后跑两遍：`propagateConstants`（数据流）→ `optimizeFunction
 | `HALT` | 无 | 结束顶层 VM 程序 |
 
 指令表是逻辑 ISA。实际物理 Opcode 数字由构建期映射产生，不能让编译器前端直接硬编码混淆后的编号。
+
+上表是首版的最小集合，**唯一真源始终是 `backend/bytecode/isa.ts`**（编号、操作数
+种类、归属特性都在那里）。后续为削减分发次数补入的融合指令族，语义都是几条基础
+指令的固定组合，压缩的是编码与分发而不是语义：
+
+| 族 | 展开形态 | 融合后 |
+|---|---|---|
+| `ADD/SUB/MUL_LOCALS` | `LOAD_LOCAL2 a b; ADD/SUB/MUL` | 1 条 3 字节 |
+| `INC_LOCAL` / `DEC_LOCAL` | `LOAD_LOCAL s; TO_NUMERIC; INC/DEC_NUMERIC; STORE_LOCAL s` | 1 条 2 字节 |
+| `CMP_*_LOCALS(_SHORT)` | `LOAD_LOCAL2 a b; LT/GT/…; JUMP_IF_FALSE_SHORT` | 1 条 4 字节（含条件跳转） |
+
+带 `_SHORT` 后缀的是 i8 相对偏移形态，越界时升格为不带后缀的绝对跳转形态；
+两种形态共享同一套求值顺序（TDZ 检查 → 可能调用用户代码的比较 → 按结果跳转）。
 
 ### 9.3 调用约定
 
@@ -1029,6 +1068,10 @@ function execute(code: Uint8Array, constants: unknown[]): unknown {
 - 真正贵的是**语义上不必要的指令**，而不是分发方式。删掉一条本不该发射的
   `REFRESH_BINDING`，等于同时省掉一次分发、一次 cells 数组复制和一次 Cell 分配，
   收益是 25% 的执行时间——这类改动优先级永远高于调度器微调。
+- 顺着同一思路做的两条融合：`INC_LOCAL` / `DEC_LOCAL`（`for` 的更新表达式，
+  4 条指令 8 字节 → 1 条 2 字节）与 `CMP_*_LOCALS`（循环条件，3 条指令 6 字节 →
+  1 条 4 字节）。`sum(1000)` × 2000 次调用累计从 489 ms 降到 ~185 ms（2.6×），
+  单次循环体的分发次数从 10 降到 5。**省一条指令的分发，比换一种分发方式更值钱。**
 
 ### 11.5 宿主互操作
 
@@ -1285,6 +1328,10 @@ byteveil/
 │   │       │   ├── builder.ts          # IRBuilder（函数入口与收尾）
 │   │       │   ├── builder/           # 分层实现：types / helpers / base / patterns /
 │   │       │   │                      # expressions / classes / statements
+│   │       │   ├── successors.ts       # 基本块后继（含 cmp-branch 的指令级出边）
+│   │       │   ├── optimizer.ts        # 窥孔融合 / 折叠 / 跳转线索化
+│   │       │   ├── constant-prop.ts    # 常量传播与死存储
+│   │       │   ├── slots.ts            # 临时槽位复用
 │   │       │   ├── cfg.ts
 │   │       │   └── verifier.ts
 │   │       ├── backend/            # 后端：IR → 字节码 → 产物

@@ -193,6 +193,12 @@ node tests/test262/runner.mjs --filter <相关目录>
     （4 条 8 字节）融合成一条 2 字节指令，在优化器里做（`load-local; to-numeric;
 update-numeric; store-local` → `inc-local`）。
   - 两条合计：基准 `vmMs` 489 → 220（**2.22×**），`sum` 的载荷 218 B → 206 B。
+  - **`CMP_*_LOCALS(_SHORT)`（编号 138–153）**：把循环条件
+    `LOAD_LOCAL2 a b; LT; JUMP_IF_FALSE_SHORT`（3 条 6 字节、三次分发）融合成一条
+    带条件跳转的指令（4 字节、一次分发）。融合跨越了终结符：比较结果不再上栈，
+    `branch` 退化成「比较为真」那一半的 `jump`。8 个比较运算符各配短/长两种偏移形态。
+  - 三条合计：`vmMs` 489 → ~185（**2.64×**），`sum` 的循环体（条件 → 回跳）
+    从 10 条指令降到 5 条、13 字节。
 - 剩余空间：每条指令的解释成本仍约 10 ns（`step` 自身占 63%）。再往下需要动
   「每指令重取 frame / reader」与「`readOperand` 的位宽分支」，属于执行循环的
   结构性改写，风险明显高于前两项，需单独一轮。

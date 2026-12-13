@@ -27,6 +27,7 @@ import type { BindingId } from "../analysis/binding.js";
 import type { Constant } from "../backend/bytecode/container.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { foldConstantBinary } from "./fold.js";
+import { blockSuccessors } from "./successors.js";
 import {
   TEMP_BINDING_BASE,
   type BasicBlock,
@@ -59,17 +60,6 @@ function safeConstant(value: Constant): Constant | undefined {
 /** 只跟踪临时绑定（永不被捕获）。 */
 function isTemp(id: BindingId): boolean {
   return id >= TEMP_BINDING_BASE;
-}
-
-/** 后继块：正常跳转 + 异常 / finally 处理器。 */
-function successors(block: BasicBlock): BlockId[] {
-  const out: BlockId[] = [];
-  const term = block.terminator;
-  if (term.op === "jump") out.push(term.target);
-  else if (term.op === "branch") out.push(term.then, term.else);
-  if (block.handler !== undefined) out.push(block.handler);
-  if (block.finallyHandler !== undefined) out.push(block.finallyHandler);
-  return out;
 }
 
 /** 进入块时被丢弃的处理器块（异常可能从块内任意点抛出）。 */
@@ -281,7 +271,7 @@ function blockInputs(
 
   const preds = new Map<BlockId, BlockId[]>();
   for (const block of blocks) {
-    for (const next of successors(block)) {
+    for (const next of blockSuccessors(block)) {
       const list = preds.get(next) ?? [];
       list.push(block.id);
       preds.set(next, list);
@@ -342,6 +332,7 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "add-locals":
         case "sub-locals":
         case "mul-locals":
+        case "cmp-branch":
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);
           break;

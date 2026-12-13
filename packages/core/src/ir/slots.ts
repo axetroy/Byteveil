@@ -23,6 +23,7 @@ import {
   type FunctionIR,
   type IRInstruction,
 } from "./nodes.js";
+import { blockSuccessors } from "./successors.js";
 
 /** 单个函数内可用的临时槽位数上限（ID 分配按 id * 0x10000 划分空间）。 */
 export const MAX_TEMP_SLOTS = 0x10000;
@@ -54,6 +55,7 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "add-locals":
     case "sub-locals":
     case "mul-locals":
+    case "cmp-branch":
       return {
         defs: [],
         uses: [instruction.first, instruction.second],
@@ -65,13 +67,7 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
 
 /** 基本块的后继块：正常跳转目标、异常处理器与 finally 清理处理器。 */
 function successors(block: BasicBlock): BlockId[] {
-  const out: BlockId[] = [];
-  const term = block.terminator;
-  if (term.op === "jump") out.push(term.target);
-  else if (term.op === "branch") out.push(term.then, term.else);
-  if (block.handler !== undefined) out.push(block.handler);
-  if (block.finallyHandler !== undefined) out.push(block.finallyHandler);
-  return out;
+  return blockSuccessors(block);
 }
 
 /** 块级活跃性数据流（只跟踪临时绑定）。 */
@@ -210,6 +206,14 @@ function rewriteInstruction(
         op: "load-local2",
         first: remap(instruction.first),
         second: remap(instruction.second),
+      };
+    case "cmp-branch":
+      return {
+        op: "cmp-branch",
+        operator: instruction.operator,
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+        target: instruction.target,
       };
     case "add-locals":
       return {

@@ -5,6 +5,7 @@
  * - `push-const k` + 算术二元运算 → `binary-const`（指令融合）
  * - 常量折叠：`push-const a; push-const b; binary op` → `push-const (a op b)`
  * - `binary-const` 折叠：`push-const a; binary-const op k` → `push-const (a op k)`
+ * - 比较 + 条件跳转融合：`load-local2 a b; binary op` + `branch` → `cmp-branch`
  * - 空操作剔除：`dup; pop`、`push-const; pop`、`push-undefined; pop`
  * - 跳转线索化（jump threading）与不可达基本块消除
  *
@@ -15,6 +16,7 @@ import type {
   BasicBlock,
   BinaryOperator,
   BlockId,
+  CompareOperator,
   FunctionIR,
   IRInstruction,
   Terminator,
@@ -22,8 +24,27 @@ import type {
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { stackEffect } from "./verifier.js";
 import { foldConstantBinary, isTruthyConstant } from "./fold.js";
+import { blockSuccessors } from "./successors.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
+
+/** 能融进条件跳转的比较运算符（结果恒为布尔值）。 */
+const COMPARABLE: ReadonlySet<string> = new Set([
+  "<",
+  ">",
+  "<=",
+  ">=",
+  "===",
+  "!==",
+  "==",
+  "!=",
+] satisfies CompareOperator[]);
+
+function isCompareOperator(
+  operator: BinaryOperator,
+): operator is CompareOperator {
+  return COMPARABLE.has(operator);
+}
 
 /** 单块内的指令级精简（可能多轮）。 */
 function simplifyBlock(
@@ -383,6 +404,37 @@ function simplifyTerminators(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
+/** `load-local2 a b; binary op` + `branch` → `cmp-branch a b` + `jump then`。 */
+function fuseCompareBranch(blocks: BasicBlock[]): BasicBlock[] {
+  return blocks.map((block) => {
+    const term = block.terminator;
+    if (term.op !== "branch") return block;
+    const count = block.instructions.length;
+    const compare = block.instructions[count - 1];
+    const loads = block.instructions[count - 2];
+    if (compare?.op !== "binary" || !isCompareOperator(compare.operator)) {
+      return block;
+    }
+    if (loads?.op !== "load-local2") return block;
+    // 比较的两个操作数就是这两次装载：`binary` 只弹出栈顶两个值，块内更早压入
+    // 的中间值不会被它摸到，因此无需假设块入口栈为空。
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, count - 2),
+        {
+          op: "cmp-branch",
+          operator: compare.operator,
+          first: loads.first,
+          second: loads.second,
+          target: term.else,
+        },
+      ],
+      terminator: { op: "jump", target: term.then },
+    };
+  });
+}
+
 /** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */
 function threadJumps(blocks: BasicBlock[]): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
@@ -433,12 +485,9 @@ function removeUnreachable(ir: FunctionIR): BasicBlock[] {
     const b = byId.get(id);
     if (!b) continue;
     reachable.add(id);
-    const t = b.terminator;
-    if (t.op === "jump") stack.push(t.target);
-    else if (t.op === "branch") {
-      stack.push(t.then, t.else);
-    }
-    if (b.handler !== undefined) stack.push(b.handler);
+    // 走统一的「后继」定义：`cmp-branch` 的出边也在这里，漏掉它会把仍被跳转
+    // 到的块当成不可达删掉。
+    for (const next of blockSuccessors(b)) stack.push(next);
   }
   return ir.blocks.filter((b) => reachable.has(b.id));
 }
@@ -463,6 +512,7 @@ export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
     simplifyBlock(block, protectedBindings),
   );
   blocks = simplifyTerminators(blocks);
+  blocks = fuseCompareBranch(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);

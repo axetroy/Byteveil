@@ -206,6 +206,34 @@ export const OP = {
   INC_LOCAL: 136,
   /** 局部槽自减，语义与 INC_LOCAL 对称。 */
   DEC_LOCAL: 137,
+  /**
+   * 两个槽位比较 + 「为假则短跳转」。
+   *
+   * 布局 `[op][first][second][rel i8]`：读取两个槽位做 `first < second`，结果为
+   * 假时按 i8 相对偏移跳转，为真时继续执行。由 `LOAD_LOCAL2` + `LT` +
+   * `JUMP_IF_FALSE_SHORT`（6 字节、三次分发）融合而来，融合后 4 字节、一次分发。
+   *
+   * 语义必须与三段展开逐项一致：两个槽位的 TDZ 检查在前（任一无初始化即抛
+   * ReferenceError），比较运算符本身可能调用用户代码，最后才按结果跳转。
+   * `_SHORT` 与 `JUMP_IF_FALSE_SHORT` 同义：越界时由 build() 升格为不带后缀的
+   * 绝对跳转形态。其余比较运算符的同族指令见下方的 `CMP_*_LOCALS`。
+   */
+  CMP_LT_LOCALS_SHORT: 138,
+  CMP_LT_LOCALS: 139,
+  CMP_GT_LOCALS_SHORT: 140,
+  CMP_GT_LOCALS: 141,
+  CMP_LE_LOCALS_SHORT: 142,
+  CMP_LE_LOCALS: 143,
+  CMP_GE_LOCALS_SHORT: 144,
+  CMP_GE_LOCALS: 145,
+  CMP_SEQ_LOCALS_SHORT: 146,
+  CMP_SEQ_LOCALS: 147,
+  CMP_SNE_LOCALS_SHORT: 148,
+  CMP_SNE_LOCALS: 149,
+  CMP_EQ_LOCALS_SHORT: 150,
+  CMP_EQ_LOCALS: 151,
+  CMP_NE_LOCALS_SHORT: 152,
+  CMP_NE_LOCALS: 153,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -218,6 +246,8 @@ export type OperandKind =
   | "name" // 全局名（常量池中的字符串）索引
   | "target" // 绝对代码偏移（跳转目标）
   | "target-short" // i8 相对跳转偏移（相对操作数结束位置）
+  | "slots2-target-short" // 两个槽位 + i8 相对跳转偏移
+  | "slots2-target" // 两个槽位 + 绝对代码偏移
   | "argc" // 调用参数个数
   | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
   | "depth-index"; // 环境深度 + 单元索引（两个 u16）
@@ -484,6 +514,46 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.SET_GLOBAL_REF]: { name: "SET_GLOBAL_REF", operand: "name" },
   [OP.INC_LOCAL]: { name: "INC_LOCAL", operand: "slot" },
   [OP.DEC_LOCAL]: { name: "DEC_LOCAL", operand: "slot" },
+  [OP.CMP_LT_LOCALS_SHORT]: {
+    name: "CMP_LT_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_LT_LOCALS]: { name: "CMP_LT_LOCALS", operand: "slots2-target" },
+  [OP.CMP_GT_LOCALS_SHORT]: {
+    name: "CMP_GT_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_GT_LOCALS]: { name: "CMP_GT_LOCALS", operand: "slots2-target" },
+  [OP.CMP_LE_LOCALS_SHORT]: {
+    name: "CMP_LE_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_LE_LOCALS]: { name: "CMP_LE_LOCALS", operand: "slots2-target" },
+  [OP.CMP_GE_LOCALS_SHORT]: {
+    name: "CMP_GE_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_GE_LOCALS]: { name: "CMP_GE_LOCALS", operand: "slots2-target" },
+  [OP.CMP_SEQ_LOCALS_SHORT]: {
+    name: "CMP_SEQ_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_SEQ_LOCALS]: { name: "CMP_SEQ_LOCALS", operand: "slots2-target" },
+  [OP.CMP_SNE_LOCALS_SHORT]: {
+    name: "CMP_SNE_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_SNE_LOCALS]: { name: "CMP_SNE_LOCALS", operand: "slots2-target" },
+  [OP.CMP_EQ_LOCALS_SHORT]: {
+    name: "CMP_EQ_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_EQ_LOCALS]: { name: "CMP_EQ_LOCALS", operand: "slots2-target" },
+  [OP.CMP_NE_LOCALS_SHORT]: {
+    name: "CMP_NE_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.CMP_NE_LOCALS]: { name: "CMP_NE_LOCALS", operand: "slots2-target" },
 };
 
 /**
@@ -532,6 +602,8 @@ export function instructionSize(
   if (operand === "ctor") return 5;
   if (operand === "target") return 1 + targetWidth;
   if (operand === "target-short") return 2;
+  if (operand === "slots2-target-short") return 2 + 2 * operandWidth;
+  if (operand === "slots2-target") return 1 + 2 * operandWidth + targetWidth;
   if (operand === "depth-index") return 1 + 2 * operandWidth;
   return 1 + operandWidth;
 }

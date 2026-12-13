@@ -40,6 +40,13 @@ interface Fixup {
   short?: boolean;
   /** 短跳转升格时使用的长跳转 Opcode。 */
   longOp?: Opcode;
+  /**
+   * 短跳转升格时要改写的那一个 opcode 字节的位置。
+   *
+   * 缺省是 `pos - 1`（操作数紧跟在 opcode 之后）。带前置操作数的融合指令
+   * （`[op][slot][slot][rel]`）不能这么推，必须显式给出。
+   */
+  opcodePos?: number;
 }
 
 interface FunctionState {
@@ -286,6 +293,34 @@ export class BytecodeBuilder {
     this.emit(OP.LOAD_LOCAL2);
     this.emitOperand(first);
     this.emitOperand(second);
+    return this;
+  }
+  /**
+   * 比较两个槽位，结果为假时短跳转：`[op][first][second][rel i8]`。
+   *
+   * 短跳转的 fixup 记在两个槽位操作数之后，因此必须显式告诉升格逻辑哪一个是
+   * opcode 字节（`opcodePos`），否则会把第二个槽位当成 opcode 改写。
+   */
+  cmpLocalsShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    second: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0); // 占位 1 字节，build() 时回填相对偏移
     return this;
   }
   addLocals(first: number, second: number): this {
@@ -852,7 +887,7 @@ export class BytecodeBuilder {
 
   /** 把单个短跳转升格为长跳转，并平移后续位置。 */
   private widenShortJump(fn: FunctionState, fix: Fixup): void {
-    const opcodePos = fix.pos - 1;
+    const opcodePos = fix.opcodePos ?? fix.pos - 1;
     if (fix.longOp === undefined)
       throw new Error("IR build error: short jump missing long opcode");
     fn.code[opcodePos] = fix.longOp;

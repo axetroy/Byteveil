@@ -10,6 +10,7 @@ import type { BindingId } from "../../analysis/binding.js";
 import type {
   BinaryOperator,
   BlockId,
+  CompareOperator,
   FunctionIR,
   IRInstruction,
   Terminator,
@@ -20,7 +21,20 @@ import {
   JumpTargetOverflowError,
   OperandOverflowError,
 } from "./builder.js";
+import { OP, type Opcode } from "./isa.js";
 import type { BytecodeModule, OperandWidth, TargetWidth } from "./container.js";
+
+/** 比较运算符 → 融合后的「比较 + 为假短跳转」/「比较 + 为假长跳转」opcode。 */
+const COMPARE_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
+  "<": [OP.CMP_LT_LOCALS_SHORT, OP.CMP_LT_LOCALS],
+  ">": [OP.CMP_GT_LOCALS_SHORT, OP.CMP_GT_LOCALS],
+  "<=": [OP.CMP_LE_LOCALS_SHORT, OP.CMP_LE_LOCALS],
+  ">=": [OP.CMP_GE_LOCALS_SHORT, OP.CMP_GE_LOCALS],
+  "===": [OP.CMP_SEQ_LOCALS_SHORT, OP.CMP_SEQ_LOCALS],
+  "!==": [OP.CMP_SNE_LOCALS_SHORT, OP.CMP_SNE_LOCALS],
+  "==": [OP.CMP_EQ_LOCALS_SHORT, OP.CMP_EQ_LOCALS],
+  "!=": [OP.CMP_NE_LOCALS_SHORT, OP.CMP_NE_LOCALS],
+};
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
@@ -450,6 +464,17 @@ function emitInstruction(
         requireSlot(slotOf, instruction.second),
       );
       return;
+    case "cmp-branch": {
+      const [shortOp, longOp] = COMPARE_JUMP[instruction.operator];
+      builder.cmpLocalsShort(
+        shortOp,
+        longOp,
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+        blockLabel(instruction.target),
+      );
+      return;
+    }
     case "sub-locals":
       builder.subLocals(
         requireSlot(slotOf, instruction.first),

@@ -136,5 +136,21 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数种类 / 归
 134 RESOLVE_GLOBAL name core
 135 SET_GLOBAL_REF name core
 136 INC_LOCAL slot core
-137 DEC_LOCAL slot core"
+137 DEC_LOCAL slot core
+138 CMP_LT_LOCALS_SHORT slots2-target-short core
+139 CMP_LT_LOCALS slots2-target core
+140 CMP_GT_LOCALS_SHORT slots2-target-short core
+141 CMP_GT_LOCALS slots2-target core
+142 CMP_LE_LOCALS_SHORT slots2-target-short core
+143 CMP_LE_LOCALS slots2-target core
+144 CMP_GE_LOCALS_SHORT slots2-target-short core
+145 CMP_GE_LOCALS slots2-target core
+146 CMP_SEQ_LOCALS_SHORT slots2-target-short core
+147 CMP_SEQ_LOCALS slots2-target core
+148 CMP_SNE_LOCALS_SHORT slots2-target-short core
+149 CMP_SNE_LOCALS slots2-target core
+150 CMP_EQ_LOCALS_SHORT slots2-target-short core
+151 CMP_EQ_LOCALS slots2-target core
+152 CMP_NE_LOCALS_SHORT slots2-target-short core
+153 CMP_NE_LOCALS slots2-target core"
 `;

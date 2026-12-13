@@ -78,6 +78,24 @@ export function disassemble(module: BytecodeModule): string {
       } else if (info.operand === "target-short") {
         const rel = (module.code[pos + 1]! << 24) >> 24;
         operand = ` ${pos + 2 + rel} (rel ${rel})`;
+      } else if (
+        info.operand === "slots2-target-short" ||
+        info.operand === "slots2-target"
+      ) {
+        const w = module.operandWidth;
+        const first = readOperand(module.code, pos + 1, w);
+        const second = readOperand(module.code, pos + 1 + w, w);
+        const relPos = pos + 1 + 2 * w;
+        if (info.operand === "slots2-target-short") {
+          const rel = (module.code[relPos]! << 24) >> 24;
+          operand = ` ${first} ${second} ${relPos + 1 + rel} (rel ${rel})`;
+        } else {
+          const target =
+            module.targetWidth === 2
+              ? readU16(module.code, relPos)
+              : readU32(module.code, relPos);
+          operand = ` ${first} ${second} ${target}`;
+        }
       } else if (info.operand === "ctor") {
         operand = ` ${readU32(module.code, pos + 1)}`;
       } else if (info.operand === "depth-index") {

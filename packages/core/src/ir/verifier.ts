@@ -8,6 +8,7 @@
 
 import type { BindingId } from "../analysis/binding.js";
 import type { FunctionIR, IRInstruction } from "./nodes.js";
+import { controlSuccessors } from "./successors.js";
 
 /**
  * 栈深度数据流的上限。正常函数的操作数栈远低于此值；一旦超过，说明存在
@@ -65,6 +66,8 @@ export function stackEffect(instruction: IRInstruction): number {
     case "mark-tdz":
     case "inc-local":
       return 0; // 自增/自减整条指令读写同一槽位，栈上不留值
+    case "cmp-branch":
+      return 0; // 直接读两个槽位比较，不经过操作数栈
     case "declare-global-var":
       return 0; // 仅在全局对象上创建/收紧属性，不影响操作数栈
     case "declare-global-lex":
@@ -256,6 +259,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
       }
+      if (instruction.op === "cmp-branch") {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        assertBinding(instruction.second, `块 ${block.id}`);
+        requireBlock(instruction.target, `块 ${block.id} 的条件跳转`);
+      }
     }
     if (block.handler !== undefined) {
       requireBlock(block.handler, `块 ${block.id} 的处理器`);
@@ -311,6 +319,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     }
 
     const term = block.terminator;
+    // 指令级条件跳转的出边：比较为假时跳到指令自己记的目标。
+    const last = block.instructions[block.instructions.length - 1];
+    if (last !== undefined && last.op === "cmp-branch") {
+      propagate(last.target, depth);
+    }
     switch (term.op) {
       case "jump":
         propagate(term.target, depth);
@@ -361,16 +374,10 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
 
   const preds = new Map<number, number[]>();
   for (const b of ir.blocks) {
-    const add = (t: number): void => {
-      const list = preds.get(t) ?? [];
+    for (const next of controlSuccessors(b)) {
+      const list = preds.get(next) ?? [];
       list.push(b.id);
-      preds.set(t, list);
-    };
-    const t = b.terminator;
-    if (t.op === "jump") add(t.target);
-    else if (t.op === "branch") {
-      add(t.then);
-      add(t.else);
+      preds.set(next, list);
     }
   }
 
@@ -416,6 +423,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "add-locals":
           case "sub-locals":
           case "mul-locals":
+            for (const binding of [ins.first, ins.second]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
+          case "cmp-branch":
+            // 条件跳转同样是一次读取：两侧槽位都必须已定义。
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
