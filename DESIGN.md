@@ -1025,7 +1025,10 @@ Build B:
 运行时实例（不重叠的源码范围一次性打补丁），失败者在 `fallback: "native"` 下
 保留原生并给出 `BYV101` 诊断，默认 `fallback: "error"` 则直接中断构建；
 `BYV100` 汇总成功数量。候选函数嵌套在另一个候选函数体内时，随外层一并虚拟化，
-并给出 `BYV104` 说明未重复处理。默认 CLI `build` 输出
+并给出 `BYV104` 说明未重复处理。目标函数子树里出现编译器不认识的节点类型时，
+在**解析器边界**就抛出携带 `BYV105` 诊断的 `ByteveilError`（区间指向第一个
+不受支持的节点），而不是等 IR builder 走到那一句才失败；`fallback: "native"`
+下同样按 `BYV101` 回退。默认 CLI `build` 输出
 `format=module` 并写入运行时 import，产物可被打包器直接消费。
 
 `obfuscate` 依据实际使用的 Opcode 计算出

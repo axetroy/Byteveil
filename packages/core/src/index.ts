@@ -22,6 +22,34 @@ export { isFunctionNode, isNode } from "./frontend/parser/ast-types.js";
 
 export { collectFunctions, walk } from "./frontend/ast/visitor.js";
 export type { VisitCallback } from "./frontend/ast/visitor.js";
+export {
+  SUPPORTED_NODE_TYPES,
+  assertSupportedAst,
+  findUnsupportedNode,
+  unsupportedSyntaxDiagnostic,
+} from "./frontend/ast/check.js";
+export type { UnsupportedNode } from "./frontend/ast/check.js";
+export {
+  asExpression,
+  asFunction,
+  asPattern,
+  asStatement,
+} from "./frontend/ast/nodes.js";
+export type {
+  AnyAstNode,
+  AstNode,
+  AstNodeType,
+  BlockStatementNode,
+  ClassDeclarationNode,
+  ClassElementNode,
+  ExpressionNode,
+  FunctionNode,
+  IdentifierNode,
+  LiteralNode,
+  PatternNode,
+  StatementNode,
+  VariableDeclarationNode,
+} from "./frontend/ast/nodes.js";
 export { resolveDirective } from "./frontend/ast/directives.js";
 export type { DirectiveKind } from "./frontend/ast/directives.js";
 

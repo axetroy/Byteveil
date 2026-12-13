@@ -21,6 +21,11 @@ import {
 } from "../frontend/parser/ast-types.js";
 import { walk } from "../frontend/ast/visitor.js";
 import {
+  asExpression,
+  asStatement,
+  assertNever,
+} from "../frontend/ast/nodes.js";
+import {
   TEMP_BINDING_BASE,
   type BasicBlock,
   type BinaryOperator,
@@ -1040,23 +1045,22 @@ export class IRBuilder {
   }
 
   private compileStatement(node: Node): void {
-    switch (node.type) {
+    // 解析器边界已由 `assertSupportedAst` 校验过节点类型，这里的收窄是安全的：
+    // 它换来的是 `switch` 内的真类型（字段名由编译器检查）与 `default` 的 `never`。
+    const stmt = asStatement(node);
+    switch (stmt.type) {
       case "BlockStatement":
-        this.compileBlock(field(node, "body"));
+        this.compileBlock(stmt.body);
         return;
 
       case "VariableDeclaration": {
-        const declarations = field(node, "declarations");
-        if (!Array.isArray(declarations)) return;
-        const kind = String(field(node, "kind"));
+        const { declarations, kind } = stmt;
         const isAwaitUsing = kind === "await using";
         const isUsing = kind === "using" || isAwaitUsing;
 
-        for (const declaration of declarations) {
-          const declarator = asNode(declaration);
-          if (!declarator) continue;
-          const idNode = asNode(field(declarator, "id"))!;
-          const init = asNode(field(declarator, "init"));
+        for (const declarator of declarations) {
+          const idNode = declarator.id;
+          const init = declarator.init;
 
           if (isUsing) {
             // using / await using：求值资源 → 暂存 → 取释放方法 → 绑定变量，
@@ -1065,7 +1069,7 @@ export class IRBuilder {
             if (init) {
               const usingName =
                 idNode.type === "Identifier" && isAnonymousFunctionLike(init)
-                  ? String(field(idNode, "name"))
+                  ? idNode.name
                   : undefined;
               this.compileNamedExpression(init, usingName);
             } else {
@@ -1094,11 +1098,11 @@ export class IRBuilder {
           }
 
           // 普通变量声明（var / let / const）。
-          const initNode = asNode(field(declarator, "init"));
+          const initNode = declarator.init;
           if (initNode) {
             const initName =
               idNode.type === "Identifier" && isAnonymousFunctionLike(initNode)
-                ? String(field(idNode, "name"))
+                ? idNode.name
                 : undefined;
             this.compileNamedExpression(initNode, initName);
           } else if (kind === "var") {
@@ -1123,22 +1127,22 @@ export class IRBuilder {
       }
 
       case "FunctionDeclaration":
-        this.compileFunctionDeclaration(node);
+        this.compileFunctionDeclaration(stmt);
         return;
 
       case "ClassDeclaration": {
-        const idNode = asNode(field(node, "id"));
+        const idNode = stmt.id;
         const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
         if (!ref)
           throw new Error("IR build error: class declaration missing binding");
         // 先写入类绑定，使静态字段初始化器能引用类名。
-        this.compileClass(node, ref.binding, ref.depth);
+        this.compileClass(stmt, ref.binding, ref.depth);
         this.storeBinding(ref.binding, ref.depth, true);
         return;
       }
 
       case "ReturnStatement": {
-        const argument = asNode(field(node, "argument"));
+        const argument = stmt.argument;
         if (argument) {
           this.compileExpression(argument);
           // async 函数的 return 表达式隐含 Await（规范 13.10.1）：thenable 在
@@ -1152,34 +1156,34 @@ export class IRBuilder {
       }
 
       case "ThrowStatement":
-        this.compileExpression(asNode(field(node, "argument"))!);
+        this.compileExpression(stmt.argument);
         this.terminate({ op: "throw" });
         return;
 
       case "TryStatement":
-        this.compileTry(node);
+        this.compileTry(stmt);
         return;
 
       case "ExpressionStatement":
-        this.compileExpression(asNode(field(node, "expression"))!);
+        this.compileExpression(stmt.expression);
         this.emit({ op: "pop" });
         return;
 
       case "IfStatement":
-        this.compileIf(node);
+        this.compileIf(stmt);
         return;
 
       case "WhileStatement":
-        this.compileWhile(node);
+        this.compileWhile(stmt);
         return;
 
       case "ForStatement":
-        this.compileFor(node);
+        this.compileFor(stmt);
         return;
 
       case "LabeledStatement": {
-        const labelName = String(field(asNode(field(node, "label"))!, "name"));
-        const body = asNode(field(node, "body"))!;
+        const labelName = stmt.label.name;
+        const body = stmt.body;
         if (body.type === "WhileStatement") {
           this.compileWhile(body, labelName);
           return;
@@ -1204,9 +1208,9 @@ export class IRBuilder {
       }
 
       case "BreakStatement": {
-        const labelNode = asNode(field(node, "label"));
+        const labelNode = stmt.label;
         if (labelNode) {
-          const name = String(field(labelNode, "name"));
+          const name = labelNode.name;
           const entry = this.findLabel(name);
           if (!entry)
             throw new Error(`IR build error: undefined label ${name}`);
@@ -1221,9 +1225,9 @@ export class IRBuilder {
       }
 
       case "ContinueStatement": {
-        const labelNode = asNode(field(node, "label"));
+        const labelNode = stmt.label;
         if (labelNode) {
-          const name = String(field(labelNode, "name"));
+          const name = labelNode.name;
           const entry = this.findLabel(name);
           if (!entry || entry.continue === undefined) {
             throw new Error(
@@ -1244,29 +1248,31 @@ export class IRBuilder {
       }
 
       case "SwitchStatement":
-        this.compileSwitch(node);
+        this.compileSwitch(stmt);
         return;
 
       case "DebuggerStatement":
         return;
 
       case "ForInStatement":
-        this.compileForIn(node);
+        this.compileForIn(stmt);
         return;
 
       case "ForOfStatement":
-        this.compileForOf(node);
+        this.compileForOf(stmt);
         return;
 
       case "DoWhileStatement":
-        this.compileDoWhile(node);
+        this.compileDoWhile(stmt);
         return;
 
       case "EmptyStatement":
         return;
 
       default:
-        throw new Error(`IR build error: unsupported statement ${node.type}`);
+        // 联合成员全部覆盖时 `stmt` 退化为 `never`：新增语句类型若忘了处理，
+        // 这里会先编译失败，而不是运行时抛 `unsupported statement`。
+        return assertNever(stmt, "statement");
     }
   }
 
@@ -2097,10 +2103,10 @@ export class IRBuilder {
       return;
     }
 
-    switch (node.type) {
+    const expr = asExpression(node);
+    switch (expr.type) {
       case "Literal": {
-        const regex = field(node, "regex") as
-          { pattern: string; flags: string } | undefined;
+        const regex = expr.regex;
         if (regex) {
           // 正则字面量：每次求值都新建对象（`/x/ !== /x/`）。不能用共享常量，
           // 否则同一字面量的两次求值会得到同一个对象。
@@ -2114,50 +2120,50 @@ export class IRBuilder {
         // （10n）的 value 是 BigInt 本身（node.bigint 仅为 "10n" 标记字符串，勿用）。
         this.emit({
           op: "push-const",
-          value: field(node, "value") as never,
+          value: expr.value as never,
         });
         return;
       }
 
       case "Identifier":
-        this.compileIdentifier(node);
+        this.compileIdentifier(expr);
         return;
 
       case "BinaryExpression":
-        this.compileBinary(node);
+        this.compileBinary(expr);
         return;
 
       case "LogicalExpression":
-        this.compileLogical(node);
+        this.compileLogical(expr);
         return;
 
       case "UnaryExpression":
-        this.compileUnary(node);
+        this.compileUnary(expr);
         return;
 
       case "AssignmentExpression":
-        this.compileAssignment(node);
+        this.compileAssignment(expr);
         return;
 
       case "UpdateExpression":
-        this.compileUpdate(node);
+        this.compileUpdate(expr);
         return;
 
       case "MemberExpression":
-        this.compileMember(node);
+        this.compileMember(expr);
         return;
 
       case "CallExpression":
-        this.compileCall(node);
+        this.compileCall(expr);
         return;
 
       case "ConditionalExpression":
-        this.compileConditional(node);
+        this.compileConditional(expr);
         return;
 
       case "ThisExpression": {
         // 词法 this：加载 @this 绑定（箭头函数经 up-scope 取外层）。
-        const ref = this.analyzed.references.get(node);
+        const ref = this.analyzed.references.get(expr);
         if (ref) this.loadBinding(ref.binding, ref.depth);
         else this.emit({ op: "load-this" });
         return;
@@ -2165,8 +2171,8 @@ export class IRBuilder {
 
       case "ImportExpression": {
         // 动态 import(source[, options])：求值参数后调用宿主 importFn，压入其 Promise。
-        this.compileExpression(asNode(field(node, "source"))!);
-        const options = asNode(field(node, "options"));
+        this.compileExpression(expr.source);
+        const options = expr.options;
         if (options) {
           this.compileExpression(options);
           this.emit({ op: "dynamic-import", argc: 2 });
@@ -2177,13 +2183,11 @@ export class IRBuilder {
       }
 
       case "MetaProperty": {
-        const meta = asNode(field(node, "meta"));
-        const property = asNode(field(node, "property"));
-        const metaName = meta ? String(field(meta, "name")) : "";
-        const propName = property ? String(field(property, "name")) : "";
+        const metaName = expr.meta.name;
+        const propName = expr.property.name;
         // new.target：词法捕获（@newTarget 绑定，箭头函数经 up-scope 取外层）。
         if (metaName === "new" && propName === "target") {
-          const ref = this.analyzed.references.get(node);
+          const ref = this.analyzed.references.get(expr);
           if (ref) this.loadBinding(ref.binding, ref.depth);
           else this.emit({ op: "load-new-target" });
           return;
@@ -2203,16 +2207,16 @@ export class IRBuilder {
         );
 
       case "ArrayExpression":
-        this.compileArray(node);
+        this.compileArray(expr);
         return;
 
       case "ObjectExpression":
-        this.compileObject(node);
+        this.compileObject(expr);
         return;
 
       case "FunctionExpression":
       case "ArrowFunctionExpression": {
-        const child = this.analyzed.childByNode.get(node);
+        const child = this.analyzed.childByNode.get(expr);
         if (!child)
           throw new Error("IR build error: missing nested function analysis");
         this.emit({ op: "make-closure", function: child.id });
@@ -2220,47 +2224,46 @@ export class IRBuilder {
       }
 
       case "ClassExpression":
-        this.compileClass(node);
+        this.compileClass(expr);
         return;
 
       case "SequenceExpression": {
-        const expressions = field(node, "expressions");
-        if (Array.isArray(expressions)) {
-          expressions.forEach((expr, index) => {
-            this.compileExpression(asNode(expr)!);
-            if (index < expressions.length - 1) this.emit({ op: "pop" });
-          });
-        }
+        const expressions = expr.expressions;
+        expressions.forEach((inner, index) => {
+          this.compileExpression(inner);
+          if (index < expressions.length - 1) this.emit({ op: "pop" });
+        });
         return;
       }
 
       case "ChainExpression":
-        this.compileChain(node);
+        this.compileChain(expr);
         return;
 
       case "TaggedTemplateExpression":
-        this.compileTaggedTemplate(node);
+        this.compileTaggedTemplate(expr);
         return;
 
       case "TemplateLiteral":
-        this.compileTemplateLiteral(node);
+        this.compileTemplateLiteral(expr);
         return;
 
       case "YieldExpression":
-        this.compileYield(node);
+        this.compileYield(expr);
         return;
 
       case "AwaitExpression":
-        this.compileExpression(asNode(field(node, "argument"))!);
+        this.compileExpression(expr.argument);
         this.emit({ op: "await" });
         return;
 
       case "NewExpression":
-        this.compileNew(node);
+        this.compileNew(expr);
         return;
 
       default:
-        throw new Error(`IR build error: unsupported expression ${node.type}`);
+        // 同 compileStatement：联合全覆盖时 `expr` 只能是 `never`。
+        return assertNever(expr, "expression");
     }
   }
 

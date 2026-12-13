@@ -75,6 +75,12 @@ frontmatter features 标签、原始错误与归一化签名，供后续排序�
 直接提交到仓库即可，**不需要每次 CI 都重新生成**。只有当语义支持范围有预期变化时，
 才需要维护者手动更新 baseline 并通过 PR 提交。
 
+> **基线绑定 Node 大版本**：仓库中的 `baseline.json` 由 Node 26（CI 使用的版本）生成。
+> 宿主 Node 版本不同时，`sloppy` 下对不可解析引用赋值的错误类名等细节会变
+> （例如 Node 22 上 `expressions/compound-assignment` 有 11 例得到 TypeError 而非
+> ReferenceError），`pass` 数会低于基线并触发假的 `[REGRESSION]`。门禁结论以 CI 为准；
+> 本地换版本复跑时不要据此更新基线。
+
 ## 排除范围
 
 - 明确不支持 / runner 无法承载：`module` 标志，`negative`、`raw`，
