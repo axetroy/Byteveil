@@ -2324,7 +2324,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 3: {
-          const c3 = resolveCell(frame, 0, r.readOperand());
+          const c3 = frame.environment.cells[r.readOperand()]!;
           if (!c3.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2334,7 +2334,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 4: {
-          const c4 = resolveCell(frame, 0, r.readOperand());
+          const c4 = frame.environment.cells[r.readOperand()]!;
           if (c4.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -2426,8 +2426,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 115: {
-          const ca115 = resolveCell(frame, 0, r.readOperand());
-          const cb115 = resolveCell(frame, 0, r.readOperand());
+          const ca115 = frame.environment.cells[r.readOperand()]!;
+          const cb115 = frame.environment.cells[r.readOperand()]!;
           if (!ca115.initialized || !cb115.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2437,8 +2437,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 120: {
-          const ca120 = resolveCell(frame, 0, r.readOperand());
-          const cb120 = resolveCell(frame, 0, r.readOperand());
+          const ca120 = frame.environment.cells[r.readOperand()]!;
+          const cb120 = frame.environment.cells[r.readOperand()]!;
           if (!ca120.initialized || !cb120.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2448,8 +2448,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 121: {
-          const ca121 = resolveCell(frame, 0, r.readOperand());
-          const cb121 = resolveCell(frame, 0, r.readOperand());
+          const ca121 = frame.environment.cells[r.readOperand()]!;
+          const cb121 = frame.environment.cells[r.readOperand()]!;
           if (!ca121.initialized || !cb121.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2460,7 +2460,7 @@ function step(vm: ExecState): boolean {
         }
         case 136: {
           const slot136 = r.readOperand();
-          const cell136 = resolveCell(frame, 0, slot136);
+          const cell136 = frame.environment.cells[slot136]!;
           if (!cell136.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2489,7 +2489,7 @@ function step(vm: ExecState): boolean {
         }
         case 137: {
           const slot137 = r.readOperand();
-          const cell137 = resolveCell(frame, 0, slot137);
+          const cell137 = frame.environment.cells[slot137]!;
           if (!cell137.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2517,8 +2517,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 138: {
-          const first138 = resolveCell(frame, 0, r.readOperand());
-          const second138 = resolveCell(frame, 0, r.readOperand());
+          const first138 = frame.environment.cells[r.readOperand()]!;
+          const second138 = frame.environment.cells[r.readOperand()]!;
           if (!first138.initialized || !second138.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2530,8 +2530,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 139: {
-          const first139 = resolveCell(frame, 0, r.readOperand());
-          const second139 = resolveCell(frame, 0, r.readOperand());
+          const first139 = frame.environment.cells[r.readOperand()]!;
+          const second139 = frame.environment.cells[r.readOperand()]!;
           if (!first139.initialized || !second139.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2544,8 +2544,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 140: {
-          const first140 = resolveCell(frame, 0, r.readOperand());
-          const second140 = resolveCell(frame, 0, r.readOperand());
+          const first140 = frame.environment.cells[r.readOperand()]!;
+          const second140 = frame.environment.cells[r.readOperand()]!;
           if (!first140.initialized || !second140.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2557,8 +2557,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 141: {
-          const first141 = resolveCell(frame, 0, r.readOperand());
-          const second141 = resolveCell(frame, 0, r.readOperand());
+          const first141 = frame.environment.cells[r.readOperand()]!;
+          const second141 = frame.environment.cells[r.readOperand()]!;
           if (!first141.initialized || !second141.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2571,8 +2571,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 142: {
-          const first142 = resolveCell(frame, 0, r.readOperand());
-          const second142 = resolveCell(frame, 0, r.readOperand());
+          const first142 = frame.environment.cells[r.readOperand()]!;
+          const second142 = frame.environment.cells[r.readOperand()]!;
           if (!first142.initialized || !second142.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2584,8 +2584,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 143: {
-          const first143 = resolveCell(frame, 0, r.readOperand());
-          const second143 = resolveCell(frame, 0, r.readOperand());
+          const first143 = frame.environment.cells[r.readOperand()]!;
+          const second143 = frame.environment.cells[r.readOperand()]!;
           if (!first143.initialized || !second143.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2598,8 +2598,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 144: {
-          const first144 = resolveCell(frame, 0, r.readOperand());
-          const second144 = resolveCell(frame, 0, r.readOperand());
+          const first144 = frame.environment.cells[r.readOperand()]!;
+          const second144 = frame.environment.cells[r.readOperand()]!;
           if (!first144.initialized || !second144.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2611,8 +2611,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 145: {
-          const first145 = resolveCell(frame, 0, r.readOperand());
-          const second145 = resolveCell(frame, 0, r.readOperand());
+          const first145 = frame.environment.cells[r.readOperand()]!;
+          const second145 = frame.environment.cells[r.readOperand()]!;
           if (!first145.initialized || !second145.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2625,8 +2625,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 146: {
-          const first146 = resolveCell(frame, 0, r.readOperand());
-          const second146 = resolveCell(frame, 0, r.readOperand());
+          const first146 = frame.environment.cells[r.readOperand()]!;
+          const second146 = frame.environment.cells[r.readOperand()]!;
           if (!first146.initialized || !second146.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2638,8 +2638,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 147: {
-          const first147 = resolveCell(frame, 0, r.readOperand());
-          const second147 = resolveCell(frame, 0, r.readOperand());
+          const first147 = frame.environment.cells[r.readOperand()]!;
+          const second147 = frame.environment.cells[r.readOperand()]!;
           if (!first147.initialized || !second147.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2652,8 +2652,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 148: {
-          const first148 = resolveCell(frame, 0, r.readOperand());
-          const second148 = resolveCell(frame, 0, r.readOperand());
+          const first148 = frame.environment.cells[r.readOperand()]!;
+          const second148 = frame.environment.cells[r.readOperand()]!;
           if (!first148.initialized || !second148.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2665,8 +2665,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 149: {
-          const first149 = resolveCell(frame, 0, r.readOperand());
-          const second149 = resolveCell(frame, 0, r.readOperand());
+          const first149 = frame.environment.cells[r.readOperand()]!;
+          const second149 = frame.environment.cells[r.readOperand()]!;
           if (!first149.initialized || !second149.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2679,8 +2679,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 150: {
-          const first150 = resolveCell(frame, 0, r.readOperand());
-          const second150 = resolveCell(frame, 0, r.readOperand());
+          const first150 = frame.environment.cells[r.readOperand()]!;
+          const second150 = frame.environment.cells[r.readOperand()]!;
           if (!first150.initialized || !second150.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2692,8 +2692,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 151: {
-          const first151 = resolveCell(frame, 0, r.readOperand());
-          const second151 = resolveCell(frame, 0, r.readOperand());
+          const first151 = frame.environment.cells[r.readOperand()]!;
+          const second151 = frame.environment.cells[r.readOperand()]!;
           if (!first151.initialized || !second151.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2706,8 +2706,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 152: {
-          const first152 = resolveCell(frame, 0, r.readOperand());
-          const second152 = resolveCell(frame, 0, r.readOperand());
+          const first152 = frame.environment.cells[r.readOperand()]!;
+          const second152 = frame.environment.cells[r.readOperand()]!;
           if (!first152.initialized || !second152.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2719,8 +2719,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 153: {
-          const first153 = resolveCell(frame, 0, r.readOperand());
-          const second153 = resolveCell(frame, 0, r.readOperand());
+          const first153 = frame.environment.cells[r.readOperand()]!;
+          const second153 = frame.environment.cells[r.readOperand()]!;
           if (!first153.initialized || !second153.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2733,8 +2733,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 154: {
-          const ca154 = resolveCell(frame, 0, r.readOperand());
-          const cb154 = resolveCell(frame, 0, r.readOperand());
+          const ca154 = frame.environment.cells[r.readOperand()]!;
+          const cb154 = frame.environment.cells[r.readOperand()]!;
           if (!ca154.initialized || !cb154.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2744,8 +2744,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 155: {
-          const ca155 = resolveCell(frame, 0, r.readOperand());
-          const cb155 = resolveCell(frame, 0, r.readOperand());
+          const ca155 = frame.environment.cells[r.readOperand()]!;
+          const cb155 = frame.environment.cells[r.readOperand()]!;
           if (!ca155.initialized || !cb155.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
