@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  AcornParserAdapter,
+  collectFunctions,
+  compileFunctionNodes,
+  createExecutor,
+} from "@byteveil/core";
+
 import { native, runVM } from "./helpers.js";
 
 /**
@@ -117,6 +124,46 @@ describe("随机差分测试", () => {
           nativeResult = native(source, "f", [a, b]);
         }, `原生执行失败：${source}`).not.toThrow();
         expect(vmResult, `用例不一致：\n${source}`).toBe(nativeResult);
+      }
+    }
+  });
+});
+
+describe("聚合编译的随机差分测试", () => {
+  it("两个随机程序合编后各自求值仍与原生一致", () => {
+    const g = generator(20261214);
+    const inputs: [number, number][] = [
+      [2, 3],
+      [0, 5],
+      [-1, 1],
+    ];
+    const parse = (source: string) =>
+      new AcornParserAdapter().parse(source, {
+        sourceType: "script",
+        ecmaVersion: "latest",
+      }).ast;
+
+    for (let round = 0; round < 40; round++) {
+      const sourceA = program(g);
+      const sourceB = program(g);
+      // 两份源码分别解析：它们的节点区间互相重叠，但重定位只看编号，
+      // 不依赖源码位置，因此可以安全地合编。
+      const fnA = collectFunctions(parse(sourceA))[0]!;
+      const fnB = collectFunctions(parse(sourceB))[0]!;
+      const { module, targets } = compileFunctionNodes([fnA, fnB]);
+      const executor = createExecutor(module);
+
+      for (const [a, b] of inputs) {
+        const context = `\nA://n${sourceA}//nB://n${sourceB}`;
+        const vmPair = targets.map((target) =>
+          executor.call(target.functionId, [a, b]),
+        );
+        expect(vmPair[0], `A 不一致：${context}`).toBe(
+          native(sourceA, "f", [a, b]),
+        );
+        expect(vmPair[1], `B 不一致：${context}`).toBe(
+          native(sourceB, "f", [a, b]),
+        );
       }
     }
   });
