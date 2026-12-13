@@ -54,6 +54,7 @@ export {
   OP,
   OPCODE_INFO,
   OPCODE_COUNT,
+  featureOpcodes,
   instructionSize,
   isOpcode,
   opcodeName,
@@ -61,7 +62,9 @@ export {
 export type {
   Opcode,
   OpcodeInfo,
+  OpcodeOwner,
   OperandKind,
+  OptionalFeature,
 } from "./backend/bytecode/isa.js";
 
 export {

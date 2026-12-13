@@ -211,9 +211,26 @@ export type OperandKind =
   | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
   | "depth-index"; // 环境深度 + 单元索引（两个 u16）
 
+/** 可选语法特性：按需组装运行时（`byteveil/runtime/core`）时可以裁掉的分组。 */
+export type OptionalFeature = "classes" | "iterators" | "methods";
+
+/**
+ * opcode 处理器的归属位置。
+ *
+ * `core` 内联在主循环或登记在 `OP_HANDLERS`；`resources` / `delegation` 是
+ * 代码组织上独立、但属于语言控制流（using 释放、`yield*` 委托）所以任何
+ * 运行时都必须带上的特性模块；其余三个是按需可选特性。
+ *
+ * 这是「某个 opcode 的实现在哪」的唯一真源：`features.ts` 的特性清单由它派生，
+ * `scripts/check-dispatch.mjs` 校验实际注册位置与标注一致。
+ */
+export type OpcodeOwner = "core" | "resources" | "delegation" | OptionalFeature;
+
 export interface OpcodeInfo {
   readonly name: string;
   readonly operand: OperandKind;
+  /** 处理器归属；缺省为核心解释器。 */
+  readonly owner?: OpcodeOwner;
 }
 
 /** Opcode → 名称与操作数种类。反汇编、校验与解释器共用此表。 */
@@ -243,15 +260,27 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "JUMP_IF_FALSE_SHORT",
     operand: "target-short",
   },
-  [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none" },
-  [OP.SUPER_CHECK_THIS]: { name: "SUPER_CHECK_THIS", operand: "none" },
+  [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none", owner: "methods" },
+  [OP.SUPER_CHECK_THIS]: {
+    name: "SUPER_CHECK_THIS",
+    operand: "none",
+    owner: "methods",
+  },
   [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
-  [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot" },
-  [OP.CHECK_DISPOSE_ERROR]: { name: "CHECK_DISPOSE_ERROR", operand: "none" },
+  [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot", owner: "classes" },
+  [OP.CHECK_DISPOSE_ERROR]: {
+    name: "CHECK_DISPOSE_ERROR",
+    operand: "none",
+    owner: "resources",
+  },
   [OP.REFRESH_BINDING]: { name: "REFRESH_BINDING", operand: "slot" },
   [OP.MARK_TDZ]: { name: "MARK_TDZ", operand: "slot" },
   [OP.INIT_BINDING]: { name: "INIT_BINDING", operand: "slot" },
-  [OP.CHECK_CONSTRUCTOR]: { name: "CHECK_CONSTRUCTOR", operand: "none" },
+  [OP.CHECK_CONSTRUCTOR]: {
+    name: "CHECK_CONSTRUCTOR",
+    operand: "none",
+    owner: "classes",
+  },
   [OP.FOR_IN_KEYS]: { name: "FOR_IN_KEYS", operand: "none" },
   [OP.INIT_FN_NAME]: { name: "INIT_FN_NAME", operand: "slot" },
   [OP.TO_NUMERIC]: { name: "TO_NUMERIC", operand: "none" },
@@ -275,7 +304,11 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     operand: "name",
   },
   [OP.SET_GLOBAL_VAR]: { name: "SET_GLOBAL_VAR", operand: "name" },
-  [OP.SET_PROTO_LITERAL]: { name: "SET_PROTO_LITERAL", operand: "none" },
+  [OP.SET_PROTO_LITERAL]: {
+    name: "SET_PROTO_LITERAL",
+    operand: "none",
+    owner: "methods",
+  },
   [OP.CALL]: { name: "CALL", operand: "argc" },
   [OP.RETURN]: { name: "RETURN", operand: "none" },
   [OP.THROW]: { name: "THROW", operand: "none" },
@@ -296,7 +329,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.STORE_UP]: { name: "STORE_UP", operand: "depth-index" },
   [OP.MAKE_CLOSURE]: { name: "MAKE_CLOSURE", operand: "argc" },
   [OP.REST]: { name: "REST", operand: "argc" },
-  [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "ctor" },
+  [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "ctor", owner: "classes" },
   [OP.CONSTRUCT]: { name: "CONSTRUCT", operand: "argc" },
   [OP.AWAIT]: { name: "AWAIT", operand: "none" },
   [OP.ADD_CONST]: { name: "ADD_CONST", operand: "const" },
@@ -318,40 +351,89 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.EXP]: { name: "EXP", operand: "none" },
   [OP.TO_NUMBER]: { name: "TO_NUMBER", operand: "none" },
   [OP.YIELD]: { name: "YIELD", operand: "none" },
-  [OP.LOAD_HOME]: { name: "LOAD_HOME", operand: "none" },
-  [OP.MAKE_METHOD]: { name: "MAKE_METHOD", operand: "argc" },
-  [OP.GET_PROTO]: { name: "GET_PROTO", operand: "none" },
-  [OP.MAKE_DERIVED_CLASS]: { name: "MAKE_DERIVED_CLASS", operand: "ctor" },
-  [OP.GET_PRIV]: { name: "GET_PRIV", operand: "slot" },
-  [OP.SET_PRIV]: { name: "SET_PRIV", operand: "slot" },
-  [OP.GET_PRIV_STATIC]: { name: "GET_PRIV_STATIC", operand: "slot" },
-  [OP.SET_PRIV_STATIC]: { name: "SET_PRIV_STATIC", operand: "slot" },
-  [OP.USING]: { name: "USING", operand: "slot" }, // slot 存储 async 标志
-  [OP.DISPOSE]: { name: "DISPOSE", operand: "slot" }, // slot 存储 async 标志
+  [OP.LOAD_HOME]: { name: "LOAD_HOME", operand: "none", owner: "methods" },
+  [OP.MAKE_METHOD]: {
+    name: "MAKE_METHOD",
+    operand: "argc",
+    owner: "methods",
+  },
+  [OP.GET_PROTO]: { name: "GET_PROTO", operand: "none", owner: "methods" },
+  [OP.MAKE_DERIVED_CLASS]: {
+    name: "MAKE_DERIVED_CLASS",
+    operand: "ctor",
+    owner: "classes",
+  },
+  [OP.GET_PRIV]: { name: "GET_PRIV", operand: "slot", owner: "classes" },
+  [OP.SET_PRIV]: { name: "SET_PRIV", operand: "slot", owner: "classes" },
+  [OP.GET_PRIV_STATIC]: {
+    name: "GET_PRIV_STATIC",
+    operand: "slot",
+    owner: "classes",
+  },
+  [OP.SET_PRIV_STATIC]: {
+    name: "SET_PRIV_STATIC",
+    operand: "slot",
+    owner: "classes",
+  },
+  [OP.USING]: { name: "USING", operand: "slot", owner: "resources" }, // slot 存储 async 标志
+  [OP.DISPOSE]: { name: "DISPOSE", operand: "slot", owner: "resources" }, // slot 存储 async 标志
   [OP.LOAD_NEW_TARGET]: { name: "LOAD_NEW_TARGET", operand: "none" },
   [OP.SUPER_CALL]: { name: "SUPER_CALL", operand: "slot" }, // slot 存储 argc
-  [OP.YIELD_DELEGATE]: { name: "YIELD_DELEGATE", operand: "none" },
+  [OP.YIELD_DELEGATE]: {
+    name: "YIELD_DELEGATE",
+    operand: "none",
+    owner: "delegation",
+  },
   [OP.LOAD_IMPORT_META]: { name: "LOAD_IMPORT_META", operand: "none" },
   [OP.DYNAMIC_IMPORT]: { name: "DYNAMIC_IMPORT", operand: "slot" }, // slot 存储 argc
   [OP.TYPEOF_GLOBAL]: { name: "TYPEOF_GLOBAL", operand: "none" },
-  [OP.SUPER_GET]: { name: "SUPER_GET", operand: "none" },
-  [OP.MAKE_ACCESSOR]: { name: "MAKE_ACCESSOR", operand: "slot" }, // slot 存储 function
+  [OP.SUPER_GET]: { name: "SUPER_GET", operand: "none", owner: "methods" },
+  [OP.MAKE_ACCESSOR]: {
+    name: "MAKE_ACCESSOR",
+    operand: "slot",
+    owner: "methods",
+  }, // slot 存储 function
   [OP.LOAD_DYNAMIC_HOME]: { name: "LOAD_DYNAMIC_HOME", operand: "none" },
-  [OP.GET_ITERATOR]: { name: "GET_ITERATOR", operand: "none" },
-  [OP.ITERATOR_STEP]: { name: "ITERATOR_STEP", operand: "none" },
-  [OP.ITERATOR_CLOSE]: { name: "ITERATOR_CLOSE", operand: "none" },
+  [OP.GET_ITERATOR]: {
+    name: "GET_ITERATOR",
+    operand: "none",
+    owner: "iterators",
+  },
+  [OP.ITERATOR_STEP]: {
+    name: "ITERATOR_STEP",
+    operand: "none",
+    owner: "iterators",
+  },
+  [OP.ITERATOR_CLOSE]: {
+    name: "ITERATOR_CLOSE",
+    operand: "none",
+    owner: "iterators",
+  },
   [OP.ITERATOR_CLOSE_THROW]: {
     name: "ITERATOR_CLOSE_THROW",
     operand: "none",
+    owner: "iterators",
   },
   [OP.SET_CONSTRUCT_RESULT]: { name: "SET_CONSTRUCT_RESULT", operand: "none" },
   [OP.CONSTRUCT_SPREAD]: { name: "CONSTRUCT_SPREAD", operand: "none" },
-  [OP.INIT_PRIV]: { name: "INIT_PRIV", operand: "slot" },
+  [OP.INIT_PRIV]: { name: "INIT_PRIV", operand: "slot", owner: "classes" },
   [OP.TO_PROPERTY_KEY]: { name: "TO_PROPERTY_KEY", operand: "none" },
-  [OP.DEFINE_FIELD]: { name: "DEFINE_FIELD", operand: "none" },
-  [OP.SET_HANDLE_BRAND]: { name: "SET_HANDLE_BRAND", operand: "none" },
-  [OP.INIT_BRAND]: { name: "INIT_BRAND", operand: "none" },
-  [OP.BRAND_CHECK]: { name: "BRAND_CHECK", operand: "argc" },
+  [OP.DEFINE_FIELD]: {
+    name: "DEFINE_FIELD",
+    operand: "none",
+    owner: "methods",
+  },
+  [OP.SET_HANDLE_BRAND]: {
+    name: "SET_HANDLE_BRAND",
+    operand: "none",
+    owner: "classes",
+  },
+  [OP.INIT_BRAND]: { name: "INIT_BRAND", operand: "none", owner: "classes" },
+  [OP.BRAND_CHECK]: {
+    name: "BRAND_CHECK",
+    operand: "argc",
+    owner: "classes",
+  },
   [OP.COPY_LOCAL]: { name: "COPY_LOCAL", operand: "depth-index" },
   [OP.GET_PROP_CONST]: { name: "GET_PROP_CONST", operand: "const" },
   [OP.LOAD_LOCAL2]: { name: "LOAD_LOCAL2", operand: "depth-index" },
@@ -376,6 +458,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.ASYNC_FROM_SYNC]: {
     name: "ASYNC_FROM_SYNC",
     operand: "none",
+    owner: "iterators",
   },
   [OP.PREPARE_REF_KEY]: {
     name: "PREPARE_REF_KEY",
@@ -384,10 +467,25 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.INIT_PRIV_STATIC]: {
     name: "INIT_PRIV_STATIC",
     operand: "slot",
+    owner: "classes",
   },
   [OP.RESOLVE_GLOBAL]: { name: "RESOLVE_GLOBAL", operand: "name" },
   [OP.SET_GLOBAL_REF]: { name: "SET_GLOBAL_REF", operand: "name" },
 };
+
+/**
+ * 归属某个可选特性的 opcode 列表（按逻辑编号升序）。
+ *
+ * `features.ts` 的特性清单由此派生：特性归属只写在指令表一处，新增 opcode
+ * 时不会漏登记或重复登记。未标注 `feature` 的 opcode 属于核心运行时。
+ */
+export function featureOpcodes(feature: OptionalFeature): Opcode[] {
+  const out: Opcode[] = [];
+  for (const [id, info] of Object.entries(OPCODE_INFO)) {
+    if (info.owner === feature) out.push(Number(id) as Opcode);
+  }
+  return out.sort((a, b) => a - b);
+}
 
 /** 判断给定字节是否为已知的逻辑 Opcode。 */
 export function isOpcode(value: number): value is Opcode {

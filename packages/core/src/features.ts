@@ -6,21 +6,24 @@
  */
 
 import type { BytecodeModule } from "./backend/bytecode/container.js";
-import { OP } from "./backend/bytecode/isa.js";
+import {
+  featureOpcodes,
+  type OptionalFeature,
+} from "./backend/bytecode/isa.js";
 import { collectUsedOpcodes } from "./backend/bytecode/transform.js";
 
 /** 特性开关集合（按特性名索引）。 */
 export type RuntimeFeatureSet = Record<RuntimeFeatureKey, boolean>;
 
-/** 特性名。 */
-export type RuntimeFeatureKey = "classes" | "iterators" | "methods";
+/** 特性名（与指令表的 `owner` 标注共用同一联合类型）。 */
+export type RuntimeFeatureKey = OptionalFeature;
 
 /** 一个可选运行时特性的完整描述。 */
 export interface RuntimeFeatureDef {
   readonly key: RuntimeFeatureKey;
   /** 人类可读说明（供诊断 / 文档使用）。 */
   readonly description: string;
-  /** 仅在需要该特性时才会发射的 Opcode。 */
+  /** 仅在需要该特性时才会发射的 Opcode（由指令表的 owner 标注派生）。 */
   readonly opcodes: readonly number[];
   /** 处理器模块的导出名与相对子路径（相对 `byteveil/runtime/`）。 */
   readonly handlerExport: string;
@@ -32,51 +35,21 @@ export const RUNTIME_FEATURES: readonly RuntimeFeatureDef[] = [
   {
     key: "classes",
     description: "class 定义、继承与私有成员",
-    opcodes: [
-      OP.MAKE_CLASS,
-      OP.MAKE_DERIVED_CLASS,
-      OP.GET_PRIV,
-      OP.SET_PRIV,
-      OP.GET_PRIV_STATIC,
-      OP.SET_PRIV_STATIC,
-      OP.INIT_PRIV_STATIC,
-      OP.INIT_PRIV,
-      OP.SET_HANDLE_BRAND,
-      OP.INIT_BRAND,
-      OP.BRAND_CHECK,
-      OP.HAS_PRIV,
-      OP.CHECK_CONSTRUCTOR,
-    ],
+    opcodes: featureOpcodes("classes"),
     handlerExport: "classFeatureHandlers",
     modulePath: "features/class",
   },
   {
     key: "iterators",
     description: "迭代协议（展开 / 解构 / for-of）",
-    opcodes: [
-      OP.GET_ITERATOR,
-      OP.ITERATOR_STEP,
-      OP.ITERATOR_CLOSE,
-      OP.ITERATOR_CLOSE_THROW,
-      OP.ASYNC_FROM_SYNC,
-    ],
+    opcodes: featureOpcodes("iterators"),
     handlerExport: "iteratorFeatureHandlers",
     modulePath: "features/iterator",
   },
   {
     key: "methods",
     description: "class 方法 / 访问器 / 字段与 super 属性写入",
-    opcodes: [
-      OP.LOAD_HOME,
-      OP.MAKE_METHOD,
-      OP.GET_PROTO,
-      OP.SUPER_GET,
-      OP.SUPER_SET,
-      OP.SUPER_CHECK_THIS,
-      OP.MAKE_ACCESSOR,
-      OP.DEFINE_FIELD,
-      OP.SET_PROTO_LITERAL,
-    ],
+    opcodes: featureOpcodes("methods"),
     handlerExport: "methodsFeatureHandlers",
     modulePath: "features/methods",
   },
