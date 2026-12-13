@@ -310,153 +310,6 @@ OP_HANDLERS[135] = (ctx) => {
   stPush(ctx.frame, value135);
 };
 
-OP_HANDLERS[136] = (ctx) => {
-  incLocalSlot(ctx, 1);
-};
-
-OP_HANDLERS[137] = (ctx) => {
-  incLocalSlot(ctx, -1);
-};
-
-// CMP_*_LOCALS_SHORT：两槽比较，为假时短跳转。
-OP_HANDLERS[138] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left < right);
-};
-
-OP_HANDLERS[140] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left > right);
-};
-
-OP_HANDLERS[142] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left <= right);
-};
-
-OP_HANDLERS[144] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left >= right);
-};
-
-OP_HANDLERS[146] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left === right);
-};
-
-OP_HANDLERS[148] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left !== right);
-};
-
-OP_HANDLERS[150] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left == right);
-};
-
-OP_HANDLERS[152] = (ctx) => {
-  compareLocalsShort(ctx, (left, right) => left != right);
-};
-
-// 同族的绝对跳转形态：短偏移越界时由 build() 升格而来。
-OP_HANDLERS[139] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left < right);
-};
-
-OP_HANDLERS[141] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left > right);
-};
-
-OP_HANDLERS[143] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left <= right);
-};
-
-OP_HANDLERS[145] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left >= right);
-};
-
-OP_HANDLERS[147] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left === right);
-};
-
-OP_HANDLERS[149] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left !== right);
-};
-
-OP_HANDLERS[151] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left == right);
-};
-
-OP_HANDLERS[153] = (ctx) => {
-  compareLocalsLong(ctx, (left, right) => left != right);
-};
-
-/**
- * CMP_*_LOCALS_SHORT：读两个槽位比较，结果为假时按 i8 相对偏移跳转。
- *
- * 等价于 `LOAD_LOCAL2 a b; <cmp>; JUMP_IF_FALSE_SHORT`，求值顺序逐项照搬：
- * 两个槽位的 TDZ 检查在前（任一无初始化即抛 ReferenceError），比较本身可能
- * 调用用户代码（`valueOf` / `toString`），最后才按布尔结果决定跳转。
- */
-function compareLocalsShort(
-  ctx: OpDispatchContext,
-  compare: (left: Value, right: Value) => boolean,
-): void {
-  const first = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-  const second = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-  if (!first.initialized || !second.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
-  }
-  const rel = (ctx.r.readU8() << 24) >> 24;
-  if (!compare(first.value, second.value)) ctx.r.pos = ctx.r.pos + rel;
-}
-
-/** 同族的绝对跳转形态：偏移为 u16 / u32 绝对目标。 */
-function compareLocalsLong(
-  ctx: OpDispatchContext,
-  compare: (left: Value, right: Value) => boolean,
-): void {
-  const first = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-  const second = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-  if (!first.initialized || !second.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
-  }
-  const target =
-    ctx.module.targetWidth === 2 ? ctx.r.readU16() : ctx.r.readU32();
-  if (!compare(first.value, second.value)) ctx.r.pos = target;
-}
-
-/**
- * INC_LOCAL / DEC_LOCAL：结果被丢弃的 `x++` / `x--`。
- *
- * 等价于 `LOAD_LOCAL s; TO_NUMERIC; INC_NUMERIC|DEC_NUMERIC; STORE_LOCAL s`，
- * 检查顺序必须完全一致：读时的 TDZ 检查在前，`ToNumeric` 可能抛错，落槽时的
- * 常量 / NFE 检查在后。顺序换了就会改变抛错时机（例如常量被赋值的 TypeError
- * 必须在 ToNumeric 之后才抛）。
- */
-function incLocalSlot(ctx: OpDispatchContext, delta: 1 | -1): void {
-  const cell = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-  if (!cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
-  }
-  const value = toNumeric(cell.value);
-  const next: Value =
-    typeof value === "bigint"
-      ? value + (delta === 1 ? 1n : -1n)
-      : value + delta;
-  // 落槽检查，与 STORE_LOCAL 一致。TDZ 分支不可达：上面已确认已初始化。
-  if (cell.constant === true) {
-    throw new TypeError("Assignment to constant variable");
-  }
-  if (cell.fnNameBinding === true) {
-    if (ctx.frame.strict) {
-      throw new TypeError("Assignment to constant variable");
-    }
-    return;
-  }
-  cell.value = next;
-  cell.initialized = true;
-}
-
 /**
  * realm 全局词法环境的存储键。
  *
@@ -2603,6 +2456,280 @@ function step(vm: ExecState): boolean {
             );
           }
           stPush(frame, (ca121.value as number) * (cb121.value as number));
+          break;
+        }
+        case 136: {
+          const slot136 = r.readOperand();
+          const cell136 = resolveCell(frame, 0, slot136);
+          if (!cell136.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const value136 = toNumeric(cell136.value);
+          const next136: Value =
+            typeof value136 === "bigint" ? value136 + 1n : value136 + 1;
+          if (cell136.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell136.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell136.tdz === true && !cell136.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell136.value = next136;
+          cell136.initialized = true;
+          break;
+        }
+        case 137: {
+          const slot137 = r.readOperand();
+          const cell137 = resolveCell(frame, 0, slot137);
+          if (!cell137.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const value137 = toNumeric(cell137.value);
+          const next137: Value =
+            typeof value137 === "bigint" ? value137 - 1n : value137 - 1;
+          if (cell137.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell137.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell137.tdz === true && !cell137.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell137.value = next137;
+          cell137.initialized = true;
+          break;
+        }
+        case 138: {
+          const first138 = resolveCell(frame, 0, r.readOperand());
+          const second138 = resolveCell(frame, 0, r.readOperand());
+          if (!first138.initialized || !second138.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel138 = (r.readU8() << 24) >> 24;
+          if (!((first138.value as number) < (second138.value as number)))
+            r.pos = r.pos + rel138;
+          break;
+        }
+        case 139: {
+          const first139 = resolveCell(frame, 0, r.readOperand());
+          const second139 = resolveCell(frame, 0, r.readOperand());
+          if (!first139.initialized || !second139.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target139 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first139.value as number) < (second139.value as number)))
+            r.pos = target139;
+          break;
+        }
+        case 140: {
+          const first140 = resolveCell(frame, 0, r.readOperand());
+          const second140 = resolveCell(frame, 0, r.readOperand());
+          if (!first140.initialized || !second140.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel140 = (r.readU8() << 24) >> 24;
+          if (!((first140.value as number) > (second140.value as number)))
+            r.pos = r.pos + rel140;
+          break;
+        }
+        case 141: {
+          const first141 = resolveCell(frame, 0, r.readOperand());
+          const second141 = resolveCell(frame, 0, r.readOperand());
+          if (!first141.initialized || !second141.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target141 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first141.value as number) > (second141.value as number)))
+            r.pos = target141;
+          break;
+        }
+        case 142: {
+          const first142 = resolveCell(frame, 0, r.readOperand());
+          const second142 = resolveCell(frame, 0, r.readOperand());
+          if (!first142.initialized || !second142.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel142 = (r.readU8() << 24) >> 24;
+          if (!((first142.value as number) <= (second142.value as number)))
+            r.pos = r.pos + rel142;
+          break;
+        }
+        case 143: {
+          const first143 = resolveCell(frame, 0, r.readOperand());
+          const second143 = resolveCell(frame, 0, r.readOperand());
+          if (!first143.initialized || !second143.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target143 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first143.value as number) <= (second143.value as number)))
+            r.pos = target143;
+          break;
+        }
+        case 144: {
+          const first144 = resolveCell(frame, 0, r.readOperand());
+          const second144 = resolveCell(frame, 0, r.readOperand());
+          if (!first144.initialized || !second144.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel144 = (r.readU8() << 24) >> 24;
+          if (!((first144.value as number) >= (second144.value as number)))
+            r.pos = r.pos + rel144;
+          break;
+        }
+        case 145: {
+          const first145 = resolveCell(frame, 0, r.readOperand());
+          const second145 = resolveCell(frame, 0, r.readOperand());
+          if (!first145.initialized || !second145.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target145 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first145.value as number) >= (second145.value as number)))
+            r.pos = target145;
+          break;
+        }
+        case 146: {
+          const first146 = resolveCell(frame, 0, r.readOperand());
+          const second146 = resolveCell(frame, 0, r.readOperand());
+          if (!first146.initialized || !second146.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel146 = (r.readU8() << 24) >> 24;
+          if (!((first146.value as Value) === (second146.value as Value)))
+            r.pos = r.pos + rel146;
+          break;
+        }
+        case 147: {
+          const first147 = resolveCell(frame, 0, r.readOperand());
+          const second147 = resolveCell(frame, 0, r.readOperand());
+          if (!first147.initialized || !second147.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target147 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first147.value as Value) === (second147.value as Value)))
+            r.pos = target147;
+          break;
+        }
+        case 148: {
+          const first148 = resolveCell(frame, 0, r.readOperand());
+          const second148 = resolveCell(frame, 0, r.readOperand());
+          if (!first148.initialized || !second148.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel148 = (r.readU8() << 24) >> 24;
+          if (!((first148.value as Value) !== (second148.value as Value)))
+            r.pos = r.pos + rel148;
+          break;
+        }
+        case 149: {
+          const first149 = resolveCell(frame, 0, r.readOperand());
+          const second149 = resolveCell(frame, 0, r.readOperand());
+          if (!first149.initialized || !second149.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target149 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first149.value as Value) !== (second149.value as Value)))
+            r.pos = target149;
+          break;
+        }
+        case 150: {
+          const first150 = resolveCell(frame, 0, r.readOperand());
+          const second150 = resolveCell(frame, 0, r.readOperand());
+          if (!first150.initialized || !second150.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel150 = (r.readU8() << 24) >> 24;
+          if (!((first150.value as Value) == (second150.value as Value)))
+            r.pos = r.pos + rel150;
+          break;
+        }
+        case 151: {
+          const first151 = resolveCell(frame, 0, r.readOperand());
+          const second151 = resolveCell(frame, 0, r.readOperand());
+          if (!first151.initialized || !second151.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target151 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first151.value as Value) == (second151.value as Value)))
+            r.pos = target151;
+          break;
+        }
+        case 152: {
+          const first152 = resolveCell(frame, 0, r.readOperand());
+          const second152 = resolveCell(frame, 0, r.readOperand());
+          if (!first152.initialized || !second152.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel152 = (r.readU8() << 24) >> 24;
+          if (!((first152.value as Value) != (second152.value as Value)))
+            r.pos = r.pos + rel152;
+          break;
+        }
+        case 153: {
+          const first153 = resolveCell(frame, 0, r.readOperand());
+          const second153 = resolveCell(frame, 0, r.readOperand());
+          if (!first153.initialized || !second153.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target153 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first153.value as Value) != (second153.value as Value)))
+            r.pos = target153;
           break;
         }
         case 154: {
