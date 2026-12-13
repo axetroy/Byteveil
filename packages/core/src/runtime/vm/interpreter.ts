@@ -2256,9 +2256,13 @@ function createExecState(
 function step(vm: ExecState): boolean {
   const module = vm.module;
   const frames = vm.frames;
+  let frame = frames[frames.length - 1]!;
+  let r = frame.reader;
   while (frames.length > 0) {
-    const frame = frames[frames.length - 1]!;
-    const r = frame.reader;
+    if (frames[frames.length - 1] !== frame) {
+      frame = frames[frames.length - 1]!;
+      r = frame.reader;
+    }
     // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
     // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
     // 续接块，用 >= 会在尚未执行完 prologue 时就提前暂停。
