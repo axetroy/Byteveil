@@ -1251,6 +1251,44 @@ bench-suite 单场景 min-of-5（两轮交替、旧/新 dist 各起进程）：
 时间在 `createExecState` / 句柄构造 / 实参复制上，而这三者都不在 `step` 里。要发现
 它们只能按场景单独剖析，而不是看全场景聚合。
 
+#### 11.2.9 生成器暂停改为显式指令（附三条证伪与一条测量教训）
+
+上一轮把「`stPush` 未内联（5.5%）」与「帧的五件分配」列为下一步。先验证前者：
+
+- **`stPush` / `stPop` / `readU8` 早已被内联**。`node --trace-turbo-inlining` 的输出里
+  三者都有 `Inlining … into … <SharedFunctionInfo step>`。它们的 5.5% / 4.9% 是写入与
+  边界检查本身，不是调用开销，**手工展开调用点没有收益**。
+- **给帧加 `cells` 字段（`frame.cells[slot]` 取代 `frame.environment.cells[slot]`，
+  共 113 处）在噪声内**。少一次属性加载的钱正好等于多一个帧字段的钱；四轮交替
+  A/B 里 fib / countdown / closure 各有胜负（−4% ~ +4%），matMul / arrsum 持平。
+- **Cell 单态化是负收益**。`pushFrame` 建 `{value, initialized}`、`REFRESH_BINDING`
+  建 5 字段对象，同一 `cell.value` 看到两种 map；统一成 5 字段后反而略慢——每槽
+  多 3 次字段写，比多态访问的代价更高（fib / countdown / closure 一致偏慢 1–3%）。
+
+真正落地的是**生成器暂停的表示**。原先「创建生成器对象时只跑 prologue」靠帧上的
+`pauseAt` 偏移实现：`pushFrame` 之后由外部赋 `frames[0].pauseAt = codeOffset +
+bodyOffset`，主循环**每一轮**都要比较 `frame.pauseAt !== undefined && r.pos ===
+frame.pauseAt`。两个问题：
+
+1. 主循环每步多一次字段加载 + 比较（同步函数永远为 `undefined`）。
+2. 帧对象出现**两种 shape**：普通帧没有 `pauseAt`，生成器首帧有一个外部追加的字段。
+
+改为编译器在 `prologue-end` 处发射一条 `PAUSE`（逻辑编号 190，`operand: none`），
+运行时在 case 里直接 `return false` 挂起。`bodyOffset` 同时改为「PAUSE 之后」的偏移；
+`pauseAt` 字段、两处外部赋值、主循环的比较一并删除。
+
+性能上**没有测出稳定收益**（独立进程、新旧 dist 交替各 3 轮）：`nested-loop` 759.9 →
+709.0 ms、`recursive-fib` 700.8 → 684.0 ms、`closure-capture` 262.0 → 260.5 ms、
+总计 3052.6 → 3096.7 ms，全在抖动范围内。保留它的理由是结构：暂停语义由指令表达
+（不再依赖「运行时按偏移猜」），帧少一个可选字段，生成器创建路径少两次外部赋值。
+
+**测量教训（重要）**：一开始用「同一进程 import 两份 dist、交替跑」想抵消时间漂移，
+得到 `matMul` **−18%** 的一致结论（换顺序复测也一样）。但把 dist 真正换进
+`packages/core/dist`、用独立进程跑 bench-suite，差异只剩 −7% 且仍在噪声内——两个
+解释器实现共处一个进程会互相干扰 IC 状态与优化预算，**同进程双实现 A/B 不可信**。
+小幅改动只能这样判：独立进程 + 每轮多次采样 + 取 min，并重复多轮看方向是否一致。
+
+
 ### 11.3 解释器骨架
 
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：

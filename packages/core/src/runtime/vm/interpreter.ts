@@ -1610,7 +1610,8 @@ export function makeGeneratorObject(
       brand,
       actualCallee,
     );
-    frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
+    // 只执行 prologue：编译器在 body 起点发射 PAUSE，这一轮驱动会停在那里。
+    // 之后丢弃它，用共享 frames 的新驱动继续——帧与 reader 位置都已就绪。
     const prologueGen = run(
       rt,
       fid,
@@ -1626,7 +1627,6 @@ export function makeGeneratorObject(
       actualCallee,
     );
     prologueGen.next();
-    frames[0]!.pauseAt = undefined;
     gen = run(
       rt,
       fid,
@@ -2162,14 +2162,8 @@ function step(vm: ExecState): boolean {
       frame = frames[frames.length - 1]!;
       r = frame.reader;
     }
-    // 生成器 prologue 暂停：reader 恰好到达 pauseAt（body 起点）时暂停。
-    // 必须用精确相等而非 >=：解构参数会在 body 起点之后追加异常清理/
-    // 续接块，用 >= 会在尚未执行完 prologue 时就提前暂停。
-    if (frame.pauseAt !== undefined && r.pos === frame.pauseAt) {
-      vm.site = RESUME_NONE;
-      vm.suspValue = undefined;
-      return false;
-    }
+    // 生成器在 body 起点挂起由 PAUSE 指令表达（见 case 190）：主循环不再
+    // 每轮比较帧上的暂停偏移。
     if (r.pos >= r.end) {
       frames.length--;
       const ev =
@@ -3509,6 +3503,13 @@ function step(vm: ExecState): boolean {
             return true;
           }
           break;
+        }
+        case 190: {
+          // PAUSE：生成器 body 起点。创建生成器对象时驱动只执行参数初始化
+          // （prologue），到这里挂起；首次 next() 由新驱动从下一条指令继续。
+          vm.site = RESUME_NONE;
+          vm.suspValue = undefined;
+          return false;
         }
         default: {
           vm.frame = frame;

@@ -931,6 +931,11 @@ export class BytecodeBuilder {
     this.emit(OP.HALT);
     return this;
   }
+  /** 生成器 body 起点：执行到此挂起（见 OP.PAUSE）。 */
+  pause(): this {
+    this.emit(OP.PAUSE);
+    return this;
+  }
 
   /** 在当前位置打标签（标签位置为函数内字节偏移）。 */
   label(name: string): this {

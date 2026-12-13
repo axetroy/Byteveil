@@ -278,6 +278,20 @@ update-numeric; store-local` → `inc-local`）。
     `string-concat` 238–243 → 170–198 ms、`recursive-fib` 724–799 → 584–587 ms、
     `closure-capture` 154–155 → 115–117 ms、`array-sum` 28.7–30.6 → 24.7–24.8 ms，
     见 DESIGN §11.2.8。顺带删掉死状态 `funcEnvByFid`（写 fid 0、只读非 0 fid）。
+  - **生成器暂停改为 `PAUSE` 指令（编号 190）**：原先靠帧上的 `pauseAt` 偏移，主循环
+    每轮都要比较，且帧对象出现两种 shape（普通帧没有该字段，生成器首帧由外部追加）。
+    现在编译器在 `prologue-end` 发射一条指令，`bodyOffset` 指向其后，`pauseAt` 字段与
+    两处外部赋值删除。性能**未测出稳定差异**（独立进程、新旧 dist 交替 3 轮全在抖动内），
+    保留理由是结构：暂停语义由指令表达，帧少一个可选字段。见 DESIGN §11.2.9。
+  - **已证伪：`stPush` 手工内联**。`--trace-turbo-inlining` 显示 `stPush` / `stPop` /
+    `readU8` 早已被内联进 `step`，它们的占比是写入与边界检查本身，不是调用开销。
+  - **已证伪：帧加 `cells` 字段**（`frame.cells[slot]` 取代 `frame.environment.cells[slot]`，
+    113 处）。省一次属性加载 ≈ 多一个帧字段，四轮交替 A/B 在噪声内。
+  - **已证伪：Cell 单态化**（`pushFrame` 与 `REFRESH_BINDING` 用同一套 5 字段字面量）。
+    每槽多 3 次字段写的代价高于多态访问，调用密集场景一致偏慢 1–3%。
+  - **测量教训**：同一进程 import 两份 dist 交替跑会互相干扰 IC 与优化预算，`matMul`
+    上给出过 −18% 的假象（独立进程复测只有 −7%，仍在噪声内）。小幅改动只能用「独立
+    进程 + 每轮多采样 + min + 多轮看方向」，见 DESIGN §11.2.9。
 - 当前整体水平（Node 26、5000 轮、`bench-suite`）：`arithmetic-sum` 减速比约
   155× → 81×，`recursive-fib` 373× → 123×，`array-sum` 166× → 106×
   （绝对耗时 52 → 34 ms），基准 vm 总计 3175 → **2986 ms**（单轮抖动 ±10%，判断

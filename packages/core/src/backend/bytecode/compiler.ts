@@ -129,9 +129,11 @@ export function compileFunctionIRs(
         const start = builder.currentFunctionLength;
         builder.label(blockLabel(block.id));
         for (const instruction of block.instructions) {
-          // prologue-end：生成器函数标记，记录 bodyOffset，不发射字节码。
+          // prologue-end：生成器函数标记，记录 bodyOffset；同时发射 PAUSE
+          // 让运行时在 body 起点停住（创建生成器对象时只跑 prologue）。
           if (instruction.op === "prologue-end") {
             if (ir.generator) {
+              builder.pause();
               builder.setBodyOffset(builder.currentFunctionLength);
             }
             continue;

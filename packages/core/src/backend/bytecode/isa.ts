@@ -322,6 +322,15 @@ export const OP = {
    * 共十余条指令，融合后一条。done 为真时不读 `value`，与规范的求值顺序一致。
    */
   ITERATOR_NEXT: 189,
+  /**
+   * 生成器 body 起点：执行到此挂起。
+   *
+   * 创建生成器对象时只执行参数初始化（prologue），到 body 起点停住，首次
+   * `next()` 才继续。早先由帧上的 `pauseAt` 偏移与 `r.pos` 逐条比较实现，
+   * 但那是主循环每一轮都要付的字段加载 + 比较；改成编译器在 prologue 末尾
+   * 发射一条显式指令后，只有生成器会执行它。
+   */
+  PAUSE: 190,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -771,6 +780,7 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     operand: "slots2",
     owner: "iterators",
   },
+  [OP.PAUSE]: { name: "PAUSE", operand: "none" },
 };
 
 /**

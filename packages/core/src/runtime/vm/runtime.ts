@@ -370,7 +370,7 @@ export class Runtime {
         brand,
         calleeToUse,
       );
-      frames[0]!.pauseAt = fnEntry!.codeOffset + bodyOffset;
+      // 只执行 prologue：编译器在 body 起点发射 PAUSE，这一轮驱动停在那里。
       const prologueGen = run(
         this,
         fid,
@@ -386,7 +386,6 @@ export class Runtime {
         calleeToUse,
       );
       prologueGen.next();
-      frames[0]!.pauseAt = undefined;
       gen = run(
         this,
         fid,
