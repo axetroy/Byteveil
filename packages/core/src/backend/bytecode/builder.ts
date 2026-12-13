@@ -283,6 +283,13 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(key));
     return this;
   }
+  /** 从局部槽位读常量键属性：`[op][slot][keyIndex]`。 */
+  getPropLocalConst(slot: number, keyIndex: number): this {
+    this.emit(OP.GET_PROP_LOCAL_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(keyIndex);
+    return this;
+  }
   copyLocal(source: number, target: number): this {
     this.emit(OP.COPY_LOCAL);
     this.emitOperand(source);

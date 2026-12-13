@@ -116,6 +116,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "get-property-const":
       return 0;
+    case "get-property-local-const":
+      return 1; // 从槽位读接收者，压入属性值
     case "copy-local":
       return 0;
     case "delete":
@@ -245,6 +247,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.second, `块 ${block.id}`);
       }
       if (instruction.op === "accum-const-local") {
+        assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "get-property-local-const") {
         assertBinding(instruction.binding, `块 ${block.id}`);
       }
       if (instruction.op === "mark-const") {
@@ -430,6 +435,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
       for (const ins of b.instructions) {
         switch (ins.op) {
           case "load-local":
+          case "get-property-local-const":
             if (!current.has(ins.binding)) {
               issues.push({ block: b.id, binding: ins.binding });
             }

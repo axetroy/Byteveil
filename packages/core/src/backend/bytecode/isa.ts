@@ -266,6 +266,14 @@ export const OP = {
   MUL_CONST_ACCUM_LOCAL: 163,
   DIV_CONST_ACCUM_LOCAL: 164,
   MOD_CONST_ACCUM_LOCAL: 165,
+  /**
+   * 从局部槽位读常量键属性：`[op][slot][constIndex]`，压入属性值。
+   *
+   * 由 `LOAD_LOCAL slot; GET_PROP_CONST key` 融合而来（`obj.a` 的固定形状）。
+   * 操作数与 `*_ACCUM_LOCAL` 同为 slot + u16 常量索引；运行时顺序照搬展开：
+   * 读槽（TDZ）→ null/undefined 检查 → 私有 mangled 成员校验 → Reflect.get。
+   */
+  GET_PROP_LOCAL_CONST: 166,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -611,6 +619,10 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   },
   [OP.MOD_CONST_ACCUM_LOCAL]: {
     name: "MOD_CONST_ACCUM_LOCAL",
+    operand: "depth-index",
+  },
+  [OP.GET_PROP_LOCAL_CONST]: {
+    name: "GET_PROP_LOCAL_CONST",
     operand: "depth-index",
   },
 };

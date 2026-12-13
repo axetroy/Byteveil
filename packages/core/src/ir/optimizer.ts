@@ -145,6 +145,22 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local a; get-property-const k` → `get-property-local-const a k`
+      //
+      // `obj.a` 的固定形状：两次分发（LOAD_LOCAL + GET_PROP_CONST）合成一条，
+      // 接收者不再绕操作数栈。读槽的 TDZ 检查与属性读取的私有成员校验都留在
+      // 运行时，顺序与展开完全一致。
+      if (current.op === "load-local" && next?.op === "get-property-const") {
+        output.push({
+          op: "get-property-local-const",
+          binding: current.binding,
+          key: next.key,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       // `load-local a; store-local b` → `copy-local a b`
       // 不可变/受保护绑定（const / using / TDZ / NFE 名称）不可折叠：
       // COPY_LOCAL 是裸写，绕过 STORE_LOCAL 对 constant/TDZ/fnNameBinding 的

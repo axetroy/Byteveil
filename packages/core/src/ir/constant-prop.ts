@@ -330,6 +330,7 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
       switch (instruction.op) {
         case "load-local":
         case "load-local-optional":
+        case "get-property-local-const":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           break;
         case "load-local2":

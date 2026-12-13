@@ -479,6 +479,12 @@ function emitInstruction(
     case "get-property-const":
       builder.getPropConst(instruction.key);
       return;
+    case "get-property-local-const":
+      builder.getPropLocalConst(
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.key),
+      );
+      return;
     case "copy-local":
       builder.copyLocal(
         requireSlot(slotOf, instruction.source),

@@ -77,6 +77,7 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "load-local":
     case "store-local":
     case "load-local-optional":
+    case "get-property-local-const":
     case "load-up":
     case "store-up":
     case "declare-global-lex":
@@ -163,6 +164,7 @@ function remapInstruction(
 
   switch (instruction.op) {
     case "load-local":
+    case "get-property-local-const":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "store-local":
       return { ...instruction, binding: mapBinding(instruction.binding) };

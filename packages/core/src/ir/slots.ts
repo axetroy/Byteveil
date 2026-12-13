@@ -57,6 +57,7 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return { defs: [instruction.target], uses: [instruction.source] };
     case "load-local":
     case "load-local-optional":
+    case "get-property-local-const":
       return { defs: [], uses: [instruction.binding] };
     case "load-local2":
     case "add-locals":
@@ -201,6 +202,7 @@ function rewriteInstruction(
       return { ...instruction, binding: remap(instruction.binding) };
     case "load-local":
     case "load-local-optional":
+    case "get-property-local-const":
       return { ...instruction, binding: remap(instruction.binding) };
     case "copy-local":
       return {

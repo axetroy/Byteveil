@@ -157,6 +157,18 @@ export type IRInstruction =
   | { readonly op: "set-function-name"; readonly value: Constant }
   | { readonly op: "get-property" }
   | { readonly op: "get-property-const"; readonly key: Constant }
+  /**
+   * 从局部槽位读常量键属性：`push cell.binding.value[key]`，栈 +1。
+   *
+   * 由 `load-local a; get-property-const key` 融合而来（`obj.a` 的固定形状）。
+   * 运行时顺序与展开一致：读槽（TDZ）→ null/undefined 检查 → 私有 mangled
+   * 成员校验 → `Reflect.get(obj, key, obj)`。
+   */
+  | {
+      readonly op: "get-property-local-const";
+      readonly binding: BindingId;
+      readonly key: Constant;
+    }
   | {
       readonly op: "copy-local";
       readonly source: BindingId;

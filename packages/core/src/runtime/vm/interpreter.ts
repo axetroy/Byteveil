@@ -2998,6 +2998,50 @@ function step(vm: ExecState): boolean {
           cell165.initialized = true;
           break;
         }
+        case 166: {
+          // GET_PROP_LOCAL_CONST：从槽位读常量键属性。顺序照搬
+          // `load-local; get-property-const`：读槽（TDZ）→ null/undefined →
+          // 私有 mangled 成员校验 → Reflect.get（receiver 保留原始值）。
+          const gpSlot166 = r.readOperand();
+          const gpCell166 = frame.environment.cells[gpSlot166]!;
+          if (!gpCell166.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const gpObj166 = gpCell166.value;
+          const gpKey166 = module.constants[r.readOperand()] as PropertyKey;
+          if (gpObj166 === null || gpObj166 === undefined) {
+            throw new TypeError("cannot read property of " + gpObj166);
+          }
+          if (typeof gpKey166 === "string" && gpKey166.startsWith("__bvP")) {
+            const o166 = Object(gpObj166);
+            let owns166 = Object.prototype.hasOwnProperty.call(o166, gpKey166);
+            let p166 = Object.getPrototypeOf(o166);
+            while (!owns166 && p166 !== null) {
+              owns166 = Object.prototype.hasOwnProperty.call(p166, gpKey166);
+              p166 = Object.getPrototypeOf(p166);
+            }
+            if (!owns166) {
+              const via166 = readPrivateElementFromBrand(
+                frame.brand,
+                gpObj166,
+                gpKey166,
+              );
+              if (!via166.found) {
+                throw new TypeError(
+                  "Byteveil VM: cannot access private member on non-instance",
+                );
+              }
+              stPush(frame, via166.value);
+              break;
+            }
+            stPush(frame, getPrivateMember(gpObj166, gpKey166));
+            break;
+          }
+          stPush(frame, Reflect.get(Object(gpObj166), gpKey166, gpObj166));
+          break;
+        }
         case 42: {
           // await：交付待等待的值，恢复后把结果压栈。
           const av = stPop(frame);
