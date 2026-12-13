@@ -2243,8 +2243,6 @@ export function pushFrame(
     fn.codeOffset + (endOverride || fn.codeLength),
   );
   reader.operandWidth = module.operandWidth;
-  reader.readOperand =
-    module.operandWidth === 1 ? () => reader.readU8() : () => reader.readU16();
   // frames 是零原型数组，下标写入同样安全，且省掉一次自带 push 的字典属性查找。
   const newFrame: VMFrame = {
     reader,

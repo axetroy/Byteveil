@@ -35,7 +35,9 @@ export class BytecodeReader {
    * 一个实现（u8 或 u16），避免每次调用都重新分支判断位宽，便于 V8 内联。
    * 设置 `operandWidth` 后必须同步更新本字段（见 createExecState / decoder）。
    */
-  readOperand: () => number = () => this.readU16();
+  readOperand(): number {
+    return this.operandWidth === 1 ? this.readU8() : this.readU16();
+  }
 
   /**
    * @param bytes 完整字节数组
@@ -54,8 +56,6 @@ export class BytecodeReader {
     }
     this.pos = start;
     this.end = end;
-    this.readOperand =
-      this.operandWidth === 1 ? () => this.readU8() : () => this.readU16();
   }
 
   /** 剩余可读字节数。 */

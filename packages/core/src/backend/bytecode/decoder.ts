@@ -138,10 +138,6 @@ export function decode(bytes: Uint8Array): BytecodeModule {
 
   const payloadReader = new BytecodeReader(payload, 0, payload.length);
   payloadReader.operandWidth = operandWidth;
-  payloadReader.readOperand =
-    operandWidth === 1
-      ? () => payloadReader.readU8()
-      : () => payloadReader.readU16();
   const { constants, functions, exceptions, code } = decodePayload(
     payloadReader,
     targetWidth,
