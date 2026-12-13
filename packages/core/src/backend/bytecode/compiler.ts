@@ -55,6 +55,15 @@ const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
   "%": OP.MOD_CONST_ACCUM_LOCAL,
 };
 
+/** 算术运算符 → 索引元素累加 opcode。 */
+const ACCUM_INDEX_OPCODE: Record<AccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUM_LOCAL_INDEX,
+  "-": OP.SUB_ACCUM_LOCAL_INDEX,
+  "*": OP.MUL_ACCUM_LOCAL_INDEX,
+  "/": OP.DIV_ACCUM_LOCAL_INDEX,
+  "%": OP.MOD_ACCUM_LOCAL_INDEX,
+};
+
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
   [...ir.params, ...ir.locals].forEach((binding, index) =>
@@ -360,6 +369,14 @@ function emitInstruction(
         ACCUM_CONST_OPCODE[instruction.operator],
         requireSlot(slotOf, instruction.binding),
         builder.addConstant(instruction.value),
+      );
+      return;
+    case "accum-local-index-local":
+      builder.accumLocalIndex(
+        ACCUM_INDEX_OPCODE[instruction.operator],
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.base),
+        requireSlot(slotOf, instruction.index),
       );
       return;
     case "load-template-cache":

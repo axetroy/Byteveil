@@ -90,6 +90,37 @@ function superOwnerOf(frame: VMFrame): Value {
 }
 
 /**
+ * `GET_PROP` 的属性读取语义，供索引累加融合指令复用。
+ * 顺序与 OP_HANDLERS[6] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
+ * Reflect.get（receiver 保留原始值）。
+ */
+function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
+  if (base === null || base === undefined) {
+    throw new TypeError("cannot read property of " + base);
+  }
+  if (typeof key === "string" && key.startsWith("__bvP")) {
+    const obj = Object(base);
+    let owns = Object.prototype.hasOwnProperty.call(obj, key);
+    let proto = Object.getPrototypeOf(obj);
+    while (!owns && proto !== null) {
+      owns = Object.prototype.hasOwnProperty.call(proto, key);
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (!owns) {
+      const viaBrand = readPrivateElementFromBrand(frame.brand, base, key);
+      if (!viaBrand.found) {
+        throw new TypeError(
+          "Byteveil VM: cannot access private member on non-instance",
+        );
+      }
+      return viaBrand.value;
+    }
+    return getPrivateMember(base, key);
+  }
+  return Reflect.get(Object(base), key, base);
+}
+
+/**
  * 当前帧的 this 是否已经绑定（[[thisBindingStatus]] === "initialized"）。
  * 构造器帧看自己的 constructResult；箭头函数看词法外层的派生构造器帧，
  * 若该构造器已经返回（箭头逃逸后调用），this 必然已绑定。
@@ -3040,6 +3071,153 @@ function step(vm: ExecState): boolean {
             break;
           }
           stPush(frame, Reflect.get(Object(gpObj166), gpKey166, gpObj166));
+          break;
+        }
+        case 167: {
+          // ADD_ACCUM_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
+          // 读三槽（TDZ）→ 属性读取（含 getter）→ 算术 → target 检查 → 写回。
+          const t167 = frame.environment.cells[r.readOperand()]!;
+          const b167 = frame.environment.cells[r.readOperand()]!;
+          const i167 = frame.environment.cells[r.readOperand()]!;
+          if (!t167.initialized || !b167.initialized || !i167.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next167 =
+            (t167.value as number) +
+            (readIndexValue(frame, b167.value, i167.value) as number);
+          if (t167.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (t167.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (t167.tdz === true && !t167.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          t167.value = next167;
+          t167.initialized = true;
+          break;
+        }
+        case 168: {
+          const t168 = frame.environment.cells[r.readOperand()]!;
+          const b168 = frame.environment.cells[r.readOperand()]!;
+          const i168 = frame.environment.cells[r.readOperand()]!;
+          if (!t168.initialized || !b168.initialized || !i168.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next168 =
+            (t168.value as number) -
+            (readIndexValue(frame, b168.value, i168.value) as number);
+          if (t168.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (t168.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (t168.tdz === true && !t168.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          t168.value = next168;
+          t168.initialized = true;
+          break;
+        }
+        case 169: {
+          const t169 = frame.environment.cells[r.readOperand()]!;
+          const b169 = frame.environment.cells[r.readOperand()]!;
+          const i169 = frame.environment.cells[r.readOperand()]!;
+          if (!t169.initialized || !b169.initialized || !i169.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next169 =
+            (t169.value as number) *
+            (readIndexValue(frame, b169.value, i169.value) as number);
+          if (t169.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (t169.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (t169.tdz === true && !t169.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          t169.value = next169;
+          t169.initialized = true;
+          break;
+        }
+        case 170: {
+          const t170 = frame.environment.cells[r.readOperand()]!;
+          const b170 = frame.environment.cells[r.readOperand()]!;
+          const i170 = frame.environment.cells[r.readOperand()]!;
+          if (!t170.initialized || !b170.initialized || !i170.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next170 =
+            (t170.value as number) /
+            (readIndexValue(frame, b170.value, i170.value) as number);
+          if (t170.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (t170.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (t170.tdz === true && !t170.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          t170.value = next170;
+          t170.initialized = true;
+          break;
+        }
+        case 171: {
+          const t171 = frame.environment.cells[r.readOperand()]!;
+          const b171 = frame.environment.cells[r.readOperand()]!;
+          const i171 = frame.environment.cells[r.readOperand()]!;
+          if (!t171.initialized || !b171.initialized || !i171.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next171 =
+            (t171.value as number) %
+            (readIndexValue(frame, b171.value, i171.value) as number);
+          if (t171.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (t171.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (t171.tdz === true && !t171.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          t171.value = next171;
+          t171.initialized = true;
           break;
         }
         case 42: {

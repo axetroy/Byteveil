@@ -100,6 +100,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.first, instruction.second];
     case "copy-local":
       return [instruction.source, instruction.target];
+    case "accum-local-index-local":
+      return [instruction.target, instruction.base, instruction.index];
     default:
       return [];
   }
@@ -195,6 +197,14 @@ function remapInstruction(
         ...instruction,
         first: mapBinding(instruction.first),
         second: mapBinding(instruction.second),
+      };
+    case "accum-local-index-local":
+      return {
+        op: "accum-local-index-local",
+        operator: instruction.operator,
+        target: mapBinding(instruction.target),
+        base: mapBinding(instruction.base),
+        index: mapBinding(instruction.index),
       };
     case "sub-locals":
       return {

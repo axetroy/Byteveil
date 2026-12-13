@@ -69,6 +69,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "inc-local":
     case "accum-local":
     case "accum-const-local":
+    case "accum-local-index-local":
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "cmp-branch":
       return 0; // 直接读两个槽位比较，不经过操作数栈
@@ -251,6 +252,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       }
       if (instruction.op === "get-property-local-const") {
         assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "accum-local-index-local") {
+        assertBinding(instruction.target, `块 ${block.id}`);
+        assertBinding(instruction.base, `块 ${block.id}`);
+        assertBinding(instruction.index, `块 ${block.id}`);
       }
       if (instruction.op === "mark-const") {
         assertBinding(instruction.binding, `块 ${block.id}`);
@@ -485,6 +491,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               issues.push({ block: b.id, binding: ins.binding });
             }
             current.add(ins.binding);
+            break;
+          case "accum-local-index-local":
+            for (const binding of [ins.target, ins.base, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
             break;
           case "store-local":
           case "init-binding":

@@ -422,6 +422,19 @@ export class BytecodeBuilder {
     this.emitOperand(second);
     return this;
   }
+  /** 索引累加：`target = target op base[index]`（三槽操作数）。 */
+  accumLocalIndex(
+    op: Opcode,
+    target: number,
+    base: number,
+    index: number,
+  ): this {
+    this.emit(op);
+    this.emitOperand(target);
+    this.emitOperand(base);
+    this.emitOperand(index);
+    return this;
+  }
   loadTemplateCache(site: number): this {
     this.emit(OP.LOAD_TEMPLATE_CACHE);
     this.emitOperand(this.addConstant(site));

@@ -304,7 +304,11 @@ export function validateModule(module: BytecodeModule): void {
             `短跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
           );
         }
-      } else if (operand !== "none" && operand !== "depth-index") {
+      } else if (
+        operand !== "none" &&
+        operand !== "depth-index" &&
+        operand !== "slots3"
+      ) {
         const u =
           module.operandWidth === 1
             ? code[pos + 1]!

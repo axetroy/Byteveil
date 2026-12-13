@@ -89,6 +89,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.first;
     case "accum-const-local":
       return instruction.binding;
+    case "accum-local-index-local":
+      return instruction.target;
     default:
       return undefined;
   }
@@ -346,6 +348,15 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           break;
         case "accum-const-local":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
+          break;
+        case "accum-local-index-local":
+          for (const binding of [
+            instruction.target,
+            instruction.base,
+            instruction.index,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
           break;
         case "copy-local":
           if (isTemp(instruction.source)) reads.add(instruction.source);

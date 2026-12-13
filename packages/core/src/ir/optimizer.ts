@@ -74,6 +74,7 @@ function simplifyBlock(
       const next = input[i + 1];
       const third = input[i + 2];
       const fourth = input[i + 3];
+      const fifth = input[i + 4];
 
       // `push-const a; push-const b; binary op` → `push-const (a op b)`
       if (
@@ -305,6 +306,35 @@ function simplifyBlock(
           value: next.value,
         });
         i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `load-local2 s arr; load-local i; get-property; binary op; store-local s`
+      // → `accum-local-index-local s arr i op`
+      //
+      // `s += arr[i]` 的固定形状：属性读取 + 算术 + 回写，原本 5 条指令
+      // （LOAD_LOCAL2 5B + LOAD_LOCAL 3B + GET_PROP 1B + BINARY 1B +
+      // STORE_LOCAL 3B）合成一条 7B 指令，少三次分发且中间值不入栈。
+      // 运行时照搬展开顺序：读三槽 TDZ → 属性读取（含 getter / 私有校验）→
+      // 算术（可能 valueOf）→ 目标槽检查 → 写回。
+      if (
+        current.op === "load-local2" &&
+        next?.op === "load-local" &&
+        third?.op === "get-property" &&
+        fourth?.op === "binary" &&
+        FUSABLE.has(fourth.operator) &&
+        fifth?.op === "store-local" &&
+        fifth.binding === current.first
+      ) {
+        output.push({
+          op: "accum-local-index-local",
+          target: current.first,
+          base: current.second,
+          index: next.binding,
+          operator: fourth.operator as AccumOperator,
+        });
+        i += 4;
         changed = true;
         continue;
       }

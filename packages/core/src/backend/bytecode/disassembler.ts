@@ -96,6 +96,9 @@ export function disassemble(module: BytecodeModule): string {
               : readU32(module.code, relPos);
           operand = ` ${first} ${second} ${target}`;
         }
+      } else if (info.operand === "slots3") {
+        const w = module.operandWidth;
+        operand = ` ${readOperand(module.code, pos + 1, w)} ${readOperand(module.code, pos + 1 + w, w)} ${readOperand(module.code, pos + 1 + 2 * w, w)}`;
       } else if (info.operand === "ctor") {
         operand = ` ${readU32(module.code, pos + 1)}`;
       } else if (info.operand === "depth-index") {

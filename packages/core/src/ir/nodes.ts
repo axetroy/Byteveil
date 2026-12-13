@@ -253,6 +253,22 @@ export type IRInstruction =
       readonly operator: AccumOperator;
       readonly value: Constant;
     }
+  /**
+   * 索引元素累加：`target = target op base[index]`，无栈效应。
+   *
+   * 由 `load-local2 target base; load-local index; get-property; binary op;
+   * store-local target` 融合而来（`s += arr[i]` 的固定形状）。运行时顺序
+   * 与展开一致：读三个槽（TDZ）→ 属性读取（含 null 检查 / 私有成员校验 /
+   * getter）→ 计算（可能触发 valueOf）→ target 的 constant / fnNameBinding /
+   * tdz 检查 → 写回。
+   */
+  | {
+      readonly op: "accum-local-index-local";
+      readonly target: BindingId;
+      readonly base: BindingId;
+      readonly index: BindingId;
+      readonly operator: AccumOperator;
+    }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
   | { readonly op: "make-template-object" }

@@ -267,6 +267,17 @@ export const OP = {
   DIV_CONST_ACCUM_LOCAL: 164,
   MOD_CONST_ACCUM_LOCAL: 165,
   /**
+   * 索引元素累加：`[op][target][base][index]`，把
+   * `LOAD_LOCAL2 s arr; LOAD_LOCAL i; GET_PROP; BINARY op; STORE_LOCAL s`
+   * 合成一条。运行时顺序照搬展开形态：读三槽（TDZ）→ 属性读取（含 getter /
+   * 私有校验）→ 计算 → target 检查 → 写回。
+   */
+  ADD_ACCUM_LOCAL_INDEX: 167,
+  SUB_ACCUM_LOCAL_INDEX: 168,
+  MUL_ACCUM_LOCAL_INDEX: 169,
+  DIV_ACCUM_LOCAL_INDEX: 170,
+  MOD_ACCUM_LOCAL_INDEX: 171,
+  /**
    * 从局部槽位读常量键属性：`[op][slot][constIndex]`，压入属性值。
    *
    * 由 `LOAD_LOCAL slot; GET_PROP_CONST key` 融合而来（`obj.a` 的固定形状）。
@@ -288,6 +299,7 @@ export type OperandKind =
   | "target-short" // i8 相对跳转偏移（相对操作数结束位置）
   | "slots2-target-short" // 两个槽位 + i8 相对跳转偏移
   | "slots2-target" // 两个槽位 + 绝对代码偏移
+  | "slots3" // 三个槽位（累加的目标 / 接收者 / 索引）
   | "argc" // 调用参数个数
   | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
   | "depth-index"; // 环境深度 + 单元索引（两个 u16）
@@ -625,6 +637,26 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "GET_PROP_LOCAL_CONST",
     operand: "depth-index",
   },
+  [OP.ADD_ACCUM_LOCAL_INDEX]: {
+    name: "ADD_ACCUM_LOCAL_INDEX",
+    operand: "slots3",
+  },
+  [OP.SUB_ACCUM_LOCAL_INDEX]: {
+    name: "SUB_ACCUM_LOCAL_INDEX",
+    operand: "slots3",
+  },
+  [OP.MUL_ACCUM_LOCAL_INDEX]: {
+    name: "MUL_ACCUM_LOCAL_INDEX",
+    operand: "slots3",
+  },
+  [OP.DIV_ACCUM_LOCAL_INDEX]: {
+    name: "DIV_ACCUM_LOCAL_INDEX",
+    operand: "slots3",
+  },
+  [OP.MOD_ACCUM_LOCAL_INDEX]: {
+    name: "MOD_ACCUM_LOCAL_INDEX",
+    operand: "slots3",
+  },
 };
 
 /**
@@ -675,6 +707,7 @@ export function instructionSize(
   if (operand === "target-short") return 2;
   if (operand === "slots2-target-short") return 2 + 2 * operandWidth;
   if (operand === "slots2-target") return 1 + 2 * operandWidth + targetWidth;
+  if (operand === "slots3") return 1 + 3 * operandWidth;
   if (operand === "depth-index") return 1 + 2 * operandWidth;
   return 1 + operandWidth;
 }
