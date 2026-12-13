@@ -572,22 +572,6 @@ OP_HANDLERS[94] = (ctx) => {
   }
 };
 
-OP_HANDLERS[95] = (ctx) => {
-  {
-    // LOAD_LOCAL2：一次读取两个槽位压栈。
-    const a95 = ctx.r.readOperand();
-    const b95 = ctx.r.readOperand();
-    const ca95 = resolveCell(ctx.frame, 0, a95);
-    const cb95 = resolveCell(ctx.frame, 0, b95);
-    if (!ca95.initialized || !cb95.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    stPush2(ctx.frame, ca95.value, cb95.value);
-  }
-};
-
 OP_HANDLERS[84] = (ctx) => {
   {
     const cr84 = stPop(ctx.frame);
@@ -2771,6 +2755,19 @@ function step(vm: ExecState): boolean {
           vm.site = RESUME_VALUE;
           vm.suspValue = { type: "yield", value: yv };
           return false;
+        }
+        case 95: {
+          const a95 = r.readOperand();
+          const b95 = r.readOperand();
+          const ca95 = frame.environment.cells[a95]!;
+          const cb95 = frame.environment.cells[b95]!;
+          if (!ca95.initialized || !cb95.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush2(frame, ca95.value, cb95.value);
+          break;
         }
         default: {
           vm.frame = frame;
