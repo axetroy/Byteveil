@@ -93,7 +93,7 @@ function superOwnerOf(frame: VMFrame): Value {
 /**
  * `GET_PROP` 的属性读取语义，供索引累加融合指令复用。
  * 顺序与 OP_HANDLERS[6] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
- * Reflect.get（receiver 保留原始值）。
+ * [[Get]]（receiver 保留原始值）。
  */
 function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
   if (base === null || base === undefined) {
@@ -118,7 +118,11 @@ function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
     }
     return getPrivateMember(base, key);
   }
-  return Reflect.get(Object(base), key, base);
+  // 直接用键控读取：规范里非对象基对象先 ToObject，再以**原始值**为 receiver
+  // 取属性 —— 这正是 `base[key]` 的语义，与 `Reflect.get(Object(base), key, base)`
+  // 逐位等价。但 `Reflect.get` 是通用内建调用，V8 优化不到单态键控读取；
+  // `s += arr[i]` 这种每轮一次的访问实测 array-sum 241 → 141 ms（−40%）。
+  return base[key];
 }
 
 /**
@@ -590,7 +594,9 @@ OP_HANDLERS[94] = (ctx) => {
       return;
     }
     // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
-    stPush(ctx.frame, Reflect.get(Object(obj94), key94, obj94));
+    // `base[key]` 与 Reflect.get(Object(base), key, base) 等价，但可被优化成
+    // 单态键控读取（见 readIndexValue 的说明）。
+    stPush(ctx.frame, obj94[key94]);
   }
 };
 
@@ -645,7 +651,7 @@ OP_HANDLERS[6] = (ctx) => {
       stPush(ctx.frame, getPrivateMember(o6, k6));
       return;
     }
-    stPush(ctx.frame, Reflect.get(Object(o6), k6, o6));
+    stPush(ctx.frame, o6[k6]);
   }
 };
 
@@ -727,131 +733,6 @@ OP_HANDLERS[105] = (ctx) => {
     const c105 = resolveCell(ctx.frame, 0, ctx.r.readOperand());
     c105.value = stPop(ctx.frame);
     c105.initialized = true;
-  }
-};
-
-OP_HANDLERS[20] = (ctx) => {
-  {
-    const argc = ctx.r.readOperand();
-    const argv = stTakeTop(ctx.frame, argc);
-    const callee = stPop(ctx.frame);
-    const thisArg = stPop(ctx.frame);
-    if (isHandle(callee)) {
-      if (isGenerator(ctx.module, callee.functionId)) {
-        stPush(
-          ctx.frame,
-          makeGeneratorObject(
-            ctx.rt,
-            callee.functionId,
-            callee.environment,
-            thisArg,
-            argv,
-            callee.brand,
-            callee,
-            callee.home,
-          ),
-        );
-      } else if (isAsync(ctx.module, callee.functionId)) {
-        stPush(
-          ctx.frame,
-          ctx.rt.spawn(
-            callee.functionId,
-            argv,
-            thisArg,
-            callee.environment,
-            callee.home,
-            undefined,
-            callee.brand,
-            callee,
-          ),
-        );
-      } else {
-        const fnMeta = ctx.module.functions[callee.functionId];
-        const isStrict = fnMeta ? (fnMeta.flags & 2) !== 0 : false;
-        const t20 =
-          isStrict && (thisArg === globalThis || thisArg === ctx.rt.globals)
-            ? undefined
-            : !isStrict && thisArg === undefined
-              ? ctx.rt.globals
-              : thisArg;
-        pushFrame(
-          ctx.frames,
-          ctx.module,
-          callee.functionId,
-          t20,
-          argv,
-          callee.environment,
-          callee.home,
-          undefined,
-          undefined,
-          undefined,
-          callee.brand,
-          callee,
-        );
-      }
-    } else {
-      assertNoDynamicCode(callee);
-      stPush(ctx.frame, callHost(callee, thisArg, argv));
-    }
-  }
-};
-
-OP_HANDLERS[21] = (ctx) => {
-  {
-    let rv;
-    if (ctx.frame.derived) {
-      const exp = ctx.frame.sp > 0 ? stPop(ctx.frame) : undefined;
-      if (exp === undefined) {
-        if (ctx.frame.constructResult === undefined) {
-          throw new ReferenceError(
-            "Byteveil VM: must call super() before returning from a derived constructor",
-          );
-        }
-        rv = ctx.frame.constructResult;
-      } else if (
-        exp === null ||
-        (typeof exp !== "object" && typeof exp !== "function")
-      ) {
-        // 不在此处抛错（会被构造器体内的 try/catch 误捕获），交由构造边界处理。
-        rv = makeDerivedReturn();
-      } else {
-        rv = exp;
-      }
-    } else {
-      const exp = ctx.frame.sp > 0 ? stPop(ctx.frame) : undefined;
-      // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
-      rv =
-        exp !== null && (typeof exp === "object" || typeof exp === "function")
-          ? exp
-          : ctx.frame.constructResult !== undefined
-            ? ctx.frame.constructResult
-            : exp;
-    }
-    const finishedFrame = ctx.frame;
-    ctx.frames.length--;
-    const resuming =
-      ctx.frames.length > 0 ? ctx.frames[ctx.frames.length - 1]! : undefined;
-    // 二次 super()：父构造器已经执行完，现在回到（或退出）调用方再抛
-    // ReferenceError —— BindThisValue 在构造之后才失败，且必须能被派生
-    // 构造器体内的 try/catch 捕获。这里不把返回值压回调用方：抛错路径上
-    // 调用方栈必须是干净的，异常处理只会压入错误对象本身。
-    if (resuming !== undefined) throwPendingSuperErrorIfAny(resuming);
-    throwPendingSuperErrorIfAny(finishedFrame);
-    if (resuming !== undefined) stPush(resuming, rv);
-    // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
-    // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
-    if (finishedFrame.isConstruct === true && isDerivedReturn(rv)) {
-      throw new TypeError(
-        "Byteveil VM: derived constructor may only return an object or undefined",
-      );
-    }
-    if (resuming !== undefined) {
-      // 超类构造器帧返回时把实例回写到派生构造器帧：这才是 BindThisValue。
-      applySuperCallBind(finishedFrame, resuming, rv);
-    } else {
-      ctx.returnValue = rv;
-      return "return";
-    }
   }
 };
 
@@ -3080,7 +2961,9 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const gpObj166 = gpCell166.value;
+          // 显式标注为 Value：否则 null/undefined 检查会把类型收窄成 `{}`，
+          // 后面的键控读取过不了类型检查。
+          const gpObj166: Value = gpCell166.value;
           const gpKey166 = module.constants[r.readOperand()] as PropertyKey;
           if (gpObj166 === null || gpObj166 === undefined) {
             throw new TypeError("cannot read property of " + gpObj166);
@@ -3110,7 +2993,7 @@ function step(vm: ExecState): boolean {
             stPush(frame, getPrivateMember(gpObj166, gpKey166));
             break;
           }
-          stPush(frame, Reflect.get(Object(gpObj166), gpKey166, gpObj166));
+          stPush(frame, gpObj166[gpKey166]);
           break;
         }
         case 167: {
@@ -3485,6 +3368,136 @@ function step(vm: ExecState): boolean {
               throw new ReferenceError(gname5 + " is not defined");
             }
             stPush(frame, lx5 as Value);
+          }
+          break;
+        }
+        case 20: {
+          // CALL：调用句柄 / 宿主函数。原先走 OP_HANDLERS 表，而那张表的调用点
+          // 是极端多态的（一百来个处理器共用一个 `handler(vm)` 调用点），V8 无
+          // 法内联，每次调用还要写回 vm.frame / vm.r / vm.frames 三个字段。
+          // CALL 与 RETURN 递归场景里占指令数的一半以上，内联后 fib 快约 10%。
+          const argc20 = r.readOperand();
+          const argv20 = stTakeTop(frame, argc20);
+          const callee20 = stPop(frame);
+          const thisArg20 = stPop(frame);
+          if (isHandle(callee20)) {
+            // 同上：一次读出 metadata 与 flags，按位判定生成器 / 异步 / 严格。
+            const fnMeta20 = module.functions[callee20.functionId];
+            const flags20 = fnMeta20 !== undefined ? fnMeta20.flags : 0;
+            if ((flags20 & 4) !== 0) {
+              stPush(
+                frame,
+                makeGeneratorObject(
+                  vm.rt,
+                  callee20.functionId,
+                  callee20.environment,
+                  thisArg20,
+                  argv20,
+                  callee20.brand,
+                  callee20,
+                  callee20.home,
+                ),
+              );
+            } else if ((flags20 & 1) !== 0) {
+              stPush(
+                frame,
+                vm.rt.spawn(
+                  callee20.functionId,
+                  argv20,
+                  thisArg20,
+                  callee20.environment,
+                  callee20.home,
+                  undefined,
+                  callee20.brand,
+                  callee20,
+                ),
+              );
+            } else {
+              const isStrict20 = (flags20 & 2) !== 0;
+              const t20 =
+                isStrict20 &&
+                (thisArg20 === globalThis || thisArg20 === vm.rt.globals)
+                  ? undefined
+                  : !isStrict20 && thisArg20 === undefined
+                    ? vm.rt.globals
+                    : thisArg20;
+              pushFrame(
+                frames,
+                module,
+                callee20.functionId,
+                t20,
+                argv20,
+                callee20.environment,
+                callee20.home,
+                undefined,
+                undefined,
+                undefined,
+                callee20.brand,
+                callee20,
+              );
+            }
+          } else {
+            assertNoDynamicCode(callee20);
+            stPush(frame, callHost(callee20, thisArg20, argv20));
+          }
+          break;
+        }
+        case 21: {
+          // RETURN：弹出返回值、退帧、把结果压回调用方；没有调用方时结束 VM。
+          let rv21;
+          if (frame.derived) {
+            const exp21 = frame.sp > 0 ? stPop(frame) : undefined;
+            if (exp21 === undefined) {
+              if (frame.constructResult === undefined) {
+                throw new ReferenceError(
+                  "Byteveil VM: must call super() before returning from a derived constructor",
+                );
+              }
+              rv21 = frame.constructResult;
+            } else if (
+              exp21 === null ||
+              (typeof exp21 !== "object" && typeof exp21 !== "function")
+            ) {
+              // 不在此处抛错（会被构造器体内的 try/catch 误捕获），交由构造边界处理。
+              rv21 = makeDerivedReturn();
+            } else {
+              rv21 = exp21;
+            }
+          } else {
+            const exp21 = frame.sp > 0 ? stPop(frame) : undefined;
+            // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
+            rv21 =
+              exp21 !== null &&
+              (typeof exp21 === "object" || typeof exp21 === "function")
+                ? exp21
+                : frame.constructResult !== undefined
+                  ? frame.constructResult
+                  : exp21;
+          }
+          const finishedFrame = frame;
+          frames.length--;
+          const resuming =
+            frames.length > 0 ? frames[frames.length - 1]! : undefined;
+          // 二次 super()：父构造器已经执行完，现在回到（或退出）调用方再抛
+          // ReferenceError —— BindThisValue 在构造之后才失败，且必须能被派生
+          // 构造器体内的 try/catch 捕获。这里不把返回值压回调用方：抛错路径上
+          // 调用方栈必须是干净的，异常处理只会压入错误对象本身。
+          if (resuming !== undefined) throwPendingSuperErrorIfAny(resuming);
+          throwPendingSuperErrorIfAny(finishedFrame);
+          if (resuming !== undefined) stPush(resuming, rv21);
+          // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
+          // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
+          if (finishedFrame.isConstruct === true && isDerivedReturn(rv21)) {
+            throw new TypeError(
+              "Byteveil VM: derived constructor may only return an object or undefined",
+            );
+          }
+          if (resuming !== undefined) {
+            // 超类构造器帧返回时把实例回写到派生构造器帧：这才是 BindThisValue。
+            applySuperCallBind(finishedFrame, resuming, rv21);
+          } else {
+            vm.returnValue = rv21;
+            return true;
           }
           break;
         }

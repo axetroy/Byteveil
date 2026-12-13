@@ -252,17 +252,32 @@ update-numeric; store-local` → `inc-local`）。
     上：元素保持快速模式，原型链上同样没有数字属性。基准 `recursive-fib`
     1687 → 673 ms（**2.5×**）、`deep-recursion` 300 → 128 ms、`closure-capture`
     496 → 343 ms，总计 `slowdown` 10.87× → **6.77×**，见 DESIGN §11.2.4。
+  - **`CALL` / `RETURN` 内联进主 switch**：`OP_HANDLERS` 的兜底调用点是「一个调用点
+    服务一百来个处理器」的完全多态间接调用，还要每次写回 `vm.frame` / `vm.r` /
+    `vm.frames`；这两条指令在递归场景里占指令数一半以上。搬进 switch 后
+    `recursive-fib` 318–334 → 298–316 ms、`deep-recursion` 164–184 → 149–168 ms，
+    其余场景在噪声内，见 DESIGN §11.2.5。
+  - **属性读取改键控读取**：`GET_PROP` / `GET_PROP_CONST` / 融合读取原先走
+    `Reflect.get(Object(base), key, base)`（通用内建，无法优化成单态键控读取），
+    改为 `base[key]`——两者逐位等价（ToObject 后以原始值为 receiver）。
+    `array-sum` 209–215 → 125–137 ms（**−38%**）、`object-property-access`
+    428–430 → 386–416 ms，见 DESIGN §11.2.6。
+  - **已证伪：把操作数解码摊进主循环**。`readU8` 是真调用（`step` 太大，Maglev 的
+    累计内联预算轮不到它），但上限实验显示只在数组类循环上值 −10%、整体 ~3%，
+    代价是两百多个 call site 的局部 `pos` + 边界写回不变量，风险不成比例。
+    同时证伪：`readOperand` 直读（变慢）、操作数栈预分配容量（变慢 ~8%），
+    见 DESIGN §11.2.7。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
     主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
 - 当前整体水平（Node 26、5000 轮、`bench-suite`）：`arithmetic-sum` 减速比约
-  155× → 83×，`recursive-fib` 373× → 132×，基准总计 `slowdown` 15.88× → 6.77×；
-  `sum` 载荷 218 B → 202 B。
-- 剩余空间：`recursive-fib`（132×）与深度递归（126×）已回到「分发 + 帧构建」的量级，
+  155× → 81×，`recursive-fib` 373× → 123×，`array-sum` 166× → 106×
+  （绝对耗时 52 → 34 ms），基准 vm 总计 3175 → **2986 ms**；`sum` 载荷 218 B → 202 B。
+- 剩余空间：`recursive-fib`（125×）与深度递归（120×）已回到「分发 + 帧构建」的量级，
   再往下要动帧的表示（cells 里的 Cell 对象、每帧的 reader 对象），属于结构性改造；
-  `array-init`/`array-iteration`（230×）与属性访问（77–88×）仍以对象模型为主。
-  属性访问曾尝试 `Object()` 装箱微优化，无稳定提升已回滚；再往下需要先有类型反馈
-  才能做单态内联缓存，属于独立议题。
+  `array-iteration`（≈290× 单轮样本波动大，绝对耗时 54–67 ms）与属性访问（78–110×）
+  仍以对象模型为主。属性访问曾尝试 `Object()` 装箱微优化，无稳定提升已回滚；再往下
+  需要先有类型反馈才能做单态内联缓存，属于独立议题。
 - 预期：同步算术/变量密集型函数执行速度提升 **3–10×**，帧创建开销大幅下降；具体以 `benchmarks/` 基准为准。
 
 #### C. IR 层优化 Pass（体积 + 效率，中等架构改动）

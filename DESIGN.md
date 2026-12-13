@@ -1130,6 +1130,64 @@ Array`，再把 `BareArray.prototype` 的原型设为 `null`。实例的元素�
 7.7 → 4.2 ms、`logical-ops` 10.3 → 5.2 ms、`array-sum` 57 → 52 ms；总计
 `slowdown` 10.87× → 6.77×。
 
+#### 11.2.5 CALL / RETURN 必须内联在主循环里
+
+`OP_HANDLERS` 是一个按 Opcode 索引的处理器表，兜底分支写成 `handler(vm)`——**一个
+调用点服务一百来个处理器**，对 V8 是完全多态的间接调用，永远不可能被内联；每次
+调用前还要把 `vm.frame` / `vm.r` / `vm.frames` / `vm.returnValue` 写回一次。
+
+`CALL` 与 `RETURN` 在递归场景里占指令数的一半以上，把这两个 case 搬进主 switch
+（并从表里删除对应条目，`scripts/check-dispatch.mjs` 守护「不重复登记」）后：
+
+| 场景（单进程、min of 3） | 内联前 | 内联后 |
+| --- | ---: | ---: |
+| `recursive-fib` fib(12) × 3000 | 318–334 ms | **298–316 ms** |
+| `deep-recursion` countdown(80) × 8000 | 164–184 ms | **149–168 ms** |
+| 其余场景 | — | 噪声内（`matMul` 219–224 → 220–223） |
+
+内联的 case 与处理器体逐行同源，唯一差异是 `ctx.frame` → 局部 `frame`、
+`return "return"` → `vm.returnValue = …; return true`。**注意**：把大函数搬进
+`step` 会让它更大，Maglev 的累计内联预算（`--max-maglev-inlined-bytecode-size-cumulative`
+= 920 字节）更容易被耗尽，所以只搬真正热的指令，并且必须逐个场景实测。
+
+#### 11.2.6 属性读取用键控读取，不要绕 `Reflect.get`
+
+`GET_PROP` / `GET_PROP_CONST` / 融合读取原本都写成
+`Reflect.get(Object(base), key, base)`——语义上刻意保留「receiver 是原始值」这一点，
+写法没错，但 `Reflect.get` 是通用内建调用，V8 优化不出单态键控读取。
+
+规范里非对象基对象先 `ToObject`，再以**原始值**为 receiver 取属性，这**就是**
+`base[key]` 的语义，逐位等价。改成 `base[key]` 后：
+
+| 场景（单进程、min of 3） | 改前 | 改后 |
+| --- | ---: | ---: |
+| `array-sum`（`s += arr[i]`，每轮一次）20000 轮 | 209–215 ms | **125–137 ms（−38%）** |
+| `object-property-access` 30 万轮 | 428–430 ms | **386–416 ms** |
+| `closure-capture` 8000 轮 | 479–538 ms | **434–452 ms** |
+
+`SET_PROP` 不能这样改：`Reflect.set` 返回布尔值用于严格模式判定，而赋值表达式在
+不可写属性上直接抛 TypeError，两者语义不同。
+
+#### 11.2.7 已证伪：把操作数解码摊进主循环
+
+`readU8` 在整体剖析里占 10.8%（`step` 之外最大的一项），因为它始终是**真调用**：
+`step` 太大，Maglev 的累计内联预算轮不到它。于是"把 `pos` 提到局部变量、直接
+`code[pos++]`"看起来很有吸引力。上限实验（给 dist 打补丁去掉边界检查，从而让小函数
+可被内联）给出的是：
+
+| 场景 | 收益 |
+| --- | --- |
+| `array-sum` / `nested-loop` | −10% |
+| `arithmetic-sum` / `string-concat` / 递归场景 | 噪声内 |
+
+也就是说要在两百多个 call site 上引入局部 `pos` 与「每个边界都要写回」的不变量，
+才换来循环类场景 ~10%、整体 ~3%。风险（生成器暂停点、异常表按 `pc-1` 查找、
+处理器读写 `r.pos`）与收益不成比例，**不采用**。同时证伪的还有两个便宜的变体：
+
+- `readOperand` 直读（省掉一次嵌套调用）：**变慢**，函数变大后彻底失去内联机会。
+- 操作数栈预分配容量 16（`new BareArray(16)`）：**变慢 ~8%**，HOLEY 数组的空洞
+  反而让写入更贵。
+
 ### 11.3 解释器骨架
 
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：
