@@ -504,6 +504,28 @@ interface EnvironmentRecord {
 
 这只是实现方向；真正落地时还需定义 `const` 写保护、TDZ 错误、函数声明提升、环境链查找和 VM 函数作为宿主函数值的互操作约定。
 
+### 7.5 分层实现
+
+作用域分析按 AST 类别切分在 `analysis/scope/` 下，`scope.ts` 只保留入口与对外类型视图：
+
+| 文件 | 职责 |
+| --- | --- |
+| `types.ts` | 作用域图、绑定视图、类信息、`AnalyzedFunction` |
+| `helpers.ts` | 合成节点、函数名归一 |
+| `base.ts` | 作用域图与绑定声明、名字解析（`ScopeBase`） |
+| `patterns.ts` | 参数模式与解构目标的声明与求值顺序 |
+| `classes.ts` | heritage、成员表、私有名、计算键、构造器合成 |
+| `functions.ts` | 函数作用域建立、参数与 `arguments`、命名推断 |
+| `expressions.ts` | 标识符引用解析、闭包捕获登记、赋值目标 |
+| `statements.ts` | 块入口提升与预声明、声明语句、控制流与异常 |
+
+各层用继承链串起来（`ScopeBase` → `PatternScope` → `ClassScope` → `FunctionScope`
+→ `ExpressionScope` → `StatementScope` → `ScopeAnalyzer`）。遍历天然是双向的
+（语句里有表达式，表达式里有函数体），所以「向上调用」的方法在 `base.ts` 末尾
+声明成 `abstract`：实现层漏写或签名漂移都会在编译期报错，而不是运行期
+`this.xxx is not a function`。`noImplicitOverride` 打开的 `override` 关键字让
+「哪一层实现了哪个契约」在调用点就能看出来。
+
 ## 8. 中间表示（IR）
 
 ### 8.1 设计目标
@@ -572,6 +594,25 @@ type Terminator =
 - 变量读写遵循已定义的作用域规则。
 - 不存在非法的未定义临时值。
 - 函数返回和异常边符合 IR 约定。
+
+### 8.4 Builder 分层
+
+IR builder 同样按 AST 类别切分在 `ir/builder/` 下，`builder.ts` 只保留函数入口与收尾：
+
+| 文件 | 职责 |
+| --- | --- |
+| `types.ts` | `UsingResource` / `PreparedMemberRef` 等层间传递的结构 |
+| `helpers.ts` | 括号判定、匿名函数判定、`super` 探测、复合赋值归一、可选链解包 |
+| `base.ts` | 基本块、指令发射、临时槽、绑定读写（`BuilderBase`） |
+| `patterns.ts` | 参数初始化（默认 / rest / 解构）、循环每轮绑定 |
+| `expressions.ts` | 表达式降级 |
+| `classes.ts` | 类定义、成员定义、私有品牌检查、静态初始化 |
+| `statements.ts` | 块、声明、控制流、异常、循环、using 释放 |
+
+分层原则与 Scope 一致：跨层「向上调用」集中在 `BuilderBase` 末尾的 `abstract`
+契约里，只在此处列出真正需要向上调用的方法（目前 9 个），其余同层或向下调用
+不占声明。这个清单是白名单而非全量 API——新增方法若只被同层/下层调用就不必
+登记，被上层调用时编译器会立刻要求补声明。
 
 ## 9. Bytecode ISA 设计
 
@@ -1163,13 +1204,17 @@ byteveil/
 │   │       │       ├── visitor.ts
 │   │       │       └── directives.ts
 │   │       ├── analysis/
-│   │       │   ├── scope.ts
+│   │       │   ├── scope.ts            # ScopeAnalyzer（入口 + 对外类型视图）
+│   │       │   ├── scope/             # 分层实现：types / helpers / base / patterns /
+│   │       │   │                      # classes / functions / expressions / statements
 │   │       │   ├── binding.ts
 │   │       │   ├── references.ts
 │   │       │   └── eligibility.ts
 │   │       ├── ir/
 │   │       │   ├── nodes.ts
-│   │       │   ├── builder.ts
+│   │       │   ├── builder.ts          # IRBuilder（函数入口与收尾）
+│   │       │   ├── builder/           # 分层实现：types / helpers / base / patterns /
+│   │       │   │                      # expressions / classes / statements
 │   │       │   ├── cfg.ts
 │   │       │   └── verifier.ts
 │   │       ├── backend/            # 后端：IR → 字节码 → 产物
