@@ -238,6 +238,21 @@ export const OP = {
   DIV_LOCALS: 154,
   /** 读取两个局部槽并取模压栈：栈 [] → [a % b]。 */
   MOD_LOCALS: 155,
+  /**
+   * 累加：`[op][first][second]`，把 `first = first op second` 合成一条指令。
+   *
+   * 由 `*-locals first second; store-local first` 融合而来（`s += i` 的形态）。
+   * 展开形态是 8 字节（ADD_LOCALS 5B + STORE_LOCAL 3B）两次分发，融合后 5B。
+   *
+   * 运行时顺序：读 first / second（TDZ 检查）→ 计算（可能调用用户 valueOf）
+   * → 检查 first 的 constant / fnNameBinding / tdz → 写回。顺序换了会改变
+   * 抛错时机，例如 const 赋值必须在 valueOf 之后抛 TypeError。
+   */
+  ADD_ACCUM_LOCAL: 156,
+  SUB_ACCUM_LOCAL: 157,
+  MUL_ACCUM_LOCAL: 158,
+  DIV_ACCUM_LOCAL: 159,
+  MOD_ACCUM_LOCAL: 160,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -560,6 +575,11 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     operand: "slots2-target-short",
   },
   [OP.CMP_NE_LOCALS]: { name: "CMP_NE_LOCALS", operand: "slots2-target" },
+  [OP.ADD_ACCUM_LOCAL]: { name: "ADD_ACCUM_LOCAL", operand: "depth-index" },
+  [OP.SUB_ACCUM_LOCAL]: { name: "SUB_ACCUM_LOCAL", operand: "depth-index" },
+  [OP.MUL_ACCUM_LOCAL]: { name: "MUL_ACCUM_LOCAL", operand: "depth-index" },
+  [OP.DIV_ACCUM_LOCAL]: { name: "DIV_ACCUM_LOCAL", operand: "depth-index" },
+  [OP.MOD_ACCUM_LOCAL]: { name: "MOD_ACCUM_LOCAL", operand: "depth-index" },
 };
 
 /**

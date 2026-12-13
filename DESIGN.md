@@ -749,7 +749,16 @@ JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
 |---|---|---|
 | `ADD/SUB/MUL_LOCALS` | `LOAD_LOCAL2 a b; ADD/SUB/MUL` | 1 条 3 字节 |
 | `INC_LOCAL` / `DEC_LOCAL` | `LOAD_LOCAL s; TO_NUMERIC; INC/DEC_NUMERIC; STORE_LOCAL s` | 1 条 2 字节 |
+| `ADD/SUB/MUL/DIV/MOD_ACCUM_LOCAL` | `ADD/SUB/MUL/DIV/MOD_LOCALS a b; STORE_LOCAL a` | 1 条 5 字节 |
 | `CMP_*_LOCALS(_SHORT)` | `LOAD_LOCAL2 a b; LT/GT/…; JUMP_IF_FALSE_SHORT` | 1 条 4 字节（含条件跳转） |
+
+**读改写融合的语义顺序**：`INC_*` 与 `*_ACCUM_LOCAL` 都是把「读槽 → 计算 → 写回
+同一槽」压成一条指令，运行时必须逐项保留展开形态的检查顺序：读两个槽（TDZ 检查）
+→ 计算（可能调用用户的 `valueOf`）→ 检查目标槽的 `constant` / `fnNameBinding` /
+tdz → 写回。顺序换了会改变抛错时机，例如 `const c = { valueOf(){…} }; c += b`
+必须在 `valueOf` 执行之后才抛 `TypeError`。因此优化器不按 `protectedBindings`
+排除累加的目标——检查留在运行时，语义自然与展开一致。右操作数是编译期常量时
+走 `BINARY_CONST`，不产生累加指令。
 
 带 `_SHORT` 后缀的是 i8 相对偏移形态，越界时升格为不带后缀的绝对跳转形态；
 两种形态共享同一套求值顺序（TDZ 检查 → 可能调用用户代码的比较 → 按结果跳转）。
@@ -1068,10 +1077,12 @@ function execute(code: Uint8Array, constants: unknown[]): unknown {
 - 真正贵的是**语义上不必要的指令**，而不是分发方式。删掉一条本不该发射的
   `REFRESH_BINDING`，等于同时省掉一次分发、一次 cells 数组复制和一次 Cell 分配，
   收益是 25% 的执行时间——这类改动优先级永远高于调度器微调。
-- 顺着同一思路做的两条融合：`INC_LOCAL` / `DEC_LOCAL`（`for` 的更新表达式，
-  4 条指令 8 字节 → 1 条 2 字节）与 `CMP_*_LOCALS`（循环条件，3 条指令 6 字节 →
-  1 条 4 字节）。`sum(1000)` × 2000 次调用累计从 489 ms 降到 ~185 ms（2.6×），
-  单次循环体的分发次数从 10 降到 5。**省一条指令的分发，比换一种分发方式更值钱。**
+- 顺着同一思路做的几条融合：`INC_LOCAL` / `DEC_LOCAL`（`for` 的更新表达式，
+  4 条指令 8 字节 → 1 条 2 字节）、`CMP_*_LOCALS`（循环条件，3 条指令 6 字节 →
+  1 条 4 字节）与 `*_ACCUM_LOCAL`（`s += i`，2 条指令 8 字节 → 1 条 5 字节）。
+  `sum(1000)` × 5000 次的 `arithmetic-sum` 场景，累计融合后减速比从 155× 降到
+  ~120×；`sum` 的函数体从 218 B 降到 202 B，单次循环体的分发次数从 10 降到 4。
+  **省一条指令的分发，比换一种分发方式更值钱。**
 
 ### 11.5 宿主互操作
 

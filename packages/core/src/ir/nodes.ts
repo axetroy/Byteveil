@@ -44,6 +44,15 @@ export type BinaryOperator =
   | "in"
   | "**";
 
+/**
+ * 可融合进累加指令的算术运算符。
+ *
+ * 与 `*-locals` 同族：`first op second`，结果写回 `first`。不含比较 / 位运算，
+ * 因为累加的语义是「读改写同一个槽」，只有算术赋值（`+= -=
+ *  *= /= %=`）会生成这种形态。
+ */
+export type AccumOperator = "+" | "-" | "*" | "/" | "%";
+
 export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void" | "~";
 
 /**
@@ -205,6 +214,19 @@ export type IRInstruction =
       readonly op: "inc-local";
       readonly binding: BindingId;
       readonly delta: 1 | -1;
+    }
+  /**
+   * 累加：`first = first op second`，无栈效应。
+   *
+   * 由 `*-locals first second; store-local first` 融合而来（`s += i` 的固定形状）。
+   * 运行时必须保持与展开形态一致的顺序：读两个槽（TDZ 检查）→ 计算（可能触发
+   * 用户 valueOf）→ 检查目标槽的 constant / fnNameBinding / tdz → 写回。
+   */
+  | {
+      readonly op: "accum-local";
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly operator: AccumOperator;
     }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }

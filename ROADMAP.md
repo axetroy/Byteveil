@@ -218,9 +218,18 @@ update-numeric; store-local` → `inc-local`）。
     `branch` 退化成「比较为真」那一半的 `jump`。8 个比较运算符各配短/长两种偏移形态。
   - 三条合计：`vmMs` 489 → ~185（**2.64×**），`sum` 的循环体（条件 → 回跳）
     从 10 条指令降到 5 条、13 字节。
-- 剩余空间：每条指令的解释成本仍约 10 ns（`step` 自身占 63%）。再往下需要动
-  「每指令重取 frame / reader」与「`readOperand` 的位宽分支」，属于执行循环的
-  结构性改写，风险明显高于前两项，需单独一轮。
+  - **`ADD/SUB/MUL/DIV/MOD_ACCUM_LOCAL`（编号 156–160）**：把算术赋值
+    `s += i` 的 `*_LOCALS a b; STORE_LOCAL a`（8 字节、两次分发）融合成一条
+    5 字节读改写指令。运行时保留 STORE_LOCAL 的 constant / fnNameBinding / tdz
+    检查及顺序，右操作数是编译期常量时走 `BINARY_CONST`、不融合。
+  - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
+    主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
+    `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
+- 当前整体水平（Node 26、5000 轮、`bench-suite`）：`arithmetic-sum` 减速比约
+  155× → 115–125×，基准总计 `slowdown` 15.88× → 14–15.7×；`sum` 载荷 218 B → 202 B。
+- 剩余空间：属性访问（779×）与深度递归（408×）等场景仍以分发与对象模型成本为主。
+  属性访问曾尝试 `Object()` 装箱微优化，无稳定提升已回滚；再往下需要先有类型反馈
+  才能做单态内联缓存，属于独立议题。
 - 预期：同步算术/变量密集型函数执行速度提升 **3–10×**，帧创建开销大幅下降；具体以 `benchmarks/` 基准为准。
 
 #### C. IR 层优化 Pass（体积 + 效率，中等架构改动）

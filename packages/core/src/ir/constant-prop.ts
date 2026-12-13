@@ -85,6 +85,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "mark-tdz":
     case "mark-const":
       return instruction.binding;
+    case "accum-local":
+      return instruction.first;
     default:
       return undefined;
   }
@@ -334,6 +336,7 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "mul-locals":
         case "div-locals":
         case "mod-locals":
+        case "accum-local":
         case "cmp-branch":
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);

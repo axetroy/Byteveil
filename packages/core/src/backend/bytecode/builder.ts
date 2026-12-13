@@ -408,6 +408,13 @@ export class BytecodeBuilder {
     this.emitOperand(slot);
     return this;
   }
+  /** 累加：`first = first op second`（`*-locals; store-local` 的融合形式）。 */
+  accumLocals(op: Opcode, first: number, second: number): this {
+    this.emit(op);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    return this;
+  }
   loadTemplateCache(site: number): this {
     this.emit(OP.LOAD_TEMPLATE_CACHE);
     this.emitOperand(this.addConstant(site));

@@ -8,6 +8,7 @@
 
 import type { BindingId } from "../../analysis/binding.js";
 import type {
+  AccumOperator,
   BinaryOperator,
   BlockId,
   CompareOperator,
@@ -34,6 +35,15 @@ const COMPARE_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
   "!==": [OP.CMP_SNE_LOCALS_SHORT, OP.CMP_SNE_LOCALS],
   "==": [OP.CMP_EQ_LOCALS_SHORT, OP.CMP_EQ_LOCALS],
   "!=": [OP.CMP_NE_LOCALS_SHORT, OP.CMP_NE_LOCALS],
+};
+
+/** 算术运算符 → 累加（读改写同槽）opcode。 */
+const ACCUM_OPCODE: Record<AccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUM_LOCAL,
+  "-": OP.SUB_ACCUM_LOCAL,
+  "*": OP.MUL_ACCUM_LOCAL,
+  "/": OP.DIV_ACCUM_LOCAL,
+  "%": OP.MOD_ACCUM_LOCAL,
 };
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
@@ -327,6 +337,13 @@ function emitInstruction(
       builder.incLocal(
         requireSlot(slotOf, instruction.binding),
         instruction.delta,
+      );
+      return;
+    case "accum-local":
+      builder.accumLocals(
+        ACCUM_OPCODE[instruction.operator],
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
       );
       return;
     case "load-template-cache":

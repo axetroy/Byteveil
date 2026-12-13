@@ -46,6 +46,11 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "inc-local":
       // 读改写同槽：既是定义也是使用，否则槽位复用会把仍被读取的临时槽回收。
       return { defs: [instruction.binding], uses: [instruction.binding] };
+    case "accum-local":
+      return {
+        defs: [instruction.first],
+        uses: [instruction.first, instruction.second],
+      };
     case "copy-local":
       return { defs: [instruction.target], uses: [instruction.source] };
     case "load-local":
@@ -218,6 +223,13 @@ function rewriteInstruction(
     case "add-locals":
       return {
         op: "add-locals",
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+      };
+    case "accum-local":
+      return {
+        op: "accum-local",
+        operator: instruction.operator,
         first: remap(instruction.first),
         second: remap(instruction.second),
       };

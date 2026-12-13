@@ -13,6 +13,7 @@
  */
 
 import type {
+  AccumOperator,
   BasicBlock,
   BinaryOperator,
   BlockId,
@@ -27,6 +28,18 @@ import { foldConstantBinary, isTruthyConstant } from "./fold.js";
 import { blockSuccessors } from "./successors.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
+
+/** `*-locals` → `accum-local` 的运算符映射。 */
+const ACCUM_OPERATOR: Record<
+  "add-locals" | "sub-locals" | "mul-locals" | "div-locals" | "mod-locals",
+  AccumOperator
+> = {
+  "add-locals": "+",
+  "sub-locals": "-",
+  "mul-locals": "*",
+  "div-locals": "/",
+  "mod-locals": "%",
+};
 
 /** 能融进条件跳转的比较运算符（结果恒为布尔值）。 */
 const COMPARABLE: ReadonlySet<string> = new Set([
@@ -244,6 +257,34 @@ function simplifyBlock(
           second: next.binding,
         });
         i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `*-locals a b; store-local a` → `accum-local a b op`
+      //
+      // `s += i` 这类算术赋值的固定形状：结果直接写回左操作数。展开形态是
+      // ADD_LOCALS(5B) + STORE_LOCAL(3B) 两次分发，融合后一条 5B 指令。
+      //
+      // 不在此处按 protectedBindings 排除：accum-local 在运行时完整保留
+      // STORE_LOCAL 的 constant / fnNameBinding / tdz 检查，语义与展开一致。
+      // 若把 const 排除掉，`const c = 1; c += 2` 的抛错时机反而要另写逻辑。
+      if (
+        (current.op === "add-locals" ||
+          current.op === "sub-locals" ||
+          current.op === "mul-locals" ||
+          current.op === "div-locals" ||
+          current.op === "mod-locals") &&
+        next?.op === "store-local" &&
+        next.binding === current.first
+      ) {
+        output.push({
+          op: "accum-local",
+          first: current.first,
+          second: current.second,
+          operator: ACCUM_OPERATOR[current.op],
+        });
+        i += 1;
         changed = true;
         continue;
       }

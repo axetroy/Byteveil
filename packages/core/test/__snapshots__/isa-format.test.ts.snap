@@ -154,5 +154,10 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数种类 / 归
 152 CMP_NE_LOCALS_SHORT slots2-target-short core
 153 CMP_NE_LOCALS slots2-target core
 154 DIV_LOCALS depth-index core
-155 MOD_LOCALS depth-index core"
+155 MOD_LOCALS depth-index core
+156 ADD_ACCUM_LOCAL depth-index core
+157 SUB_ACCUM_LOCAL depth-index core
+158 MUL_ACCUM_LOCAL depth-index core
+159 DIV_ACCUM_LOCAL depth-index core
+160 MOD_ACCUM_LOCAL depth-index core"
 `;

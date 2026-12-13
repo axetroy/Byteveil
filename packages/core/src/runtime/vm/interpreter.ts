@@ -2696,6 +2696,160 @@ function step(vm: ExecState): boolean {
           stPush(frame, (ca155.value as number) % (cb155.value as number));
           break;
         }
+        case 156: {
+          // ADD_ACCUM_LOCAL：`first = first + second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca156 = frame.environment.cells[r.readOperand()]!;
+          const cb156 = frame.environment.cells[r.readOperand()]!;
+          if (!ca156.initialized || !cb156.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next156 = (ca156.value as number) + (cb156.value as number);
+          if (ca156.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca156.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca156.tdz === true && !ca156.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca156.value = next156;
+          ca156.initialized = true;
+          break;
+        }
+
+        case 157: {
+          // SUB_ACCUM_LOCAL：`first = first - second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca157 = frame.environment.cells[r.readOperand()]!;
+          const cb157 = frame.environment.cells[r.readOperand()]!;
+          if (!ca157.initialized || !cb157.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next157 = (ca157.value as number) - (cb157.value as number);
+          if (ca157.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca157.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca157.tdz === true && !ca157.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca157.value = next157;
+          ca157.initialized = true;
+          break;
+        }
+
+        case 158: {
+          // MUL_ACCUM_LOCAL：`first = first * second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca158 = frame.environment.cells[r.readOperand()]!;
+          const cb158 = frame.environment.cells[r.readOperand()]!;
+          if (!ca158.initialized || !cb158.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next158 = (ca158.value as number) * (cb158.value as number);
+          if (ca158.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca158.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca158.tdz === true && !ca158.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca158.value = next158;
+          ca158.initialized = true;
+          break;
+        }
+
+        case 159: {
+          // DIV_ACCUM_LOCAL：`first = first / second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca159 = frame.environment.cells[r.readOperand()]!;
+          const cb159 = frame.environment.cells[r.readOperand()]!;
+          if (!ca159.initialized || !cb159.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next159 = (ca159.value as number) / (cb159.value as number);
+          if (ca159.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca159.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca159.tdz === true && !ca159.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca159.value = next159;
+          ca159.initialized = true;
+          break;
+        }
+
+        case 160: {
+          // MOD_ACCUM_LOCAL：`first = first % second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca160 = frame.environment.cells[r.readOperand()]!;
+          const cb160 = frame.environment.cells[r.readOperand()]!;
+          if (!ca160.initialized || !cb160.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next160 = (ca160.value as number) % (cb160.value as number);
+          if (ca160.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca160.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca160.tdz === true && !ca160.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca160.value = next160;
+          ca160.initialized = true;
+          break;
+        }
         case 42: {
           // await：交付待等待的值，恢复后把结果压栈。
           const av = stPop(frame);
