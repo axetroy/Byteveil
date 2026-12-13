@@ -11,6 +11,7 @@ import { collectFunctions } from "./frontend/ast/visitor.js";
 import { compileFunctionIRs } from "./backend/bytecode/compiler.js";
 import type { BytecodeModule } from "./backend/bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
+import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
 import { shareLocalSlots } from "./ir/slots.js";
 import type { FunctionIR } from "./ir/nodes.js";
@@ -76,8 +77,19 @@ export function compileFunctionNode(
     return builder.build();
   });
 
-  // 指令融合与精简（IR 层，保持语义），随后把互不活跃的临时值折叠到同一槽位。
-  const irs = rawIrs.map(optimizeFunctionIR).map(shareLocalSlots);
+  // 被嵌套函数捕获的绑定可能被 `store-up` 随时改写，中端优化不能把它们当常量。
+  const captured = new Set<BindingId>();
+  for (const analyzed of analyzer.allFunctions) {
+    for (const binding of analyzed.bindings.values()) {
+      if (binding.captured) captured.add(binding.id);
+    }
+  }
+
+  // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
+  const irs = rawIrs
+    .map((ir) => propagateConstants(ir, captured))
+    .map(optimizeFunctionIR)
+    .map(shareLocalSlots);
   for (const ir of irs) verifyFunctionIR(ir);
 
   // 全局 绑定 → 槽位 映射：既包含真实绑定（含祖先），也包含 IR 临时绑定。
