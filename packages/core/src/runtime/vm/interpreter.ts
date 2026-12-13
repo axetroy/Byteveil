@@ -2850,6 +2850,154 @@ function step(vm: ExecState): boolean {
           ca160.initialized = true;
           break;
         }
+        case 161: {
+          // ADD_CONST_ACCUM_LOCAL：`slot = slot + constant`。顺序照搬
+          // `load-local; ADD_CONST; store-local`：读槽（TDZ）→ 计算（可能触发
+          // valueOf）→ constant / fnNameBinding / tdz → 写回。
+          const ci161 = r.readOperand();
+          const cell161 = frame.environment.cells[ci161]!;
+          if (!cell161.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next161 =
+            (cell161.value as number) +
+            (module.constants[r.readOperand()] as number);
+          if (cell161.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell161.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell161.tdz === true && !cell161.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell161.value = next161;
+          cell161.initialized = true;
+          break;
+        }
+        case 162: {
+          const ci162 = r.readOperand();
+          const cell162 = frame.environment.cells[ci162]!;
+          if (!cell162.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next162 =
+            (cell162.value as number) -
+            (module.constants[r.readOperand()] as number);
+          if (cell162.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell162.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell162.tdz === true && !cell162.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell162.value = next162;
+          cell162.initialized = true;
+          break;
+        }
+        case 163: {
+          const ci163 = r.readOperand();
+          const cell163 = frame.environment.cells[ci163]!;
+          if (!cell163.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next163 =
+            (cell163.value as number) *
+            (module.constants[r.readOperand()] as number);
+          if (cell163.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell163.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell163.tdz === true && !cell163.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell163.value = next163;
+          cell163.initialized = true;
+          break;
+        }
+        case 164: {
+          const ci164 = r.readOperand();
+          const cell164 = frame.environment.cells[ci164]!;
+          if (!cell164.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next164 =
+            (cell164.value as number) /
+            (module.constants[r.readOperand()] as number);
+          if (cell164.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell164.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell164.tdz === true && !cell164.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell164.value = next164;
+          cell164.initialized = true;
+          break;
+        }
+        case 165: {
+          const ci165 = r.readOperand();
+          const cell165 = frame.environment.cells[ci165]!;
+          if (!cell165.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next165 =
+            (cell165.value as number) %
+            (module.constants[r.readOperand()] as number);
+          if (cell165.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell165.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell165.tdz === true && !cell165.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell165.value = next165;
+          cell165.initialized = true;
+          break;
+        }
         case 42: {
           // await：交付待等待的值，恢复后把结果压栈。
           const av = stPop(frame);

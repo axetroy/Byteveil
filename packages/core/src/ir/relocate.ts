@@ -86,6 +86,7 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "init-binding":
     case "init-fn-name":
     case "inc-local":
+    case "accum-const-local":
       return [instruction.binding];
     case "add-locals":
     case "sub-locals":
@@ -184,6 +185,7 @@ function remapInstruction(
     case "init-fn-name":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "inc-local":
+    case "accum-const-local":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "add-locals":
     case "accum-local":

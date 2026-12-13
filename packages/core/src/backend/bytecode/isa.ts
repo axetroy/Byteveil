@@ -253,6 +253,19 @@ export const OP = {
   MUL_ACCUM_LOCAL: 158,
   DIV_ACCUM_LOCAL: 159,
   MOD_ACCUM_LOCAL: 160,
+  /**
+   * 常量累加：`[op][slot][constIndex]`，把
+   * `load-local slot; <op>_CONST constIndex; store-local slot` 合成一条。
+   *
+   * 操作数布局与 `*_ACCUM_LOCAL` 相同（两个 u16），运行时顺序也一致：
+   * 读槽（TDZ）→ `slot op constant`（可能触发用户 valueOf）→ constant /
+   * fnNameBinding / tdz 检查 → 写回。
+   */
+  ADD_CONST_ACCUM_LOCAL: 161,
+  SUB_CONST_ACCUM_LOCAL: 162,
+  MUL_CONST_ACCUM_LOCAL: 163,
+  DIV_CONST_ACCUM_LOCAL: 164,
+  MOD_CONST_ACCUM_LOCAL: 165,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -580,6 +593,26 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.MUL_ACCUM_LOCAL]: { name: "MUL_ACCUM_LOCAL", operand: "depth-index" },
   [OP.DIV_ACCUM_LOCAL]: { name: "DIV_ACCUM_LOCAL", operand: "depth-index" },
   [OP.MOD_ACCUM_LOCAL]: { name: "MOD_ACCUM_LOCAL", operand: "depth-index" },
+  [OP.ADD_CONST_ACCUM_LOCAL]: {
+    name: "ADD_CONST_ACCUM_LOCAL",
+    operand: "depth-index",
+  },
+  [OP.SUB_CONST_ACCUM_LOCAL]: {
+    name: "SUB_CONST_ACCUM_LOCAL",
+    operand: "depth-index",
+  },
+  [OP.MUL_CONST_ACCUM_LOCAL]: {
+    name: "MUL_CONST_ACCUM_LOCAL",
+    operand: "depth-index",
+  },
+  [OP.DIV_CONST_ACCUM_LOCAL]: {
+    name: "DIV_CONST_ACCUM_LOCAL",
+    operand: "depth-index",
+  },
+  [OP.MOD_CONST_ACCUM_LOCAL]: {
+    name: "MOD_CONST_ACCUM_LOCAL",
+    operand: "depth-index",
+  },
 };
 
 /**

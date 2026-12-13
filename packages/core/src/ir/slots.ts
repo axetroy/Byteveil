@@ -51,6 +51,8 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.first],
         uses: [instruction.first, instruction.second],
       };
+    case "accum-const-local":
+      return { defs: [instruction.binding], uses: [instruction.binding] };
     case "copy-local":
       return { defs: [instruction.target], uses: [instruction.source] };
     case "load-local":
@@ -233,6 +235,8 @@ function rewriteInstruction(
         first: remap(instruction.first),
         second: remap(instruction.second),
       };
+    case "accum-const-local":
+      return { ...instruction, binding: remap(instruction.binding) };
     case "sub-locals":
       return {
         op: "sub-locals",

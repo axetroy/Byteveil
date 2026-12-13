@@ -228,6 +228,19 @@ export type IRInstruction =
       readonly second: BindingId;
       readonly operator: AccumOperator;
     }
+  /**
+   * 右操作数为编译期常量的累加：`slot = slot op constant`，无栈效应。
+   *
+   * 由 `load-local a; binary-const op k; store-local a` 融合而来（`s += "x"` /
+   * `s -= 1` 的固定形状）。运行时顺序与展开一致：读槽（TDZ）→ 计算（可能
+   * 触发用户 valueOf）→ constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  | {
+      readonly op: "accum-const-local";
+      readonly binding: BindingId;
+      readonly operator: AccumOperator;
+      readonly value: Constant;
+    }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
   | { readonly op: "make-template-object" }

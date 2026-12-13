@@ -159,5 +159,10 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数种类 / 归
 157 SUB_ACCUM_LOCAL depth-index core
 158 MUL_ACCUM_LOCAL depth-index core
 159 DIV_ACCUM_LOCAL depth-index core
-160 MOD_ACCUM_LOCAL depth-index core"
+160 MOD_ACCUM_LOCAL depth-index core
+161 ADD_CONST_ACCUM_LOCAL depth-index core
+162 SUB_CONST_ACCUM_LOCAL depth-index core
+163 MUL_CONST_ACCUM_LOCAL depth-index core
+164 DIV_CONST_ACCUM_LOCAL depth-index core
+165 MOD_CONST_ACCUM_LOCAL depth-index core"
 `;

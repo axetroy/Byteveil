@@ -269,6 +269,30 @@ function simplifyBlock(
       // 不在此处按 protectedBindings 排除：accum-local 在运行时完整保留
       // STORE_LOCAL 的 constant / fnNameBinding / tdz 检查，语义与展开一致。
       // 若把 const 排除掉，`const c = 1; c += 2` 的抛错时机反而要另写逻辑。
+      // `load-local a; binary-const op k; store-local a` → `accum-const-local`
+      //
+      // 右操作数是编译期常量时（`s += "x"`、`s -= 1`），展开形态是
+      // LOAD_LOCAL(3B) + *_CONST(3B) + STORE_LOCAL(3B) 三次分发；融合后 5B。
+      // 与 accum-local 一样不按 protectedBindings 排除：运行时逐项保留
+      // STORE_LOCAL 的检查顺序，const 赋值的抛错时机由运行时保证。
+      if (
+        current.op === "load-local" &&
+        next?.op === "binary-const" &&
+        FUSABLE.has(next.operator) &&
+        third?.op === "store-local" &&
+        third.binding === current.binding
+      ) {
+        output.push({
+          op: "accum-const-local",
+          binding: current.binding,
+          operator: next.operator as AccumOperator,
+          value: next.value,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+
       if (
         (current.op === "add-locals" ||
           current.op === "sub-locals" ||

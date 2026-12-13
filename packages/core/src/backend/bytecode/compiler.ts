@@ -46,6 +46,15 @@ const ACCUM_OPCODE: Record<AccumOperator, Opcode> = {
   "%": OP.MOD_ACCUM_LOCAL,
 };
 
+/** 算术运算符 → 常量累加（右操作数为常量池项）opcode。 */
+const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
+  "+": OP.ADD_CONST_ACCUM_LOCAL,
+  "-": OP.SUB_CONST_ACCUM_LOCAL,
+  "*": OP.MUL_CONST_ACCUM_LOCAL,
+  "/": OP.DIV_CONST_ACCUM_LOCAL,
+  "%": OP.MOD_CONST_ACCUM_LOCAL,
+};
+
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
   [...ir.params, ...ir.locals].forEach((binding, index) =>
@@ -344,6 +353,13 @@ function emitInstruction(
         ACCUM_OPCODE[instruction.operator],
         requireSlot(slotOf, instruction.first),
         requireSlot(slotOf, instruction.second),
+      );
+      return;
+    case "accum-const-local":
+      builder.accumLocals(
+        ACCUM_CONST_OPCODE[instruction.operator],
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.value),
       );
       return;
     case "load-template-cache":
