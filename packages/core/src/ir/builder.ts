@@ -1463,13 +1463,15 @@ export class IRBuilder {
 
     this.start(thenBlock.id);
     this.compileStatement(asNode(field(node, "consequent"))!);
-    if (!this.isClosed(thenBlock.id))
+    // 判断依据是「当前块」而非分支入口块：分支体内部可能再开新块（解构、
+    // 循环、嵌套 if 都会），此时控制流终点是内层块，入口块早已被 branch 闭合。
+    if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: mergeBlock.id });
 
     this.start(elseBlock.id);
     const alternate = asNode(field(node, "alternate"));
     if (alternate) this.compileStatement(alternate);
-    if (!this.isClosed(elseBlock.id))
+    if (!this.isClosed(this.current.id))
       this.terminate({ op: "jump", target: mergeBlock.id });
 
     this.start(mergeBlock.id);
