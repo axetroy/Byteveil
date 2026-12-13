@@ -75,12 +75,12 @@ export function stPeek(f: VMFrame): Value {
 /**
  * 取走栈顶 n 个值（保持原顺序），等价于旧实现的 stack.splice(sp - n, n)。
  *
- * 返回值必须是普通数组（后续 frame.args.slice / arguments 构造依赖它），
- * 因此不能沿用零原型栈。构造方式是「先零原型写入、再恢复 Array.prototype」：
- * new Array(n) 是 HOLEY 数组，普通原型下的下标写入会沿原型链查找，被用户在
- * Array.prototype 上安装的只读数字属性拦截（Test262 有此用例）；零原型下写入
- * 只创建自有属性，写完再恢复原型即可正常使用数组方法，且元素已是自有属性，
- * 后续任何写入都不再经过原型链。微基准比逐元素 defineProperty 快约 3.9 倍。
+ * 返回值保持**零原型**：new Array(n) 是 HOLEY 数组，普通原型下逐槽写入会沿
+ * 原型链查找，被用户在 Array.prototype 上安装的只读数字属性拦截（Test262 有
+ * 此用例）；零原型下写入只创建自有属性。不恢复 Array.prototype 是因为
+ * Reflect.apply / Reflect.construct 都只要求 array-like，不要求真数组；省掉
+ * 第二次 setPrototypeOf（微基准 5e6 次约省 40%）。真正需要数组方法 / 迭代的
+ * 地方（REST、arguments 构造）在各自指令里按需转换。
  */
 export function stTakeTop(f: VMFrame, n: number): Value[] {
   const base = f.sp - n;
@@ -93,7 +93,22 @@ export function stTakeTop(f: VMFrame, n: number): Value[] {
   const out: Value[] = new Array(n);
   Object.setPrototypeOf(out, null);
   for (let i = 0; i < n; i++) out[i] = stack[base + i]!;
-  Object.setPrototypeOf(out, Array.prototype);
+  return out;
+}
+
+/** 把零原型的 array-like 转成可迭代的真数组（仅在 REST / arguments 等需要时调用）。 */
+export function toIterableArgs(args: Value[]): Value[] {
+  return Array.prototype.slice.call(args) as Value[];
+}
+
+/**
+ * 取走栈顶 n 个值并返回**真数组**（恢复 Array.prototype）。
+ * 只用于会把结果暴露给用户的场景（MAKE_ARRAY）：用户数组必须有 Array.prototype。
+ * 内部使用（CALL/参数/对象字面量）用 {@link stTakeTop} 的零原型结果即可。
+ */
+export function stTakeTopArray(f: VMFrame, n: number): Value[] {
+  const out = stTakeTop(f, n);
+  if (n !== 0) Object.setPrototypeOf(out, Array.prototype);
   return out;
 }
 
@@ -182,13 +197,15 @@ export function makeArgumentsObject(
   const hasMapping =
     !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
 
+  // args 来自 stTakeTop，保持零原型（省一次 setPrototypeOf）。只有需要
+  // 真正的 arguments exotic 对象时才转成可迭代数组，普通对象分支只按下标读。
   let object: Value;
   if (hasMapping) {
     // 使用真正的非严格 arguments exotic 对象作为基底，保留 slice/迭代/toString
     // 等数组语义；映射索引随后通过 Proxy 转发到 VM 单元格。
-    object = createSloppyArguments(...args);
+    object = createSloppyArguments(...toIterableArgs(args));
   } else if (strict) {
-    object = createStrictArguments(...args);
+    object = createStrictArguments(...toIterableArgs(args));
   } else {
     object = {} as Record<PropertyKey, unknown>;
     for (let i = 0; i < args.length; i++) {

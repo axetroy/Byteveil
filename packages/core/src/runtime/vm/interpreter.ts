@@ -34,6 +34,8 @@ import {
   stPush,
   stPush2,
   stTakeTop,
+  stTakeTopArray,
+  toIterableArgs,
   toNumeric,
   toPropertyKey,
 } from "./helpers.js";
@@ -872,11 +874,11 @@ OP_HANDLERS[33] = (ctx) => {
 };
 
 // MAKE_ARRAY：把栈顶 count 个值（已按求值顺序排列）收成稠密数组。
-// stTakeTop 先按零原型写入再恢复原型，因此元素都是自有属性，不会被
-// Array.prototype 上的只读数字属性 / setter 拦截，符合 CreateDataProperty 语义。
+// stTakeTopArray 先零原型写入再恢复原型：元素都是自有属性，不会被
+// Array.prototype 上的只读数字属性 / setter 拦截，且用户拿到的是真数组。
 OP_HANDLERS[122] = (ctx) => {
   const count = ctx.r.readOperand();
-  stPush(ctx.frame, stTakeTop(ctx.frame, count));
+  stPush(ctx.frame, stTakeTopArray(ctx.frame, count));
 };
 
 // MAKE_OBJECT：栈顶是成对的 key/value。逐对 defineProperty 创建自有属性，
@@ -1072,7 +1074,9 @@ OP_HANDLERS[128] = (ctx) => {
 OP_HANDLERS[39] = (ctx) => {
   {
     const rs = ctx.r.readOperand();
-    stPush(ctx.frame, ctx.frame.args.slice(rs));
+    // args 是零原型数组（见 stTakeTop），没有 slice；按需转成真数组再切。
+    const args = toIterableArgs(ctx.frame.args);
+    stPush(ctx.frame, args.slice(rs));
   }
 };
 
