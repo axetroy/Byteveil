@@ -306,6 +306,22 @@ export const OP = {
    * 读槽（TDZ）→ null/undefined 检查 → 私有 mangled 成员校验 → Reflect.get。
    */
   GET_PROP_LOCAL_CONST: 166,
+  /**
+   * `for…of` 专用的 GetIterator：弹出可迭代对象，压入迭代器。
+   *
+   * 完整实现 GetIterator 的三个抛错点（方法缺失 / 不可调用 / 返回值非对象），
+   * 与 `GET_ITERATOR` 的差别就在这份完整性；内建数组且 `Symbol.iterator` 未被
+   * 篡改时压入内部快速迭代器，后续 `ITERATOR_NEXT` 直接按下标取值。
+   */
+  ITERATOR_OPEN: 188,
+  /**
+   * `for…of` 专用的 IteratorStep + IteratorValue：`[op][iterator][next]`。
+   *
+   * 直接读两个槽位（循环前置块缓存的迭代器与 next），按「先 value、后 done」
+   * 压入两个值（done 在栈顶，供 branch 直接消费）。展开形态是 CALL + 对象检查 + done 读取 + 分支 + value 读取
+   * 共十余条指令，融合后一条。done 为真时不读 `value`，与规范的求值顺序一致。
+   */
+  ITERATOR_NEXT: 189,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -321,6 +337,7 @@ export type OperandKind =
   | "slots2-target-short" // 两个槽位 + i8 相对跳转偏移
   | "slots2-target" // 两个槽位 + 绝对代码偏移
   | "slots3" // 三个槽位（累加的目标 / 接收者 / 索引）
+  | "slots2" // 两个槽位（for-of 的迭代器与 next）
   | "slots2-const-target-short" // 两槽位 + 常量索引 + i8 相对跳转
   | "slots2-const-target" // 两槽位 + 常量索引 + 绝对跳转
   | "argc" // 调用参数个数
@@ -744,6 +761,16 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "CMP_NE_LOCAL_PROP",
     operand: "slots2-const-target",
   },
+  [OP.ITERATOR_OPEN]: {
+    name: "ITERATOR_OPEN",
+    operand: "none",
+    owner: "iterators",
+  },
+  [OP.ITERATOR_NEXT]: {
+    name: "ITERATOR_NEXT",
+    operand: "slots2",
+    owner: "iterators",
+  },
 };
 
 /**
@@ -795,6 +822,7 @@ export function instructionSize(
   if (operand === "slots2-target-short") return 2 + 2 * operandWidth;
   if (operand === "slots2-target") return 1 + 2 * operandWidth + targetWidth;
   if (operand === "slots3") return 1 + 3 * operandWidth;
+  if (operand === "slots2") return 1 + 2 * operandWidth;
   if (operand === "slots2-const-target-short") return 2 + 3 * operandWidth;
   if (operand === "slots2-const-target")
     return 1 + 3 * operandWidth + targetWidth;

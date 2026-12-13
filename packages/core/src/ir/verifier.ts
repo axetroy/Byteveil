@@ -194,6 +194,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出值，压入迭代器
     case "iterator-step":
       return 0; // 弹出迭代器，压入 next() 结果
+    case "iterator-open":
+      return 0; // 弹出可迭代对象，压入迭代器
+    case "iterator-next":
+      return 2; // 直接读两个槽位，压入 done 与 value
     case "async-from-sync":
       return 0; // 弹出同步迭代器，压入 AsyncFromSyncIterator 包装
     case "iterator-close":
@@ -274,6 +278,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       if (instruction.op === "load-local2") {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
+      }
+      if (instruction.op === "iterator-next") {
+        assertBinding(instruction.iterator, `块 ${block.id}`);
+        assertBinding(instruction.next, `块 ${block.id}`);
       }
       if (instruction.op === "add-locals") {
         assertBinding(instruction.first, `块 ${block.id}`);
@@ -457,6 +465,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             break;
           case "load-local2":
             for (const binding of [ins.first, ins.second]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
+          case "iterator-next":
+            // 两个槽位都只读：迭代器与循环前置块缓存下来的 next。
+            for (const binding of [ins.iterator, ins.next]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;

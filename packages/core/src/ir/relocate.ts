@@ -103,6 +103,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.source, instruction.target];
     case "accum-local-index-local":
       return [instruction.target, instruction.base, instruction.index];
+    case "iterator-next":
+      return [instruction.iterator, instruction.next];
     default:
       return [];
   }
@@ -236,6 +238,12 @@ function remapInstruction(
         ...instruction,
         source: mapBinding(instruction.source),
         target: mapBinding(instruction.target),
+      };
+    case "iterator-next":
+      return {
+        op: "iterator-next",
+        iterator: mapBinding(instruction.iterator),
+        next: mapBinding(instruction.next),
       };
     default:
       return instruction;

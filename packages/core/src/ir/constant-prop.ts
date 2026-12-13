@@ -350,6 +350,10 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "accum-const-local":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           break;
+        case "iterator-next":
+          if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
+          if (isTemp(instruction.next)) reads.add(instruction.next);
+          break;
         case "accum-local-index-local":
           for (const binding of [
             instruction.target,

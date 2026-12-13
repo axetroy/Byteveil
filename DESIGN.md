@@ -1013,6 +1013,24 @@ interface VMFrame {
 
 这只是 Runtime 的概念结构。具体实现可以采用每帧独立栈，也可以采用共享 Operand Stack + `stackBase`；需要用性能测试决定，不能在未测量前预设更优实现。
 
+#### 11.2.1 帧 / 读取器 / 环境池化的实测结论（不采用）
+
+调用密集场景（`recursive-fib`、`deep-recursion`）里 `pushFrame` 约占 18%、操作数栈
+分配约 11%、`stTakeTop` 约 12%，看起来是池化的理想目标。实测三种池化变体
+（Node 26、`createExecutor` 复用执行器、交替多轮取中位数）：
+
+| 变体 | fib | deep | closure | array-iteration |
+| --- | --- | --- | --- | --- |
+| 基线（每次新建） | 1226 ms | 292 ms | 335 ms | 120 ms |
+| 复用帧对象 + 读取器 + 栈 | 1241 ms（+1.2%） | 301 ms（+3%） | 332 ms（−1%） | 120 ms |
+| 只复用读取器 + 栈 | 1228 ms（≈0） | 299 ms（+2%） | 343 ms（≈0） | 122 ms（≈0） |
+| 再复用环境记录 + Cell | 1277 ms（+4%） | 309 ms（+6%） | 342 ms（+2%） | 121 ms（≈0） |
+
+原因是**写屏障**：被复用的对象在头几轮 GC 里晋升到老生代，之后每次写入都要付
+写屏障；而 V8 的 bump 分配 + 短命对象的小回收几乎免费。帧有二十余个字段、Cell
+更是每轮循环都写，越「热」的对象复用越亏。**结论：不要池化热点写入的对象**，
+想降低调用开销只能减少字段数或减少指令，而不是减少分配次数。
+
 ### 11.3 解释器骨架
 
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：
@@ -1173,7 +1191,7 @@ Build B:
 | 特性 | Opcode | 触发语法 |
 | --- | --- | --- |
 | `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIV*` / `INIT_PRIV` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
-| `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径 |
+| `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_OPEN` / `ITERATOR_NEXT` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径与循环头 |
 | `methods` | `LOAD_HOME` / `MAKE_METHOD` / `GET_PROTO` / `SUPER_GET` / `SUPER_SET` / `MAKE_ACCESSOR` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super`（含 `super.x = v`） |
 
 （`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。

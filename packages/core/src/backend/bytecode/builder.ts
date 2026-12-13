@@ -796,6 +796,18 @@ export class BytecodeBuilder {
     this.emit(OP.ITERATOR_STEP);
     return this;
   }
+  /** for-of 专用的 GetIterator：弹出可迭代对象，压入迭代器。 */
+  iteratorOpen(): this {
+    this.emit(OP.ITERATOR_OPEN);
+    return this;
+  }
+  /** for-of 专用的 IteratorStep + IteratorValue：压入 done 与 value。 */
+  iteratorNext(iterator: number, next: number): this {
+    this.emit(OP.ITERATOR_NEXT);
+    this.emitOperand(iterator);
+    this.emitOperand(next);
+    return this;
+  }
   asyncFromSync(): this {
     this.emit(OP.ASYNC_FROM_SYNC);
     return this;

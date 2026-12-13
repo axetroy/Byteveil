@@ -716,13 +716,10 @@ export abstract class StatementBuilder extends ClassBuilder {
       this.start(endBlock.id);
       this.emit({ op: "store-local", binding: itTemp });
     } else {
+      // GetIterator：完整实现「方法缺失 / 不可调用 / 返回值非对象」三个抛错点，
+      // 内建数组走内部快速迭代器（跳过迭代器对象分配与逐次 next 调用）。
       this.emit({ op: "load-local", binding: iterTemp });
-      this.emit({ op: "dup" });
-      this.emit({ op: "load-global", name: "Symbol" });
-      this.emit({ op: "push-const", value: "iterator" });
-      this.emit({ op: "get-property" });
-      this.emit({ op: "get-property" });
-      this.emit({ op: "call", argc: 0 });
+      this.emit({ op: "iterator-open" });
       this.emit({ op: "store-local", binding: itTemp });
     }
     // GetIterator 在 prologue 只读取一次 next 方法；后续迭代复用该引用，
@@ -751,57 +748,79 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.handlerStack.push(closeHandlerBlock.id);
 
     this.start(loopBlock.id);
-    // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
-    this.emit({ op: "load-local", binding: itTemp });
-    this.emit({ op: "load-local", binding: nextTemp });
-    this.emit({ op: "call", argc: 0 });
-    if (isAwait) this.emit({ op: "await" });
-    this.emit({ op: "store-local", binding: resultTemp });
-    // IteratorStep 要求 next() 返回对象，否则抛 TypeError（原生属性访问不会）。
-    {
-      const okBlock = this.newBlock();
-      const throwBlock = this.newBlock();
-      // result === null || (typeof result !== "object" && typeof result !== "function")
-      this.emit({ op: "load-local", binding: resultTemp });
-      this.emit({ op: "push-const", value: null });
-      this.emit({ op: "binary", operator: "===" });
-      this.emit({ op: "load-local", binding: resultTemp });
-      this.emit({ op: "unary", operator: "typeof" });
-      this.emit({ op: "push-const", value: "object" });
-      this.emit({ op: "binary", operator: "!==" });
-      this.emit({ op: "load-local", binding: resultTemp });
-      this.emit({ op: "unary", operator: "typeof" });
-      this.emit({ op: "push-const", value: "function" });
-      this.emit({ op: "binary", operator: "!==" });
-      // 布尔值用按位运算组合（IR 的逻辑运算通过分支实现）。
-      this.emit({ op: "binary", operator: "&" });
-      this.emit({ op: "binary", operator: "|" });
-      this.terminate({ op: "branch", then: throwBlock.id, else: okBlock.id });
-      this.start(throwBlock.id);
-      this.emit({ op: "load-global", name: "TypeError" });
-      this.emit({
-        op: "push-const",
-        value: "Iterator result is not an object",
+    if (!isAwait) {
+      // 迭代器与 next 都在 prologue 求值完毕：一条指令拿到 done 与 value。
+      // 栈序 [value, done]——done 在栈顶，直接作为 branch 的条件；紧接着的块
+      // 消费 value。正常结束的那条边上把 value 弹掉，让 exitBlock 的栈高度与
+      // break 路径一致。
+      this.emit({ op: "iterator-next", iterator: itTemp, next: nextTemp });
+      const stepExitBlock = this.newBlock();
+      const stepBodyBlock = this.newBlock();
+      this.terminate({
+        op: "branch",
+        then: stepExitBlock.id,
+        else: stepBodyBlock.id,
       });
-      this.emit({ op: "construct", argc: 1 });
-      this.terminate({ op: "throw" });
-      this.start(okBlock.id);
-    }
-    // if (result.done) exit
-    this.emit({ op: "load-local", binding: resultTemp });
-    this.emit({ op: "push-const", value: "done" });
-    this.emit({ op: "get-property" });
-    this.terminate({ op: "branch", then: exitBlock.id, else: valueBlock.id });
+      this.start(stepExitBlock.id);
+      this.emit({ op: "pop" });
+      this.terminate({ op: "jump", target: exitBlock.id });
+      this.start(stepBodyBlock.id);
+      this.emit({ op: "store-local", binding: valueTemp });
+      this.terminate({ op: "jump", target: bodyBlock.id });
+    } else {
+      // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
+      this.emit({ op: "load-local", binding: itTemp });
+      this.emit({ op: "load-local", binding: nextTemp });
+      this.emit({ op: "call", argc: 0 });
+      // 异步迭代器的 next() 返回 Promise，先 await 得到 IteratorResult。
+      this.emit({ op: "await" });
+      this.emit({ op: "store-local", binding: resultTemp });
+      // IteratorStep 要求 next() 返回对象，否则抛 TypeError（原生属性访问不会）。
+      {
+        const okBlock = this.newBlock();
+        const throwBlock = this.newBlock();
+        // result === null || (typeof result !== "object" && typeof result !== "function")
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "push-const", value: null });
+        this.emit({ op: "binary", operator: "===" });
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "unary", operator: "typeof" });
+        this.emit({ op: "push-const", value: "object" });
+        this.emit({ op: "binary", operator: "!==" });
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "unary", operator: "typeof" });
+        this.emit({ op: "push-const", value: "function" });
+        this.emit({ op: "binary", operator: "!==" });
+        // 布尔值用按位运算组合（IR 的逻辑运算通过分支实现）。
+        this.emit({ op: "binary", operator: "&" });
+        this.emit({ op: "binary", operator: "|" });
+        this.terminate({ op: "branch", then: throwBlock.id, else: okBlock.id });
+        this.start(throwBlock.id);
+        this.emit({ op: "load-global", name: "TypeError" });
+        this.emit({
+          op: "push-const",
+          value: "Iterator result is not an object",
+        });
+        this.emit({ op: "construct", argc: 1 });
+        this.terminate({ op: "throw" });
+        this.start(okBlock.id);
+      }
+      // if (result.done) exit
+      this.emit({ op: "load-local", binding: resultTemp });
+      this.emit({ op: "push-const", value: "done" });
+      this.emit({ op: "get-property" });
+      this.terminate({ op: "branch", then: exitBlock.id, else: valueBlock.id });
 
-    // 从 IteratorResult 取 value：属循环体求值之前的步骤，错误不触发 IteratorClose。
-    this.start(valueBlock.id);
-    this.emit({ op: "load-local", binding: resultTemp });
-    this.emit({ op: "push-const", value: "value" });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "store-local", binding: valueTemp });
-    // IteratorResult.value 的 Await 已由 AsyncFromSyncIterator 包装层或异步迭代器
-    // 自身完成，循环体拿到的直接是解包后的值。
-    this.terminate({ op: "jump", target: bodyBlock.id });
+      // 从 IteratorResult 取 value：属循环体求值之前的步骤，错误不触发 IteratorClose。
+      this.start(valueBlock.id);
+      this.emit({ op: "load-local", binding: resultTemp });
+      this.emit({ op: "push-const", value: "value" });
+      this.emit({ op: "get-property" });
+      this.emit({ op: "store-local", binding: valueTemp });
+      // IteratorResult.value 的 Await 已由 AsyncFromSyncIterator 包装层或异步迭代器
+      // 自身完成，循环体拿到的直接是解包后的值。
+      this.terminate({ op: "jump", target: bodyBlock.id });
+    }
 
     this.start(bodyBlock.id);
     // for-of 的 let/const/using 声明每轮迭代使用独立绑定，闭包捕获各自的值。

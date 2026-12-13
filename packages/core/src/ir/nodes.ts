@@ -309,6 +309,26 @@ export type IRInstruction =
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }
   | { readonly op: "iterator-step" }
+  /**
+   * `for…of` 专用的 GetIterator：弹出可迭代对象，压入迭代器。
+   *
+   * 与 `get-iterator` 的区别只在语义完整性（缺失 / 非函数 / 返回值非对象都要
+   * 抛 TypeError）与内建数组的快速路径，供 `for-of` 单条指令完成取迭代器。
+   */
+  | { readonly op: "iterator-open" }
+  /**
+   * `for…of` 专用的 IteratorStep + IteratorValue：直接读两个槽位的迭代器与
+   * `next`，压入「先 value、后 done」两个值（done 在栈顶）。
+   *
+   * done 由 Get(result, "done") 转布尔得到；done 为真时不读 `value`（与规范
+   * 一致，避免触发多余的 value getter）。`next` 由循环前置块只读一次后传入，
+   * 保证每轮迭代不会重新触发 next getter。
+   */
+  | {
+      readonly op: "iterator-next";
+      readonly iterator: BindingId;
+      readonly next: BindingId;
+    }
   | { readonly op: "iterator-close" }
   | { readonly op: "iterator-close-throw" }
   /** 同步迭代器 → AsyncFromSyncIterator（for-await 回退路径）。 */

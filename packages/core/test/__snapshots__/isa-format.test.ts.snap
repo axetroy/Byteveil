@@ -186,5 +186,7 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数种类 / 归
 184 CMP_EQ_LOCAL_PROP_SHORT slots2-const-target-short core
 185 CMP_EQ_LOCAL_PROP slots2-const-target core
 186 CMP_NE_LOCAL_PROP_SHORT slots2-const-target-short core
-187 CMP_NE_LOCAL_PROP slots2-const-target core"
+187 CMP_NE_LOCAL_PROP slots2-const-target core
+188 ITERATOR_OPEN none iterators
+189 ITERATOR_NEXT slots2 iterators"
 `;

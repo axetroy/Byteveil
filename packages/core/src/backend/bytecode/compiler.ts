@@ -463,6 +463,15 @@ function emitInstruction(
     case "iterator-step":
       builder.iteratorStep();
       return;
+    case "iterator-open":
+      builder.iteratorOpen();
+      return;
+    case "iterator-next":
+      builder.iteratorNext(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.next),
+      );
+      return;
     case "async-from-sync":
       builder.asyncFromSync();
       return;

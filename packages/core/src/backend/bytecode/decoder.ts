@@ -330,7 +330,8 @@ export function validateModule(module: BytecodeModule): void {
       } else if (
         operand !== "none" &&
         operand !== "depth-index" &&
-        operand !== "slots3"
+        operand !== "slots3" &&
+        operand !== "slots2"
       ) {
         const u =
           module.operandWidth === 1

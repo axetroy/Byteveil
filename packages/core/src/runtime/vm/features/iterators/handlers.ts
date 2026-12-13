@@ -8,7 +8,7 @@
 
 import { ReturnSignal } from "../../completion.js";
 import { stPop, stPush } from "../../helpers.js";
-import type { OpcodeHandler, Value } from "../../types.js";
+import type { OpcodeHandler, Value, VMFrame } from "../../types.js";
 import { makeAsyncFromSyncIterator } from "./async-from-sync.js";
 
 /** 模块加载时定型的内建数组迭代器：用户篡改 Array.prototype 后不再相等。 */
@@ -19,6 +19,27 @@ interface FastIter {
   [FAST_ITER]: true;
   arr: readonly Value[];
   idx: number;
+}
+
+/** 快速路径判据：内部数组迭代器标记。 */
+function isFastIterator(value: Value): value is FastIter {
+  return value !== null && typeof value === "object" && FAST_ITER in value;
+}
+
+/**
+ * 读一个局部槽位（当前帧，depth 0），语义与 `LOAD_LOCAL` 一致。
+ *
+ * 传进来的都是循环临时量，正常情况下一定已初始化；保留 TDZ 检查是为了与
+ * 展开形态的抛错时机完全一致（字节码被篡改或 ir 生成错误时也不会静默读 undefined）。
+ */
+function readCellValue(frame: VMFrame, slot: number): Value {
+  const cell = frame.environment.cells[slot]!;
+  if (!cell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  return cell.value;
 }
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的迭代器分支）。 */
@@ -121,5 +142,68 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   // ASYNC_FROM_SYNC：for-await 回退路径，把同步迭代器包成 AsyncFromSyncIterator。
   131: (ctx) => {
     stPush(ctx.frame, makeAsyncFromSyncIterator(stPop(ctx.frame)));
+  },
+  // ITERATOR_OPEN：for-of 的 GetIterator，弹出可迭代对象、压入迭代器。
+  // 与 GET_ITERATOR 的差别是完整实现三个抛错点；内建数组走快速路径。
+  188: (ctx) => {
+    const { frame } = ctx;
+    const iterable = stPop(frame);
+    const method = Reflect.get(Object(iterable), Symbol.iterator);
+    if (Array.isArray(iterable) && method === ARRAY_ITERATOR) {
+      stPush(frame, {
+        [FAST_ITER]: true,
+        arr: iterable,
+        idx: 0,
+      } satisfies FastIter);
+      return;
+    }
+    if (method === undefined || method === null) {
+      throw new TypeError("Byteveil VM: value is not iterable");
+    }
+    if (typeof method !== "function") {
+      throw new TypeError("Byteveil VM: iterator method is not callable");
+    }
+    const iterator = Reflect.apply(method, iterable, []);
+    if (
+      iterator === null ||
+      (typeof iterator !== "object" && typeof iterator !== "function")
+    ) {
+      throw new TypeError("Byteveil VM: iterator must be an object");
+    }
+    stPush(frame, iterator);
+  },
+  // ITERATOR_NEXT：for-of 的 IteratorStep + IteratorValue。
+  // 读两个槽位（迭代器与只读一次的 next），压入 value 与 done；done 为真时
+  // 不读 value，与规范的求值顺序一致（多读一次 value 会触发额外的 getter）。
+  // 栈序为 [..., value, done]：done 在栈顶，直接作为 branch 的条件。
+  189: (ctx) => {
+    const { frame, reader } = ctx;
+    const iterator = readCellValue(frame, reader.readOperand());
+    const next = readCellValue(frame, reader.readOperand());
+    if (isFastIterator(iterator)) {
+      const idx = iterator.idx++;
+      if (idx < iterator.arr.length) {
+        stPush(frame, iterator.arr[idx]);
+        stPush(frame, false);
+      } else {
+        stPush(frame, undefined);
+        stPush(frame, true);
+      }
+      return;
+    }
+    const result = Reflect.apply(next, iterator, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      throw new TypeError("Iterator result is not an object");
+    }
+    if (Reflect.get(result, "done")) {
+      stPush(frame, undefined);
+      stPush(frame, true);
+      return;
+    }
+    stPush(frame, Reflect.get(result, "value"));
+    stPush(frame, false);
   },
 };

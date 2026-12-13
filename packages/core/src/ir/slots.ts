@@ -74,6 +74,8 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [],
         uses: [instruction.first, instruction.second],
       };
+    case "iterator-next":
+      return { defs: [], uses: [instruction.iterator, instruction.next] };
     default:
       return undefined;
   }
@@ -221,6 +223,12 @@ function rewriteInstruction(
         op: "load-local2",
         first: remap(instruction.first),
         second: remap(instruction.second),
+      };
+    case "iterator-next":
+      return {
+        op: "iterator-next",
+        iterator: remap(instruction.iterator),
+        next: remap(instruction.next),
       };
     case "cmp-branch":
       return {

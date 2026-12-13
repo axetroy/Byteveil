@@ -222,6 +222,15 @@ update-numeric; store-local` → `inc-local`）。
     `s += i` 的 `*_LOCALS a b; STORE_LOCAL a`（8 字节、两次分发）融合成一条
     5 字节读改写指令。运行时保留 STORE_LOCAL 的 constant / fnNameBinding / tdz
     检查及顺序，右操作数是编译期常量时走 `BINARY_CONST`、不融合。
+  - **`ITERATOR_OPEN` / `ITERATOR_NEXT`（编号 188 / 189）**：`for…of` 的循环头由
+    「`CALL next` + 结果对象检查（8 条）+ 读 `done` + 分支 + 读 `value`」十余条指令
+    压成一条读两个槽位的指令；内建数组走内部快速迭代器（跳过迭代器对象分配与逐元素
+    `Reflect.apply`），`done` 为真时不读 `value`。基准 `array-iteration` 227.4 → 66.6 ms
+    （**3.4×**），产物 449 → 265 B；`for-await` 与解构仍走原路径。
+  - **已证伪：帧 / 读取器 / 环境池化**。被复用的对象在头几轮 GC 晋升老生代，之后每次
+    写入都要付写屏障，比 bump 分配更贵；三种变体（帧+读取器+栈 / 只复用读取器+栈 /
+    再复用环境+Cell）实测回退 0 ~ +6%，见 DESIGN §11.2.1。降低调用开销只能靠减少
+    字段或减少指令，不能靠减少分配次数。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
     主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
