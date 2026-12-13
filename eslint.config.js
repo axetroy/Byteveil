@@ -15,6 +15,9 @@ export default tseslint.config(
       "docs/.vitepress/theme/components/runtime-inline.js",
       "test262/**",
       "tests/fixtures/**",
+      // 本地工作副本（.kilo/worktrees/*）里是同一仓库的另一份拷贝，
+      // 不参与本工作区的 lint，否则会把旧代码的问题算到当前提交上。
+      "**/.kilo/**",
     ],
   },
   eslint.configs.recommended,
