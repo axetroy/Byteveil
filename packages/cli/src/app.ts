@@ -51,6 +51,11 @@ export function createProgram(): Command {
     )
     .option("--function <name>", "指定要虚拟化的函数名")
     .option("--seed <n>", "随机种子（相同种子产生可复现的物理 Opcode 映射）")
+    .option(
+      "--aggregate <mode>",
+      "聚合粒度：module 让同文件多个目标共用一份运行时与字节码容器（减小体积），function 逐个独立（默认）",
+      "function",
+    )
     .description("将受限函数编译为自包含的虚拟化 JS 文件")
     .action(
       async (
@@ -60,14 +65,17 @@ export function createProgram(): Command {
           format: string;
           function?: string;
           seed?: string;
+          aggregate: string;
         },
       ) => {
         const source = await readFile(file, "utf8");
         const format = opts.format === "iife" ? "iife" : "module";
+        const aggregate = opts.aggregate === "module" ? "module" : "function";
         const result = obfuscate(source, {
           format,
           functionName: opts.function,
           seed: opts.seed !== undefined ? Number(opts.seed) : undefined,
+          aggregate,
           // 运行时不再内嵌：module 产物自带 import，交给使用方打包器解析。
           emitRuntimeImport: format === "module",
         });

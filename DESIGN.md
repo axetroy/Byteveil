@@ -1204,8 +1204,10 @@ Build B:
 | 全部可选特性 | `import { createRuntime } from "byteveil/runtime"` |
 | 部分特性 | 导入 `runtime/core` 与用到的 `runtime/features/*`，并就地定义 `createRuntime` 组合 `featureHandlers` |
 
-由于包声明 `sideEffects: false`，未被导入的特性处理器会被打包器摇树。样例
-（min 后）：完整运行时 ~31.1KB，仅核心 ~27.2KB（≈ −12%）。
+由于包声明 `sideEffects: false`，未被导入的特性处理器会被打包器摇树。实测
+（esbuild min，2026-12-13）：完整运行时 74.9KB，仅核心 66.5KB（≈ −11%）。
+这个固定开销仍是体积主导项；按实际 Opcode 并集进一步裁剪解释器分支（去掉未用的
+`case`）是更大的杠杆，属于后续工作。
 
 `AWAIT` / `YIELD` / `YIELD_DELEGATE` / `DISPOSE` 依赖 `run` 生成器的 `yield`，
 无法移出核心解释器，暂不拆分（需“双解释器”才能彻底剔除 async/generator）。
@@ -1321,8 +1323,7 @@ byteveil/
 │   │       │   ├── scope/             # 分层实现：types / helpers / base / patterns /
 │   │       │   │                      # classes / functions / expressions / statements
 │   │       │   ├── binding.ts
-│   │       │   ├── references.ts
-│   │       │   └── eligibility.ts
+│   │       │   └── references.ts
 │   │       ├── ir/
 │   │       │   ├── nodes.ts
 │   │       │   ├── builder.ts          # IRBuilder（函数入口与收尾）
@@ -1351,16 +1352,18 @@ byteveil/
 │   │       ├── runtime-core-entry.ts   # 精简运行时入口（仅核心）
 │   │       ├── runtime-entry.ts        # 完整运行时入口（核心 + 全部特性）
 │   │       ├── runtime/
-│   │       │   ├── frame.ts
 │   │       │   ├── loader.ts           # createRuntime：组合核心 + 特性
 │   │       │   └── vm/                 # 唯一运行时实现（类 + 子模块）
 │   │       │       ├── runtime.ts      # 核心解释器 + createCoreRuntime
+│   │       │       ├── interpreter.ts  # 表驱动处理器 + 热路径内联 switch
 │   │       │       ├── helpers.ts
-│   │       │       ├── class.ts        # buildClass（仅被类特性引用）
+│   │       │       ├── completion.ts   # 完成记录与 super() 绑定
 │   │       │       └── features/
-│   │       │           ├── class.ts    # 类 / 私有成员 Opcode 处理器
-│   │       │           ├── iterator.ts # 迭代器 Opcode 处理器
-│   │       │           └── methods.ts  # 方法 / 访问器 / 字段 / super 处理器
+│   │       │           ├── classes/    # 类 / 私有成员 Opcode 处理器
+│   │       │           ├── iterators/  # 迭代器 Opcode 处理器
+│   │       │           ├── methods/    # 方法 / 访问器 / 字段 / super 处理器
+│   │       │           ├── delegation/ # yield* 委托状态
+│   │       │           └── resources/  # using 释放钩子
 │   │       ├── diagnostics/
 │   │       │   ├── diagnostic.ts
 │   │       │   └── formatter.ts

@@ -14,38 +14,52 @@ Byteveil 把受限的 JavaScript 函数子集编译成自定义字节码，并�
 1. **语义正确优先于混淆强度**：跑不通的语法就拒绝或回退，不能产出错误结果。
 2. **度量要诚实**：回归结论必须可复现、口径一致；任何通过率指标都必须同时报告忽略数。
 
-## 2. 质量基线：Test262 语法层核验（按需诊断）
+## 2. 质量基线：Test262 语法层核验（按需诊断 + 门禁）
 
 Test262 以**只读子模块**固定在 `test262/`（提交 `380d42b`），不修改其代码。
 完整套件 54k 文件、全量需数十分钟，不进入 CI；日常回归仍以 Vitest 差分测试为主。
-需要额外信号时运行 `tests/test262/runner.mjs`，范围仅限 `test/language/**`，
+需要额外信号时运行 `pnpm run test:262`，范围仅限 `test/language/**`，
 **不测标准库对象**（不含 `built-ins` / `intl402` / `staging` / `annexB`）。
-测试范围的唯一指导是 `tests/test262/features.yml`：轻量语法分组（目录前缀 + frontmatter 标签），
-不维护用例清单，也不复制 Test262 以 built-ins 为主的 `WEB_FEATURES.yml`。
+
+测试范围的**唯一来源**是 `tests/test262/valid-list.txt`，由
+`scripts/scan-test262.mjs` 用 Acorn AST 扫描生成。不维护 `features.yml` 分组，
+也不复制 Test262 以 built-ins 为主的 `WEB_FEATURES.yml`。扫描器把文件分为三类：
+
+| 列表                    | 含义                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `valid-list.txt`        | 可发布测试，唯一进入 runner 的清单                                                                     |
+| `invalid-list.txt`      | 明确不支持的语法（`eval` / `with` / `new Function` / 装饰器 / 动态 `import()` / 顶层 `await`），附原因 |
+| `syntax-error-list.txt` | 源码本身含语法错误的文件，附错误信息                                                                   |
 
 ### 2.1 口径
 
-- 默认运行 `features.yml` 中所有分组，`--feature` 只跑某一分组；未定义的名字按 frontmatter 标签匹配。
-- 只做诊断、不作为门禁：已知语义缺口会产生大量 mismatch，退出码始终为 0。
-- 不设通过率指标、不维护 ignore 清单；明确不支持的语法记录在 `docs/guide/supported-syntax.md`。
+- runner 只读 `valid-list.txt`，逐例执行，不再遍历目录、不按 frontmatter 过滤。
+- `counts` 为 `total / pass / failed`；`failed` 细分为 `mismatch / unsupported / native-fail`。
+  基线文件另含 `directories`（每个目录的通过数），便于定位是哪一类语义退化。
+- 默认纯诊断（退出码 0）；传 `--baseline tests/test262/baseline.json` 时作为**门禁**：
+  当前 `pass` 低于基线即判回退、退出码 1，并列出通过数下降的目录。CI 在 Node 26 上跑这道门禁。
+- 明确不支持的语法记录在 `docs/guide/supported-syntax.md`，不维护 ignore 清单、不设通过率指标。
 - 运行器为每个用例创建独立 realm，harness 先于测试执行，测试主体被包装为 `__bv_main` 真正虚拟化，
   避免「harness 被虚拟化、测试逻辑仍跑原生」的虚高。
+- native 语法错误时 VM 只要没有运行时失败即记为 pass：既允许同样以语法错误拒绝，
+  也允许 VM 正确接受宿主尚未实现的规范语法。
 
 ### 2.2 运行与扩充
 
 ```bash
 git submodule update --init test262
 pnpm run build
-node tests/test262/runner.mjs
-node tests/test262/runner.mjs --feature control-flow
+pnpm run test:262                                   # 从 valid-list 全量诊断
 node tests/test262/runner.mjs --filter statements/try
 node tests/test262/runner.mjs --report test262-report.json
+node tests/test262/runner.mjs --baseline tests/test262/baseline.json  # CI 门禁
+
+node scripts/scan-test262.mjs                        # 重新生成三份清单
+node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json
 ```
 
-运行器按特性分组 / 目录 / 归一化错误类型汇总失败，`--report` 导出逐例 JSON，便于按类修复。
-
-分组与排除规则见 `tests/test262/README.md`。要覆盖新的语法区域时只需在 `features.yml`
-中增加分组（目录前缀 / 标签），无需维护具体用例路径。
+生成规则与失败分类见 `tests/test262/README.md`。要覆盖新的语法区域时重新运行扫描器，
+并检查 `invalid-list.txt` 中是否有应从支持矩阵移入 `valid-list.txt` 的条目。
 
 ## 3. 后续里程碑
 
@@ -86,7 +100,8 @@ node tests/test262/runner.mjs --report test262-report.json
 
 ### M11：工程化与生态
 
-- **按需核验**：Test262 语法层子集由 `tests/test262/runner.mjs` 手动运行，不进入 CI；CI 依赖 Vitest 差分测试。运行器仍需覆盖 `module` / `async` 用例，`--shared-realm` 仅作快速冒烟。
+- **Test262 门禁**：`pnpm run test:262 -- --baseline tests/test262/baseline.json`（Node 26）进入 CI，
+  只有 `pass` 不回退才放行；日常开发仍以 Vitest 差分测试为主。运行器覆盖 `module` / `async` 用例。
 - 报告可视化：每版本 summary + 趋势
 - 性能：VM 执行开销基准与优化（解释器热路径、常量池布局）
 - 生态：Vite/Rollup/Webpack 插件完善、sourcemap 支持、CLI 增量构建
@@ -99,7 +114,7 @@ node tests/test262/runner.mjs --report test262-report.json
 pnpm run test
 
 # 3) 按需用 Test262 语法层子集补充外部信号
-node tests/test262/runner.mjs --filter <相关目录>
+pnpm run test:262 -- --filter <相关目录>
 
 # 4) 提交
 ```
@@ -109,19 +124,23 @@ node tests/test262/runner.mjs --filter <相关目录>
 - 新增语法前先更新 [docs/guide/supported-syntax.md](./docs/guide/supported-syntax.md) 的支持矩阵。
 - 每个修复都要有**差分测试**（原生 vs VM 比对返回值、异常与副作用）。
 - 大范围改动后 `pnpm run test` 必须通过，不允许以跳过用例代替修复；
-  Test262 子集按需运行，不进入 CI。
+  Test262 子集按需诊断，基线门禁进入 CI。
 
 ## 5. 度量与报告
 
-| 文件                         | 内容                                          |
-| ---------------------------- | --------------------------------------------- |
-| `test262/`                   | 只读 Test262 submodule（固定 commit）         |
-| `tests/test262/features.yml` | 唯一测试范围指导：语法分组（目录前缀 + 标签） |
-| `tests/test262/runner.mjs`   | 按需差分运行器（独立 realm + 主体虚拟化）     |
-| `tests/test262/README.md`    | 准备、运行与排除规则                          |
+| 文件                                  | 内容                                                |
+| ------------------------------------- | --------------------------------------------------- |
+| `test262/`                            | 只读 Test262 submodule（固定 commit）               |
+| `scripts/scan-test262.mjs`            | AST 扫描器，生成三份清单                            |
+| `tests/test262/valid-list.txt`        | 唯一测试范围来源                                    |
+| `tests/test262/invalid-list.txt`      | 不支持语法（含原因）                                |
+| `tests/test262/syntax-error-list.txt` | 语法错误文件（含错误信息）                          |
+| `tests/test262/runner.mjs`            | 差分运行器（独立 realm + 主体虚拟化），支持基线门禁 |
+| `tests/test262/baseline.json`         | CI 门禁基线（`counts` + 按目录通过数）              |
+| `tests/test262/README.md`             | 准备、运行与清单生成规则                            |
 
-运行器只报告 pass / mismatch / unsupported / native-fail，不统计覆盖率、不作为门禁；
-不支持语法由支持矩阵单独维护。
+运行器报告 `counts.total/pass/failed`（failed 细分为 mismatch / unsupported / native-fail），
+不统计覆盖率；`--baseline` 检查 pass 不回退并定位下降的目录。不支持语法由支持矩阵单独维护。
 
 ## 6. 不支持语法治理
 
@@ -137,11 +156,11 @@ node tests/test262/runner.mjs --filter <相关目录>
 
 ## 7. 风险
 
-| 风险                   | 影响                     | 应对                                       |
-| ---------------------- | ------------------------ | ------------------------------------------ |
-| `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 已放弃支持：编译期拒绝 + 运行期守卫（§6）  |
-| 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                 |
-| 语法分组过时           | 新语法缺少外部诊断样本   | 每次能力扩展复审 features.yml 的目录与标签 |
+| 风险                   | 影响                     | 应对                                                       |
+| ---------------------- | ------------------------ | ---------------------------------------------------------- |
+| `eval` 需运行时编译    | 与「Runtime 最小化」冲突 | 已放弃支持：编译期拒绝 + 运行期守卫（§6）                  |
+| 混淆强度与语义正确冲突 | 产出错误结果             | 拒绝而非近似；失败回退原生                                 |
+| 清单过时               | 新语法缺少外部诊断样本   | 每次能力扩展重跑 `scripts/scan-test262.mjs` 并核对三份清单 |
 
 ## 8. 体积与执行效率优化（待实施）
 
@@ -149,7 +168,7 @@ node tests/test262/runner.mjs --filter <相关目录>
 
 ### 8.1 现状与问题
 
-- **体积**：完整运行时约 31.1 KB，仅核心约 27.2 KB。无论函数实际使用多少条 Opcode，产物目前默认引用一份完整运行时，对小函数而言固定开销占主导。
+- **体积**：min 后完整运行时约 74.9 KB，仅核心约 66.5 KB（2026-12-13 实测）。无论函数实际使用多少条 Opcode，默认入口都引用一份完整运行时，对小函数而言固定开销占主导；按 Opcode 并集裁剪是体积的最大杠杆（见 8.3 A）。
 - **效率**：解释器主循环基于 `function*` 生成器 + 超大 `switch` 分发；`pushFrame` 对每个局部槽位使用 `Object.defineProperty` 初始化 Cell；变量读写需 `resolveCell` 遍历环境链；操作数栈为动态 `push/pop` 数组。这些在调用密集型、变量访问密集型的热路径上是主要开销。
 
 ### 8.2 核心原则：运行时按模块共享，字节码按函数内联
@@ -217,7 +236,7 @@ update-numeric; store-local` → `inc-local`）。
   少于 4 次复用就不可能省字节。JS 的 `+ - * /` 还要考虑 ToPrimitive，复用会少调一次用户代码。
 - 预期：字节码指令数减少约 **15–30%**，体积同幅下降；执行时少解释同等比例的指令，速度提升 **10–30%**。
   - 实测：常量链与循环体内常量运算的体积收益是个位数百分比。**原因是产物体积被运行时主导**
-    （minify 后核心约 63 KB，完整约 72 KB；典型函数的字节码只有 200 B 量级），
+    （min 后核心约 66.5 KB，完整约 74.9 KB；典型函数的字节码只有 200 B 量级），
     IR 层的百分比再大也改不动总产物。**体积优化的正确顺序是先削运行时，不是先削字节码。**
 
 #### D. 常量池与指令编码微优化（体积，边际收益）

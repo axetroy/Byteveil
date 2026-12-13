@@ -93,6 +93,21 @@ describe("byteveil CLI", () => {
     expect(stdout.trim()).toBe("5");
   });
 
+  it("build --aggregate module 让多个函数共用一份运行时实例", async () => {
+    const input = join(dir, "input.js");
+    const out = join(dir, "out.js");
+    await writeFile(
+      input,
+      `/* @virtualize */ function a(x){ return x + 1; }\n/* @virtualize */ function b(x){ return x + 2; }\nconsole.log(a(1) + b(2));`,
+    );
+
+    await runCli(["build", input, "--out", out, "--aggregate", "module"]);
+
+    const code = await readFile(out, "utf8");
+    // 模块聚合只调用一次 createRuntime；默认逐个编译会有两次。
+    expect((code.match(/createRuntime\(/g) ?? []).length).toBe(1);
+  });
+
   it("reports a parse error on invalid input", async () => {
     const file = join(dir, "broken.js");
     await writeFile(file, "function ( {");

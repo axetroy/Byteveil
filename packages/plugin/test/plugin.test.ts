@@ -79,6 +79,21 @@ describe("byteveil 插件：按特性选择运行时入口", () => {
     }).transform(PLAIN, "/src/c.js");
     expect(result?.code).toContain('from "custom/runtime"');
   });
+
+  it("aggregate: module 让多个标注函数共用一份运行时实例", () => {
+    const source =
+      "/* @virtualize */ function a(x){ return x + 1; }\n" +
+      "/* @virtualize */ function b(x){ return x + 2; }\n";
+    const separate = byteveilPlugin().transform(source, "/src/multi.js");
+    const aggregated = byteveilPlugin({ aggregate: "module" }).transform(
+      source,
+      "/src/multi.js",
+    );
+    // 逐个编译时每个函数各自 new 一份运行时；模块聚合只 new 一次。
+    expect((separate?.code.match(/createRuntime\(/g) ?? []).length).toBe(2);
+    expect((aggregated?.code.match(/createRuntime\(/g) ?? []).length).toBe(1);
+    expect(aggregated!.code.length).toBeLessThan(separate!.code.length);
+  });
 });
 
 describe("byteveil 插件：默认只虚拟化 @virtualize 标注的函数", () => {

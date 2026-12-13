@@ -28,12 +28,13 @@ byteveil build src.js -o protected.js --format module --seed 42
 byteveil build src.js --function checksum
 ```
 
-| 选项                | 默认值        | 说明                                                                   |
-| ------------------- | ------------- | ---------------------------------------------------------------------- |
-| `-o, --out <file>`  | `byteveil.js` | 输出文件                                                               |
-| `--format <format>` | `module`      | `module`（自动插入运行时 import）或 `iife`（createRuntime 为自由变量） |
-| `--function <name>` | 全部候选      | 只虚拟化指定函数                                                       |
-| `--seed <n>`        | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射                         |
+| 选项                 | 默认值        | 说明                                                                   |
+| -------------------- | ------------- | ---------------------------------------------------------------------- |
+| `-o, --out <file>`   | `byteveil.js` | 输出文件                                                               |
+| `--format <format>`  | `module`      | `module`（自动插入运行时 import）或 `iife`（createRuntime 为自由变量） |
+| `--function <name>`  | 全部候选      | 只虚拟化指定函数                                                       |
+| `--seed <n>`         | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射                         |
+| `--aggregate <mode>` | `function`    | `module` 让同文件多个目标共用一份运行时与字节码容器（减小体积）        |
 
 默认输出 `module` 格式，产物会带一行 `import { createRuntime } from "byteveil/runtime";`，由打包器解析。若使用 `--format iife`，产物不会内嵌运行时，其中的 `createRuntime` 是自由变量，需要在使用方全局提供。
 

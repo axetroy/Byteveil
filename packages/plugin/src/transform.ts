@@ -223,6 +223,7 @@ export function toObfuscateOptions(
     functionName: options.functionName,
     fallback: options.fallback,
     compression: options.compression,
+    aggregate: options.aggregate,
     obfuscation: options.obfuscation,
   };
 }
