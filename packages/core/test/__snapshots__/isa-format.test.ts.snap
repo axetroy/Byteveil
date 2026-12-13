@@ -170,5 +170,21 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数种类 / 归
 168 SUB_ACCUM_LOCAL_INDEX slots3 core
 169 MUL_ACCUM_LOCAL_INDEX slots3 core
 170 DIV_ACCUM_LOCAL_INDEX slots3 core
-171 MOD_ACCUM_LOCAL_INDEX slots3 core"
+171 MOD_ACCUM_LOCAL_INDEX slots3 core
+172 CMP_LT_LOCAL_PROP_SHORT slots2-const-target-short core
+173 CMP_LT_LOCAL_PROP slots2-const-target core
+174 CMP_GT_LOCAL_PROP_SHORT slots2-const-target-short core
+175 CMP_GT_LOCAL_PROP slots2-const-target core
+176 CMP_LE_LOCAL_PROP_SHORT slots2-const-target-short core
+177 CMP_LE_LOCAL_PROP slots2-const-target core
+178 CMP_GE_LOCAL_PROP_SHORT slots2-const-target-short core
+179 CMP_GE_LOCAL_PROP slots2-const-target core
+180 CMP_SEQ_LOCAL_PROP_SHORT slots2-const-target-short core
+181 CMP_SEQ_LOCAL_PROP slots2-const-target core
+182 CMP_SNE_LOCAL_PROP_SHORT slots2-const-target-short core
+183 CMP_SNE_LOCAL_PROP slots2-const-target core
+184 CMP_EQ_LOCAL_PROP_SHORT slots2-const-target-short core
+185 CMP_EQ_LOCAL_PROP slots2-const-target core
+186 CMP_NE_LOCAL_PROP_SHORT slots2-const-target-short core
+187 CMP_NE_LOCAL_PROP slots2-const-target core"
 `;

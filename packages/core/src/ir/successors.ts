@@ -13,7 +13,11 @@ import type { BasicBlock, BlockId } from "./nodes.js";
 /** 指令级出边：块内最后一条指令若自带条件跳转，它的目标也是一条正常后继。 */
 export function instructionTargets(block: BasicBlock): BlockId[] {
   const last = block.instructions[block.instructions.length - 1];
-  return last !== undefined && last.op === "cmp-branch" ? [last.target] : [];
+  if (last !== undefined) {
+    if (last.op === "cmp-branch") return [last.target];
+    if (last.op === "cmp-local-prop-const") return [last.target];
+  }
+  return [];
 }
 
 /** 正常控制流后继（不含异常 / finally 处理器入口）。 */

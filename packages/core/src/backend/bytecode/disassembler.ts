@@ -96,6 +96,25 @@ export function disassemble(module: BytecodeModule): string {
               : readU32(module.code, relPos);
           operand = ` ${first} ${second} ${target}`;
         }
+      } else if (
+        info.operand === "slots2-const-target-short" ||
+        info.operand === "slots2-const-target"
+      ) {
+        const w = module.operandWidth;
+        const first = readOperand(module.code, pos + 1, w);
+        const second = readOperand(module.code, pos + 1 + w, w);
+        const key = readOperand(module.code, pos + 1 + 2 * w, w);
+        const relPos = pos + 1 + 3 * w;
+        if (info.operand === "slots2-const-target-short") {
+          const rel = (module.code[relPos]! << 24) >> 24;
+          operand = ` ${first} ${second} ${key} ${relPos + 1 + rel} (rel ${rel})`;
+        } else {
+          const target =
+            module.targetWidth === 2
+              ? readU16(module.code, relPos)
+              : readU32(module.code, relPos);
+          operand = ` ${first} ${second} ${key} ${target}`;
+        }
       } else if (info.operand === "slots3") {
         const w = module.operandWidth;
         operand = ` ${readOperand(module.code, pos + 1, w)} ${readOperand(module.code, pos + 1 + w, w)} ${readOperand(module.code, pos + 1 + 2 * w, w)}`;

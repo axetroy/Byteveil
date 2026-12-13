@@ -12,3 +12,6 @@
   constant / fnNameBinding / tdz 检查 → 写回。
 - IR 各 pass 与字节码后端同步登记；新增 `accum-const-local-fusion.test.ts`
   覆盖五种运算符、不融合形态、const/TDZ/valueOf 顺序。
+
+基准（Node 26、新口径）：`string-concat` vmMs 54.3→40.5ms、输出 221→217 B；
+其余场景无回退。

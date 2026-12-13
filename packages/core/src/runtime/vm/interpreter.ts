@@ -121,6 +121,44 @@ function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
 }
 
 /**
+ * 属性比较 + 条件跳转的公共实现：读两个槽（TDZ）→ 读常量键属性（含 getter /
+ * 私有校验）→ 用 JS 原生运算符比较。返回 true 表示比较为真（不跳转）。
+ */
+function compareLocalProp(
+  frame: VMFrame,
+  first: Cell,
+  second: Cell,
+  key: PropertyKey,
+  operator: string,
+): boolean {
+  if (!first.initialized || !second.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const prop = readIndexValue(frame, second.value, key);
+  const l = first.value;
+  switch (operator) {
+    case "<":
+      return (l as number) < (prop as number);
+    case ">":
+      return (l as number) > (prop as number);
+    case "<=":
+      return (l as number) <= (prop as number);
+    case ">=":
+      return (l as number) >= (prop as number);
+    case "===":
+      return l === prop;
+    case "!==":
+      return l !== prop;
+    case "==":
+      return l == prop;
+    default:
+      return l != prop;
+  }
+}
+
+/**
  * 当前帧的 this 是否已经绑定（[[thisBindingStatus]] === "initialized"）。
  * 构造器帧看自己的 constructResult；箭头函数看词法外层的派生构造器帧，
  * 若该构造器已经返回（箭头逃逸后调用），this 必然已绑定。
@@ -3218,6 +3256,166 @@ function step(vm: ExecState): boolean {
           }
           t171.value = next171;
           t171.initialized = true;
+          break;
+        }
+        case 172: {
+          // CMP_LT_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
+          const f172 = frame.environment.cells[r.readOperand()]!;
+          const s172 = frame.environment.cells[r.readOperand()]!;
+          const k172 = module.constants[r.readOperand()] as PropertyKey;
+          const rel172 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f172, s172, k172, "<"))
+            r.pos = r.pos + rel172;
+          break;
+        }
+        case 173: {
+          const f173 = frame.environment.cells[r.readOperand()]!;
+          const s173 = frame.environment.cells[r.readOperand()]!;
+          const k173 = module.constants[r.readOperand()] as PropertyKey;
+          const target173 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f173, s173, k173, "<"))
+            r.pos = target173;
+          break;
+        }
+        case 174: {
+          // CMP_GT_LOCAL_PROP_SHORT：first > second[key] 为假时短跳转。
+          const f174 = frame.environment.cells[r.readOperand()]!;
+          const s174 = frame.environment.cells[r.readOperand()]!;
+          const k174 = module.constants[r.readOperand()] as PropertyKey;
+          const rel174 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f174, s174, k174, ">"))
+            r.pos = r.pos + rel174;
+          break;
+        }
+        case 175: {
+          const f175 = frame.environment.cells[r.readOperand()]!;
+          const s175 = frame.environment.cells[r.readOperand()]!;
+          const k175 = module.constants[r.readOperand()] as PropertyKey;
+          const target175 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f175, s175, k175, ">"))
+            r.pos = target175;
+          break;
+        }
+        case 176: {
+          // CMP_LE_LOCAL_PROP_SHORT：first <= second[key] 为假时短跳转。
+          const f176 = frame.environment.cells[r.readOperand()]!;
+          const s176 = frame.environment.cells[r.readOperand()]!;
+          const k176 = module.constants[r.readOperand()] as PropertyKey;
+          const rel176 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f176, s176, k176, "<="))
+            r.pos = r.pos + rel176;
+          break;
+        }
+        case 177: {
+          const f177 = frame.environment.cells[r.readOperand()]!;
+          const s177 = frame.environment.cells[r.readOperand()]!;
+          const k177 = module.constants[r.readOperand()] as PropertyKey;
+          const target177 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f177, s177, k177, "<="))
+            r.pos = target177;
+          break;
+        }
+        case 178: {
+          // CMP_GE_LOCAL_PROP_SHORT：first >= second[key] 为假时短跳转。
+          const f178 = frame.environment.cells[r.readOperand()]!;
+          const s178 = frame.environment.cells[r.readOperand()]!;
+          const k178 = module.constants[r.readOperand()] as PropertyKey;
+          const rel178 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f178, s178, k178, ">="))
+            r.pos = r.pos + rel178;
+          break;
+        }
+        case 179: {
+          const f179 = frame.environment.cells[r.readOperand()]!;
+          const s179 = frame.environment.cells[r.readOperand()]!;
+          const k179 = module.constants[r.readOperand()] as PropertyKey;
+          const target179 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f179, s179, k179, ">="))
+            r.pos = target179;
+          break;
+        }
+        case 180: {
+          // CMP_SEQ_LOCAL_PROP_SHORT：first === second[key] 为假时短跳转。
+          const f180 = frame.environment.cells[r.readOperand()]!;
+          const s180 = frame.environment.cells[r.readOperand()]!;
+          const k180 = module.constants[r.readOperand()] as PropertyKey;
+          const rel180 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f180, s180, k180, "==="))
+            r.pos = r.pos + rel180;
+          break;
+        }
+        case 181: {
+          const f181 = frame.environment.cells[r.readOperand()]!;
+          const s181 = frame.environment.cells[r.readOperand()]!;
+          const k181 = module.constants[r.readOperand()] as PropertyKey;
+          const target181 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f181, s181, k181, "==="))
+            r.pos = target181;
+          break;
+        }
+        case 182: {
+          // CMP_SNE_LOCAL_PROP_SHORT：first !== second[key] 为假时短跳转。
+          const f182 = frame.environment.cells[r.readOperand()]!;
+          const s182 = frame.environment.cells[r.readOperand()]!;
+          const k182 = module.constants[r.readOperand()] as PropertyKey;
+          const rel182 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f182, s182, k182, "!=="))
+            r.pos = r.pos + rel182;
+          break;
+        }
+        case 183: {
+          const f183 = frame.environment.cells[r.readOperand()]!;
+          const s183 = frame.environment.cells[r.readOperand()]!;
+          const k183 = module.constants[r.readOperand()] as PropertyKey;
+          const target183 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f183, s183, k183, "!=="))
+            r.pos = target183;
+          break;
+        }
+        case 184: {
+          // CMP_EQ_LOCAL_PROP_SHORT：first == second[key] 为假时短跳转。
+          const f184 = frame.environment.cells[r.readOperand()]!;
+          const s184 = frame.environment.cells[r.readOperand()]!;
+          const k184 = module.constants[r.readOperand()] as PropertyKey;
+          const rel184 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f184, s184, k184, "=="))
+            r.pos = r.pos + rel184;
+          break;
+        }
+        case 185: {
+          const f185 = frame.environment.cells[r.readOperand()]!;
+          const s185 = frame.environment.cells[r.readOperand()]!;
+          const k185 = module.constants[r.readOperand()] as PropertyKey;
+          const target185 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f185, s185, k185, "=="))
+            r.pos = target185;
+          break;
+        }
+        case 186: {
+          // CMP_NE_LOCAL_PROP_SHORT：first != second[key] 为假时短跳转。
+          const f186 = frame.environment.cells[r.readOperand()]!;
+          const s186 = frame.environment.cells[r.readOperand()]!;
+          const k186 = module.constants[r.readOperand()] as PropertyKey;
+          const rel186 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f186, s186, k186, "!="))
+            r.pos = r.pos + rel186;
+          break;
+        }
+        case 187: {
+          const f187 = frame.environment.cells[r.readOperand()]!;
+          const s187 = frame.environment.cells[r.readOperand()]!;
+          const k187 = module.constants[r.readOperand()] as PropertyKey;
+          const target187 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f187, s187, k187, "!="))
+            r.pos = target187;
           break;
         }
         case 42: {

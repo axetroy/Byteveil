@@ -282,6 +282,29 @@ export function validateModule(module: BytecodeModule): void {
           );
         }
       } else if (
+        operand === "slots2-const-target-short" ||
+        operand === "slots2-const-target"
+      ) {
+        const relPos = pos + 1 + 3 * module.operandWidth;
+        let u: number;
+        if (operand === "slots2-const-target-short") {
+          u = relPos + 1 + ((code[relPos]! << 24) >> 24);
+        } else {
+          u =
+            module.targetWidth === 2
+              ? code[relPos]! | (code[relPos + 1]! << 8)
+              : (code[relPos]! |
+                  (code[relPos + 1]! << 8) |
+                  (code[relPos + 2]! << 16) |
+                  (code[relPos + 3]! << 24)) >>>
+                0;
+        }
+        if (u < fn.codeOffset || u > end) {
+          throw new BytecodeFormatError(
+            `短跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
+          );
+        }
+      } else if (
         operand === "slots2-target-short" ||
         operand === "slots2-target"
       ) {

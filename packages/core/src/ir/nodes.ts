@@ -194,6 +194,21 @@ export type IRInstruction =
       readonly second: BindingId;
       readonly target: BlockId;
     }
+  /**
+   * 局部槽位与另一个槽位的常量键属性比较 + 「为假则跳转」。
+   *
+   * 由 `load-local2 i arr; get-property-const key; binary op` + `branch`
+   * 融合而来（`for (let i = 0; i < arr.length; i++)` 的固定形状），是
+   * `cmp-branch` 的属性版，同样是一条**带出边**的指令。
+   */
+  | {
+      readonly op: "cmp-local-prop-const";
+      readonly operator: CompareOperator;
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly key: Constant;
+      readonly target: BlockId;
+    }
   | {
       readonly op: "binary-const";
       readonly operator: BinaryOperator;

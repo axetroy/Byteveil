@@ -616,6 +616,50 @@ function fuseCompareBranch(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
+/**
+ * `load-local2 a b; get-property-const key; binary op` + `branch`
+ * → `cmp-local-prop-const a b key` + `jump then`。
+ *
+ * 这是 `cmp-branch` 的属性版：`for (let i = 0; i < arr.length; i++)` 的条件
+ * 从「装载两个槽 + 读属性 + 比较 + 条件跳转」五次分发压到一条。属性读取仍
+ * 在运行时完成（可能是 getter），比较也照搬原生运算符语义。
+ */
+function fuseComparePropertyBranch(blocks: BasicBlock[]): BasicBlock[] {
+  return blocks.map((block) => {
+    const term = block.terminator;
+    if (term.op !== "branch") return block;
+    const count = block.instructions.length;
+    const compare = block.instructions[count - 1];
+    const prop = block.instructions[count - 2];
+    const loads = block.instructions[count - 3];
+    if (
+      compare?.op !== "binary" ||
+      !isCompareOperator(compare.operator) ||
+      prop?.op !== "get-property-const" ||
+      loads?.op !== "load-local2"
+    ) {
+      return block;
+    }
+    // 栈序：load-local2 压 [first, second]，get-property-const 弹出 second、
+    // 压入 second[key]，binary 弹出 [属性值, first] 比较 first op 属性值。
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, count - 3),
+        {
+          op: "cmp-local-prop-const",
+          operator: compare.operator,
+          first: loads.first,
+          second: loads.second,
+          key: prop.key,
+          target: term.else,
+        },
+      ],
+      terminator: { op: "jump", target: term.then },
+    };
+  });
+}
+
 /** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */
 function threadJumps(blocks: BasicBlock[]): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
@@ -694,6 +738,7 @@ export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
   );
   blocks = simplifyTerminators(blocks);
   blocks = fuseCompareBranch(blocks);
+  blocks = fuseComparePropertyBranch(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);

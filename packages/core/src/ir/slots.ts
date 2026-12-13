@@ -69,6 +69,7 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "sub-locals":
     case "mul-locals":
     case "cmp-branch":
+    case "cmp-local-prop-const":
       return {
         defs: [],
         uses: [instruction.first, instruction.second],
@@ -227,6 +228,15 @@ function rewriteInstruction(
         operator: instruction.operator,
         first: remap(instruction.first),
         second: remap(instruction.second),
+        target: instruction.target,
+      };
+    case "cmp-local-prop-const":
+      return {
+        op: "cmp-local-prop-const",
+        operator: instruction.operator,
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+        key: instruction.key,
         target: instruction.target,
       };
     case "add-locals":

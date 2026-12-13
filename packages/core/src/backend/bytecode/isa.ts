@@ -278,6 +278,27 @@ export const OP = {
   DIV_ACCUM_LOCAL_INDEX: 170,
   MOD_ACCUM_LOCAL_INDEX: 171,
   /**
+   * 槽位与槽位常量键属性比较 + 为假短跳转：
+   * `[op][first][second][keyIndex][rel i8]`。
+   * 由 `LOAD_LOCAL2; GET_PROP_CONST; BINARY; JUMP_IF_FALSE` 融合而来。
+   */
+  CMP_LT_LOCAL_PROP_SHORT: 172,
+  CMP_LT_LOCAL_PROP: 173,
+  CMP_GT_LOCAL_PROP_SHORT: 174,
+  CMP_GT_LOCAL_PROP: 175,
+  CMP_LE_LOCAL_PROP_SHORT: 176,
+  CMP_LE_LOCAL_PROP: 177,
+  CMP_GE_LOCAL_PROP_SHORT: 178,
+  CMP_GE_LOCAL_PROP: 179,
+  CMP_SEQ_LOCAL_PROP_SHORT: 180,
+  CMP_SEQ_LOCAL_PROP: 181,
+  CMP_SNE_LOCAL_PROP_SHORT: 182,
+  CMP_SNE_LOCAL_PROP: 183,
+  CMP_EQ_LOCAL_PROP_SHORT: 184,
+  CMP_EQ_LOCAL_PROP: 185,
+  CMP_NE_LOCAL_PROP_SHORT: 186,
+  CMP_NE_LOCAL_PROP: 187,
+  /**
    * 从局部槽位读常量键属性：`[op][slot][constIndex]`，压入属性值。
    *
    * 由 `LOAD_LOCAL slot; GET_PROP_CONST key` 融合而来（`obj.a` 的固定形状）。
@@ -300,6 +321,8 @@ export type OperandKind =
   | "slots2-target-short" // 两个槽位 + i8 相对跳转偏移
   | "slots2-target" // 两个槽位 + 绝对代码偏移
   | "slots3" // 三个槽位（累加的目标 / 接收者 / 索引）
+  | "slots2-const-target-short" // 两槽位 + 常量索引 + i8 相对跳转
+  | "slots2-const-target" // 两槽位 + 常量索引 + 绝对跳转
   | "argc" // 调用参数个数
   | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
   | "depth-index"; // 环境深度 + 单元索引（两个 u16）
@@ -657,6 +680,70 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     name: "MOD_ACCUM_LOCAL_INDEX",
     operand: "slots3",
   },
+  [OP.CMP_LT_LOCAL_PROP_SHORT]: {
+    name: "CMP_LT_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_LT_LOCAL_PROP]: {
+    name: "CMP_LT_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_GT_LOCAL_PROP_SHORT]: {
+    name: "CMP_GT_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_GT_LOCAL_PROP]: {
+    name: "CMP_GT_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_LE_LOCAL_PROP_SHORT]: {
+    name: "CMP_LE_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_LE_LOCAL_PROP]: {
+    name: "CMP_LE_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_GE_LOCAL_PROP_SHORT]: {
+    name: "CMP_GE_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_GE_LOCAL_PROP]: {
+    name: "CMP_GE_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_SEQ_LOCAL_PROP_SHORT]: {
+    name: "CMP_SEQ_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_SEQ_LOCAL_PROP]: {
+    name: "CMP_SEQ_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_SNE_LOCAL_PROP_SHORT]: {
+    name: "CMP_SNE_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_SNE_LOCAL_PROP]: {
+    name: "CMP_SNE_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_EQ_LOCAL_PROP_SHORT]: {
+    name: "CMP_EQ_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_EQ_LOCAL_PROP]: {
+    name: "CMP_EQ_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.CMP_NE_LOCAL_PROP_SHORT]: {
+    name: "CMP_NE_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.CMP_NE_LOCAL_PROP]: {
+    name: "CMP_NE_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
 };
 
 /**
@@ -708,6 +795,9 @@ export function instructionSize(
   if (operand === "slots2-target-short") return 2 + 2 * operandWidth;
   if (operand === "slots2-target") return 1 + 2 * operandWidth + targetWidth;
   if (operand === "slots3") return 1 + 3 * operandWidth;
+  if (operand === "slots2-const-target-short") return 2 + 3 * operandWidth;
+  if (operand === "slots2-const-target")
+    return 1 + 3 * operandWidth + targetWidth;
   if (operand === "depth-index") return 1 + 2 * operandWidth;
   return 1 + operandWidth;
 }

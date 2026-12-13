@@ -343,6 +343,7 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "mod-locals":
         case "accum-local":
         case "cmp-branch":
+        case "cmp-local-prop-const":
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);
           break;

@@ -330,6 +330,34 @@ export class BytecodeBuilder {
     fn.code.push(0); // 占位 1 字节，build() 时回填相对偏移
     return this;
   }
+  /**
+   * 属性比较 + 为假短跳转：`[op][first][second][keyIndex][rel i8]`。
+   * 与 cmpLocalsShort 一样显式给出 opcodePos（操作数有三个）。
+   */
+  cmpLocalPropShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    second: number,
+    keyIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    this.emitOperand(keyIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
   addLocals(first: number, second: number): this {
     this.emit(OP.ADD_LOCALS);
     this.emitOperand(first);

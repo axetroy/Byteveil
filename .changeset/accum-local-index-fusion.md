@@ -13,3 +13,6 @@
   constant / fnNameBinding / tdz 检查 → 写回。
 - IR 各 pass 同步登记；新增 `accum-local-index-local.test.ts` 覆盖五种
   运算符、不融合形态、getter、ToString、异常顺序与 const/TDZ。
+
+基准（Node 26、新口径）：`array-sum` vmMs 97.7→64.0ms、输出 235→223 B；
+其余场景无回退。
