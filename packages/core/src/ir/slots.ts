@@ -1,0 +1,283 @@
+/**
+ * 本地槽位复用（local slot sharing）。
+ *
+ * IR 构建期为了暂存表达式中间值、解构的 lref、迭代器状态等，会分配大量临时
+ * 绑定；它们按分配顺序各占一个槽位，且永不回收。函数体稍大时槽位数会越过
+ * 256，触发字节码操作数与跳转操作数的位宽升级（1 字节 → 2 字节），产物体积
+ * 随之非线性膨胀——实测 63 条 `const t = [...a, b]` 语句即可跨线。
+ *
+ * 这里在 IR 定型后做一次活跃变量分析，把不会同时活跃的临时绑定折叠到同一个
+ * 槽位：临时绑定只在自己的函数帧内按槽位读写，也不参与闭包捕获，因此同槽
+ * 复用不会改变语义。用户绑定的槽位保持不变（分析器按顺序分配，且可能被嵌套
+ * 函数通过 `load-up` 访问）。
+ *
+ * 复用后的临时绑定会被改写为少量的「槽位绑定」，`locals` 数组因此收缩，
+ * 下游「绑定在 [params, ...locals] 中的下标即槽位」的约定无需改动。
+ */
+
+import type { BindingId } from "../analysis/binding.js";
+import {
+  TEMP_BINDING_BASE,
+  type BasicBlock,
+  type BlockId,
+  type FunctionIR,
+  type IRInstruction,
+} from "./nodes.js";
+
+/** 单个函数内可用的临时槽位数上限（ID 分配按 id * 0x10000 划分空间）。 */
+const MAX_TEMP_SLOTS = 0x10000;
+
+/** 临时绑定判定：ID 落在 IR 构建期分配的区间内。 */
+function isTempBinding(id: BindingId): boolean {
+  return id >= TEMP_BINDING_BASE;
+}
+
+/** 指令对临时绑定的读写集合。返回 undefined 表示该指令不涉及本地槽位。 */
+interface SlotAccess {
+  readonly defs: readonly BindingId[];
+  readonly uses: readonly BindingId[];
+}
+
+function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
+  switch (instruction.op) {
+    case "store-local":
+      return { defs: [instruction.binding], uses: [] };
+    case "copy-local":
+      return { defs: [instruction.target], uses: [instruction.source] };
+    case "load-local":
+    case "load-local-optional":
+      return { defs: [], uses: [instruction.binding] };
+    case "load-local2":
+    case "add-locals":
+    case "sub-locals":
+    case "mul-locals":
+      return {
+        defs: [],
+        uses: [instruction.first, instruction.second],
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** 基本块的后继块：正常跳转目标、异常处理器与 finally 清理处理器。 */
+function successors(block: BasicBlock): BlockId[] {
+  const out: BlockId[] = [];
+  const term = block.terminator;
+  if (term.op === "jump") out.push(term.target);
+  else if (term.op === "branch") out.push(term.then, term.else);
+  if (block.handler !== undefined) out.push(block.handler);
+  if (block.finallyHandler !== undefined) out.push(block.finallyHandler);
+  return out;
+}
+
+/** 块级活跃性数据流（只跟踪临时绑定）。 */
+function blockLiveness(
+  blocks: readonly BasicBlock[],
+  temps: ReadonlySet<BindingId>,
+): Map<BlockId, Set<BindingId>> {
+  const liveIn = new Map<BlockId, Set<BindingId>>();
+  const succ = new Map<BlockId, BlockId[]>();
+  for (const block of blocks) {
+    liveIn.set(block.id, new Set());
+    succ.set(block.id, successors(block));
+  }
+
+  // 反向不动点迭代：块内先算 use-before-def，再并入后继的 liveIn。
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const block of blocks) {
+      const out = new Set<BindingId>();
+      for (const next of succ.get(block.id) ?? []) {
+        for (const id of liveIn.get(next) ?? []) out.add(id);
+      }
+      // 块内反向扫描：读到的临时绑定若尚未被后面的指令定义，则属于 live-in。
+      const live = new Set(out);
+      for (let i = block.instructions.length - 1; i >= 0; i--) {
+        const access = slotAccess(block.instructions[i]!);
+        if (!access) continue;
+        for (const def of access.defs) if (temps.has(def)) live.delete(def);
+        for (const use of access.uses) if (temps.has(use)) live.add(use);
+      }
+      const prev = liveIn.get(block.id)!;
+      if (prev.size !== live.size || [...live].some((id) => !prev.has(id))) {
+        liveIn.set(block.id, live);
+        changed = true;
+      }
+    }
+  }
+  return liveIn;
+}
+
+/** 构造临时绑定的冲突图：同槽即同时活跃，或同一条指令内被同时读取。 */
+function buildInterference(
+  blocks: readonly BasicBlock[],
+  liveIn: Map<BlockId, Set<BindingId>>,
+  temps: ReadonlySet<BindingId>,
+): Map<BindingId, Set<BindingId>> {
+  const graph = new Map<BindingId, Set<BindingId>>();
+  const link = (a: BindingId, b: BindingId): void => {
+    if (a === b) return;
+    let setA = graph.get(a);
+    if (!setA) graph.set(a, (setA = new Set()));
+    setA.add(b);
+    let setB = graph.get(b);
+    if (!setB) graph.set(b, (setB = new Set()));
+    setB.add(a);
+  };
+
+  for (const block of blocks) {
+    const succ = successors(block);
+    const live = new Set<BindingId>();
+    for (const next of succ) {
+      for (const id of liveIn.get(next) ?? []) live.add(id);
+    }
+    for (let i = block.instructions.length - 1; i >= 0; i--) {
+      const access = slotAccess(block.instructions[i]!);
+      if (!access) continue;
+      // 定值与被定值遮蔽后仍活跃的值互相冲突（后者可能在别的路径上被读到）。
+      for (const def of access.defs) {
+        if (!temps.has(def)) continue;
+        for (const other of live) if (temps.has(other)) link(def, other);
+      }
+      for (const def of access.defs) if (temps.has(def)) live.delete(def);
+      // 同一条指令内被同时读取的槽位不能共槽；copy-local 的 source/target
+      // 共用槽位退化为「自我拷贝」，语义等价，不必制造冲突。
+      const simultaneous = access.uses.filter((id) => temps.has(id));
+      for (let a = 0; a < simultaneous.length; a++) {
+        for (let b = a + 1; b < simultaneous.length; b++) {
+          link(simultaneous[a]!, simultaneous[b]!);
+        }
+      }
+      for (const use of access.uses) if (temps.has(use)) live.add(use);
+    }
+  }
+  return graph;
+}
+
+/**
+ * 贪心着色：按冲突度从高到低处理，取邻居未用的最小颜色。
+ *
+ * 冲突图通常很稀疏（同时活跃的临时值很少），这个启发式足以逼近最优。
+ */
+function colorTemps(
+  temps: readonly BindingId[],
+  graph: Map<BindingId, Set<BindingId>>,
+): Map<BindingId, number> {
+  const order = [...temps].sort((a, b) => {
+    const da = graph.get(a)?.size ?? 0;
+    const db = graph.get(b)?.size ?? 0;
+    return db - da || a - b;
+  });
+  const colors = new Map<BindingId, number>();
+  for (const temp of order) {
+    const used = new Set<number>();
+    for (const neighbor of graph.get(temp) ?? []) {
+      const color = colors.get(neighbor);
+      if (color !== undefined) used.add(color);
+    }
+    let color = 0;
+    while (used.has(color)) color++;
+    colors.set(temp, color);
+  }
+  return colors;
+}
+
+/** 按映射重写指令中的本地槽位操作数。 */
+function rewriteInstruction(
+  instruction: IRInstruction,
+  remap: (id: BindingId) => BindingId,
+): IRInstruction {
+  switch (instruction.op) {
+    case "store-local":
+      return { ...instruction, binding: remap(instruction.binding) };
+    case "load-local":
+    case "load-local-optional":
+      return { ...instruction, binding: remap(instruction.binding) };
+    case "copy-local":
+      return {
+        op: "copy-local",
+        source: remap(instruction.source),
+        target: remap(instruction.target),
+      };
+    case "load-local2":
+      return {
+        op: "load-local2",
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+      };
+    case "add-locals":
+      return {
+        op: "add-locals",
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+      };
+    case "sub-locals":
+      return {
+        op: "sub-locals",
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+      };
+    case "mul-locals":
+      return {
+        op: "mul-locals",
+        first: remap(instruction.first),
+        second: remap(instruction.second),
+      };
+    default:
+      return instruction;
+  }
+}
+
+/**
+ * 把不会同时活跃的临时绑定折叠到同一槽位，收缩 `locals` 数组。
+ *
+ * 结构不合法（临时绑定出现在 `load-up` / `store-up` 等跨帧指令中）时原样返回，
+ * 交由 IR 验证器兜底——这类形态本不该出现，但优化 pass 不应掩盖它。
+ */
+export function shareLocalSlots(ir: FunctionIR): FunctionIR {
+  const temps = new Set<BindingId>();
+  for (const id of ir.locals) if (isTempBinding(id)) temps.add(id);
+  if (temps.size === 0) return ir;
+
+  // 临时绑定若被跨帧访问，说明上游构建有误：不做折叠，保留原状。
+  for (const block of ir.blocks) {
+    for (const instruction of block.instructions) {
+      if (
+        (instruction.op === "load-up" || instruction.op === "store-up") &&
+        isTempBinding(instruction.binding)
+      ) {
+        return ir;
+      }
+    }
+  }
+
+  const liveIn = blockLiveness(ir.blocks, temps);
+  const graph = buildInterference(ir.blocks, liveIn, temps);
+  const colors = colorTemps([...temps], graph);
+
+  let slotCount = 0;
+  for (const color of colors.values())
+    slotCount = Math.max(slotCount, color + 1);
+  if (slotCount >= MAX_TEMP_SLOTS) return ir;
+
+  // 每个颜色对应一个新的「槽位绑定」，原临时绑定统一改写到它。
+  const slotBinding = new Array<BindingId>(slotCount);
+  for (let color = 0; color < slotCount; color++) {
+    slotBinding[color] = TEMP_BINDING_BASE + ir.id * MAX_TEMP_SLOTS + color;
+  }
+  const canonical = new Map<BindingId, BindingId>();
+  for (const [temp, color] of colors) canonical.set(temp, slotBinding[color]!);
+  const remap = (id: BindingId): BindingId => canonical.get(id) ?? id;
+
+  const userLocals = ir.locals.filter((id) => !isTempBinding(id));
+  const blocks = ir.blocks.map((block) => ({
+    ...block,
+    instructions: block.instructions.map((instruction) =>
+      rewriteInstruction(instruction, remap),
+    ),
+  }));
+
+  return { ...ir, locals: [...userLocals, ...slotBinding], blocks };
+}

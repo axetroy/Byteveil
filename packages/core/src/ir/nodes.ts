@@ -11,6 +11,15 @@ import type { Constant } from "../backend/bytecode/container.js";
 
 export type BlockId = number;
 
+/**
+ * 临时绑定 ID 的下界：IR 构建期为表达式暂存、解构 lref、迭代器状态等分配的
+ * 临时绑定，ID 都不小于该值。
+ *
+ * 用户绑定的槽位由作用域分析固定（且可能被嵌套函数通过 `load-up` 访问），
+ * 临时绑定则只在本函数帧内按槽位读写，可被优化 pass 重新安排。
+ */
+export const TEMP_BINDING_BASE = 0x40000000;
+
 export type BinaryOperator =
   | "+"
   | "-"

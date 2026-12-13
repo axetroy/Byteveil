@@ -20,13 +20,14 @@ import {
   type Node,
 } from "../frontend/parser/ast-types.js";
 import { walk } from "../frontend/ast/visitor.js";
-import type {
-  BasicBlock,
-  BinaryOperator,
-  BlockId,
-  FunctionIR,
-  IRInstruction,
-  Terminator,
+import {
+  TEMP_BINDING_BASE,
+  type BasicBlock,
+  type BinaryOperator,
+  type BlockId,
+  type FunctionIR,
+  type IRInstruction,
+  type Terminator,
 } from "./nodes.js";
 
 /**
@@ -75,8 +76,6 @@ function functionContainsSuper(node: FunctionLikeNode): boolean {
   check(node.body);
   return hasSuper;
 }
-
-const TEMP_BINDING_BASE = 0x40000000;
 
 /** 单个 using 资源：资源值槽、释放方法槽与是否异步释放。 */
 interface UsingResource {

@@ -12,6 +12,7 @@ import { compileFunctionIRs } from "./backend/bytecode/compiler.js";
 import type { BytecodeModule } from "./backend/bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
+import { shareLocalSlots } from "./ir/slots.js";
 import type { FunctionIR } from "./ir/nodes.js";
 import { verifyFunctionIR } from "./ir/verifier.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
@@ -75,8 +76,8 @@ export function compileFunctionNode(
     return builder.build();
   });
 
-  // 指令融合与精简（IR 层，保持语义）。
-  const irs = rawIrs.map(optimizeFunctionIR);
+  // 指令融合与精简（IR 层，保持语义），随后把互不活跃的临时值折叠到同一槽位。
+  const irs = rawIrs.map(optimizeFunctionIR).map(shareLocalSlots);
   for (const ir of irs) verifyFunctionIR(ir);
 
   // 全局 绑定 → 槽位 映射：既包含真实绑定（含祖先），也包含 IR 临时绑定。
