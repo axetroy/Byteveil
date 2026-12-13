@@ -4,8 +4,13 @@
  * 测量：
  * - 编译耗时（per function）
  * - 输出体积（bytes）
- * - VM 与原生执行耗时对比（ms / iter）
+ * - 冷启动耗时（序列化 + 解码 + Runtime 构造，us / 次）
+ * - VM 热执行与原生执行耗时对比（ms / iter）
  * - VM 减速倍数（VM / Native）
+ *
+ * VM 计时复用同一个执行器：executeFunction 每次都新建 Runtime，短场景里
+ * 构造时间会占 70% 以上，混入 vmMs 后测不到解释器的真实变化。冷启动单列
+ * 为 coldUs，仅供观察，不参与回退门禁。
  *
  * 运行：`node benchmarks/bench-suite.mjs`
  * 前置：`pnpm run build`
@@ -16,8 +21,8 @@
 
 import {
   compile,
+  createExecutor,
   obfuscate,
-  executeFunction,
 } from "../packages/core/dist/index.js";
 
 const COMPILE_ITERS = 100;
@@ -186,15 +191,28 @@ function benchScenario(scenario) {
   }
   const nativeMs = median(nativeSamples);
 
-  // VM 执行（预热 + 多轮取中位数）
-  for (let i = 0; i < WARMUP_ITERS; i++) {
-    executeFunction(module, 0, { args });
+  // 冷启动：序列化 + 解码 + Runtime 构造。这是 executeFunction 每次调用的
+  // 一次性成本，与解释器执行分开统计——短场景里它能占「executeFunction 总耗时」
+  // 的 70% 以上，混进 vmMs 会让热路径优化的效果完全失真。
+  // 冷启动噪声大且不是 VM 执行成本，只记录、不参与回退门禁。
+  const COLD_ITERS = 1000;
+  const coldSamples = [];
+  for (let round = 0; round < ROUNDS; round++) {
+    const start = performance.now();
+    for (let i = 0; i < COLD_ITERS; i++) createExecutor(module);
+    coldSamples.push(((performance.now() - start) / COLD_ITERS) * 1000);
   }
+  const coldUs = median(coldSamples);
+
+  // VM 热执行：复用同一个执行器，测的是解释器分派 + 运行时语义的成本。
+  // 之前用 executeFunction 每次新建运行时，测出来的主要是冷启动。
+  const executor = createExecutor(module);
+  for (let i = 0; i < WARMUP_ITERS; i++) executor.call(0, args);
   const vmSamples = [];
   for (let round = 0; round < ROUNDS; round++) {
     const start = performance.now();
     for (let i = 0; i < RUN_ITERS; i++) {
-      executeFunction(module, 0, { args });
+      executor.call(0, args);
     }
     vmSamples.push(performance.now() - start);
   }
@@ -207,6 +225,7 @@ function benchScenario(scenario) {
     name,
     compileMs,
     outputBytes,
+    coldUs,
     nativeMs,
     vmMs,
     vmMad,
@@ -220,6 +239,7 @@ function printResult(r) {
     `  ${r.name.padEnd(24)} ` +
       `compile=${Number(r.compileMs.toFixed(4)).toString().padStart(8)}ms ` +
       `bytes=${String(r.outputBytes).padStart(6)} ` +
+      `cold=${Number(r.coldUs.toFixed(2)).toString().padStart(7)}us ` +
       `native=${Number(r.nativeMs.toFixed(3)).toString().padStart(8)}ms ` +
       `vm=${Number(r.vmMs.toFixed(3)).toString().padStart(8)}ms ` +
       `slowdown=${Number(r.slowdown.toFixed(2)).toString().padStart(6)}x`,
@@ -272,6 +292,7 @@ async function main() {
         name: r.name,
         compileMs: Number(r.compileMs.toFixed(4)),
         outputBytes: r.outputBytes,
+        coldUs: Number(r.coldUs.toFixed(2)),
         nativeMs: Number(r.nativeMs.toFixed(3)),
         vmMs: Number(r.vmMs.toFixed(3)),
         vmMad: Number(r.vmMad.toFixed(3)),
@@ -320,9 +341,14 @@ async function main() {
           flag = "  [suspicious]";
           suspicious++;
         }
+        const bCold =
+          b.coldUs !== undefined
+            ? ` cold x${(r.coldUs / b.coldUs).toFixed(2)}`
+            : "";
         console.log(
           `  ${r.name.padEnd(24)} compile x${compileRatio.toFixed(2)} ` +
-            `vm x${vmRatio.toFixed(2)} (tol ${tolerance.toFixed(1)}ms)${flag}`,
+            `vm x${vmRatio.toFixed(2)} (tol ${tolerance.toFixed(1)}ms)` +
+            `${bCold}${flag}`,
         );
       }
       if (suspicious > 0) {

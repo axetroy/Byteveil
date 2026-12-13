@@ -30,9 +30,14 @@ node benchmarks/compare.mjs old.json new.json
 
 - **compileMs**：平均每次编译耗时（ms，多轮取中位数）
 - **outputBytes**：混淆输出代码体积（字节）
+- **coldUs**：单次冷启动耗时（µs），即 `createExecutor` 里的序列化 + 解码 + Runtime 构造
 - **nativeMs**：原生 JS 执行总耗时（ms，预热 + 多轮取中位数）
-- **vmMs**：VM 执行总耗时（ms，预热 + 多轮取中位数）
+- **vmMs**：VM **热执行**总耗时（ms，预热 + 多轮取中位数）
 - **slowdown**：VM 减速倍数（VM / Native）
+
+VM 计时**复用同一个执行器**（`createExecutor`）。此前用 `executeFunction` 计时，每次
+调用都重新序列化、解码并新建 Runtime；短场景里这部分占 70% 以上，使热路径优化
+的效果完全失真。冷启动现在单列为 `coldUs`，只作观察，不参与回退门禁。
 
 每个场景先预热 200 次让 JIT/GC 进入稳态，再采样 3 轮取中位数，以降低短时长场景的测量噪声。
 
@@ -51,8 +56,11 @@ node benchmarks/compare.mjs old.json new.json
 `[suspicious]`，只提示不失败（实测短场景常见 11–18% 抖动，固定 10% 阈值会误报）。
 人为把基线减半验证过门禁仍能抓到 2× 的真实回退。
 
-`compileMs` 为微秒级测量、噪声大，仅作参考不参与门禁；`outputBytes` 变化需人工
-评估（可能是功能增加）。基线文件记录 `vmMad` / `vmSamples`，旧基线缺少这些字段时
-退化为「绝对下限 + 相对阈值」判定。
+`compileMs` 为微秒级测量、噪声大，仅作参考不参与门禁；`coldUs` 同理（只打印比值）。
+`outputBytes` 变化需人工评估（可能是功能增加）。基线文件记录 `vmMad` / `vmSamples`，
+旧基线缺少这些字段时退化为「绝对下限 + 相对阈值」判定。
+
+**注意**：旧基线（2026-12-13 12:59 之前）的 `vmMs` 包含每次调用的冷启动成本，
+与新口径不可直接比较；升级基准后须用 `--save-baseline` 重新生成基线。
 
 基线文件 `benchmarks/baseline.json` 应在每次性能相关变更后由维护者手动更新并通过 PR 提交。
