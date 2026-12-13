@@ -205,56 +205,6 @@ const OP_HANDLERS: (OpDispatchHandler | undefined)[] = [];
 
 OP_HANDLERS[0] = (_ctx) => {};
 
-OP_HANDLERS[5] = (ctx) => {
-  {
-    const ni = ctx.r.readOperand();
-    const gname = ctx.module.constants[ni];
-    if (typeof gname !== "string") {
-      throw new Error("invalid global name index");
-    }
-    // 全局词法环境（脚本顶层 let / const / class）在标识符解析中优先于全局对象
-    // 属性与全局函数声明：`let x` 与同名的可配置全局属性可以共存，读取取词法绑定。
-    const lex5 = lookupGlobalLex(ctx.rt);
-    if (lex5 !== undefined) {
-      const cell5 = lex5.get(gname);
-      if (cell5 !== undefined) {
-        if (!cell5.initialized) {
-          throw new ReferenceError(
-            "Byteveil VM: cannot access binding before initialization",
-          );
-        }
-        stPush(ctx.frame, cell5.value);
-        return;
-      }
-    }
-    if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, gname)) {
-      const fid5 = ctx.rt.nameToFunc[gname]!;
-      stPush(
-        ctx.frame,
-        ctx.rt.getGlobalFunction(
-          fid5,
-          // 入口函数（fid 0）没有外层函数，定义环境应为空。若回退到当前帧环境，
-          // 每次递归都会得到不同的 env，句柄缓存永不命中（采样里是主要热点）。
-          // 其它 fid 仍回退当前帧环境，保持既有闭包语义。
-          fid5 === 0
-            ? undefined
-            : (ctx.rt.funcEnvByFid[fid5] ?? ctx.frame.environment),
-        ),
-      );
-    } else if (gname in ctx.rt.globals) {
-      stPush(ctx.frame, Reflect.get(ctx.rt.globals, gname));
-    } else {
-      // 宿主脚本（如 Test262 harness）的顶层 let / const 不在全局对象上，
-      // 只在 realm 的全局词法环境里，用间接 eval 读取。
-      const lx5 = readHostLexical(gname);
-      if (lx5 === LEXICAL_NOT_FOUND) {
-        throw new ReferenceError(gname + " is not defined");
-      }
-      stPush(ctx.frame, lx5 as Value);
-    }
-  }
-};
-
 OP_HANDLERS[118] = (ctx) => {
   {
     // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
@@ -2767,6 +2717,47 @@ function step(vm: ExecState): boolean {
             );
           }
           stPush2(frame, ca95.value, cb95.value);
+          break;
+        }
+        case 5: {
+          const ni5 = r.readOperand();
+          const gname5 = module.constants[ni5];
+          if (typeof gname5 !== "string") {
+            throw new Error("invalid global name index");
+          }
+          const lex5 = lookupGlobalLex(vm.rt);
+          if (lex5 !== undefined) {
+            const cell5 = lex5.get(gname5);
+            if (cell5 !== undefined) {
+              if (!cell5.initialized) {
+                throw new ReferenceError(
+                  "Byteveil VM: cannot access binding before initialization",
+                );
+              }
+              stPush(frame, cell5.value);
+              break;
+            }
+          }
+          if (vm.rt.nameToFunc && Object.hasOwn(vm.rt.nameToFunc, gname5)) {
+            const fid5 = vm.rt.nameToFunc[gname5]!;
+            stPush(
+              frame,
+              vm.rt.getGlobalFunction(
+                fid5,
+                fid5 === 0
+                  ? undefined
+                  : (vm.rt.funcEnvByFid[fid5] ?? frame.environment),
+              ),
+            );
+          } else if (gname5 in vm.rt.globals) {
+            stPush(frame, Reflect.get(vm.rt.globals, gname5));
+          } else {
+            const lx5 = readHostLexical(gname5);
+            if (lx5 === LEXICAL_NOT_FOUND) {
+              throw new ReferenceError(gname5 + " is not defined");
+            }
+            stPush(frame, lx5 as Value);
+          }
           break;
         }
         default: {
