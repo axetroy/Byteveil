@@ -75,7 +75,7 @@ node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json
 2. **求值顺序细节**：MemberExpression 的 `base` 检查与 `ToPropertyKey` 顺序（compound assignment 系列）。
 3. **getter / setter**：VM 函数已可被宿主调用，可重新实现访问器（此前因句柄不可调用而放弃）。
 4. **`super` 与完整类继承**：`extends` 原型链、home object、父构造调用。
-5. **mapped arguments**：形参与 `arguments` 的双向映射。
+5. **mapped arguments**：✅ 已支持（非严格 + 简单形参列表双向映射；严格或非简单形参列表按规范为 unmapped）。
 6. **annexB / global-code / function-code**：块级函数声明、全局代码语义。
 7. **`eval` / `Function`**：不再列入目标。完整 eval 需要运行时可变环境记录，与
    「Runtime 最小化」冲突，已改为整体拒绝（编译期拒绝、运行期守卫，见 §6）。
