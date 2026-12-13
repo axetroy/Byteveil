@@ -29,6 +29,15 @@ export class BytecodeReader {
   operandWidth: 1 | 2 = 2;
 
   /**
+   * 按位宽读取操作数的单态入口。
+   *
+   * 用实例字段而非原型方法，目的是让热循环里的 `r.readOperand()` 调用点只命中
+   * 一个实现（u8 或 u16），避免每次调用都重新分支判断位宽，便于 V8 内联。
+   * 设置 `operandWidth` 后必须同步更新本字段（见 createExecState / decoder）。
+   */
+  readOperand: () => number = () => this.readU16();
+
+  /**
    * @param bytes 完整字节数组
    * @param start 读取区间起点（含）
    * @param end 读取区间终点（不含）
@@ -45,6 +54,8 @@ export class BytecodeReader {
     }
     this.pos = start;
     this.end = end;
+    this.readOperand =
+      this.operandWidth === 1 ? () => this.readU8() : () => this.readU16();
   }
 
   /** 剩余可读字节数。 */
@@ -78,11 +89,6 @@ export class BytecodeReader {
     const bytes = this.bytes;
     this.pos = pos + 2;
     return bytes[pos]! | (bytes[pos + 1]! << 8);
-  }
-
-  /** 按容器声明的操作数位宽读取（slot / const / name / argc / 环境深度等）。 */
-  readOperand(): number {
-    return this.operandWidth === 1 ? this.readU8() : this.readU16();
   }
 
   /** 读取 u32 小端无符号整数。 */

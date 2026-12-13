@@ -332,6 +332,8 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "add-locals":
         case "sub-locals":
         case "mul-locals":
+        case "div-locals":
+        case "mod-locals":
         case "cmp-branch":
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);

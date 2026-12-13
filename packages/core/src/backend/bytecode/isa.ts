@@ -234,6 +234,10 @@ export const OP = {
   CMP_EQ_LOCALS: 151,
   CMP_NE_LOCALS_SHORT: 152,
   CMP_NE_LOCALS: 153,
+  /** 读取两个局部槽并相除压栈：栈 [] → [a / b]。 */
+  DIV_LOCALS: 154,
+  /** 读取两个局部槽并取模压栈：栈 [] → [a % b]。 */
+  MOD_LOCALS: 155,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -481,6 +485,8 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
   [OP.ADD_LOCALS]: { name: "ADD_LOCALS", operand: "depth-index" },
   [OP.SUB_LOCALS]: { name: "SUB_LOCALS", operand: "depth-index" },
   [OP.MUL_LOCALS]: { name: "MUL_LOCALS", operand: "depth-index" },
+  [OP.DIV_LOCALS]: { name: "DIV_LOCALS", operand: "depth-index" },
+  [OP.MOD_LOCALS]: { name: "MOD_LOCALS", operand: "depth-index" },
   [OP.MAKE_ARRAY]: { name: "MAKE_ARRAY", operand: "argc" },
   [OP.MAKE_OBJECT]: { name: "MAKE_OBJECT", operand: "argc" },
   [OP.DEFINE_DATA_PROPERTY]: {

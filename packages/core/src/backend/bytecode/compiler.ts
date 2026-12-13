@@ -487,6 +487,18 @@ function emitInstruction(
         requireSlot(slotOf, instruction.second),
       );
       return;
+    case "div-locals":
+      builder.divLocals(
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+      );
+      return;
+    case "mod-locals":
+      builder.modLocals(
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+      );
+      return;
     case "set-property":
       builder.setProp();
       return;

@@ -90,6 +90,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "add-locals":
     case "sub-locals":
     case "mul-locals":
+    case "div-locals":
+    case "mod-locals":
     case "load-local2":
     case "cmp-branch":
       return [instruction.first, instruction.second];
@@ -195,6 +197,8 @@ function remapInstruction(
         second: mapBinding(instruction.second),
       };
     case "mul-locals":
+    case "div-locals":
+    case "mod-locals":
       return {
         ...instruction,
         first: mapBinding(instruction.first),

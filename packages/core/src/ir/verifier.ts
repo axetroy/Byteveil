@@ -47,6 +47,8 @@ export function stackEffect(instruction: IRInstruction): number {
     case "add-locals":
     case "sub-locals":
     case "mul-locals":
+    case "div-locals":
+    case "mod-locals":
       return 1;
     case "make-class":
       return 0;
@@ -259,6 +261,14 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
       }
+      if (instruction.op === "div-locals") {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        assertBinding(instruction.second, `块 ${block.id}`);
+      }
+      if (instruction.op === "mod-locals") {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        assertBinding(instruction.second, `块 ${block.id}`);
+      }
       if (instruction.op === "cmp-branch") {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
@@ -423,6 +433,8 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "add-locals":
           case "sub-locals":
           case "mul-locals":
+          case "div-locals":
+          case "mod-locals":
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }

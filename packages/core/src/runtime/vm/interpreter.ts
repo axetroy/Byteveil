@@ -2243,6 +2243,8 @@ export function pushFrame(
     fn.codeOffset + (endOverride || fn.codeLength),
   );
   reader.operandWidth = module.operandWidth;
+  reader.readOperand =
+    module.operandWidth === 1 ? () => reader.readU8() : () => reader.readU16();
   // frames 是零原型数组，下标写入同样安全，且省掉一次自带 push 的字典属性查找。
   const newFrame: VMFrame = {
     reader,
@@ -2603,6 +2605,28 @@ function step(vm: ExecState): boolean {
             );
           }
           stPush(frame, (ca121.value as number) * (cb121.value as number));
+          break;
+        }
+        case 154: {
+          const ca154 = resolveCell(frame, 0, r.readOperand());
+          const cb154 = resolveCell(frame, 0, r.readOperand());
+          if (!ca154.initialized || !cb154.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush(frame, (ca154.value as number) / (cb154.value as number));
+          break;
+        }
+        case 155: {
+          const ca155 = resolveCell(frame, 0, r.readOperand());
+          const cb155 = resolveCell(frame, 0, r.readOperand());
+          if (!ca155.initialized || !cb155.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPush(frame, (ca155.value as number) % (cb155.value as number));
           break;
         }
         case 42: {
