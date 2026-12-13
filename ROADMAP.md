@@ -245,13 +245,22 @@ update-numeric; store-local` → `inc-local`）。
     整个 `argv` 构造只再快约 1%，小数组分配已接近免费，为此加两个帧字段不划算，
     见 DESIGN §11.2.3。基准（`bench-suite`）`closure-capture` 614 → 496 ms（−19%）、
     `recursive-fib` 2021 → 1687 ms，基准总计 5089 → 4486 ms。
+  - **摆脱字典元素**：操作数栈 / 槽位数组 / 帧数组原本用 `setPrototypeOf([], null)`
+    切断原型链（防用户污染 `Array.prototype` 的数字属性），但 V8 会因此把元素
+    **规范化成字典模式**，每次下标读写都走哈希表（2 ns → 17 ns），而这些数组每帧
+    新建、每次压栈/填参都写。改为 Array 子类 `BareArray`，把原型链截断放在原型对象
+    上：元素保持快速模式，原型链上同样没有数字属性。基准 `recursive-fib`
+    1687 → 673 ms（**2.5×**）、`deep-recursion` 300 → 128 ms、`closure-capture`
+    496 → 343 ms，总计 `slowdown` 10.87× → **6.77×**，见 DESIGN §11.2.4。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
     主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
 - 当前整体水平（Node 26、5000 轮、`bench-suite`）：`arithmetic-sum` 减速比约
-  155× → 80–85×，基准总计 `slowdown` 15.88× → 11.2×；`sum` 载荷 218 B → 202 B。
-- 剩余空间：深度递归（335×）、`array-init`/`array-iteration`（250×）与
-  `recursive-fib`（373×）仍以分发与调用开销为主；属性访问已从 779× 降到 77×。
+  155× → 83×，`recursive-fib` 373× → 132×，基准总计 `slowdown` 15.88× → 6.77×；
+  `sum` 载荷 218 B → 202 B。
+- 剩余空间：`recursive-fib`（132×）与深度递归（126×）已回到「分发 + 帧构建」的量级，
+  再往下要动帧的表示（cells 里的 Cell 对象、每帧的 reader 对象），属于结构性改造；
+  `array-init`/`array-iteration`（230×）与属性访问（77–88×）仍以对象模型为主。
   属性访问曾尝试 `Object()` 装箱微优化，无稳定提升已回滚；再往下需要先有类型反馈
   才能做单态内联缓存，属于独立议题。
 - 预期：同步算术/变量密集型函数执行速度提升 **3–10×**，帧创建开销大幅下降；具体以 `benchmarks/` 基准为准。

@@ -28,7 +28,13 @@ import { resourcesFeature } from "./features/resources/index.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 
-import { NO_NAME, copyArgs, isAsync, isGenerator } from "./helpers.js";
+import {
+  NO_NAME,
+  copyArgs,
+  createBareArray,
+  isAsync,
+  isGenerator,
+} from "./helpers.js";
 
 // 内建函数原型在模块加载时解析一次，避免每次创建 Runtime 都构造临时函数。
 const GENERATOR_FUNCTION_PROTO = Object.getPrototypeOf(
@@ -346,9 +352,7 @@ export class Runtime {
     }
     let gen: Generator<unknown, unknown, unknown>;
     if (bodyOffset > 0) {
-      const frames = [] as VMFrame[];
-      Object.setPrototypeOf(frames, null);
-      frames.length = 0;
+      const frames = createBareArray<VMFrame>();
       const calleeToUse =
         callee ?? this.makeFunction(fid, captured, home, brand);
       pushFrame(

@@ -52,4 +52,29 @@ describe("操作数栈不受原型上的数字属性影响", () => {
       delete (Object.prototype as unknown as Record<string, unknown>)["0"];
     }
   });
+
+  it("下标越过 4 之后的内部数组仍不受原型污染影响", () => {
+    // 内部数组（操作数栈 / cells / argv）都会写下标 0 以外的位置：这里污染
+    // "5"（只读）与 "6"（访问器），并让被测函数传入 7 个实参、建一个 7 元素
+    // 数组字面量——两条路径都要写到下标 5 / 6。用普通数组实现会抛 TypeError。
+    const src = `
+      function f() {
+        Object.defineProperty(Array.prototype, "5", {
+          value: 100, writable: false, configurable: true,
+        });
+        Object.defineProperty(Array.prototype, "6", {
+          get() { return 200; }, configurable: true,
+        });
+        function sum(a, b, c, d, e, g, h) { return a + b + c + d + e + g + h; }
+        const arr = [1, 2, 3, 4, 5, 6, 7];
+        return sum(1, 2, 3, 4, 5, 6, arr.length * 7);
+      }
+    `;
+    try {
+      expect(runVM(src, "f")).toBe(70);
+    } finally {
+      delete (Array.prototype as unknown as Record<string, unknown>)["5"];
+      delete (Array.prototype as unknown as Record<string, unknown>)["6"];
+    }
+  });
 });

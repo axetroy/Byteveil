@@ -27,6 +27,7 @@ import {
   getPrivateMember,
   readPrivateElementFromBrand,
   makeArgumentsObject,
+  createBareArray,
   createOperandStack,
   resolveCell,
   stPeek,
@@ -698,11 +699,10 @@ OP_HANDLERS[103] = (ctx) => {
     const oldEnv = ctx.frame.environment;
     const oldCells = oldEnv.cells;
     const oldCell = oldCells[idx];
-    // cells 是零原型数组（见 pushFrame），没有 slice 可用，手动复制并保持零原型。
-    const newCells: Cell[] = new Array(oldCells.length);
-    Object.setPrototypeOf(newCells, null);
+    // cells 是裸数组（见 createBareArray），没有 slice 可用，手动复制。
+    const newCells: Cell[] = createBareArray<Cell>(oldCells.length);
     for (let i = 0; i < oldCells.length; i++) newCells[i] = oldCells[i]!;
-    // 同 pushFrame：零原型下不存在原型链，直接赋值不会被用户 setter 拦截。
+    // 同 pushFrame：原型链上没有数字属性，直接赋值不会被用户 setter 拦截。
     newCells[idx] = {
       value: oldCell ? oldCell.value : undefined,
       initialized: oldCell ? oldCell.initialized : false,
@@ -943,8 +943,9 @@ OP_HANDLERS[33] = (ctx) => {
 };
 
 // MAKE_ARRAY：把栈顶 count 个值（已按求值顺序排列）收成稠密数组。
-// stTakeTopArray 先零原型写入再恢复原型：元素都是自有属性，不会被
-// Array.prototype 上的只读数字属性 / setter 拦截，且用户拿到的是真数组。
+// stTakeTopArray 用裸数组（或字面量）逐槽写入再恢复 Array.prototype：元素都是
+// 自有属性，不会被 Array.prototype 上的只读数字属性 / setter 拦截，且用户拿到
+// 的是真数组（带数组方法）。
 OP_HANDLERS[122] = (ctx) => {
   const count = ctx.r.readOperand();
   stPush(ctx.frame, stTakeTopArray(ctx.frame, count));
@@ -1146,7 +1147,8 @@ OP_HANDLERS[128] = (ctx) => {
 OP_HANDLERS[39] = (ctx) => {
   {
     const rs = ctx.r.readOperand();
-    // args 是零原型数组（见 stTakeTop），没有 slice；按需转成真数组再切。
+    // args 可能不是真数组（≤4 个是字面量数组，更多是裸数组，见 stTakeTop），
+    // 先转成真数组再切。
     const args = toIterableArgs(ctx.frame.args);
     stPush(ctx.frame, args.slice(rs));
   }
@@ -1568,11 +1570,10 @@ OP_HANDLERS[58] = (ctx) => {
       const mapped58 = !!fn58 && (fn58.flags & 64) !== 0;
       let cells58: Cell[] | undefined;
       if (mapped58) {
-        // cells 是零原型数组（见 pushFrame），没有 slice 可用，手动复制前 n 个
+        // cells 是裸数组（见 createBareArray），没有 slice 可用，手动复制前 n 个
         // Cell 引用；这里只是把映射关系交给 makeArgumentsObject，不需要原型。
         const count58 = Math.min(fn58.paramCount, af.args.length);
-        cells58 = new Array(count58);
-        Object.setPrototypeOf(cells58, null);
+        cells58 = createBareArray<Cell>(count58);
         for (let i58 = 0; i58 < count58; i58++) {
           cells58[i58] = af.environment.cells[i58]!;
         }
@@ -1716,9 +1717,7 @@ export function makeGeneratorObject(
   }
   let gen: Generator<unknown, unknown, unknown>;
   if (bodyOffset > 0) {
-    const frames = [] as VMFrame[];
-    Object.setPrototypeOf(frames, null);
-    frames.length = 0;
+    const frames = createBareArray<VMFrame>();
     const actualCallee = callee ?? rt.makeFunction(fid, env, undefined, brand);
     pushFrame(
       frames,
@@ -2074,18 +2073,19 @@ export function pushFrame(
   if (!fn) {
     throw new Error("Byteveil VM: invalid function index " + fid);
   }
-  // 槽位数组用「零原型 + 直接下标赋值」构造。
+  // 槽位数组用「裸数组 + 直接下标赋值」构造。
   // 1) 不能用 defineProperty 逐槽建：3e5 帧 × 10 槽的微基准是 539ms vs 25ms。
-  // 2) 也不能用 fill() 或普通原型下的下标赋值：两者在 HOLEY 数组上都走
+  // 2) 也不能用 fill() 或普通数组的下标赋值：两者在 HOLEY 数组上都走
   //    [[Set]] 并沿原型链查找，会被 Test262 在 Array.prototype/ Object.prototype
   //    上安装的只读数字属性或 setter 拦截（实测抛 TypeError / 栈溢出）。
-  //    零原型下没有原型链可查，下标写入直接创建自有属性，语义安全。
-  // 3) 代价是 cells 上不再有数组方法，因此内部唯一两处数组操作
+  //    裸数组的原型链上没有数字属性（见 createBareArray），语义安全。
+  // 3) 也不能用 setPrototypeOf(null)：那会让 V8 把元素规范化成字典模式，
+  //    每次下标读写都走哈希表（fib 985 → 322 ms 的差距就来自这里）。
+  // 4) 代价是 cells 上不再有数组方法，因此内部唯一两处数组操作
   //    （arguments 映射的 slice、REFRESH_BINDING 的复制）改为手动复制。
   const localCount = fn.localCount;
   const paramCount = fn.paramCount;
-  const cells: Cell[] = new Array(localCount);
-  Object.setPrototypeOf(cells, null);
+  const cells: Cell[] = createBareArray<Cell>(localCount);
   for (let i = 0; i < paramCount; i++) {
     // 参数槽直接以初值建 Cell，省掉「先建空 Cell 再回填」的一次写。
     cells[i] = { value: argv[i], initialized: true };
@@ -2106,7 +2106,8 @@ export function pushFrame(
     fn.codeOffset + (endOverride || fn.codeLength),
   );
   reader.operandWidth = module.operandWidth;
-  // frames 是零原型数组，下标写入同样安全，且省掉一次自带 push 的字典属性查找。
+  // frames 是裸数组（见 createBareArray）：下标写入不会被原型链拦截，且元素
+  // 保持快速模式，省掉 push 带来的方法查找与字典元素退化。
   const newFrame: VMFrame = {
     reader,
     environment: { parent: captured, cells: cells },
@@ -2203,10 +2204,8 @@ function createExecState(
   callee?: Value,
 ): ExecState {
   const module = rt.module;
-  const frames = (existingFrames || []) as VMFrame[];
+  const frames = existingFrames ?? createBareArray<VMFrame>();
   if (!existingFrames) {
-    Object.setPrototypeOf(frames, null);
-    frames.length = 0;
     pushFrame(
       frames,
       module,

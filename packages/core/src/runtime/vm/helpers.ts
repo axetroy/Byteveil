@@ -25,23 +25,47 @@ import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
 export const NO_NAME = 4294967295;
 
 // ── 操作数栈 ──
-// 帧的操作数栈用「零原型数组 + 栈指针（frame.sp）+ 下标访问」表示。
+// 帧的操作数栈用「截断原型链的数组 + 栈指针（frame.sp）+ 下标访问」表示。
 //
 // 为什么不是普通数组的 push/pop：早先的实现给每个栈实例装了 null 原型，同时把
 // push/pop/slice 等挂成自有属性（本意是隔离用户对 Array.prototype 的改写）。
 // 代价是每次栈操作都要在字典属性上查找再间接调用，实测比下标访问慢 60~110 倍。
 //
-// 为什么仍然保留 null 原型：数组字面量/空洞数组的 [[Set]] 会沿原型链查找，
-// 若测试在 Array.prototype 上装了只读的数字属性（如 Test262 的
+// 为什么需要截断原型链：数组字面量/空洞数组的 [[Set]] 会沿原型链查找，若测试在
+// Array.prototype 上装了只读的数字属性（如 Test262 的
 // expressions/array/11.1.4_4-5-1.js），`s[i] = v` 会命中它并抛 TypeError。
-// 去掉原型链后下标写入只产生自有属性，既不会被拦截，也保持 V8 的元素快路径。
-// 实测零原型下标栈与普通数组下标栈的吞吐相同，因此不需要为此付性能代价。
+//
+// 但**不能**用 `Object.setPrototypeOf([], null)`：V8 在把数组原型改成非
+// Array.prototype 时会把元素规范化成**字典模式**，此后每次下标读写都走哈希表。
+// 实测单次写入 2 ns → 17 ns，且帧的操作数栈与槽位数组都是每帧新建，代价直接
+// 落在每次函数调用上（`recursive-fib` 985 → 322 ms）。下面用 Array 子类把
+// 「原型链截断」放在原型对象上，实例元素保持快速模式。
 
-/** 创建帧的操作数栈：零原型空数组，按下标写入时由 V8 自动扩容。 */
+/**
+ * 原型链立即截断的 Array 子类：实例不继承 `Array.prototype`，也就不会被用户
+ * 在其上安装的数字 setter / 只读属性拦截，更拿不到任何一个数组方法（调用点
+ * 只用下标与 `length`，与原先的零原型数组一致）。
+ */
+class BareArray<T> extends Array<T> {}
+Object.setPrototypeOf(BareArray.prototype, null);
+// 派生数组一律落成普通数组：`Array.prototype.slice.call(bare)` 会按
+// ArraySpeciesCreate 用 `constructor[@@species]` 建结果，若不指定就会返回
+// 一个没有数组方法的裸数组（`toIterableArgs(...).slice()` 会炸）。
+Object.defineProperty(BareArray, Symbol.species, {
+  value: Array,
+  configurable: true,
+});
+
+/** 建一个「裸数组」；传 n 时与 `new Array(n)` 同义（HOLEY，长度 n）。 */
+export function createBareArray<T = Value>(n?: number): T[] {
+  return (n === undefined
+    ? new BareArray<T>()
+    : new BareArray<T>(n)) as unknown as T[];
+}
+
+/** 创建帧的操作数栈：下标写入时由 V8 自动扩容。 */
 export function createOperandStack(): Value[] {
-  const stack: Value[] = [];
-  Object.setPrototypeOf(stack, null);
-  return stack;
+  return createBareArray<Value>();
 }
 
 /** 压栈。 */
@@ -78,13 +102,13 @@ export function stPeek(f: VMFrame): Value {
  * 参数个数 ≤ 4 时用**数组字面量**直接取：字面量的索引由引擎按
  * CreateDataProperty 安装，不经过 [[Set]]，因此既不会被用户在
  * Array.prototype 上安装的只读数字属性 / setter 拦截（Test262 有这类用例），
- * 又能保持 PACKED 元素。比 `new Array(n)`（HOLEY）再 setPrototypeOf(null) +
- * 逐槽写入快一档；实测闭包场景 −15%（argv 每个 CALL 都要建一个）。
+ * 又能保持 PACKED 元素。比 `new Array(n)` + 逐槽写入快一档；实测闭包场景
+ * −15%（argv 每个 CALL 都要建一个）。
  *
- * 更大的 n 维持零原型 + 逐槽写入：new Array(n) 是 HOLEY，普通原型下逐槽写入
- * 会走 [[Set]] 并沿原型链查找，必须靠零原型规避。这两个分支语义等价——
- * 返回值只作为 array-like 传给 pushFrame / 宿主内建，真正的数组方法与迭代
- * 由 REST、arguments 构造按需转换。
+ * 更大的 n 用裸数组（见 {@link createBareArray}）+ 逐槽写入：同样不会被原型链
+ * 上的数字属性拦截，且元素保持快速模式。两个分支语义等价——返回值只作为
+ * array-like 传给 pushFrame / 宿主内建，真正的数组方法与迭代由 REST、
+ * arguments 构造按需转换。
  */
 export function stTakeTop(f: VMFrame, n: number): Value[] {
   const base = f.sp - n;
@@ -110,8 +134,7 @@ export function stTakeTop(f: VMFrame, n: number): Value[] {
         stack[base + 3]!,
       ];
   }
-  const out: Value[] = new Array(n);
-  Object.setPrototypeOf(out, null);
+  const out = createBareArray<Value>(n);
   for (let i = 0; i < n; i++) out[i] = stack[base + i]!;
   return out;
 }
@@ -125,7 +148,7 @@ export function toIterableArgs(args: Value[]): Value[] {
  * 取走栈顶 n 个值并返回**真数组**。
  * 只用于会把结果暴露给用户的场景（MAKE_ARRAY）：用户数组必须有 Array.prototype。
  * 内部使用（CALL/参数/对象字面量）用 {@link stTakeTop} 的结果即可：它只被当作
- * array-like 读，原型是 null 还是 Array.prototype 都不影响语义。
+ * array-like 读，原型链上有没有 Array.prototype 都不影响语义。
  */
 export function stTakeTopArray(f: VMFrame, n: number): Value[] {
   const out = stTakeTop(f, n);
@@ -219,7 +242,7 @@ export function makeArgumentsObject(
   const hasMapping =
     !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
 
-  // args 来自 stTakeTop：小参数个数是真数组，更多时是零原型数组，两者都只按
+  // args 来自 stTakeTop：小参数个数是真数组，更多时是裸数组，两者都只按
   // 下标与 length 读。只有需要真正的 arguments exotic 对象时才转成可迭代数组，
   // 普通对象分支只按下标读。
   let object: Value;

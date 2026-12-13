@@ -915,9 +915,9 @@ UTF-16 码元以精确保留孤立代理项。
 - `JUMP_SHORT` / `JUMP_IF_FALSE_SHORT`：i8 相对偏移（相对操作数结束位置，2 字节）。
 
 稠密数组字面量由 `MAKE_ARRAY count` 一次成型：元素按求值顺序压栈，
-运行时用零原型下标写入收成数组后恢复原型，既保留 `CreateDataProperty`
-语义（不触发 `Array.prototype` 上的 setter），又省掉逐元素的索引常量与
-数组局部读写。含空位或展开的字面量仍走 `NEW_ARRAY` + `DEFINE_FIELD` /
+运行时用裸数组（原型链在 `Array.prototype` 之前截断，见 §11.2.4）逐槽下标写入，
+既保留 `CreateDataProperty` 语义（不触发 `Array.prototype` 上的 setter），
+又省掉逐元素的索引常量与数组局部读写。含空位或展开的字面量仍走 `NEW_ARRAY` + `DEFINE_FIELD` /
 迭代器追加路径，以保留真实空洞与展开语义。
 
 静态键的纯数据属性对象字面量由 `MAKE_OBJECT count` 一次成型：key/value
@@ -1096,6 +1096,39 @@ rest 也要它）。原先的实现是 `new Array(n)` + `Object.setPrototypeOf(n
 两项合计，`bench-suite` 的 `closure-capture` 614 → 496 ms（−19%）、`recursive-fib`
 2021 → 1687 ms、`deep-recursion` 353 → 300 ms，基准总计 5089 → 4486 ms；其余场景在
 噪声内（本机单次运行抖动约 ±10%，基线取两轮里更好的一轮）。
+
+#### 11.2.4 零原型数组的代价：元素退化成字典模式
+
+操作数栈、槽位数组（cells）、帧数组原本都用 `Object.setPrototypeOf([], null)`
+切断原型链——目的是让下标写入不会沿原型链撞上用户装在 `Array.prototype` 上的只读
+数字属性（Test262 `expressions/array/11.1.4_4-5-1.js` 等）。
+
+问题在 V8 的实现：把数组的原型改成非 `Array.prototype` 时，元素会被**规范化成字典
+模式**（`NormalizeElements`），此后每次下标读写都走哈希表。实测单次下标写入
+2 ns → 17 ns，而操作数栈与 cells 都是**每帧新建、每次压栈/填参都写**的对象，
+代价直接落在每次函数调用上：
+
+| 变体（fib(12) × 3000，复用执行器） | 耗时 |
+| --- | ---: |
+| 零原型栈 + 零原型 cells | 985 ms |
+| 裸数组栈 + 零原型 cells | 510 ms |
+| 裸数组栈 + 裸数组 cells | 322 ms |
+
+修法是把「截断原型链」放在**原型对象**上而不是数组实例上：`class BareArray extends
+Array`，再把 `BareArray.prototype` 的原型设为 `null`。实例的元素保持 PACKED/HOLEY
+快速模式，原型链上依旧没有任何数字属性（也不会继承数组方法），语义与原零原型数组
+等价。注意两点：
+
+- 不继承数组方法 → 调用点只能按下标与 `length` 用（原本就是这样）。
+- `Array.prototype.slice.call(bare)` 会按 `ArraySpeciesCreate` 用 `constructor`
+  上的 `@@species` 建结果，默认会返回一个「没有数组方法」的裸数组
+  （`toIterableArgs(...).slice()` 直接炸）。给 `BareArray` 定义一个指向 `Array` 的
+  `Symbol.species` 数据属性即可。
+
+`bench-suite`：`recursive-fib` 1687 → 673 ms（**2.5×**）、`deep-recursion`
+300 → 128 ms（2.3×）、`closure-capture` 496 → 343 ms、`conditional-branch`
+7.7 → 4.2 ms、`logical-ops` 10.3 → 5.2 ms、`array-sum` 57 → 52 ms；总计
+`slowdown` 10.87× → 6.77×。
 
 ### 11.3 解释器骨架
 
