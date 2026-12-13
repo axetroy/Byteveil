@@ -226,12 +226,6 @@ export class Runtime {
    */
   globalLexCache: Map<string, Cell> | null | undefined;
   /**
-   * 模块入口函数（fid 0）被自身按名字引用时，复用创建时捕获的环境，
-   * 避免 env 丢失。只有 fid 0 会被 nameToFunc 按名字解析，因此只有它写入
-   * （见 MAKE_CLOSURE 处理器）——其余 fid 永远不读。
-   */
-  funcEnvByFid: Record<number, EnvironmentRecord | undefined> = {};
-  /**
    * 全局函数引用缓存：`LOAD_GLOBAL` 命中函数名时，同一 (环境, 函数体) 只建一个
    * 句柄。原实现每次都走 makeFunction（新建闭包 + 两次 defineProperty），递归
    * 调用时这是最大的单点开销。缓存也让 `f === f` 与原生语义一致。
@@ -241,6 +235,14 @@ export class Runtime {
     Map<number, FunctionHandle>
   >();
   private readonly globalHandlesNoEnv = new Map<number, FunctionHandle>();
+  /**
+   * 顶层调用用的 callee 句柄，按 fid 缓存（见 getTopHandle）。
+   *
+   * 必须是裸数组（或 Map）：普通数组的下标写入会沿原型链查找，用户在
+   * `Object.prototype` 上装数字 setter 时会被顶层调用触发（回归用例见
+   * test/top-level-call.test.ts）。
+   */
+  private topHandles = createBareArray<FunctionHandle>();
   privMaps: WeakMap<object, Record<number, PrivateSlot>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
@@ -280,7 +282,6 @@ export class Runtime {
     this.drivePromise = null;
     this.driveResolve = null;
     this.nameToFunc = {};
-    this.funcEnvByFid = {};
     this.privMaps = [];
     this.privStatic = [];
     // 结构化特性的 handlers 与旧的 featureHandlers 合并：后者优先，保持
@@ -485,6 +486,24 @@ export class Runtime {
     }
     const created = this.makeFunction(fid, env);
     bucket.set(fid, created);
+    return created;
+  }
+
+  /**
+   * 宿主顶层调用（{@link RuntimeHandle.call}）作为 callee 传进帧的句柄。
+   *
+   * 每次调用都 makeFunction 一次是纯浪费：顶层句柄没有环境 / home / brand，
+   * 语义上「同一函数对象」也正是规范要的身份（`arguments.callee`、`fn === fn`）。
+   * 按 fid 缓存后，重复调用只付一次数组下标查找。
+   *
+   * 独立于 getGlobalFunction 的缓存：那里可能被 SET_HANDLE_BRAND 就地改写，
+   * 顶层句柄不该共享那份可变状态。
+   */
+  getTopHandle(fid: number): FunctionHandle {
+    const cached = this.topHandles[fid];
+    if (cached !== undefined) return cached;
+    const created = this.makeFunction(fid);
+    this.topHandles[fid] = created;
     return created;
   }
 
@@ -742,7 +761,7 @@ const ByteveilRuntime = {
           // spawn 内部已经启动任务泵，无需再单独 drive。
           return rt.spawn(fid, args, thisArg);
         }
-        const callee = rt.makeFunction(fid, undefined, undefined, undefined);
+        const callee = rt.getTopHandle(fid);
         return runSync(
           rt,
           fid,

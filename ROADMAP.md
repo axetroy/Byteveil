@@ -270,14 +270,26 @@ update-numeric; store-local` → `inc-local`）。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
     主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
+  - **顶层调用的固定开销**（`RuntimeHandle.call` 每次都要付）：`copyArgs` 对 ≤4 个
+    实参改用数组字面量（原先一律逐槽 `Object.defineProperty`，约 150 ns/次）；顶层
+    callee 句柄按 fid 缓存，不再每次 `makeFunction`；`ExecState.featureCtx`（含闭包与
+    一对访问器）改成首次分发到特性时才建，热路径用 `??` 而不是 helper 调用。短函数
+    场景一次调用 1.7 µs → **0.5 µs**；`bench-suite`（min-of-5、新旧 dist 交替）
+    `string-concat` 238–243 → 170–198 ms、`recursive-fib` 724–799 → 584–587 ms、
+    `closure-capture` 154–155 → 115–117 ms、`array-sum` 28.7–30.6 → 24.7–24.8 ms，
+    见 DESIGN §11.2.8。顺带删掉死状态 `funcEnvByFid`（写 fid 0、只读非 0 fid）。
 - 当前整体水平（Node 26、5000 轮、`bench-suite`）：`arithmetic-sum` 减速比约
   155× → 81×，`recursive-fib` 373× → 123×，`array-sum` 166× → 106×
-  （绝对耗时 52 → 34 ms），基准 vm 总计 3175 → **2986 ms**；`sum` 载荷 218 B → 202 B。
-- 剩余空间：`recursive-fib`（125×）与深度递归（120×）已回到「分发 + 帧构建」的量级，
-  再往下要动帧的表示（cells 里的 Cell 对象、每帧的 reader 对象），属于结构性改造；
-  `array-iteration`（≈290× 单轮样本波动大，绝对耗时 54–67 ms）与属性访问（78–110×）
-  仍以对象模型为主。属性访问曾尝试 `Object()` 装箱微优化，无稳定提升已回滚；再往下
-  需要先有类型反馈才能做单态内联缓存，属于独立议题。
+  （绝对耗时 52 → 34 ms），基准 vm 总计 3175 → **2986 ms**（单轮抖动 ±10%，判断
+  回归请用新旧 dist 交替的 min-of-5）；短函数场景单次顶层调用 1.7 µs → 0.5 µs。
+  `sum` 载荷 218 B → 202 B。
+- 剩余空间：单函数顶层调用仍有 ~0.5 µs 固定成本，其中大头是每帧的
+  frame / reader / stack / cells（含每槽一个 Cell）；`recursive-fib`（125×）与深度
+  递归（120×）同样停在「分发 + 帧构建」的量级，再往下要动帧的表示，属于结构性改造
+  （池化已证伪，见 DESIGN §11.2.1）。`array-iteration`（≈290× 单轮样本波动大，
+  绝对耗时 54–67 ms）与属性访问（78–110×）仍以对象模型为主。属性访问曾尝试
+  `Object()` 装箱微优化，无稳定提升已回滚；再往下需要先有类型反馈才能做单态内联
+  缓存，属于独立议题。
 - 预期：同步算术/变量密集型函数执行速度提升 **3–10×**，帧创建开销大幅下降；具体以 `benchmarks/` 基准为准。
 
 #### C. IR 层优化 Pass（体积 + 效率，中等架构改动）

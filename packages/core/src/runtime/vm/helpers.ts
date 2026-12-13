@@ -160,21 +160,36 @@ export function stTakeTopArray(f: VMFrame, n: number): Value[] {
 // 内部复制实参：不能用 Array.from —— 它会读取元素的 Symbol.iterator，
 // 用户覆盖 Array.prototype[Symbol.iterator] 时会把 VM 自身拖入递归。
 export function copyArgs(source: ArrayLike<Value> | null | undefined): Value[] {
-  const out: Value[] = [];
-  if (source != null) {
-    const n = source.length >>> 0;
-    for (let i = 0; i < n; i++) {
-      // 不能用 push / 下标赋值：用户可能在 Object.prototype 上安装数字 setter，
-      // push 会沿原型链触发它并造成递归。defineProperty 直接创建自有索引。
-      Object.defineProperty(out, String(i), {
-        value: source[i],
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
-    out.length = n;
+  if (source == null) return [];
+  const n = source.length >>> 0;
+  // 小数组（绝大多数调用）用**数组字面量**取：索引由引擎按 CreateDataProperty
+  // 安装，不经过 [[Set]]，因此不会被 Object.prototype 上的数字 setter / 只读
+  // 属性拦截，元素也保持 PACKED。此前一律走逐槽 defineProperty 循环，单次复制
+  // 是每次顶层调用的固定开销之一（见 stTakeTop 同样的处理）。
+  switch (n) {
+    case 0:
+      return [];
+    case 1:
+      return [source[0]];
+    case 2:
+      return [source[0], source[1]];
+    case 3:
+      return [source[0], source[1], source[2]];
+    case 4:
+      return [source[0], source[1], source[2], source[3]];
   }
+  const out: Value[] = [];
+  for (let i = 0; i < n; i++) {
+    // 不能用 push / 下标赋值：用户可能在 Object.prototype 上安装数字 setter，
+    // push 会沿原型链触发它并造成递归。defineProperty 直接创建自有索引。
+    Object.defineProperty(out, String(i), {
+      value: source[i],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  out.length = n;
   return out;
 }
 

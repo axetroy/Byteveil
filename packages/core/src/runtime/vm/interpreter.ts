@@ -950,10 +950,6 @@ OP_HANDLERS[38] = (ctx) => {
   {
     const f38 = ctx.r.readOperand();
     const isArrow38 = (ctx.module.functions[f38]!.flags & 8) !== 0;
-    // 只有模块入口函数（fid 0）会被 nameToFunc 按名字全局解析，它的环境才需要
-    // 记在 funcEnvByFid 上供递归自引用。此前每个闭包创建都写一次数字键，
-    // 会让这个 Record 的元素存储反复增长；改成只对 fid 0 写。
-    if (f38 === 0) ctx.rt.funcEnvByFid[0] = ctx.frame.environment;
     const handle38 = ctx.rt.makeFunction(
       f38,
       ctx.frame.environment,
@@ -2065,8 +2061,39 @@ interface ExecState extends OpDispatchContext {
   suspValue: Value;
   /** 挂起续点的特性私有状态，由各特性的 resumeSite 自己解释。 */
   resumeState?: unknown;
-  /** 特性处理器复用的上下文对象，避免每条特性 Opcode 分配。 */
-  featureCtx: OpcodeContext;
+  /** 特性处理器复用的上下文对象，避免每条特性 Opcode 分配。惰性创建。 */
+  featureCtx?: OpcodeContext;
+}
+
+/**
+ * 建特性处理器上下文：只有真正分发到特性 Opcode / 恢复钩子时才需要，
+ * 因此不在 {@link createExecState} 里无条件创建（它带一个闭包与一对访问器，
+ * 而绝大多数同步执行根本不触碰特性）。
+ *
+ * 调用点写成 `vm.featureCtx ?? createFeatureCtx(vm)`，让热路径只付一次分支：
+ * 特性 Opcode 可能每步都执行（如 ITERATOR_NEXT），把「是否已创建」的判断塞进
+ * 函数里调用反而更慢（实测 for-of 场景 +15%）。
+ */
+function createFeatureCtx(vm: ExecState): OpcodeContext {
+  const ctx: OpcodeContext = {
+    rt: vm.rt,
+    frame: vm.frame,
+    reader: vm.r,
+    module: vm.module,
+    frames: vm.frames,
+    suspend: (site, value) => {
+      vm.site = site;
+      vm.suspValue = value;
+    },
+    get resumeState() {
+      return vm.resumeState;
+    },
+    set resumeState(state: unknown) {
+      vm.resumeState = state;
+    },
+  };
+  vm.featureCtx = ctx;
+  return ctx;
 }
 
 /** 按 run / runSync 的参数建一份执行状态（含首个帧的压栈）。 */
@@ -2114,24 +2141,6 @@ function createExecState(
     resumeValue: undefined,
     site: RESUME_NONE,
     suspValue: undefined,
-    featureCtx: undefined as unknown as OpcodeContext,
-  };
-  vm.featureCtx = {
-    rt,
-    frame: vm.frame,
-    reader: vm.r,
-    module,
-    frames,
-    suspend: (site, value) => {
-      vm.site = site;
-      vm.suspValue = value;
-    },
-    get resumeState() {
-      return vm.resumeState;
-    },
-    set resumeState(state: unknown) {
-      vm.resumeState = state;
-    },
   };
   return vm;
 }
@@ -2187,7 +2196,7 @@ function step(vm: ExecState): boolean {
         // 特性自带恢复钩子时优先交由它补完语义，核心只保留通用续点。
         const resume = vm.rt.resumeSites[site];
         if (resume !== undefined) {
-          const ctx = vm.featureCtx;
+          const ctx = vm.featureCtx ?? createFeatureCtx(vm);
           ctx.frame = frame;
           ctx.reader = frame.reader;
           if (resume(ctx, isThrow, value)) return false;
@@ -3355,9 +3364,9 @@ function step(vm: ExecState): boolean {
               frame,
               vm.rt.getGlobalFunction(
                 fid5,
-                fid5 === 0
-                  ? undefined
-                  : (vm.rt.funcEnvByFid[fid5] ?? frame.environment),
+                // fid 0 是模块入口本身：它的句柄按 (fid, undefined) 缓存，
+                // 环境由入口帧自己持有，不再从调用帧借用。
+                fid5 === 0 ? undefined : frame.environment,
               ),
             );
           } else if (gname5 in vm.rt.globals) {
@@ -3513,7 +3522,7 @@ function step(vm: ExecState): boolean {
             // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
             const fh = vm.rt.featureHandlers?.[op];
             if (fh !== undefined) {
-              const ctx = vm.featureCtx;
+              const ctx = vm.featureCtx ?? createFeatureCtx(vm);
               ctx.frame = frame;
               ctx.reader = r;
               if (fh(ctx) === "suspend") return false;

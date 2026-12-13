@@ -1188,6 +1188,69 @@ Array`，再把 `BareArray.prototype` 的原型设为 `null`。实例的元素�
 - 操作数栈预分配容量 16（`new BareArray(16)`）：**变慢 ~8%**，HOLEY 数组的空洞
   反而让写入更贵。
 
+#### 11.2.8 顶层调用的固定开销：一次 `call` 曾付 1.7 µs
+
+「全场景聚合」的剖析里 `step` 占 42%、GC 13%，看起来主循环是唯一瓶颈。但聚合被
+长循环场景主导，掩盖了另一件事：**一次顶层调用（`RuntimeHandle.call`）的固定开销**。
+对 `function f(n) { return n > 10 ? n * 2 : n + 1; }` 跑 20 万轮后单列剖析：
+
+| 项 | 占比 | 说明 |
+| --- | ---: | --- |
+| GC | 26.4% | 每次调用 6–8 个分配 |
+| `createExecState` | 16.6% | 执行状态对象 + 特性上下文（含闭包与一对访问器） |
+| `CTOR_WRAPPERS` | 11.2% | 每次调用都 `makeFunction` 建 callee 句柄 |
+| `step` | 6.8% | 真正的解释执行（函数体只有 3 条指令） |
+| `pushFrame` | 6.1% | 帧 / cells / reader / 栈 |
+| `runSync` + `call` | 5.1% | 入口转发 |
+
+三处改动（都不是主循环）：
+
+1. **`copyArgs` 小参数走数组字面量**。原先一律 `Object.defineProperty(out, "0", …)`
+   逐槽建索引（为了不被 `Object.prototype` 上的数字 setter 拦截），单次复制约 150 ns。
+   ≤4 个实参改用数组字面量——索引由引擎按 CreateDataProperty 安装，同样不经
+   `[[Set]]`，语义完全等价（与 `stTakeTop` 同一套处理）。
+2. **顶层 callee 句柄按 fid 缓存**（`Runtime.getTopHandle`）。每次调用都
+   `makeFunction` 等于白建一个带闭包和 6 次属性写的函数对象；顶层句柄没有
+   环境 / home / brand，语义上「同一函数对象」也正是规范要的身份
+   （`arguments.callee` 上的用户标记必须跨调用可见，见 `test/top-level-call.test.ts`）。
+   缓存容器**必须是裸数组**：普通数组的下标写入会沿原型链查 `Object.prototype`
+   的数字 setter，这个新回归用例第一次跑就抓到了。
+3. **`featureCtx` 惰性创建**。它带一个 `suspend` 闭包与一对 `resumeState` 访问器，
+   而绝大多数同步执行根本不触碰特性 Opcode。改到首次分发到特性 / 恢复钩子时才建。
+   热路径必须写成 `vm.featureCtx ?? createFeatureCtx(vm)` 而**不是** `featureCtxOf(vm)`：
+   把「是否已创建」的判断关进函数里调用，会让 for-of 场景稳定慢 15%
+   （`ITERATOR_NEXT` 每步都走这条分支），改成 `??` 后回到原水平。
+
+顺带删掉 `Runtime.funcEnvByFid`：上一轮把写入限制成「只对 fid 0 写」，而唯一的读取点
+（`LOAD_GLOBAL` 命中 `nameToFunc`）只对 `fid !== 0` 读，于是它成了纯死状态——每次
+闭包创建多一次条件判断与一次数字键写入。删除后行为不变（`fid 0` 本来就取 `undefined`）。
+
+单场景微基准（`createExecutor` 复用、20 万轮、ns/次）：
+
+| 场景 | 改前 | 改后 |
+| --- | ---: | ---: |
+| `object-property-access` | 1607 | **527** |
+| `conditional-branch` | 1827 | **552** |
+| `logical-ops` | 1813 | **385** |
+| `closure-capture`（100 次调用/轮） | 3391 | **1309** |
+| `deep-recursion`（21 层/轮） | 7065 | **4821** |
+| `recursive-fib` fib(12) | 143206 | **106303** |
+
+bench-suite 单场景 min-of-5（两轮交替、旧/新 dist 各起进程）：
+
+| 场景 | 改前 | 改后 |
+| --- | ---: | ---: |
+| `string-concat` | 238–243 ms | **170–198 ms** |
+| `recursive-fib` | 724–799 ms | **584–587 ms** |
+| `closure-capture` | 154–155 ms | **115–117 ms** |
+| `array-sum` | 28.7–30.6 ms | **24.7–24.8 ms** |
+| `countdown(80)` | 27.6–28.2 ms | **24.9–25.0 ms** |
+| `nested-loop` / `array-iteration` | — | 持平（噪声内） |
+
+教训：**聚合剖析会系统性低估「每次调用都付一次」的固定成本**。短函数场景里近一半
+时间在 `createExecState` / 句柄构造 / 实参复制上，而这三者都不在 `step` 里。要发现
+它们只能按场景单独剖析，而不是看全场景聚合。
+
 ### 11.3 解释器骨架
 
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：
