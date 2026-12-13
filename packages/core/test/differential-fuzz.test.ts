@@ -42,7 +42,8 @@ function generator(seed: number): Generator {
   };
 }
 
-const ATOMS = ["a", "b", "1", "2", "3", "0"] as const;
+// `K` 是函数体开头声明的常量：让生成的程序大量走到跨块常量传播与折叠路径。
+const ATOMS = ["a", "b", "1", "2", "3", "0", "K"] as const;
 
 /** 表达式：算术、数组长度、对象取值，深度上限 3。 */
 function expression(g: Generator, depth = 0): string {
@@ -101,7 +102,7 @@ function program(g: Generator): string {
   const body = Array.from({ length: 3 + g.int(4) }, () => statement(g, 0)).join(
     "\n",
   );
-  return `function f(a, b) {\n  let s = 0;\n${body}\n  return s;\n}`;
+  return `function f(a, b) {\n  const K = ${g.int(9)};\n  let s = 0;\n${body}\n  return s;\n}`;
 }
 
 describe("随机差分测试", () => {

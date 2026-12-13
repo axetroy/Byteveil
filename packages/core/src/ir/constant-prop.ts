@@ -4,9 +4,12 @@
  * 构建出的 IR 与字节码同构（`push-const` / `load-local` / `binary` 一一对应），
  * 只靠相邻指令的窥孔融合能吃掉的冗余有限。这里补一层前向数据流：
  *
- * 1. **常量传播**：跟踪每个本地槽位在所有路径上是否恒为某个字面量，
- *    `const K = 3; …; x += K` 里的 `load-local K` 直接改成 `push-const 3`，
- *    随后被既有窥孔规则融合成 `binary-const`。
+ * 1. **常量传播**：跟踪每个本地槽位在所有路径上是否恒为某个字面量。
+ *    替换本身不是目的——`load-local K`（2 字节）换成 `push-const 3`（2 字节）
+ *    体积一样，反而会让窥孔融合失去 `add-locals`（3 字节）这种更省的形式。
+ *    所以只在两种情形替换：
+ *    - 两个操作数都是常量：直接折叠成一条 `push-const`，序列从 6 字节降到 2；
+ *    - 紧跟着落槽（store-local / init-binding）：体积不变，但下游能拿到事实。
  * 2. **死存储删除**：常量传播把某临时槽位的读全部消掉后，写它的
  *    `store-local` 只需换成等价的 `pop`（栈效应相同），再交给窥孔规则清理。
  *
@@ -23,6 +26,7 @@
 import type { BindingId } from "../analysis/binding.js";
 import type { Constant } from "../backend/bytecode/container.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
+import { foldConstantBinary } from "./fold.js";
 import {
   TEMP_BINDING_BASE,
   type BasicBlock,
@@ -95,6 +99,21 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
   }
 }
 
+/** 该指令是否压入一个编译期已知的常量。 */
+function isConstantLoad(
+  instruction: IRInstruction | undefined,
+  facts: Facts,
+): boolean {
+  if (instruction === undefined) return false;
+  if (instruction.op === "push-const" || instruction.op === "push-undefined") {
+    return true;
+  }
+  return instruction.op === "load-local" && facts.has(instruction.binding);
+}
+
+/** 紧跟其后的「把栈顶写入槽位」指令。 */
+const SINK_OPS = new Set<IRInstruction["op"]>(["store-local", "init-binding"]);
+
 /** 是否保持栈顶值不变（决定「刚压入的常量」能否继续跟随）。 */
 function keepsStackTop(instruction: IRInstruction): boolean {
   if (instruction.op === "dup") return true;
@@ -102,31 +121,81 @@ function keepsStackTop(instruction: IRInstruction): boolean {
 }
 
 /**
- * 单块内的前向传递：更新事实表，并回调「此时的常量事实」。
+ * 单块内的前向传递：更新事实表，同时产出改写后的指令序列。
  *
- * `onLoad` 在每个 `load-local` 处被调用，供改写阶段决定是否替换成字面量。
+ * 改写与事实更新必须走同一遍：块内定义的常量（`const K = 3`）只在
+ * 逐条推进的过程里才可见，拿块入口的事实去改写会漏掉它们。
+ *
+ * `rewrite` 为 false 时只做分析（求不动点阶段用），省掉指令数组的构造。
  */
 function transferBlock(
   block: BasicBlock,
   input: Facts,
   trackable: (id: BindingId) => boolean,
   writable: (id: BindingId) => boolean,
-  onLoad?: (
-    instruction: Extract<IRInstruction, { op: "load-local" }>,
-    facts: ReadonlyMap<BindingId, Constant>,
-  ) => IRInstruction,
+  rewrite = false,
 ): { out: Facts; instructions: IRInstruction[] } {
   const facts: Facts = new Map(input);
-  const instructions: IRInstruction[] = [];
   // 上一条指令压入的常量，只在栈顶未被扰动时继续有效。
   let pending: { known: boolean; value?: Constant } = { known: false };
+  // 已发射指令末尾连续「常量装载」的条数：折叠与替换都以它为前提。
+  let constantRun = 0;
+  const instructions: IRInstruction[] = [];
+  const source = block.instructions;
 
-  for (const instruction of block.instructions) {
-    let current = instruction;
-    if (instruction.op === "load-local" && onLoad) {
-      current = onLoad(instruction, facts);
+  for (let index = 0; index < source.length; index++) {
+    const current = source[index]!;
+    if (rewrite) {
+      // 两个操作数都已是常量：就地折叠。提前做掉这一步很关键——窥孔融合在
+      // `optimizeFunctionIR` 里，而它跑在本 pass 之后；不在这里折，折叠链
+      // （`A * B + A + B`）的中间结果就不会变成「已知常量」，后续读取也就
+      // 不会被替换，整条链子只能停在第一层。
+      if (current.op === "binary" && constantRun >= 2) {
+        const right = instructions[instructions.length - 1]!;
+        const left = instructions[instructions.length - 2]!;
+        if (left.op === "push-const" && right.op === "push-const") {
+          const folded = foldConstantBinary(
+            current.operator,
+            left.value,
+            right.value,
+          );
+          if (folded !== undefined) {
+            instructions.length -= 2;
+            instructions.push({ op: "push-const", value: folded });
+            constantRun = 1;
+            pending = { known: true, value: folded };
+            continue;
+          }
+        }
+      }
+      // 已知常量的读取要不要换成字面量，取决于替换之后能不能省字节：
+      //
+      // - 换成 `push-const` 本身是 2 字节换 2 字节，但会让窥孔融合失去
+      //   `add-locals a b`（3 字节，含两个槽索引），变成 `load-local` +
+      //   `add-const`（4 字节）。所以「单边常量」的二元运算**不换**。
+      // - 只有当另一个操作数也是常量（能一路折成一条 push-const）、
+      //   或结果立刻落槽（体积不变但下游拿到事实）时才换。
+      if (current.op === "load-local" && facts.has(current.binding)) {
+        const value = facts.get(current.binding)!;
+        const next = source[index + 1];
+        const nextNext = source[index + 2];
+        const worthIt =
+          constantRun >= 1 ||
+          (isConstantLoad(next, facts) && nextNext?.op === "binary") ||
+          (next !== undefined && SINK_OPS.has(next.op));
+        if (worthIt) {
+          instructions.push({ op: "push-const", value });
+          constantRun += 1;
+          pending = { known: true, value };
+          continue;
+        }
+      }
+      instructions.push(current);
+      constantRun =
+        current.op === "push-const" || current.op === "push-undefined"
+          ? constantRun + 1
+          : 0;
     }
-    instructions.push(current);
 
     switch (current.op) {
       case "push-const": {
@@ -217,8 +286,11 @@ function blockInputs(
       preds.set(next, list);
     }
   }
-  const outputs = new Map<BlockId, Facts>();
-  for (const block of blocks) outputs.set(block.id, new Map());
+  // 尚未算出输出的块（首轮里的回边）不参与合并：把「不知道」当成
+  // 「没有信息」参与交集会让整个循环体过早收敛到空集——循环头的回边
+  // 首轮必然还没算，于是常量永远进不了循环体。
+  const outputs = new Map<BlockId, Facts | undefined>();
+  for (const block of blocks) outputs.set(block.id, undefined);
 
   // 迭代上限兜底：不动点最多需要「块数 × 状态变化」轮，取 4 倍块数足够。
   const limit = blocks.length * 4 + 16;
@@ -226,22 +298,26 @@ function blockInputs(
     let changed = false;
     for (const block of blocks) {
       const incomingPreds = preds.get(block.id) ?? [];
-      let input: Facts = new Map();
+      let input: Facts;
       if (handlers.has(block.id) || incomingPreds.length === 0) {
-        // 处理器入口与孤立块：异常可能从任意点抛出，不能假设任何常量。
+        // 处理器入口与入口块：异常可能从任意点抛出，不能假设任何常量。
         input = new Map();
       } else {
-        input = new Map(outputs.get(incomingPreds[0]!) ?? []);
-        for (let i = 1; i < incomingPreds.length; i++) {
-          input = meet(input, outputs.get(incomingPreds[i]!) ?? new Map());
+        let merged: Facts | undefined;
+        for (const pred of incomingPreds) {
+          const out = outputs.get(pred);
+          if (out === undefined) continue;
+          merged = merged === undefined ? out : meet(merged, out);
         }
+        input = merged === undefined ? new Map() : merged;
       }
       if (!sameFacts(input, inputs.get(block.id)!)) {
         inputs.set(block.id, input);
         changed = true;
       }
       const out = transferBlock(block, input, trackable, writable).out;
-      if (!sameFacts(out, outputs.get(block.id)!)) {
+      const previous = outputs.get(block.id);
+      if (previous === undefined || !sameFacts(out, previous)) {
         outputs.set(block.id, out);
         changed = true;
       }
@@ -308,17 +384,14 @@ export function propagateConstants(
   const handlers = handlerTargets(ir.blocks);
   const inputs = blockInputs(ir.blocks, trackable, writable, handlers);
 
-  // 第一遍：把可证明为常量的读取替换成字面量。
+  // 第一遍：折叠常量运算，并在落槽前把常量读取换成字面量。
   let blocks: BasicBlock[] = ir.blocks.map((block) => {
     const { instructions } = transferBlock(
       block,
       inputs.get(block.id)!,
       trackable,
       writable,
-      (instruction, facts) =>
-        facts.has(instruction.binding)
-          ? { op: "push-const", value: facts.get(instruction.binding)! }
-          : instruction,
+      true,
     );
     return { ...block, instructions };
   });

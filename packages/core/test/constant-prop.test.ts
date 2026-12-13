@@ -19,14 +19,42 @@ function opSequence(source: string): string[] {
 }
 
 describe("常量传播", () => {
-  it("常量读取被替换成字面量并融合成 binary-const", () => {
+  it("常量之间的运算折叠，变量与常量的运算保留更省的槽位形式", () => {
     const source = `function f(a) { const A = 7, B = 11; return a * A + B * B; }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
     const ops = opSequence(source);
-    // `B * B` 在编译期折叠为 121，`a * A` 融成 MUL_CONST。
-    expect(ops).toContain("binary-const");
-    const loads = ops.filter((op) => op === "load-local");
-    expect(loads).toHaveLength(1); // 只剩参数 a
+    // `B * B` 在编译期折叠为 121。
+    expect(module.constants).toContain(121);
+    // `a * A` 走 `mul-locals`：它只有一条指令，比「替换成常量再融成
+    // `load-local` + `binary-const`」少占 1 字节，所以单边常量的二元运算
+    // 刻意不做替换。
+    expect(ops).toContain("mul-locals");
+    expect(ops.filter((op) => op === "load-local")).toHaveLength(0);
     expect(runVM(source, "f", [3])).toBe(native(source, "f", [3]));
+  });
+
+  it("循环体内的常量运算同样被折叠", () => {
+    const source = `function f(n) {
+      const K = 3;
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        s = s + K * K;
+      }
+      return s;
+    }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    // 循环头的事实由预头块与回边合并而来；回边首轮尚未算出时若直接参与
+    // 合并，这里的 `K * K` 就永远折不掉。
+    expect(module.constants).toContain(9);
+    for (const n of [0, 1, 5]) {
+      expect(runVM(source, "f", [n])).toBe(native(source, "f", [n]));
+    }
   });
 
   it("循环体内的常量读取同样被传播", () => {

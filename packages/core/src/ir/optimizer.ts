@@ -11,7 +11,6 @@
  * 折叠仅在能安全复现 JS 语义时进行（对象比较、抛错情况一律跳过）。
  */
 
-import type { Constant } from "../backend/bytecode/container.js";
 import type {
   BasicBlock,
   BinaryOperator,
@@ -22,152 +21,9 @@ import type {
 } from "./nodes.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { stackEffect } from "./verifier.js";
+import { foldConstantBinary, isTruthyConstant } from "./fold.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
-
-/** 可作为运行时原生运算直接折叠的二元运算符。 */
-const FOLDABLE = new Set<BinaryOperator>([
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-  "**",
-  "&",
-  "|",
-  "^",
-  "<<",
-  ">>",
-  ">>>",
-  "<",
-  ">",
-  "<=",
-  ">=",
-  "==",
-  "!=",
-  "===",
-  "!==",
-]);
-
-const NO_FOLD = Symbol("no-fold");
-
-/** 常量的真值（用于消除常量条件分支）。 */
-function isTruthyConstant(value: Constant): boolean {
-  if (value === undefined || value === null || value === false) return false;
-  if (value === true) return true;
-  if (typeof value === "number") return value !== 0 && !Number.isNaN(value);
-  if (typeof value === "bigint") return value !== 0n;
-  if (typeof value === "string") return value.length > 0;
-  return true; // RegExp 等对象恒为真
-}
-
-/** 在编译期计算 `a op b`；无法安全折叠时返回 NO_FOLD。 */
-function foldBinary(
-  operator: BinaryOperator,
-  a: Constant,
-  b: Constant,
-): Constant | typeof NO_FOLD {
-  if (!FOLDABLE.has(operator)) return NO_FOLD;
-  // 对象（如 RegExp）的相等比较依赖引用，不在编译期折叠。
-  if (
-    (operator === "==" ||
-      operator === "!=" ||
-      operator === "===" ||
-      operator === "!==" ||
-      operator === "<" ||
-      operator === ">" ||
-      operator === "<=" ||
-      operator === ">=") &&
-    (typeof a === "object" || typeof b === "object")
-  ) {
-    return NO_FOLD;
-  }
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const x = a as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const y = b as any;
-    let result: unknown;
-    switch (operator) {
-      case "+":
-        result = x + y;
-        break;
-      case "-":
-        result = x - y;
-        break;
-      case "*":
-        result = x * y;
-        break;
-      case "/":
-        result = x / y;
-        break;
-      case "%":
-        result = x % y;
-        break;
-      case "**":
-        result = x ** y;
-        break;
-      case "&":
-        result = x & y;
-        break;
-      case "|":
-        result = x | y;
-        break;
-      case "^":
-        result = x ^ y;
-        break;
-      case "<<":
-        result = x << y;
-        break;
-      case ">>":
-        result = x >> y;
-        break;
-      case ">>>":
-        result = x >>> y;
-        break;
-      case "<":
-        result = x < y;
-        break;
-      case ">":
-        result = x > y;
-        break;
-      case "<=":
-        result = x <= y;
-        break;
-      case ">=":
-        result = x >= y;
-        break;
-      case "==":
-        // eslint-disable-next-line eqeqeq
-        result = x == y;
-        break;
-      case "!=":
-        // eslint-disable-next-line eqeqeq
-        result = x != y;
-        break;
-      case "===":
-        result = x === y;
-        break;
-      case "!==":
-        result = x !== y;
-        break;
-      default:
-        return NO_FOLD;
-    }
-    if (typeof result === "bigint") return result;
-    if (
-      typeof result === "number" ||
-      typeof result === "string" ||
-      typeof result === "boolean"
-    ) {
-      return result as Constant;
-    }
-    return NO_FOLD;
-  } catch {
-    // 例如 BigInt 与 Number 混合运算抛错：保留运行时语义，不折叠。
-    return NO_FOLD;
-  }
-}
 
 /** 单块内的指令级精简（可能多轮）。 */
 function simplifyBlock(
@@ -190,8 +46,12 @@ function simplifyBlock(
         next?.op === "push-const" &&
         third?.op === "binary"
       ) {
-        const folded = foldBinary(third.operator, current.value, next.value);
-        if (folded !== NO_FOLD) {
+        const folded = foldConstantBinary(
+          third.operator,
+          current.value,
+          next.value,
+        );
+        if (folded !== undefined) {
           output.push({ op: "push-const", value: folded });
           i += 2;
           changed = true;
@@ -201,8 +61,12 @@ function simplifyBlock(
 
       // `push-const a; binary-const op k` → `push-const (a op k)`
       if (current.op === "push-const" && next?.op === "binary-const") {
-        const folded = foldBinary(next.operator, current.value, next.value);
-        if (folded !== NO_FOLD) {
+        const folded = foldConstantBinary(
+          next.operator,
+          current.value,
+          next.value,
+        );
+        if (folded !== undefined) {
           output.push({ op: "push-const", value: folded });
           i += 1;
           changed = true;
