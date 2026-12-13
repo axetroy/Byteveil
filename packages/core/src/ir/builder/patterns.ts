@@ -571,10 +571,19 @@ export abstract class PatternBuilder extends BuilderBase {
     return out;
   }
 
-  /** 在循环体入口刷新 let/const 循环变量绑定。 */
+  /**
+   * 在循环体入口刷新 let/const 循环变量绑定。
+   *
+   * 换新 Cell 的唯一目的是让**此前创建的闭包**各自捕获本轮的值；没有嵌套函数
+   * 引用该绑定时，槽位身份不可观察，刷新纯属浪费。而运行时的一条
+   * `REFRESH_BINDING` 要复制整张 cells 数组并新建一枚 Cell，是循环热路径上最贵
+   * 的指令（`sum(n)` 基准里占约 25% 的执行时间）。所以只对捕获到的绑定发射。
+   */
   emitLoopFreshBindings(left: Node): void {
-    for (const binding of this.loopFreshBindings(left))
+    for (const binding of this.loopFreshBindings(left)) {
+      if (!this.analyzed.bindings.get(binding)?.captured) continue;
       this.emit({ op: "refresh-binding", binding });
+    }
   }
 
   /** 把栈顶值赋给 for-in/of 的循环变量。 */
