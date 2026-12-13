@@ -1031,6 +1031,47 @@ interface VMFrame {
 更是每轮循环都写，越「热」的对象复用越亏。**结论：不要池化热点写入的对象**，
 想降低调用开销只能减少字段数或减少指令，而不是减少分配次数。
 
+#### 11.2.2 函数句柄构造：让 `name` / `length` 在创建时正确
+
+`makeFunction` 原先在每个句柄末尾做两次 `Object.defineProperty`（`length`、`name`）。
+两者都是**不可写**的自有属性，重定义会走 V8 的慢路径，并把函数对象的 map 推成字典
+模式，此后每个字段写入（`functionId` / `environment` / `home` / `brand`…）都变贵。
+同一份 dist 打补丁交替测量（`makeAccumulators(50)` × 5000 轮，Node 26、复用执行器）：
+
+| 变体 | closure-capture |
+| --- | ---: |
+| 基线（两次 defineProperty） | 814 ms |
+| 只去掉 `length` | 780 ms（−4%） |
+| 只去掉 `name` | 770 ms（−5%） |
+| 两个都去掉 | 571 ms（−30%） |
+
+非线性：只去掉一个仍在做一次重定义，字典模式照样发生，只是少付一次；**必须两个都省**。
+
+做法是用**计算键定义属性**，让引擎在属性定义时按属性名做 `SetFunctionName`、按形参
+个数写 `length`；方法简写还天然没有 `[[Construct]]` 与自有 `prototype`：
+
+```ts
+const METHOD_WRAPPERS: readonly WrapperFactory[] = [
+  (n, i) => ({ [n]() { return i(this, arguments, undefined); } })[n], // 0 参
+  (n, i) => ({ [n](_a) { return i(this, arguments, undefined); } })[n], // 1 参
+  // …
+];
+```
+
+- 形参个数 0–4 查表；>4 时只补一次 `length`（`name` 已天然正确），仍不会落到两次重定义。
+- 包装器的形参表**只为 `length` 服务**：实参始终整包 `arguments` 转发，多传的参数不丢。
+- 描述符与原生逐位一致（`writable: false, enumerable: false, configurable: true`），
+  由 `test/function-handle-shape.test.ts` 对十种函数形态做差分（含 6 参回落、计算键名、
+  空名、生成器自有 `prototype`、`bind` 后 `length` 递减）。
+- 顺带把四个 flags 标记改为一次 `flags` 读取后按位判断（原来每个分支都重新查
+  `module.functions` 并调用 `isGenerator` / `isAsync`，最多 6 次调用），并删掉两个
+  从未被读取的重复字段（`__functionId` / `__environment`）。
+
+结果：`closure-capture` 770 → 614 ms（−20%），其余十一个场景无回退；`object-property-access`
+（14.9 → 9.0 ms）、`conditional-branch`（10.9 → 8.0 ms）、`recursive-fib`（2179 → 2021 ms）
+也小幅下降——所有句柄现在共享稳定的 map，`callee.functionId` / `callee.brand`
+这类字段读取不再落到慢对象上。
+
 ### 11.3 解释器骨架
 
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：

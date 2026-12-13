@@ -231,12 +231,19 @@ update-numeric; store-local` → `inc-local`）。
     写入都要付写屏障，比 bump 分配更贵；三种变体（帧+读取器+栈 / 只复用读取器+栈 /
     再复用环境+Cell）实测回退 0 ~ +6%，见 DESIGN §11.2.1。降低调用开销只能靠减少
     字段或减少指令，不能靠减少分配次数。
+  - **函数句柄构造「创建即正确」**：`makeFunction` 不再用 `Object.defineProperty`
+    写 `name` / `length`（两个不可写自有属性的重定义会把函数对象推成字典模式，之后
+    每个字段写入都变贵），改为用计算键定义属性 + 按形参个数查包装器工厂表；形参 >4
+    时才补一次 `length`。只去掉其中一个只快 5%，两个都去掉快 30%（closure-capture），
+    见 DESIGN §11.2.2。基准 `closure-capture` 770 → 614 ms（**−20%**），
+    `object-property-access` 14.9 → 9.0 ms、`conditional-branch` 10.9 → 8.0 ms。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
     主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
 - 当前整体水平（Node 26、5000 轮、`bench-suite`）：`arithmetic-sum` 减速比约
-  155× → 115–125×，基准总计 `slowdown` 15.88× → 14–15.7×；`sum` 载荷 218 B → 202 B。
-- 剩余空间：属性访问（779×）与深度递归（408×）等场景仍以分发与对象模型成本为主。
+  155× → 80–85×，基准总计 `slowdown` 15.88× → 11.2×；`sum` 载荷 218 B → 202 B。
+- 剩余空间：深度递归（335×）、`array-init`/`array-iteration`（250×）与
+  `recursive-fib`（373×）仍以分发与调用开销为主；属性访问已从 779× 降到 77×。
   属性访问曾尝试 `Object()` 装箱微优化，无稳定提升已回滚；再往下需要先有类型反馈
   才能做单态内联缓存，属于独立议题。
 - 预期：同步算术/变量密集型函数执行速度提升 **3–10×**，帧创建开销大幅下降；具体以 `benchmarks/` 基准为准。

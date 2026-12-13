@@ -25,8 +25,6 @@ export interface FunctionHandle {
   home?: object;
   /** 私有品牌。 */
   brand?: Value;
-  __functionId: number;
-  __environment?: EnvironmentRecord;
   length: number;
   name: string;
 }
