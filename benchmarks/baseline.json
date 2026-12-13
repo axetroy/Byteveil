@@ -1,87 +1,127 @@
 {
-  "generatedAt": "2026-12-13T12:25:39.309Z",
+  "generatedAt": "2026-12-13T12:59:01.348Z",
   "compileIters": 100,
   "runIters": 5000,
   "results": [
     {
       "name": "arithmetic-sum",
-      "compileMs": 0.1869,
+      "compileMs": 0.1211,
       "outputBytes": 206,
-      "nativeMs": 2.267,
-      "vmMs": 295.58,
-      "vmMad": 3.235,
-      "vmSamples": [335.601, 295.58, 292.345],
-      "slowdown": 130.37
+      "nativeMs": 2.192,
+      "vmMs": 285.609,
+      "vmMad": 4.994,
+      "vmSamples": [285.609, 278.31, 290.603],
+      "slowdown": 130.3
     },
     {
       "name": "object-property-access",
-      "compileMs": 0.1008,
+      "compileMs": 0.0818,
       "outputBytes": 212,
-      "nativeMs": 0.1,
-      "vmMs": 60.697,
-      "vmMad": 0.838,
-      "vmSamples": [59.859, 61.78, 60.697],
-      "slowdown": 607.58
+      "nativeMs": 0.105,
+      "vmMs": 55.995,
+      "vmMad": 0.219,
+      "vmSamples": [55.995, 58.915, 55.776],
+      "slowdown": 533.29
     },
     {
       "name": "array-sum",
-      "compileMs": 0.1074,
+      "compileMs": 0.0839,
       "outputBytes": 235,
-      "nativeMs": 0.333,
-      "vmMs": 152.343,
-      "vmMad": 1.048,
-      "vmSamples": [151.295, 163.046, 152.343],
-      "slowdown": 457.76
+      "nativeMs": 0.32,
+      "vmMs": 144.705,
+      "vmMad": 0.492,
+      "vmSamples": [144.705, 146.593, 144.213],
+      "slowdown": 452.06
     },
     {
       "name": "nested-loop",
-      "compileMs": 0.1522,
+      "compileMs": 0.1305,
       "outputBytes": 241,
-      "nativeMs": 5.972,
-      "vmMs": 989.13,
-      "vmMad": 15.927,
-      "vmSamples": [1018.434, 989.13, 973.203],
-      "slowdown": 165.63
+      "nativeMs": 6.003,
+      "vmMs": 970.188,
+      "vmMad": 8.804,
+      "vmSamples": [970.188, 961.384, 1009.072],
+      "slowdown": 161.61
     },
     {
       "name": "string-concat",
-      "compileMs": 0.0719,
+      "compileMs": 0.074,
       "outputBytes": 221,
-      "nativeMs": 1.728,
-      "vmMs": 95.363,
-      "vmMad": 1.685,
-      "vmSamples": [89.215, 97.049, 95.363],
-      "slowdown": 55.19
+      "nativeMs": 1.56,
+      "vmMs": 91.152,
+      "vmMad": 1.609,
+      "vmSamples": [89.543, 91.152, 94.55],
+      "slowdown": 58.43
     },
     {
       "name": "recursive-fib",
-      "compileMs": 0.068,
+      "compileMs": 0.059,
       "outputBytes": 210,
-      "nativeMs": 5.627,
-      "vmMs": 2212.952,
-      "vmMad": 94.024,
-      "vmSamples": [2344.231, 2118.928, 2212.952],
-      "slowdown": 393.29
+      "nativeMs": 5.552,
+      "vmMs": 2074.937,
+      "vmMad": 14.136,
+      "vmSamples": [2234.57, 2060.801, 2074.937],
+      "slowdown": 373.76
     },
     {
       "name": "conditional-branch",
-      "compileMs": 0.051,
+      "compileMs": 0.0379,
       "outputBytes": 186,
-      "nativeMs": 0.068,
-      "vmMs": 54.379,
-      "vmMad": 1.543,
-      "vmSamples": [55.922, 52.342, 54.379],
-      "slowdown": 796.18
+      "nativeMs": 0.071,
+      "vmMs": 51.173,
+      "vmMad": 0.265,
+      "vmSamples": [52.335, 50.907, 51.173],
+      "slowdown": 722.78
     },
     {
       "name": "logical-ops",
-      "compileMs": 0.0745,
+      "compileMs": 0.0666,
       "outputBytes": 211,
-      "nativeMs": 0.106,
-      "vmMs": 54.16,
-      "vmMad": 0.136,
-      "vmSamples": [54.025, 56.197, 54.16],
-      "slowdown": 512.88
+      "nativeMs": 0.085,
+      "vmMs": 52.571,
+      "vmMad": 0.116,
+      "vmSamples": [52.455, 55.243, 52.571],
+      "slowdown": 622.14
+    },
+    {
+      "name": "closure-capture",
+      "compileMs": 0.1992,
+      "outputBytes": 375,
+      "nativeMs": 2.227,
+      "vmMs": 818.884,
+      "vmMad": 1.18,
+      "vmSamples": [807.563, 818.884, 820.063],
+      "slowdown": 367.64
+    },
+    {
+      "name": "exception-throw",
+      "compileMs": 0.169,
+      "outputBytes": 365,
+      "nativeMs": 389.753,
+      "vmMs": 970.688,
+      "vmMad": 1.31,
+      "vmSamples": [970.688, 960.565, 971.998],
+      "slowdown": 2.49
+    },
+    {
+      "name": "deep-recursion",
+      "compileMs": 0.052,
+      "outputBytes": 216,
+      "nativeMs": 1.059,
+      "vmMs": 415.25,
+      "vmMad": 0.295,
+      "vmSamples": [412.667, 415.545, 415.25],
+      "slowdown": 392.15
+    },
+    {
+      "name": "array-iteration",
+      "compileMs": 0.1345,
+      "outputBytes": 453,
+      "nativeMs": 0.252,
+      "vmMs": 294.662,
+      "vmMad": 10.756,
+      "vmSamples": [330.146, 294.662, 283.906],
+      "slowdown": 1167.44
     }
   ]
 }

@@ -73,6 +73,53 @@ const scenarios = [
     fn: "check",
     args: [true, false],
   },
+  // 闭包捕获密集：每轮迭代创建捕获块内 let 的闭包，检验环境链 / Cell 分配。
+  // 曾暴露真实语义 bug（所有闭包共享最后一轮的值），修复后作为性能场景固化。
+  {
+    name: "closure-capture",
+    src: `function makeAccumulators(n) {
+      let total = 0;
+      const fns = [];
+      for (let i = 0; i < n; i++) {
+        let local = i;
+        fns.push(function(x) { local += x; total += local; return total; });
+      }
+      let s = 0;
+      for (let j = 0; j < fns.length; j++) s += fns[j](1);
+      return s;
+    }`,
+    fn: "makeAccumulators",
+    args: [50],
+  },
+  // 异常密集：循环内反复 throw / catch，检验异常表查找与处理器分派。
+  {
+    name: "exception-throw",
+    src: `function withExceptions(n) {
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        try { if (i % 2 === 0) throw new Error("boom"); s += i; }
+        catch (e) { s += 1; }
+        finally { s += 0; }
+      }
+      return s;
+    }`,
+    fn: "withExceptions",
+    args: [100],
+  },
+  // 深层调用：比 fib(12) 更侧重帧创建 / 操作数栈开销。
+  {
+    name: "deep-recursion",
+    src: `function countdown(n) { if (n <= 0) return 0; return 1 + countdown(n - 1); }`,
+    fn: "countdown",
+    args: [80],
+  },
+  // 迭代器协议：for...of 走 GET_ITERATOR / ITERATOR_STEP，与下标循环互补。
+  {
+    name: "array-iteration",
+    src: `function forOfSum(arr) { let s = 0; for (const x of arr) s += x; return s; }`,
+    fn: "forOfSum",
+    args: [Array.from({ length: 100 }, (_, i) => i)],
+  },
 ];
 
 /** 预热迭代（不计时），让 JIT 与 GC 进入稳态。 */
@@ -99,10 +146,15 @@ function mad(values) {
 
 // 门禁参数：绝对下限吸收极短场景的抖动；相对阈值用于稳定场景；
 // MAD 倍数把「本轮采样自身的噪声」计入容差。三者取最大值。
+// 门禁只抓「大幅回退」，不追求捕捉小幅波动：跨运行实测抖动可达 20–30%，
+// 3 轮采样不足以可靠区分 15% 的真实退化与环境噪声。阈值取 30% 是折中——
+// 仍能抓住 2× 级别的回退（如错误的指令实现），又不会每次 CI 都误报。
 const REGRESSION_ABS_FLOOR_MS = 2;
-const REGRESSION_REL = 0.15;
+const REGRESSION_REL = 0.3;
+const REGRESSION_REL_SHORT = 0.4; // 基线 < 100ms 的短场景抖动更大
+const SHORT_SCENARIO_MS = 100;
 const REGRESSION_MAD_MULT = 3;
-const SUSPICIOUS_REL = 0.1;
+const SUSPICIOUS_REL = 0.15;
 
 function benchScenario(scenario) {
   const { name, src, fn, args } = scenario;
@@ -250,9 +302,11 @@ async function main() {
         // 噪声带：本轮 MAD 与基线 MAD 取较大者，避免某一轮偶然的低噪声
         // 把正常抖动误判为回退。旧基线无 vmMad 时用当前 MAD。
         const noise = REGRESSION_MAD_MULT * Math.max(r.vmMad, b.vmMad ?? 0);
+        const rel =
+          b.vmMs < SHORT_SCENARIO_MS ? REGRESSION_REL_SHORT : REGRESSION_REL;
         const tolerance = Math.max(
           REGRESSION_ABS_FLOOR_MS, // 极短场景的绝对抖动下限
-          b.vmMs * REGRESSION_REL, // 稳定场景的相对阈值
+          b.vmMs * rel, // 按场景时长分段的相对阈值
           noise, // 采样噪声带
         );
         // 只增不减：VM 执行时间变慢才算回退（compileMs 微秒级噪声大，不参与）。
