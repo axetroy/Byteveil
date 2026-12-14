@@ -394,24 +394,27 @@ console.log(withDemo({ x: 1, y: 2 }));`,
   },
   {
     name: "class",
-    desc: labels.value.examples.cls,
+    desc: labels.value.examples.class,
     code: `// @virtualize
-class Point {
-  #x: number;
-  #y: number;
+function distance(x, y) {
+  class Point {
+    #x;
+    #y;
 
-  constructor(x: number, y: number) {
-    this.#x = x;
-    this.#y = y;
+    constructor(x, y) {
+      this.#x = x;
+      this.#y = y;
+    }
+
+    length() {
+      return Math.sqrt(this.#x * this.#x + this.#y * this.#y);
+    }
   }
 
-  distance() {
-    return Math.sqrt(this.#x * this.#x + this.#y * this.#y);
-  }
+  return new Point(x, y).length();
 }
 
-const p = new Point(3, 4);
-console.log("p.distance() =", p.distance());`,
+console.log("distance(3, 4) =", distance(3, 4));`,
   },
   {
     name: "host",
