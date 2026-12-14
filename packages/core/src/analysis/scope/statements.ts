@@ -238,7 +238,6 @@ export abstract class StatementScope extends ExpressionScope {
           ctx.currentScope,
         );
         ctx.analyzed.childByNode.set(node, child);
-        ctx.analyzed.children.push(child);
         return;
       }
 

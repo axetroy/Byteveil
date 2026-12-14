@@ -380,6 +380,23 @@ export interface FunctionIR {
   readonly nfe?: boolean;
   /** 是否为可创建映射 arguments 的简单参数列表（非严格、无解构/默认/rest）。 */
   readonly mappedArguments?: boolean;
+  /**
+   * 本函数体内是否创建了任何函数对象（嵌套函数 / 箭头 / 类方法与访问器 /
+   * 静态块 / 默认参数里的函数）。
+   *
+   * 为 false 时，本帧的环境记录不会被任何闭包持有：`MAKE_CLOSURE` 只在本函数
+   * 体内出现，没有创建点就没有持有者。运行时可据此选择更扁平的环境表示
+   * （见 DESIGN §11.2.10），字节码里对应 flags 位 128。
+   */
+  readonly hasNestedFunction?: boolean;
+  /**
+   * 本函数（含参数初始化）是否读取或写入属于祖先函数的绑定。
+   *
+   * 与 {@link hasNestedFunction} 正交：`function f(a) { return () => a }` 的
+   * f 有嵌套函数但不捕获外层，它的子函数两者皆是；`(() => x)` 只捕获外层。
+   * 目前只作为分析结果暴露，供帧 / 闭包表示改造与后续中端分析使用。
+   */
+  readonly capturesOuter?: boolean;
   /** 生成器函数 prologue（参数初始化）的指令数。非生成器为 0。 */
   readonly prologueInstructionCount: number;
 }

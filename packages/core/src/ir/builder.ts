@@ -8,8 +8,43 @@
  */
 
 import { asNode, field } from "../frontend/parser/ast-types.js";
+import type { AnalyzedFunction, ParamPattern } from "../analysis/scope.js";
 import { type FunctionIR } from "./nodes.js";
 import { StatementBuilder } from "./builder/statements.js";
+
+/** 参数 / 解构模式里是否出现指向祖先函数的赋值目标。 */
+function patternWritesOuter(pattern: ParamPattern | null | undefined): boolean {
+  if (!pattern) return false;
+  switch (pattern.kind) {
+    case "identifier":
+      return (pattern.depth ?? 0) > 0;
+    case "default":
+      return patternWritesOuter(pattern.left);
+    case "rest":
+      return patternWritesOuter(pattern.argument);
+    case "object":
+      return (
+        pattern.properties.some((p) => patternWritesOuter(p.value)) ||
+        patternWritesOuter(pattern.rest)
+      );
+    case "array":
+      return pattern.elements.some((element) => patternWritesOuter(element));
+    default:
+      return false;
+  }
+}
+
+/** 本函数（含参数初始化）是否读 / 写祖先函数的绑定。 */
+function capturesOuterScope(analyzed: AnalyzedFunction): boolean {
+  for (const ref of analyzed.references.values()) {
+    if (ref !== null && ref.depth > 0) return true;
+  }
+  if (analyzed.paramPatterns.some(patternWritesOuter)) return true;
+  for (const pattern of analyzed.declarationPatterns.values()) {
+    if (patternWritesOuter(pattern)) return true;
+  }
+  return false;
+}
 
 export class IRBuilder extends StatementBuilder {
   build(): FunctionIR {
@@ -38,6 +73,10 @@ export class IRBuilder extends StatementBuilder {
         this.analyzed.paramPatterns.every(
           (pattern) => pattern.kind === "identifier",
         ),
+      // 体内创建了任何函数对象 → 本帧环境可能被闭包持有（保守判定：不区分
+      // 闭包是否真的引用了本帧绑定，创建点本身即足以让环境逃逸）。
+      hasNestedFunction: this.analyzed.children.length > 0,
+      capturesOuter: capturesOuterScope(this.analyzed),
       prologueInstructionCount: this.prologueInstructionCount,
     };
   }

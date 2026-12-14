@@ -83,6 +83,9 @@ export abstract class FunctionScope extends ClassScope {
       classInfo: classInfo ?? parent?.analyzed.classInfo,
     };
     this.functions.push(analyzed);
+    // 直接子函数：这里集中登记，避免每个 analyzeFunction 调用点各自 push
+    // （类成员 / 静态块 / 构造器由类分析创建，曾经因此漏登记）。
+    parent?.analyzed.children.push(analyzed);
 
     const ctx: FuncContext = {
       id,

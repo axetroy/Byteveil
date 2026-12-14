@@ -35,7 +35,11 @@ export interface FunctionEntry {
   readonly codeOffset: number;
   /** 代码段内的字节长度。 */
   readonly codeLength: number;
-  /** 函数标志位（预留）。 */
+  /**
+   * 函数标志位（u8）：
+   * 1 async / 2 strict / 4 generator / 8 arrow / 16 derived / 32 nfe /
+   * 64 mappedArguments / 128 hasNestedFunction（体内创建嵌套函数，环境可能逃逸）。
+   */
   readonly flags: number;
   /** 生成器函数体起始偏移（prologue 之后的字节偏移）。非生成器为 0。 */
   readonly bodyOffset: number;

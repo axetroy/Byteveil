@@ -216,7 +216,6 @@ export abstract class ExpressionScope extends FunctionScope {
         // 类 heritage（extends）中的函数处于严格模式。
         if (ctx.inClassHeritage) child.strict = true;
         ctx.analyzed.childByNode.set(node, child);
-        ctx.analyzed.children.push(child);
         return;
       }
 
@@ -351,7 +350,7 @@ export abstract class ExpressionScope extends FunctionScope {
     );
     if (ctx.inClassHeritage) child.strict = true;
     ctx.analyzed.childByNode.set(fn, child);
-    ctx.analyzed.children.push(child);
+    // children 由 analyzeFunction 集中登记（见 functions.ts）。
   }
 
   visitArguments(args: unknown, ctx: FuncContext): void {

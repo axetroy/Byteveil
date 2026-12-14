@@ -115,7 +115,10 @@ export function compileFunctionIRs(
           (ir.arrow ? 8 : 0) |
           (ir.derived ? 16 : 0) |
           (ir.nfe ? 32 : 0) |
-          (ir.mappedArguments ? 64 : 0),
+          (ir.mappedArguments ? 64 : 0) |
+          // 128：本函数体内创建了嵌套函数，其环境可能被闭包持有（见
+          // FunctionIR.hasNestedFunction 与 DESIGN §11.2.10）。
+          (ir.hasNestedFunction ? 128 : 0),
       });
 
       const offsets = new Map<BlockId, { start: number; end: number }>();
