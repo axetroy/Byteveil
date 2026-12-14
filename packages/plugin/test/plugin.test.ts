@@ -2,7 +2,11 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { byteveilPlugin, type ByteveilPluginOptions } from "../src/index.js";
+import {
+  ByteveilWebpackPlugin,
+  byteveilPlugin,
+  type ByteveilPluginOptions,
+} from "../src/index.js";
 
 const PLAIN = "/* @virtualize */ function f(a){ return a + 1; }";
 const ITER = "/* @virtualize */ function f(a){ return [...a]; }";
@@ -239,6 +243,62 @@ describe("byteveil 插件：模块匹配", () => {
       byteveilPlugin({ test: () => true }).transform(PLAIN, id),
     ).toBeNull();
   });
+
+  it("自定义 include / exclude 决定匹配", () => {
+    expect(
+      byteveilPlugin({ include: [/\.ts$/] }).transform(PLAIN, "/src/a.ts"),
+    ).not.toBeNull();
+    expect(
+      byteveilPlugin({ include: [/\.ts$/] }).transform(PLAIN, "/src/a.js"),
+    ).toBeNull();
+    expect(
+      byteveilPlugin({ exclude: [/vendor/] }).transform(PLAIN, "/vendor/a.js"),
+    ).toBeNull();
+  });
+
+  it("自定义 test 仍受硬排除约束（虚拟模块 / 资源查询 / 运行时目录）", () => {
+    const seen: string[] = [];
+    const plugin = byteveilPlugin({
+      test: (id) => {
+        seen.push(id);
+        return true;
+      },
+    });
+    // 这三类必须始终跳过，自定义 test 不会被调用。
+    expect(plugin.transform(PLAIN, "\0virtual.js")).toBeNull();
+    expect(plugin.transform(PLAIN, "/src/a.js?raw")).toBeNull();
+    expect(
+      plugin.transform(PLAIN, "/app/node_modules/byteveil/dist/runtime.js"),
+    ).toBeNull();
+    expect(seen).toEqual([]);
+    // 其余路径交给自定义 test。
+    expect(plugin.transform(PLAIN, "/src/a.js")).not.toBeNull();
+    expect(seen).toEqual(["/src/a.js"]);
+  });
+
+  it("自定义 test 收到剥离查询串后的路径", () => {
+    const seen: string[] = [];
+    const plugin = byteveilPlugin({
+      test: (id) => {
+        seen.push(id);
+        return true;
+      },
+    });
+    plugin.transform(PLAIN, "/src/a.js?v=1712");
+    expect(seen).toEqual(["/src/a.js"]);
+  });
+
+  it("更多非源码资源查询同样跳过", () => {
+    for (const id of [
+      "/src/a.js?inline",
+      "/src/a.js?sharedworker",
+      "/src/a.js?commonjs-entry",
+      "/src/a.js?worker&x",
+      "/src/a.js?raw&x",
+    ]) {
+      expect(byteveilPlugin().transform(PLAIN, id)).toBeNull();
+    }
+  });
 });
 
 describe("byteveil 插件：产物约束", () => {
@@ -325,5 +385,43 @@ describe("byteveil 插件：配置类型", () => {
 
     expect([inline, bytecode, valid]).toHaveLength(3);
     expect(valid.seed).toBe(1);
+  });
+});
+
+describe("byteveil 插件：确定性产出", () => {
+  it("相同 seed 产出一致，不同 seed 产出不同", () => {
+    const a = byteveilPlugin({ seed: 42 }).transform(VIRTUALIZE, "/src/a.js");
+    const b = byteveilPlugin({ seed: 42 }).transform(VIRTUALIZE, "/src/a.js");
+    const c = byteveilPlugin({ seed: 7 }).transform(VIRTUALIZE, "/src/a.js");
+    expect(a?.code).toBe(b?.code);
+    expect(a?.code).not.toBe(c?.code);
+  });
+});
+
+describe("ByteveilWebpackPlugin", () => {
+  it("以 post 规则注册 loader，并把配置收敛为 loader options", () => {
+    const compiler: { options: { module?: { rules: unknown[] } } } = {
+      options: {},
+    };
+    new ByteveilWebpackPlugin({ seed: 1 }).apply(compiler as never);
+
+    const rules = compiler.options.module?.rules as {
+      enforce: string;
+      test: (id: string) => boolean;
+      use: { loader: string; options: Record<string, unknown> }[];
+    }[];
+    expect(rules).toHaveLength(1);
+    expect(rules[0]!.enforce).toBe("post");
+    expect(typeof rules[0]!.test).toBe("function");
+    expect(rules[0]!.test("/src/a.js")).toBe(true);
+    expect(rules[0]!.test("/app/node_modules/x/a.js")).toBe(false);
+    const use = rules[0]!.use[0]!;
+    expect(use.loader).toContain("loader.cjs");
+    // loader 收到的是收敛后的 obfuscate 选项（默认 annotated / module）。
+    expect(use.options).toMatchObject({
+      selection: "annotated",
+      format: "module",
+      seed: 1,
+    });
   });
 });
