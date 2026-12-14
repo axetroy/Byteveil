@@ -27,15 +27,30 @@ export function toUint8ArrayLiteral(bytes: Uint8Array): string {
   return `new Uint8Array([${parts.join(",")}])`;
 }
 
+/** 内嵌运行时包装的作用域变量名，`obfuscate()` 会加序号避让同名的全局引用。 */
+const INLINE_RUNTIME_VAR = "__bv_createRuntime";
+
+/** 开边界里变量名之后的固定尾巴：产者与定位函数共用，避免各写一份形状。 */
+const INLINE_RUNTIME_OPEN_TAIL = "=(function(){\n";
+
 /**
- * 内嵌运行时包装的**开边界**：`inlineRuntime: true` 时产物头部的 `__bv_createRuntime`
- * IIFE 开头。
+ * 内嵌运行时包装的**开边界**：`inlineRuntime: true` 时产物头部的 IIFE 开头。
  *
  * 与 {@link INLINE_RUNTIME_CLOSE} 一起由 `obfuscate()` 拼接，也供展示层（文档站
  * Playground）定位折叠。放在这里是为了让**产者与消费者共用一份形状**：运行时源码
  * 压缩后只剩这两处固定换行可以锚定，各自写一份正则必然漂。
  */
-export const INLINE_RUNTIME_OPEN = "var __bv_createRuntime=(function(){\n";
+export function inlineRuntimeOpen(name: string = INLINE_RUNTIME_VAR): string {
+  return `var ${name}${INLINE_RUNTIME_OPEN_TAIL}`;
+}
+
+/** 未避让时的默认开边界（变量名固定为 `__bv_createRuntime`）。 */
+export const INLINE_RUNTIME_OPEN = inlineRuntimeOpen();
+
+/** 变量名部分：允许 `obfuscate()` 加上的序号后缀。 */
+const INLINE_RUNTIME_VAR_PATTERN = new RegExp(
+  `^var ${INLINE_RUNTIME_VAR}\\d*$`,
+);
 
 /** 内嵌运行时包装的**闭边界**（IIFE 末尾 + 分号）。 */
 export const INLINE_RUNTIME_CLOSE = "\nreturn createRuntime;\n})();";
@@ -49,13 +64,13 @@ export const INLINE_RUNTIME_CLOSE = "\nreturn createRuntime;\n})();";
 export function inlineRuntimeRange(
   code: string,
 ): { start: number; end: number } | null {
-  const start = code.indexOf(INLINE_RUNTIME_OPEN);
-  if (start === -1) return null;
-  const close = code.indexOf(
-    INLINE_RUNTIME_CLOSE,
-    start + INLINE_RUNTIME_OPEN.length,
-  );
+  // 从闭边界往前找开边界：变量名可能被避让成 `__bv_createRuntime1`。
+  const close = code.indexOf(INLINE_RUNTIME_CLOSE);
   if (close === -1) return null;
+  const tail = code.lastIndexOf(INLINE_RUNTIME_OPEN_TAIL, close);
+  if (tail === -1) return null;
+  const start = code.lastIndexOf("\n", tail) + 1;
+  if (!INLINE_RUNTIME_VAR_PATTERN.test(code.slice(start, tail))) return null;
   return { start, end: close + INLINE_RUNTIME_CLOSE.length };
 }
 

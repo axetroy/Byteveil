@@ -180,6 +180,27 @@ describe("内联运行时 (inlineRuntime)", () => {
       expect(code.slice(range!.end)).toContain("__byteveil.call");
     });
 
+    it("运行时变量名避让同名全局引用后仍能定位", () => {
+      // 源码只引用（未声明）全局 __bv_createRuntime，产物不能遮蔽它。
+      const src = `
+        /* @virtualize */
+        function run(x) { return x + 1; }
+        const ref = __bv_createRuntime;
+      `;
+      const { code } = obfuscate(src, { inlineRuntime: true, runtimeSource });
+
+      expect(code).toContain("var __bv_createRuntime1=(function(){");
+      expect(code).toContain("const ref = __bv_createRuntime;");
+
+      const range = inlineRuntimeRange(code);
+      expect(range).not.toBeNull();
+      const segment = code.slice(range!.start, range!.end);
+      expect(segment.startsWith("var __bv_createRuntime1=(function(){")).toBe(
+        true,
+      );
+      expect(segment).toContain("function createRuntime()");
+    });
+
     it("未内嵌运行时返回 null", () => {
       const { code } = obfuscate(source, { runtimeSource });
       expect(inlineRuntimeRange(code)).toBeNull();

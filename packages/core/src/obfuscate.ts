@@ -22,7 +22,7 @@ import {
 import {
   assembleOutput,
   INLINE_RUNTIME_CLOSE,
-  INLINE_RUNTIME_OPEN,
+  inlineRuntimeOpen,
   toBytecodeLiteral,
   type OutputFormat,
 } from "./backend/output/bundle.js";
@@ -1092,9 +1092,10 @@ export function obfuscate(
     // 运行时源码包含顶层声明（如 VM 执行器 `run`），直接前置会与产物中
     // 生成的包装函数同名并导致覆盖 / 递归。将运行时封装在独立作用域中，
     // 只把 createRuntime 暴露到产物作用域，避免名称冲突。
+    // 这个变量也声明在用户模块里：源码引用同名全局时同样要避让。
+    createRuntimeRef = reserveName("__bv_createRuntime", usedNames);
     const stripped = stripExportStatements(options.runtimeSource);
-    inlinePrefix = `${INLINE_RUNTIME_OPEN}${stripped}${INLINE_RUNTIME_CLOSE}\n`;
-    createRuntimeRef = "__bv_createRuntime";
+    inlinePrefix = `${inlineRuntimeOpen(createRuntimeRef)}${stripped}${INLINE_RUNTIME_CLOSE}\n`;
   }
 
   // 同一份运行时实例只初始化一次：聚合模式下多个目标共享同一个实例。

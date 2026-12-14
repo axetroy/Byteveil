@@ -1058,8 +1058,9 @@ Runtime
 展示层也随之折叠：产物头部那段压缩运行时在 Playground 里被换成几行占位代码（说明体积
 与「复制 / 下载得到的仍是完整文本」），屏幕留给虚拟化后的业务代码。定位交给
 `inlineRuntimeRange()`（`byteveil` 导出），它与 `obfuscate()` 共用同一份形状常量
-（`INLINE_RUNTIME_OPEN` / `INLINE_RUNTIME_CLOSE`）——运行时压缩后只剩这两处固定换行
-可以锚定，两边各写一份正则必然漂。占位实现刻意 `throw`：把折叠片段复制出去试跑，得到
+（`inlineRuntimeOpen()` / `INLINE_RUNTIME_CLOSE`）——运行时压缩后只剩这两处固定换行
+可以锚定，两边各写一份正则必然漂。变量名可能被避让成 `__bv_createRuntime1`（源码
+引用了同名全局），所以定位函数只认名字部分而不认具体名字。占位实现刻意 `throw`：把折叠片段复制出去试跑，得到
 的是「这是展示层折叠」的解释，而不是 `Cannot read properties of undefined`。折叠只改
 显示，复制 / 下载取 `output` 原文；开关默认折叠，仅当产物真的内嵌运行时才出现。
 
