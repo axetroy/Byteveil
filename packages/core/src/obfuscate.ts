@@ -333,17 +333,12 @@ interface TargetBuild {
 /**
  * 递归收集绑定模式中的标识符（支持解构模式）。
  *
- * 传入 `nodes` 时会同时记下“绑定位置”的节点，后续遍历据此把它们与普通引用区分开。
+ * 只收集绑定名：默认值、计算键里的表达式由遍历当引用处理。
  */
-function collectBindingNames(
-  node: Node,
-  names: Set<string>,
-  nodes?: Set<Node>,
-): void {
+function collectBindingNames(node: Node, names: Set<string>): void {
   switch (node.type) {
     case "Identifier": {
       names.add(String(field(node, "name")));
-      nodes?.add(node);
       break;
     }
     case "ObjectPattern": {
@@ -354,10 +349,10 @@ function collectBindingNames(
           if (!p) continue;
           if (p.type === "RestElement") {
             const arg = asNode(field(p, "argument"));
-            if (arg) collectBindingNames(arg, names, nodes);
+            if (arg) collectBindingNames(arg, names);
           } else {
             const value = asNode(field(p, "value"));
-            if (value) collectBindingNames(value, names, nodes);
+            if (value) collectBindingNames(value, names);
           }
         }
       }
@@ -369,14 +364,14 @@ function collectBindingNames(
         for (const el of elements) {
           if (!el) continue;
           const e = asNode(el);
-          if (e) collectBindingNames(e, names, nodes);
+          if (e) collectBindingNames(e, names);
         }
       }
       break;
     }
     case "AssignmentPattern": {
       const left = asNode(field(node, "left"));
-      if (left) collectBindingNames(left, names, nodes);
+      if (left) collectBindingNames(left, names);
       break;
     }
     // MemberExpression、Literal 等不是绑定目标，忽略
@@ -443,8 +438,6 @@ function analyzeHostScopes(
   };
   const declared = new Set<string>();
   const imported = new Set<string>();
-  // 绑定位置的节点单独记：遍历时它们不是引用（不是全局名）。
-  const bindingNodes = new Set<Node>();
   const referenced = new Set<string>();
   const targetNodes = new Set<Node>(targets);
   const chainByTarget = new Map<Node, HostScope>();
@@ -458,7 +451,7 @@ function analyzeHostScopes(
     const node = asNode(value);
     if (!node) return;
     const names = new Set<string>();
-    collectBindingNames(node, names, bindingNodes);
+    collectBindingNames(node, names);
     for (const name of names) {
       scope.names.add(name);
       declared.add(name);
@@ -588,9 +581,9 @@ function analyzeHostScopes(
         return;
       }
       case "Identifier": {
-        // 绑定位置已经在 addPattern 里登记过，剩下的才算引用。
-        if (!bindingNodes.has(node))
-          referenced.add(String(field(node, "name")));
+        // 绑定位置的标识符也会走到这里，但它的名字已经进了 declared，
+        // 求 globalReferences 时会被差掉，所以不必单独记节点。
+        referenced.add(String(field(node, "name")));
         return;
       }
       default:
@@ -801,7 +794,7 @@ export function obfuscate(
   // （诊断）、以及每个目标位置真正可见的宿主绑定（拒绝判定）。
   const hostScopes = analyzeHostScopes(ast, candidates);
   // 顶层声明名：编译期判定 `delete name`、以及桥接用，不能混入别的名字。
-  const hostBindingNames = new Set(hostScopes.topLevel);
+  const hostBindingNames = hostScopes.topLevel;
   // 命名避让集合：辅助变量与运行时变量都在用户模块里声明，同名的全局引用会被
   // 我们遮蔽，所以除了顶层声明还要避开源码里引用却没声明的全局名。后续生成
   // 的名字会往这份里加，不会污染 hostBindingNames。
@@ -911,7 +904,6 @@ export function obfuscate(
   // 2. 外层函数内部：每次调用都有自己的绑定，模块体里无处安放（VM 也没有
   //    宿主词法环境），虚拟化必然出错，所以构建期拒绝，不再等到运行期才炸。
   const hostBindingMode = options.hostBindings ?? "bridge";
-  const topLevelNames = hostScopes.topLevel;
 
   let droppedByHostBindings = false;
   if (hostBindingMode !== "off") {
@@ -973,7 +965,7 @@ export function obfuscate(
   const bridgedNames = new Set<string>();
   for (const build of builds) {
     for (const name of build.unresolved) {
-      if (topLevelNames.has(name)) bridgedNames.add(name);
+      if (hostBindingNames.has(name)) bridgedNames.add(name);
     }
   }
   // 外部字节码拿不到未解析名，只能退回桥接全部 import（accessor 版仍比快照正确）。

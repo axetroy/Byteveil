@@ -40,12 +40,9 @@ const INLINE_RUNTIME_OPEN_TAIL = "=(function(){\n";
  * Playground）定位折叠。放在这里是为了让**产者与消费者共用一份形状**：运行时源码
  * 压缩后只剩这两处固定换行可以锚定，各自写一份正则必然漂。
  */
-export function inlineRuntimeOpen(name: string = INLINE_RUNTIME_VAR): string {
+export function inlineRuntimeOpen(name: string): string {
   return `var ${name}${INLINE_RUNTIME_OPEN_TAIL}`;
 }
-
-/** 未避让时的默认开边界（变量名固定为 `__bv_createRuntime`）。 */
-export const INLINE_RUNTIME_OPEN = inlineRuntimeOpen();
 
 /** 变量名部分：允许 `obfuscate()` 加上的序号后缀。 */
 const INLINE_RUNTIME_VAR_PATTERN = new RegExp(
