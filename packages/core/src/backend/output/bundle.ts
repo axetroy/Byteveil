@@ -27,6 +27,38 @@ export function toUint8ArrayLiteral(bytes: Uint8Array): string {
   return `new Uint8Array([${parts.join(",")}])`;
 }
 
+/**
+ * 内嵌运行时包装的**开边界**：`inlineRuntime: true` 时产物头部的 `__bv_createRuntime`
+ * IIFE 开头。
+ *
+ * 与 {@link INLINE_RUNTIME_CLOSE} 一起由 `obfuscate()` 拼接，也供展示层（文档站
+ * Playground）定位折叠。放在这里是为了让**产者与消费者共用一份形状**：运行时源码
+ * 压缩后只剩这两处固定换行可以锚定，各自写一份正则必然漂。
+ */
+export const INLINE_RUNTIME_OPEN = "var __bv_createRuntime=(function(){\n";
+
+/** 内嵌运行时包装的**闭边界**（IIFE 末尾 + 分号）。 */
+export const INLINE_RUNTIME_CLOSE = "\nreturn createRuntime;\n})();";
+
+/**
+ * 在产物文本中定位内嵌运行时段（含包装），返回其下标区间；未内嵌运行时返回 null。
+ *
+ * 给展示层折叠 / 体积归因用：这一段是机器代码（VM 解释器与解码器），产物里它可能
+ * 是压缩后的一整行，直接塞进编辑器既慢又淹没业务代码。
+ */
+export function inlineRuntimeRange(
+  code: string,
+): { start: number; end: number } | null {
+  const start = code.indexOf(INLINE_RUNTIME_OPEN);
+  if (start === -1) return null;
+  const close = code.indexOf(
+    INLINE_RUNTIME_CLOSE,
+    start + INLINE_RUNTIME_OPEN.length,
+  );
+  if (close === -1) return null;
+  return { start, end: close + INLINE_RUNTIME_CLOSE.length };
+}
+
 /** 拆分可选的 hashbang（#!...）与正文。 */
 function splitShebang(source: string): { shebang: string; body: string } {
   if (source.startsWith("#!")) {

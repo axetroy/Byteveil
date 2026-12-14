@@ -16,6 +16,8 @@ import {
 } from "./backend/output/source-patcher.js";
 import {
   assembleOutput,
+  INLINE_RUNTIME_CLOSE,
+  INLINE_RUNTIME_OPEN,
   toBytecodeLiteral,
   type OutputFormat,
 } from "./backend/output/bundle.js";
@@ -775,10 +777,7 @@ export function obfuscate(
     // 生成的包装函数同名并导致覆盖 / 递归。将运行时封装在独立作用域中，
     // 只把 createRuntime 暴露到产物作用域，避免名称冲突。
     const stripped = stripExportStatements(options.runtimeSource);
-    inlinePrefix = `var __bv_createRuntime=(function(){
-${stripped}
-return createRuntime;
-})();\n`;
+    inlinePrefix = `${INLINE_RUNTIME_OPEN}${stripped}${INLINE_RUNTIME_CLOSE}\n`;
     createRuntimeRef = "__bv_createRuntime";
   }
 

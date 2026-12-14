@@ -194,6 +194,7 @@ export { applyEdits } from "./backend/output/source-patcher.js";
 export type { SourceEdit } from "./backend/output/source-patcher.js";
 export {
   assembleOutput,
+  inlineRuntimeRange,
   toBytecodeLiteral,
   toUint8ArrayLiteral,
 } from "./backend/output/bundle.js";

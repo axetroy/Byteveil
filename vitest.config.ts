@@ -12,7 +12,12 @@ export default defineConfig({
   },
   test: {
     globalSetup: ["./tests/setup-build.ts"],
-    include: ["packages/*/test/**/*.test.ts", "tests/**/*.test.ts"],
+    include: [
+      "packages/*/test/**/*.test.ts",
+      "tests/**/*.test.ts",
+      // 文档站 Playground 的展示层工具（折叠内嵌运行时、体积格式化）就地测试。
+      "docs/.vitepress/theme/**/*.test.ts",
+    ],
     environment: "node",
     server: {
       deps: {

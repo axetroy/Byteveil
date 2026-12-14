@@ -12,6 +12,7 @@ import {
   compileFunctionNode,
   createRuntime,
   decode,
+  inlineRuntimeRange,
   obfuscate,
   serialize,
 } from "@byteveil/core";
@@ -151,6 +152,51 @@ describe("内联运行时 (inlineRuntime)", () => {
     expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
     const out = runInNode(code);
     expect(out).toContain("42");
+  });
+
+  /**
+   * 展示层（文档站 Playground）要折叠这段机器代码，靠 `inlineRuntimeRange()`
+   * 定位。形状只有产者知道，所以边界常量与定位函数都放在 `bundle.ts`，两边共用；
+   * 这几条用例把「产出的形状」和「定位结果」钉在一起。
+   */
+  describe("inlineRuntimeRange", () => {
+    const runtimeSource = `function createRuntime() {\n  return { call: () => 1 };\n}`;
+
+    it("定位到内嵌运行时段，且不含后面的业务代码", () => {
+      const { code } = obfuscate(source, {
+        inlineRuntime: true,
+        runtimeSource,
+      });
+      const range = inlineRuntimeRange(code);
+      expect(range).not.toBeNull();
+      const segment = code.slice(range!.start, range!.end);
+      expect(segment.startsWith("var __bv_createRuntime=(function(){")).toBe(
+        true,
+      );
+      expect(segment.endsWith("})();")).toBe(true);
+      expect(segment).toContain("function createRuntime()");
+      // 区间之后只剩调用点与业务代码。
+      expect(code.slice(range!.end)).toContain("__bv_createRuntime(");
+      expect(code.slice(range!.end)).toContain("__byteveil.call");
+    });
+
+    it("未内嵌运行时返回 null", () => {
+      const { code } = obfuscate(source, { runtimeSource });
+      expect(inlineRuntimeRange(code)).toBeNull();
+    });
+
+    it("折叠（替换区间）后产物结构与原文一致", () => {
+      const { code } = obfuscate(source, {
+        inlineRuntime: true,
+        runtimeSource,
+      });
+      const range = inlineRuntimeRange(code)!;
+      const folded = `${code.slice(0, range.start)}var __bv_createRuntime = 0;${code.slice(range.end)}`;
+      // 替换后已无包装边界（说明区间覆盖完整），业务代码原样保留。
+      expect(inlineRuntimeRange(folded)).toBeNull();
+      expect(folded).toContain("__byteveil.call");
+      expect(folded.length).toBeLessThan(code.length);
+    });
   });
 });
 
