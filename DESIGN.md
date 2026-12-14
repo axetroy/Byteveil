@@ -1350,6 +1350,50 @@ getter / Proxy 拦截、循环体内可能改上界，提升就会改变可观�
 倒序循环（`i > 0; i--`）暂不融合：需要 `delta = -1` 的指令族，而基准里没有这种
 形状，按需再加。
 
+#### 11.2.12 用 flags 128 做「惰性环境」：净零，回退（附下一步的合并方案）
+
+分析位落地后先试了最保守的用法：**帧入栈时不分配 EnvironmentRecord**，只有
+`flags & 128`（体内创建了嵌套函数）的帧立即建出，其余帧等到合成捕获点
+（`using` 的 dispose、类 / 方法句柄、箭头 home、模块级函数按名解析）才由
+`ensureEnvironment` 补建。`load-local` / `store-local` 改走 `frame.cells`，
+up-scope 解析从「创建闭包时捕获的环境」出发。
+
+这一版**必须**在帧上多一个 `captured` 字段（up-scope 的起点）。实测四种场景
+（独立进程、7 轮取 min、新旧 dist 交替）：
+
+| 场景 | 变化 |
+|---|---|
+| `closure-capture`（每轮 100 个闭包调用帧） | **−6%**（42.97 → 40.03 ms） |
+| `recursive-fib` | 打平（195.6–212.6 → 198.0–206.9 ms） |
+| 短函数顶层调用 | 打平 |
+| 深度递归 `countdown(80)` | **+4%**（47.4–48.6 → 49.1–50.8 ms） |
+| `nested-loop` | 打平 |
+
+省下的是一次对象分配，付出的是帧上多一个字段（19 → 20 个字段，帧对象更大、
+复制与 GC 压力上升）。这与 §11.2.1 的结论一致：**帧已经大到「加字段换少一次
+分配」正好打平**。净收益为零，已回退。
+
+不能简单地用 `frame.callee.environment` 顶替 `captured`：构造函数帧的
+`captured` 是类元数据里的 `ctorEnv`，与构造器句柄的 `environment` 并不总是
+同一个值（`buildClass` / `super()` 两条路径分开传），换掉会改变私有名与
+super 的环境链。
+
+**下一步的正确形态是把两个对象合成一个**，而不是「省一个、加一个字段」：
+
+```ts
+// 环境记录本身就是绑定槽位数组：元素即 Cell，parent 挂在数组上。
+class EnvironmentRecord extends BareArray<Cell> {
+  parent?: EnvironmentRecord;
+}
+```
+
+这样每帧只有一次分配（数组 + `parent` 一个命名属性），帧**不多任何字段**，
+`a[i]` 依旧走 PACKED 元素、不经 `[[Set]]`（原型链仍在 `BareArray.prototype`
+处截断），`REFRESH_BINDING` 直接换整个数组对象。代价是 113 处
+`frame.environment.cells[x]` 变成 `frame.environment[x]`，属于纯机械改动。
+按 `closure-capture` 的 −6% 推算，这一形态应能保住收益而不付 `countdown`
+的 +4%；未在本轮实施，留作下一步。
+
 
 ### 11.3 解释器骨架
 

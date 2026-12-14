@@ -290,6 +290,11 @@ update-numeric; store-local` → `inc-local`）。
     `nested-loop` −5%、`array-sum` −7%。第一版把 case 追加在 switch 末尾是负收益
     （`array-sum` 反而 +15%），移到 `INC_LOCAL` 附近后消失——V8 对大型 switch 的
     分支布局敏感，新增 opcode 必须贴着同类热指令放，见 DESIGN §11.2.11。
+  - **已证伪：用 flags 128 做「惰性环境」**（帧入栈不建 EnvironmentRecord，只在
+    合成捕获点 `ensureEnvironment` 补建）。需要帧上多一个 `captured` 字段做 up-scope
+    起点，实测 `closure-capture` −6% 但 `countdown(80)` +4%、其余打平，净收益为零，
+    已回退。下一步的正确形态是「环境记录即槽位数组」（`EnvironmentRecord extends
+BareArray<Cell>` + `parent` 属性），每帧一次分配且不多帧字段，见 DESIGN §11.2.12。
   - **已证伪：`stPush` 手工内联**。`--trace-turbo-inlining` 显示 `stPush` / `stPop` /
     `readU8` 早已被内联进 `step`，它们的占比是写入与边界检查本身，不是调用开销。
   - **已证伪：帧加 `cells` 字段**（`frame.cells[slot]` 取代 `frame.environment.cells[slot]`，
