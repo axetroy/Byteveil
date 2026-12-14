@@ -1406,9 +1406,11 @@ watch(
   source,
   (newVal) => {
     if (updatingFromEditor) return;
-    if (inputEditor?.getValue() !== newVal) {
+    // 编辑器可能还没创建（首次加载、从 URL hash 恢复示例），这时只需更新 source：
+    // 创建编辑器时直接拿当时的 source 作为初始文本。
+    if (inputEditor && inputEditor.getValue() !== newVal) {
       updatingFromSource = true;
-      inputEditor!.setValue(newVal);
+      inputEditor.setValue(newVal);
       updatingFromSource = false;
     }
     if (isLoadingExample) return;
