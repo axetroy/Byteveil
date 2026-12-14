@@ -131,6 +131,7 @@ Preceding loaders must therefore keep their output as ESM (for example babel's `
 - Only `format: "module"` (the default) is supported; passing `"iife"` throws, because bundlers need top-level `import` / `export`.
 - Virtualization happens in the `transform` / loader stage, so the source map is `null`. Verify the output in a test environment before release.
 - Compiler diagnostics become bundler warnings (`BYV101` native fallback, `BYV102` no candidates) instead of being dropped, and compile errors mention the module path.
+- When an annotated function references a module-level binding, the plugin emits a getter / setter bridge (`hostBindings`, default `"bridge"`). The output must stay in the same module scope as those declarations; splitting chunks or hoisting the declaration breaks the bridge. Bindings local to an enclosing function cannot be bridged: the build fails with `BYV108` (or keeps that function native when `fallback: "native"`).
 - Modules already rewritten by the plugin are detected and skipped, so registering the plugin twice will not double-virtualize.
 - A module that declares its own `createRuntime` binding makes the build fail: rename it so the plugin can inject the runtime.
 - `fallback: "native"` is useful for gradual adoption; the strict default (`error`) fails the build when a candidate cannot compile.

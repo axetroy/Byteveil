@@ -24,6 +24,7 @@
 - 函数：普通函数声明/表达式、箭头函数、默认参数、rest 参数、解构参数、`async/await`、生成器 `function*` / `yield` / `yield*`、异步生成器 `async function*`
 - 对象/类：对象/数组字面量（含展开）、成员读写、方法调用、`this`、`class`（`constructor` + 实例/静态方法、实例类字段、静态字段、`extends`/`super`、getter/setter、私有字段 / 私有方法 / 私有访问器、计算成员名 `[k]`、`static {}` 静态块）、`new`
 - 模块：静态 `import`（作为宿主全局）、`export`（保留）、`import.meta`、动态 `import()`
+- 外部变量：模块顶层的 `const` / `let` / `var` / `function` / `class` / `import` 绑定（通过 accessor 活桥接，见「16. 备注」）
 - 元属性：`new.target`
 - 其它：可选 catch 绑定、`debugger`（空操作）、模板字符串 / 标签模板、`#!` hashbang（解析层面）、ES2023–2025 宿主方法 / 类型（`at`、`Object.hasOwn`、`Array.fromAsync`、`Promise.withResolvers`、`Promise.try`、`Iterator` 助手、`Set` 集合运算、`Float16Array`、`RegExp.escape`、`Error.isError` 等按宿主 API 调用）
 
@@ -199,6 +200,7 @@
 - **动态代码**：`eval` / `Function` 构造器
 - **顶层**：`await`（VM 为函数入口模型，无模块顶层）
 - **提案 / 非标准**：装饰器、`import defer` / `import source` 等未进入 ECMAScript 标准的语法
+- **宿主函数作用域**：外层函数里的参数与局部变量（无法桥接，构建期报 `BYV108`；`fallback: "native"` 时保留原生）
 
 ## 15. 边界取舍说明
 
@@ -209,6 +211,7 @@
 
 ## 16. 备注
 
+- **宿主绑定桥接**：虚拟化函数引用到的模块顶层绑定会生成 getter / setter（`hostBindings: "bridge"`，默认），读写直达原绑定，`const` / `import` 的写入仍抛 `TypeError`。代价是产物必须与这些声明留在同一模块作用域，打包器拆 chunk 或提升声明后桥接会失效。引用外层函数局部变量时无法桥接（每次调用都有自己的绑定），构建期报 `BYV108`；`hostBindings: "off"` 退回旧行为，只发 `BYV107` 警告。
 - 本矩阵随实现更新；新增语法支持前，需先定义语义、实现编译 + Runtime、补差分测试并更新本文件。
 - 未列出的语法默认视为**不支持**。
 - 完整架构见 [架构概览](/guide/architecture) 与 [DESIGN.md](https://github.com/axetroy/Byteveil/blob/main/DESIGN.md)。

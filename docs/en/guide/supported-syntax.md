@@ -21,6 +21,7 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 - Functions: declarations / expressions, arrow functions, default / rest / destructured parameters, `async/await`, generators `function*` / `yield` / `yield*`, async generators
 - Objects / classes: object and array literals (including spread), member access, method calls, `this`, `class` (constructor, instance/static methods, fields, `extends`/`super`, getters/setters, private fields/methods/accessors, computed names, `static {}`), `new`
 - Modules: static `import` (as host globals), `export` (preserved), `import.meta`, dynamic `import()`
+- Outer variables: module-level `const` / `let` / `var` / `function` / `class` / `import` bindings (live accessor bridge, see Known limitations)
 - Meta: `new.target`
 - Other: optional catch binding, `debugger` (no-op), template / tagged templates, `#!` hashbang (parse level), ES2023–2025 host APIs
 - 🟡 `arguments`: no parameter aliasing
@@ -164,9 +165,11 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 
 ## Known limitations
 
-| Feature     | Limitation                                                        |
-| ----------- | ----------------------------------------------------------------- |
-| `arguments` | No parameter aliasing; `arguments[i]` is not linked to parameters |
+| Feature          | Limitation                                                                                                                                                                                                                                     |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `arguments`      | No parameter aliasing; `arguments[i]` is not linked to parameters                                                                                                                                                                              |
+| Host scope       | Module-level bindings are bridged with getters / setters (`hostBindings: "bridge"`, the default); bindings local to an enclosing function cannot be bridged and fail the build with `BYV108` (`fallback: "native"` keeps that function native) |
+| Bridge placement | The output must stay in the same module scope as the bridged declarations; moving it to another chunk breaks the bridge                                                                                                                        |
 
 ## Boundaries by design
 

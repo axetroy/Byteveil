@@ -131,6 +131,7 @@ byteveilPlugin({ selection: "auto" });
 - 只支持 `format: "module"`（默认），传入 `"iife"` 会直接报错：打包器需要保留顶层 `import` / `export`。
 - 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
 - 编译诊断会转成打包器 warning（`BYV101` 回退原生、`BYV102` 无候选），不会被静默丢弃；编译失败的错误信息包含模块路径。
+- 被标注函数引用模块顶层绑定时，插件生成 getter / setter 桥接（`hostBindings`，默认 `"bridge"`）。因此产物必须与这些声明留在同一模块作用域，拆 chunk 或提升声明会让桥接失效。引用外层函数里的局部变量时无法桥接，构建直接失败（`BYV108`；`fallback: "native"` 时保留原生）。
 - 已由插件改写过的模块会被识别并跳过，重复注册插件也不会二次虚拟化。
 - 模块若自带 `createRuntime` 绑定，插件无法注入运行时并会直接报错，请改名后再接入。
 - `fallback: "native"` 适合渐进式接入；严格模式（默认 `error`）会让无法编译的候选直接构建失败。

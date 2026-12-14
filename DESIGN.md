@@ -1696,7 +1696,12 @@ Build B:
 回退并定位失败者。目标函数子树里出现编译器不认识的节点类型时，
 在**解析器边界**就抛出携带 `BYV105` 诊断的 `ByteveilError`（区间指向第一个
 不受支持的节点），而不是等 IR builder 走到那一句才失败；`fallback: "native"`
-下同样按 `BYV101` 回退。默认 CLI `build` 输出
+下同样按 `BYV101` 回退。目标函数引用宿主作用域绑定时按 `hostBindings` 处理
+（默认 `"bridge"`）：模块顶层声明被编译成 getter / setter 活桥接（`BYV106`），
+读写直达原绑定，`const` / `import` 的写入与 TDZ 由宿主引擎报错，与原生一致；
+引用外层函数作用域里的绑定时无法桥接（每次调用都有自己的绑定），构建期以
+`BYV108` 拒绝，`fallback: "native"` 时只回退该目标并给出 `BYV101`；未桥接的
+同名声明给出 `BYV107` 警告。默认 CLI `build` 输出
 `format=module` 并写入运行时 import，产物可被打包器直接消费。
 
 `obfuscate` 返回 `{ code, diagnostics }`，不再计算或返回特性集合。运行时只有一个入口：
