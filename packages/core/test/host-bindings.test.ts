@@ -346,6 +346,28 @@ describe("宿主绑定桥接", () => {
     expect(typeof api.RuntimeRef).toBe("function");
   });
 
+  it("源码引用全局 __byteveil 时运行时实例改名", () => {
+    // 运行时实例变量同样在用户模块里声明，必须避开同名的全局引用。
+    const g = globalThis as Record<string, unknown>;
+    g.__byteveil = "host-runtime";
+    try {
+      const src = `
+        const K = 3;
+        /* @virtualize */
+        function f() { return K; }
+        const ref = __byteveil;
+      `;
+      const { code } = obfuscate(src, {});
+
+      expect(code).toContain("var __byteveil1=createRuntime(");
+      const api = load<{ f: () => number; ref: unknown }>(code, "{ f, ref }");
+      expect(api.f()).toBe(3);
+      expect(api.ref).toBe("host-runtime");
+    } finally {
+      delete g.__byteveil;
+    }
+  });
+
   it("源码自己声明 createRuntime 时不注入 import 与初始化", () => {
     const src = `
       function createRuntime() { return { run: () => 1 }; }
