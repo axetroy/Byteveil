@@ -141,6 +141,71 @@ describe("byteveil 插件：默认只虚拟化 @virtualize 标注的函数", () 
 
 const VIRTUALIZE = "/* @virtualize */ export function f(a) { return a + 1; }";
 
+describe("byteveil 插件：指令注释形式", () => {
+  // 注释解析由 core 的 resolveDirective 完成：正则 @(virtualize|native)\b
+  // 匹配注释正文（Acorn 已去掉分隔符），注释与函数之间只允许空白 / export。
+  // 以下用例固化「已支持但未显式覆盖」的注释写法，防止回归。
+  const annotate = (comment: string, decl = "function f(a){ return a + 1; }") =>
+    `${comment}\n${decl}`;
+
+  it("多行块注释中的 @virtualize 生效", () => {
+    const src = annotate("/*\n * @virtualize\n */");
+    expect(byteveilPlugin().transform(src, "/src/ml.js")?.code).toContain(
+      "__byteveil",
+    );
+  });
+
+  it("单行 JSDoc /** @virtualize */ 生效", () => {
+    const src = annotate("/** @virtualize */");
+    expect(byteveilPlugin().transform(src, "/src/jsdoc.js")?.code).toContain(
+      "__byteveil",
+    );
+  });
+
+  it("多行 JSDoc（含描述与 @param）中的 @virtualize 生效", () => {
+    const src = annotate(
+      "/**\n * Multiplies input.\n * @virtualize\n * @param {number} a\n */",
+    );
+    expect(byteveilPlugin().transform(src, "/src/jsdoc-ml.js")?.code).toContain(
+      "__byteveil",
+    );
+  });
+
+  it("行注释 // @virtualize 生效", () => {
+    const src = annotate("// @virtualize");
+    expect(byteveilPlugin().transform(src, "/src/line.js")?.code).toContain(
+      "__byteveil",
+    );
+  });
+
+  it("@virtualize 出现在描述文本中间也能识别", () => {
+    const src = annotate("/** Use @virtualize to protect this function. */");
+    expect(byteveilPlugin().transform(src, "/src/desc.js")?.code).toContain(
+      "__byteveil",
+    );
+  });
+
+  it("@virtualized（词边界不匹配）不触发改写", () => {
+    const src = annotate("/* @virtualized */");
+    expect(byteveilPlugin().transform(src, "/src/boundary.js")).toBeNull();
+  });
+
+  it("JSDoc 与 export 之间的间隙不影响归属", () => {
+    const src = annotate(
+      "/**\n * @virtualize\n */",
+      "export function f(a){ return a + 1; }",
+    );
+    expect(byteveilPlugin().transform(src, "/src/exported.js")?.code).toContain(
+      "__byteveil",
+    );
+  });
+
+  it("紧邻函数的 @native 覆盖更早的 @virtualize", () => {
+    const src = "// @virtualize\n/* @native */\nfunction f(a){ return a + 1; }";
+    expect(byteveilPlugin().transform(src, "/src/closest.js")).toBeNull();
+  });
+});
+
 describe("byteveil 插件：模块匹配", () => {
   it("剥离 Vite 缓存参数后仍然处理", () => {
     for (const id of [
