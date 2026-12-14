@@ -5,9 +5,9 @@ import { compile } from "@byteveil/core";
 import { expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `GET_PROP_LOCAL_CONST`：从局部槽位读常量键属性的融合。
+ * `GET_PROPERTY_LOCAL_CONST`：从局部槽位读常量键属性的融合。
  *
- * `obj.a` 原本是 `LOAD_LOCAL obj; GET_PROP_CONST a`（6 字节、两次分发），
+ * `obj.a` 原本是 `LOAD_LOCAL obj; GET_PROPERTY_CONST a`（6 字节、两次分发），
  * 融合后一条 5 字节指令，接收者不再绕操作数栈。运行时逐项保留展开形态的
  * 顺序：读槽（TDZ）→ null/undefined 检查 → 私有成员校验 → Reflect.get。
  */

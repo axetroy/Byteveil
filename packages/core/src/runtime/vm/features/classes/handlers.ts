@@ -77,14 +77,14 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
       throw new TypeError("Class extends value is not a constructor or null");
     }
   },
-  // GET_PRIV：读取实例私有字段。
+  // GET_PRIVATE：读取实例私有字段。
   66: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
     const receiver = stPop(frame);
     stPush(frame, readPrivateField(rt, frame.brand, pid, receiver));
   },
-  // SET_PRIV：写入实例私有字段。
+  // SET_PRIVATE：写入实例私有字段。
   67: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
@@ -92,7 +92,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const receiver = stPop(frame);
     writePrivateField(rt, frame.brand, pid, receiver, value);
   },
-  // GET_PRIV_STATIC
+  // GET_PRIVATE_STATIC
   68: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p68 = r.readOperand();
@@ -111,7 +111,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     stPush(frame, rt.privStatic[p68]);
   },
-  // INIT_PRIV_STATIC：类定义时安装静态私有字段。栈上为 [类对象, 值]，
+  // INIT_PRIVATE_STATIC：类定义时安装静态私有字段。栈上为 [类对象, 值]，
   // 类对象在类定义的局部绑定里（初始化器里可先 preventExtensions(类)），
   // 无法从运行帧品牌反推，所以由生成代码显式压栈。
   133: (ctx) => {
@@ -131,7 +131,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     rt.privStatic[pid] = value;
   },
-  // SET_PRIV_STATIC
+  // SET_PRIVATE_STATIC
   69: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const p69 = r.readOperand();
@@ -158,7 +158,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     rt.privStatic[p69] = value;
   },
-  // INIT_PRIV：初始化实例私有字段槽。
+  // INIT_PRIVATE：初始化实例私有字段槽。
   86: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
@@ -185,7 +185,7 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const receiver = stPop(frame);
     checkPrivateBrand(frame.brand, receiver, isStatic);
   },
-  // HAS_PRIV：`#x in obj` —— 对象不是对象时抛 TypeError，否则返回存在性布尔。
+  // HAS_PRIVATE：`#x in obj` —— 对象不是对象时抛 TypeError，否则返回存在性布尔。
   100: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();

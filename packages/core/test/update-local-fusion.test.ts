@@ -5,7 +5,7 @@ import { compile } from "@byteveil/core";
 import { expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `INC_LOCAL` / `DEC_LOCAL`：结果被丢弃的 `x++` / `x--`。
+ * `INCREMENT_LOCAL` / `DECREMENT_LOCAL`：结果被丢弃的 `x++` / `x--`。
  *
  * 语句位置的更新表达式原本是
  * `load-local; to-numeric; update-numeric; store-local`（4 条指令 8 字节），

@@ -7,7 +7,7 @@ import { expectVMMatchesNative } from "./helpers.js";
 /**
  * `*_ACCUM_LOCAL_INDEX`：索引元素累加融合（`s += arr[i]`）。
  *
- * 展开形态是 `LOAD_LOCAL2 s arr; LOAD_LOCAL i; GET_PROP; BINARY op;
+ * 展开形态是 `LOAD_LOCAL_PAIR s arr; LOAD_LOCAL i; GET_PROPERTY; BINARY op;
  * STORE_LOCAL s`（5 条、13 字节），融合后一条 7 字节指令。运行时顺序
  * 必须一致：读三槽（TDZ）→ 属性读取（含 getter / ToPropertyKey / 私有校验）
  * → 算术（可能 valueOf）→ target 的 constant / fnNameBinding / tdz → 写回。

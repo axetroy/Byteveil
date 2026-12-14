@@ -1970,7 +1970,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
 
     // [thisArg, tag]：成员标签保留接收者，其余 this 为 undefined。
     if (tag.type === "MemberExpression") {
-      // 保留接收者作为 this（GET_PROP 会消费对象与键）。
+      // 保留接收者作为 this（GET_PROPERTY 会消费对象与键）。
       this.compileExpression(asNode(field(tag, "object"))!);
       this.emit({ op: "dup" });
       this.compileComputedKey(tag);

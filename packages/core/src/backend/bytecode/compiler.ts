@@ -2,8 +2,8 @@
  * 字节码编译器：把一组 {@link FunctionIR} 编译为单个 {@link BytecodeModule}。
  *
  * M4 起一个模块可包含多个函数（父函数 + 嵌套闭包），共享常量池与代码段。
- * 局部变量 BindingId 映射为“环境单元索引”，depth>0 的访问编译为 LOAD_UP /
- * STORE_UP，嵌套函数编译为 MAKE_CLOSURE。
+ * 局部变量 BindingId 映射为“环境单元索引”，depth>0 的访问编译为 LOAD_UPVALUE /
+ * STORE_UPVALUE，嵌套函数编译为 MAKE_CLOSURE。
  */
 
 import type { BindingId } from "../../analysis/binding.js";
@@ -27,67 +27,79 @@ import type { BytecodeModule, OperandWidth, TargetWidth } from "./container.js";
 
 /** 比较运算符 → 融合后的「比较 + 为假短跳转」/「比较 + 为假长跳转」opcode。 */
 const COMPARE_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
-  "<": [OP.CMP_LT_LOCALS_SHORT, OP.CMP_LT_LOCALS],
-  ">": [OP.CMP_GT_LOCALS_SHORT, OP.CMP_GT_LOCALS],
-  "<=": [OP.CMP_LE_LOCALS_SHORT, OP.CMP_LE_LOCALS],
-  ">=": [OP.CMP_GE_LOCALS_SHORT, OP.CMP_GE_LOCALS],
-  "===": [OP.CMP_SEQ_LOCALS_SHORT, OP.CMP_SEQ_LOCALS],
-  "!==": [OP.CMP_SNE_LOCALS_SHORT, OP.CMP_SNE_LOCALS],
-  "==": [OP.CMP_EQ_LOCALS_SHORT, OP.CMP_EQ_LOCALS],
-  "!=": [OP.CMP_NE_LOCALS_SHORT, OP.CMP_NE_LOCALS],
+  "<": [OP.CMP_LESS_THAN_LOCALS_SHORT, OP.CMP_LESS_THAN_LOCALS],
+  ">": [OP.CMP_GREATER_THAN_LOCALS_SHORT, OP.CMP_GREATER_THAN_LOCALS],
+  "<=": [OP.CMP_LESS_EQUAL_LOCALS_SHORT, OP.CMP_LESS_EQUAL_LOCALS],
+  ">=": [OP.CMP_GREATER_EQUAL_LOCALS_SHORT, OP.CMP_GREATER_EQUAL_LOCALS],
+  "===": [OP.CMP_STRICT_EQUAL_LOCALS_SHORT, OP.CMP_STRICT_EQUAL_LOCALS],
+  "!==": [OP.CMP_STRICT_NOT_EQUAL_LOCALS_SHORT, OP.CMP_STRICT_NOT_EQUAL_LOCALS],
+  "==": [OP.CMP_LOOSE_EQUAL_LOCALS_SHORT, OP.CMP_LOOSE_EQUAL_LOCALS],
+  "!=": [OP.CMP_LOOSE_NOT_EQUAL_LOCALS_SHORT, OP.CMP_LOOSE_NOT_EQUAL_LOCALS],
 };
 
 /** 比较运算符 → 属性比较 + 为假跳转的「短 / 长」opcode 对。 */
 const COMPARE_PROP_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
-  "<": [OP.CMP_LT_LOCAL_PROP_SHORT, OP.CMP_LT_LOCAL_PROP],
-  ">": [OP.CMP_GT_LOCAL_PROP_SHORT, OP.CMP_GT_LOCAL_PROP],
-  "<=": [OP.CMP_LE_LOCAL_PROP_SHORT, OP.CMP_LE_LOCAL_PROP],
-  ">=": [OP.CMP_GE_LOCAL_PROP_SHORT, OP.CMP_GE_LOCAL_PROP],
-  "===": [OP.CMP_SEQ_LOCAL_PROP_SHORT, OP.CMP_SEQ_LOCAL_PROP],
-  "!==": [OP.CMP_SNE_LOCAL_PROP_SHORT, OP.CMP_SNE_LOCAL_PROP],
-  "==": [OP.CMP_EQ_LOCAL_PROP_SHORT, OP.CMP_EQ_LOCAL_PROP],
-  "!=": [OP.CMP_NE_LOCAL_PROP_SHORT, OP.CMP_NE_LOCAL_PROP],
+  "<": [OP.CMP_LESS_THAN_LOCAL_PROP_SHORT, OP.CMP_LESS_THAN_LOCAL_PROP],
+  ">": [OP.CMP_GREATER_THAN_LOCAL_PROP_SHORT, OP.CMP_GREATER_THAN_LOCAL_PROP],
+  "<=": [OP.CMP_LESS_EQUAL_LOCAL_PROP_SHORT, OP.CMP_LESS_EQUAL_LOCAL_PROP],
+  ">=": [
+    OP.CMP_GREATER_EQUAL_LOCAL_PROP_SHORT,
+    OP.CMP_GREATER_EQUAL_LOCAL_PROP,
+  ],
+  "===": [OP.CMP_STRICT_EQUAL_LOCAL_PROP_SHORT, OP.CMP_STRICT_EQUAL_LOCAL_PROP],
+  "!==": [
+    OP.CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT,
+    OP.CMP_STRICT_NOT_EQUAL_LOCAL_PROP,
+  ],
+  "==": [OP.CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT, OP.CMP_LOOSE_EQUAL_LOCAL_PROP],
+  "!=": [
+    OP.CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT,
+    OP.CMP_LOOSE_NOT_EQUAL_LOCAL_PROP,
+  ],
 };
 
 /** 升序循环回边：`slot += 1` 后属性比较 + 为假跳转的「短 / 长」opcode 对。 */
 const INC_COMPARE_PROP_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
-  "<": [OP.INC_CMP_LT_LOCAL_PROP_SHORT, OP.INC_CMP_LT_LOCAL_PROP],
-  "<=": [OP.INC_CMP_LE_LOCAL_PROP_SHORT, OP.INC_CMP_LE_LOCAL_PROP],
+  "<": [OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT, OP.INC_CMP_LESS_THAN_LOCAL_PROP],
+  "<=": [
+    OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT,
+    OP.INC_CMP_LESS_EQUAL_LOCAL_PROP,
+  ],
 };
 
 /** 升序循环回边（本地比较）：`slot += 1` 后槽位比较 + 为假跳转的 opcode 对。 */
 const INC_COMPARE_LOCALS_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
-  "<": [OP.INC_CMP_LT_LOCALS_SHORT, OP.INC_CMP_LT_LOCALS],
-  "<=": [OP.INC_CMP_LE_LOCALS_SHORT, OP.INC_CMP_LE_LOCALS],
+  "<": [OP.INC_CMP_LESS_THAN_LOCALS_SHORT, OP.INC_CMP_LESS_THAN_LOCALS],
+  "<=": [OP.INC_CMP_LESS_EQUAL_LOCALS_SHORT, OP.INC_CMP_LESS_EQUAL_LOCALS],
 };
 
 /** 算术运算符 → 累加（读改写同槽）opcode。 */ const ACCUM_OPCODE: Record<
   AccumOperator,
   Opcode
 > = {
-  "+": OP.ADD_ACCUM_LOCAL,
-  "-": OP.SUB_ACCUM_LOCAL,
-  "*": OP.MUL_ACCUM_LOCAL,
-  "/": OP.DIV_ACCUM_LOCAL,
-  "%": OP.MOD_ACCUM_LOCAL,
+  "+": OP.ADD_ACCUMULATE_LOCAL,
+  "-": OP.SUB_ACCUMULATE_LOCAL,
+  "*": OP.MUL_ACCUMULATE_LOCAL,
+  "/": OP.DIV_ACCUMULATE_LOCAL,
+  "%": OP.MOD_ACCUMULATE_LOCAL,
 };
 
 /** 算术运算符 → 常量累加（右操作数为常量池项）opcode。 */
 const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
-  "+": OP.ADD_CONST_ACCUM_LOCAL,
-  "-": OP.SUB_CONST_ACCUM_LOCAL,
-  "*": OP.MUL_CONST_ACCUM_LOCAL,
-  "/": OP.DIV_CONST_ACCUM_LOCAL,
-  "%": OP.MOD_CONST_ACCUM_LOCAL,
+  "+": OP.ADD_CONST_ACCUMULATE_LOCAL,
+  "-": OP.SUB_CONST_ACCUMULATE_LOCAL,
+  "*": OP.MUL_CONST_ACCUMULATE_LOCAL,
+  "/": OP.DIV_CONST_ACCUMULATE_LOCAL,
+  "%": OP.MOD_CONST_ACCUMULATE_LOCAL,
 };
 
 /** 算术运算符 → 索引元素累加 opcode。 */
 const ACCUM_INDEX_OPCODE: Record<AccumOperator, Opcode> = {
-  "+": OP.ADD_ACCUM_LOCAL_INDEX,
-  "-": OP.SUB_ACCUM_LOCAL_INDEX,
-  "*": OP.MUL_ACCUM_LOCAL_INDEX,
-  "/": OP.DIV_ACCUM_LOCAL_INDEX,
-  "%": OP.MOD_ACCUM_LOCAL_INDEX,
+  "+": OP.ADD_ACCUMULATE_LOCAL_INDEX,
+  "-": OP.SUB_ACCUMULATE_LOCAL_INDEX,
+  "*": OP.MUL_ACCUMULATE_LOCAL_INDEX,
+  "/": OP.DIV_ACCUMULATE_LOCAL_INDEX,
+  "%": OP.MOD_ACCUMULATE_LOCAL_INDEX,
 };
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {

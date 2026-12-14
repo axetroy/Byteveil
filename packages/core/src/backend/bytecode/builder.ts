@@ -244,14 +244,14 @@ export class BytecodeBuilder {
   }
   /** 全局代码顶层词法声明：名字常量索引 + 槽位（复用 depth-index 编码）。 */
   declareGlobalLex(name: string, slot: number): this {
-    this.emit(OP.DECLARE_GLOBAL_LEX);
+    this.emit(OP.DECLARE_GLOBAL_LEXICAL);
     this.emitOperand(this.addConstant(name));
     this.emitOperand(slot);
     return this;
   }
   /** CopyDataProperties：弹出 count 个排除键与源对象，压入新对象。 */
   copyDataExcluded(count: number): this {
-    this.emit(OP.COPY_DATA_EXCLUDED);
+    this.emit(OP.COPY_DATA_PROPERTIES_EXCLUDED);
     this.emitOperand(count);
     return this;
   }
@@ -266,26 +266,26 @@ export class BytecodeBuilder {
     return this;
   }
   setGlobalRef(name: string): this {
-    this.emit(OP.SET_GLOBAL_REF);
+    this.emit(OP.SET_GLOBAL_REFERENCE);
     this.emitOperand(this.addConstant(name));
     return this;
   }
   setProtoLiteral(): this {
-    this.emit(OP.SET_PROTO_LITERAL);
+    this.emit(OP.SET_PROTOTYPE_LITERAL);
     return this;
   }
   getProp(): this {
-    this.emit(OP.GET_PROP);
+    this.emit(OP.GET_PROPERTY);
     return this;
   }
   getPropConst(key: Constant): this {
-    this.emit(OP.GET_PROP_CONST);
+    this.emit(OP.GET_PROPERTY_CONST);
     this.emitOperand(this.addConstant(key));
     return this;
   }
   /** 从局部槽位读常量键属性：`[op][slot][keyIndex]`。 */
   getPropLocalConst(slot: number, keyIndex: number): this {
-    this.emit(OP.GET_PROP_LOCAL_CONST);
+    this.emit(OP.GET_PROPERTY_LOCAL_CONST);
     this.emitOperand(slot);
     this.emitOperand(keyIndex);
     return this;
@@ -297,7 +297,7 @@ export class BytecodeBuilder {
     return this;
   }
   loadLocal2(first: number, second: number): this {
-    this.emit(OP.LOAD_LOCAL2);
+    this.emit(OP.LOAD_LOCAL_PAIR);
     this.emitOperand(first);
     this.emitOperand(second);
     return this;
@@ -389,7 +389,7 @@ export class BytecodeBuilder {
     return this;
   }
   setProp(): this {
-    this.emit(OP.SET_PROP);
+    this.emit(OP.SET_PROPERTY);
     return this;
   }
   dup(): this {
@@ -426,7 +426,7 @@ export class BytecodeBuilder {
   }
   /** 栈 [base, key] → [propertyKey]：base 为空时抛 TypeError。 */
   prepareRefKey(): this {
-    this.emit(OP.PREPARE_REF_KEY);
+    this.emit(OP.PREPARE_REFERENCE_KEY);
     return this;
   }
   toNumeric(): this {
@@ -434,12 +434,12 @@ export class BytecodeBuilder {
     return this;
   }
   updateNumeric(delta: 1 | -1): this {
-    this.emit(delta === 1 ? OP.INC_NUMERIC : OP.DEC_NUMERIC);
+    this.emit(delta === 1 ? OP.INCREMENT_NUMERIC : OP.DECREMENT_NUMERIC);
     return this;
   }
   /** 结果被丢弃的槽位自增/自减（`for (…; i++)` 的融合形式）。 */
   incLocal(slot: number, delta: 1 | -1): this {
-    this.emit(delta === 1 ? OP.INC_LOCAL : OP.DEC_LOCAL);
+    this.emit(delta === 1 ? OP.INCREMENT_LOCAL : OP.DECREMENT_LOCAL);
     this.emitOperand(slot);
     return this;
   }
@@ -508,35 +508,35 @@ export class BytecodeBuilder {
     return this;
   }
   strictEq(): this {
-    this.emit(OP.STRICT_EQ);
+    this.emit(OP.EQUAL_STRICT);
     return this;
   }
   strictNeq(): this {
-    this.emit(OP.STRICT_NEQ);
+    this.emit(OP.NOT_EQUAL_STRICT);
     return this;
   }
   eq(): this {
-    this.emit(OP.EQ);
+    this.emit(OP.EQUAL_LOOSE);
     return this;
   }
   neq(): this {
-    this.emit(OP.NEQ);
+    this.emit(OP.NOT_EQUAL_LOOSE);
     return this;
   }
   lt(): this {
-    this.emit(OP.LT);
+    this.emit(OP.LESS_THAN);
     return this;
   }
   gt(): this {
-    this.emit(OP.GT);
+    this.emit(OP.GREATER_THAN);
     return this;
   }
   lte(): this {
-    this.emit(OP.LTE);
+    this.emit(OP.LESS_EQUAL);
     return this;
   }
   gte(): this {
-    this.emit(OP.GTE);
+    this.emit(OP.GREATER_EQUAL);
     return this;
   }
   loadThis(): this {
@@ -598,13 +598,13 @@ export class BytecodeBuilder {
     return this;
   }
   loadUp(depth: number, binding: number): this {
-    this.emit(OP.LOAD_UP);
+    this.emit(OP.LOAD_UPVALUE);
     this.emitOperand(depth);
     this.emitOperand(binding);
     return this;
   }
   storeUp(depth: number, binding: number): this {
-    this.emit(OP.STORE_UP);
+    this.emit(OP.STORE_UPVALUE);
     this.emitOperand(depth);
     this.emitOperand(binding);
     return this;
@@ -635,40 +635,40 @@ export class BytecodeBuilder {
     return this;
   }
   loadHome(): this {
-    this.emit(OP.LOAD_HOME);
+    this.emit(OP.LOAD_HOME_OBJECT);
     return this;
   }
   getProto(): this {
-    this.emit(OP.GET_PROTO);
+    this.emit(OP.GET_PROTOTYPE);
     return this;
   }
   getPriv(priv: number): this {
-    this.emit(OP.GET_PRIV);
+    this.emit(OP.GET_PRIVATE);
     this.emitOperand(priv);
     return this;
   }
   setPriv(priv: number): this {
-    this.emit(OP.SET_PRIV);
+    this.emit(OP.SET_PRIVATE);
     this.emitOperand(priv);
     return this;
   }
   initPriv(priv: number): this {
-    this.emit(OP.INIT_PRIV);
+    this.emit(OP.INIT_PRIVATE);
     this.emitOperand(priv);
     return this;
   }
   getPrivStatic(priv: number): this {
-    this.emit(OP.GET_PRIV_STATIC);
+    this.emit(OP.GET_PRIVATE_STATIC);
     this.emitOperand(priv);
     return this;
   }
   setPrivStatic(priv: number): this {
-    this.emit(OP.SET_PRIV_STATIC);
+    this.emit(OP.SET_PRIVATE_STATIC);
     this.emitOperand(priv);
     return this;
   }
   initPrivStatic(priv: number): this {
-    this.emit(OP.INIT_PRIV_STATIC);
+    this.emit(OP.INIT_PRIVATE_STATIC);
     this.emitOperand(priv);
     return this;
   }
@@ -742,12 +742,12 @@ export class BytecodeBuilder {
     return this;
   }
   markConst(slot: number): this {
-    this.emit(OP.MAKE_CONST);
+    this.emit(OP.MARK_CONSTANT_BINDING);
     this.emitOperand(slot);
     return this;
   }
   hasPriv(priv: number): this {
-    this.emit(OP.HAS_PRIV);
+    this.emit(OP.HAS_PRIVATE);
     this.emitOperand(priv);
     return this;
   }
@@ -761,7 +761,7 @@ export class BytecodeBuilder {
     return this;
   }
   markTdz(binding: number): this {
-    this.emit(OP.MARK_TDZ);
+    this.emit(OP.MARK_TEMPORAL_DEAD_ZONE);
     this.emitOperand(binding);
     return this;
   }
@@ -771,7 +771,7 @@ export class BytecodeBuilder {
     return this;
   }
   initFnName(slot: number): this {
-    this.emit(OP.INIT_FN_NAME);
+    this.emit(OP.INIT_FUNCTION_NAME);
     this.emitOperand(slot);
     return this;
   }
@@ -785,7 +785,7 @@ export class BytecodeBuilder {
     return this;
   }
   loadDynamicHome(): this {
-    this.emit(OP.LOAD_DYNAMIC_HOME);
+    this.emit(OP.LOAD_DYNAMIC_HOME_OBJECT);
     return this;
   }
   getIterator(): this {
@@ -846,31 +846,31 @@ export class BytecodeBuilder {
     return this;
   }
   bitAnd(): this {
-    this.emit(OP.BIT_AND);
+    this.emit(OP.BITWISE_AND);
     return this;
   }
   bitOr(): this {
-    this.emit(OP.BIT_OR);
+    this.emit(OP.BITWISE_OR);
     return this;
   }
   bitXor(): this {
-    this.emit(OP.BIT_XOR);
+    this.emit(OP.BITWISE_XOR);
     return this;
   }
   shl(): this {
-    this.emit(OP.SHL);
+    this.emit(OP.SHIFT_LEFT);
     return this;
   }
   shr(): this {
-    this.emit(OP.SHR);
+    this.emit(OP.SHIFT_RIGHT);
     return this;
   }
   ushr(): this {
-    this.emit(OP.USHR);
+    this.emit(OP.SHIFT_RIGHT_UNSIGNED);
     return this;
   }
   bitNot(): this {
-    this.emit(OP.BIT_NOT);
+    this.emit(OP.BITWISE_NOT);
     return this;
   }
   instanceof_(): this {
@@ -894,7 +894,7 @@ export class BytecodeBuilder {
     return this;
   }
   neg(): this {
-    this.emit(OP.NEG);
+    this.emit(OP.NEGATE);
     return this;
   }
   jump(label: string): this {

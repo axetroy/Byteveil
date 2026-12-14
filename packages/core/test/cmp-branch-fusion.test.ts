@@ -8,7 +8,7 @@ import { expectVMThrows, expectVMMatchesNative } from "./helpers.js";
  * `CMP_*_LOCALS`：两个槽位比较 + 「为假则跳转」。
  *
  * 循环条件 `i < n` 原本是
- * `LOAD_LOCAL2 a b; LT; JUMP_IF_FALSE_SHORT`（6 字节、三次分发），优化器把
+ * `LOAD_LOCAL_PAIR a b; LESS_THAN; JUMP_IF_FALSE_SHORT`（6 字节、三次分发），优化器把
  * 比较与条件跳转融进一条指令（4 字节、一次分发）。融合跨越了终结符：比较结果
  * 不再上栈，条件跳转挂在指令自己身上，终结符只剩「比较为真」那一半的控制流。
  *

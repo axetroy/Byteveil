@@ -8,7 +8,7 @@ import { expectVMMatchesNative } from "./helpers.js";
  * `CMP_*_LOCAL_PROP_CONST`：局部槽位与另一个槽位的常量键属性比较 + 条件跳转。
  *
  * `for (let i = 0; i < arr.length; i++)` 的条件原本是
- * `LOAD_LOCAL2 i arr; GET_PROP_CONST length; BINARY <` + `branch`
+ * `LOAD_LOCAL_PAIR i arr; GET_PROPERTY_CONST length; BINARY <` + `branch`
  * （4 条指令、7 字节以上），融合后是一条带出边的指令。属性读取仍在运行时
  * 完成（可能是 getter），比较照搬 JS 原生运算符语义。
  */

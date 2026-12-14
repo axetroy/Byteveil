@@ -62,11 +62,11 @@ describe("逻辑指令集格式契约", () => {
     expect(instructionSize(OP.DUP)).toBe(1);
     expect(instructionSize(OP.JUMP)).toBe(5);
     expect(instructionSize(OP.JUMP_SHORT)).toBe(2);
-    expect(instructionSize(OP.CMP_LT_LOCALS)).toBe(9);
-    expect(instructionSize(OP.CMP_LT_LOCALS_SHORT)).toBe(6);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS)).toBe(9);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS_SHORT)).toBe(6);
     // 操作数宽度收窄到 1 字节后按形状整体变小。
     expect(instructionSize(OP.LOAD_LOCAL, 4, 1)).toBe(2);
-    expect(instructionSize(OP.CMP_LT_LOCALS, 2, 1)).toBe(5);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 2, 1)).toBe(5);
     expect(instructionSize(999)).toBe(-1);
   });
 

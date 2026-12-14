@@ -75,7 +75,7 @@ describe("解释器：条件分支", () => {
 });
 
 describe("解释器：比较与逻辑", () => {
-  it("STRICT_EQ 与 NOT", () => {
+  it("EQUAL_STRICT 与 NOT", () => {
     const result = run(
       (b) => {
         b.beginFunction({ paramCount: 2 });

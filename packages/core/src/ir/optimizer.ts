@@ -148,7 +148,7 @@ function simplifyBlock(
 
       // `load-local a; get-property-const k` → `get-property-local-const a k`
       //
-      // `obj.a` 的固定形状：两次分发（LOAD_LOCAL + GET_PROP_CONST）合成一条，
+      // `obj.a` 的固定形状：两次分发（LOAD_LOCAL + GET_PROPERTY_CONST）合成一条，
       // 接收者不再绕操作数栈。读槽的 TDZ 检查与属性读取的私有成员校验都留在
       // 运行时，顺序与展开完全一致。
       if (current.op === "load-local" && next?.op === "get-property-const") {
@@ -314,7 +314,7 @@ function simplifyBlock(
       // → `accum-local-index-local s arr i op`
       //
       // `s += arr[i]` 的固定形状：属性读取 + 算术 + 回写，原本 5 条指令
-      // （LOAD_LOCAL2 5B + LOAD_LOCAL 3B + GET_PROP 1B + BINARY 1B +
+      // （LOAD_LOCAL_PAIR 5B + LOAD_LOCAL 3B + GET_PROPERTY 1B + BINARY 1B +
       // STORE_LOCAL 3B）合成一条 7B 指令，少三次分发且中间值不入栈。
       // 运行时照搬展开顺序：读三槽 TDZ → 属性读取（含 getter / 私有校验）→
       // 算术（可能 valueOf）→ 目标槽检查 → 写回。

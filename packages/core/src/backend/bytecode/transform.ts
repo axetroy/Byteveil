@@ -99,7 +99,7 @@ export function permuteConstantPool(
         );
       }
       writeOperand(code, pos + 1, newIndex, module.operandWidth);
-    } else if (op === OP.DECLARE_GLOBAL_LEX) {
+    } else if (op === OP.DECLARE_GLOBAL_LEXICAL) {
       // 第一个操作数是名字索引（第二个是槽位，不参与常量池）。
       const oldIndex = readOperand(code, pos + 1, module.operandWidth);
       const newIndex = oldToNew[oldIndex];

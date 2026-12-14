@@ -143,7 +143,7 @@ const f = function foo() {
 
 NFE 的名称绑定仅在函数自身作用域内可见，外部无法通过名称访问。严格模式下对名称赋值会抛出 `TypeError`，非严格模式下静默忽略。
 
-Byteveil 在编译期会为 NFE 的名称创建一个单独的绑定槽位，并在函数入口时用 `INIT_FN_NAME` 指令将当前函数句柄写入该槽位，实现与原生 JavaScript 一致的名称引用语义。
+Byteveil 在编译期会为 NFE 的名称创建一个单独的绑定槽位，并在函数入口时用 `INIT_FUNCTION_NAME` 指令将当前函数句柄写入该槽位，实现与原生 JavaScript 一致的名称引用语义。
 
 ### 差分测试 (Differential Testing)
 

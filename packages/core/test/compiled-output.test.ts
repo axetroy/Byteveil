@@ -9,7 +9,7 @@ import { OP, obfuscate, opcodeName } from "@byteveil/core";
  * 防的是「某天有人把反汇编 / 诊断用的名字顺手写进载荷」——那样既泄露实现细节，
  * 又白占体积。
  *
- * 只检查长度 ≥ 6 的名字：`IN` / `LT` / `EQ` 这类两三个字母的短名在任意标识符
+ * 只检查长度 ≥ 6 的名字：`IN` / `LESS_THAN` / `EQUAL_LOOSE` 这类两三个字母的短名在任意标识符
  * 或 base64 片段里都可能偶然出现，断言它们会变成假失败。
  */
 describe("编译产物", () => {

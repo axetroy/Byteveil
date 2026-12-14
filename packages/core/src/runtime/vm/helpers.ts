@@ -10,7 +10,7 @@
  * - 异常表与函数元数据：findHandler / isAsync / isGenerator / foldDisposeErrors
  *
  * 品牌与 isClassHandle 虽服务 class 语义，但核心的 CONSTRUCT / SUPER_CALL /
- * GET_PROP_CONST 也直接调用（构造、super、mangled 私有键读取是通用对象语义），
+ * GET_PROPERTY_CONST 也直接调用（构造、super、mangled 私有键读取是通用对象语义），
  * 因此留在 core 共享，不搬进 classes 特性，否则会形成 core → 特性的反向依赖。
  */
 
@@ -44,7 +44,7 @@ export function stPush(f: VMFrame, v: Value): void {
   f.stack[f.sp++] = v;
 }
 
-/** 一次压入两个值（LOAD_LOCAL2 等）。 */
+/** 一次压入两个值（LOAD_LOCAL_PAIR 等）。 */
 export function stPush2(f: VMFrame, a: Value, b: Value): void {
   const sp = f.sp;
   f.stack[sp] = a;

@@ -4,7 +4,7 @@
  * 这些 Opcode 仅在定义 `class`（方法、访问器、字段）或对象字面量方法中使用
  * `super` 时才会发射。拆出后，仅使用普通对象字面量与函数的产物可摇树剔除它们。
  *
- * `SUPER_CALL`（73）需要创建帧，仍留在核心解释器中；`LOAD_DYNAMIC_HOME`（80）
+ * `SUPER_CALL`（73）需要创建帧，仍留在核心解释器中；`LOAD_DYNAMIC_HOME_OBJECT`（80）
  * 只是压入一个标记，亦留在核心。
  */
 
@@ -50,7 +50,7 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       );
     }
   },
-  // LOAD_HOME：压入当前方法的 super 基对象（GetSuperBase）。
+  // LOAD_HOME_OBJECT：压入当前方法的 super 基对象（GetSuperBase）。
   // 基对象必须现算：类方法句柄的品牌是声明时的原型 / 类句柄，`Object.setPrototypeOf`
   // 之后 super 的目标要立刻跟着变（为 null 时由 SUPER_GET / SUPER_SET 抛 TypeError）。
   // 对象字面量的方法用「动态 home」（按接收者取原型），品牌不是所属对象，仍用
@@ -84,7 +84,7 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     stPush(frame, rt.makeMethod(f63, frame.environment, home63));
   },
-  // GET_PROTO：取对象的原型。
+  // GET_PROTOTYPE：取对象的原型。
   64: (ctx) => {
     const { frame } = ctx;
     const o64 = stPop(frame);
@@ -134,7 +134,7 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       configurable: true,
     });
   },
-  // SET_PROTO_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置原型，
+  // SET_PROTOTYPE_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置原型，
   // 其他原始值被忽略（也不会创建同名自有属性）。
   119: (ctx) => {
     const { frame } = ctx;

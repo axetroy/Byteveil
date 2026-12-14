@@ -143,7 +143,7 @@ const f = function foo() {
 
 The NFE name binding is only visible inside the function's own scope; the outside cannot access it by name. In strict mode, assigning to the name throws a `TypeError`; in sloppy mode it is silently ignored.
 
-Byteveil creates a separate binding slot for the NFE name at compile time, and emits an `INIT_FN_NAME` instruction at function entry to write the current function handle into that slot, implementing name-reference semantics consistent with native JavaScript.
+Byteveil creates a separate binding slot for the NFE name at compile time, and emits an `INIT_FUNCTION_NAME` instruction at function entry to write the current function handle into that slot, implementing name-reference semantics consistent with native JavaScript.
 
 ### Differential Testing
 

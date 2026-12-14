@@ -92,7 +92,7 @@ function superOwnerOf(frame: VMFrame): Value {
 }
 
 /**
- * `GET_PROP` 的属性读取语义，供索引累加融合指令复用。
+ * `GET_PROPERTY` 的属性读取语义，供索引累加融合指令复用。
  * 顺序与 OP_HANDLERS[6] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
  * [[Get]]（receiver 保留原始值）。
  */
@@ -309,7 +309,7 @@ OP_HANDLERS[134] = (ctx) => {
   stPush(ctx.frame, found134);
 };
 
-// SET_GLOBAL_REF：写入全局名并压回值。
+// SET_GLOBAL_REFERENCE：写入全局名并压回值。
 // 名字在全局对象上时走属性写入（保留 setter / 只读语义）；否则若 realm 的全局
 // 词法环境里有同名绑定，就写入那个绑定。宿主脚本（如 Test262 harness）的顶层
 // let / const 只存在于全局词法环境，按规范赋值必须更新它而不是新建全局属性。
@@ -475,7 +475,7 @@ OP_HANDLERS[77] = (ctx) => {
 };
 
 /**
- * DECLARE_GLOBAL_LEX：把脚本顶层的 let / const / class 绑定登记到 realm 的
+ * DECLARE_GLOBAL_LEXICAL：把脚本顶层的 let / const / class 绑定登记到 realm 的
  * 全局词法环境。
  *
  * 操作数：名字常量索引 + 槽位。槽位单元此刻仍处于未初始化状态（TDZ），值由
@@ -560,7 +560,7 @@ OP_HANDLERS[93] = (ctx) => {
 
 OP_HANDLERS[94] = (ctx) => {
   {
-    // GET_PROP_CONST：以常量键取属性。
+    // GET_PROPERTY_CONST：以常量键取属性。
     const idx94 = ctx.r.readOperand();
     const key94 = ctx.module.constants[idx94] as PropertyKey;
     const obj94 = stPop(ctx.frame);
@@ -692,7 +692,7 @@ OP_HANDLERS[7] = (ctx) => {
 
 OP_HANDLERS[99] = (ctx) => {
   {
-    // MAKE_CONST：把局部槽标记为不可变绑定。
+    // MARK_CONSTANT_BINDING：把局部槽标记为不可变绑定。
     resolveCell(ctx.frame, 0, ctx.r.readOperand()).constant = true;
   }
 };
@@ -723,7 +723,7 @@ OP_HANDLERS[103] = (ctx) => {
 
 OP_HANDLERS[104] = (ctx) => {
   {
-    // MARK_TDZ：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
+    // MARK_TEMPORAL_DEAD_ZONE：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
     resolveCell(ctx.frame, 0, ctx.r.readOperand()).tdz = true;
   }
 };
@@ -984,7 +984,7 @@ OP_HANDLERS[38] = (ctx) => {
   }
 };
 
-// COPY_DATA_EXCLUDED：CopyDataProperties(target = {}, source, excludedNames)。
+// COPY_DATA_PROPERTIES_EXCLUDED：CopyDataProperties(target = {}, source, excludedNames)。
 // 规范顺序是「先 [[OwnPropertyKeys]]，再按列表顺序只对未被排除的键取
 // [[GetOwnProperty]]」。被排除的键不触发 gopd / Get，所以不能用
 // Object.assign 再 delete 的方式实现（Proxy 上陷阱次数与顺序都会错）。
@@ -1477,7 +1477,7 @@ OP_HANDLERS[107] = (ctx) => {
 
 OP_HANDLERS[108] = (ctx) => {
   {
-    // INIT_FN_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
+    // INIT_FUNCTION_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
     const slot108 = ctx.r.readOperand();
     const c108 = resolveCell(ctx.frame, 0, slot108);
     c108.value = ctx.frame.callee;
@@ -2418,8 +2418,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 195: {
-          // INC_CMP_LT_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot195 = r.readOperand();
           const cell195 = frame.environment[slot195]!;
           if (!cell195.initialized) {
@@ -2457,8 +2457,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 196: {
-          // INC_CMP_LT_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          // INC_CMP_LESS_THAN_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot196 = r.readOperand();
           const cell196 = frame.environment[slot196]!;
           if (!cell196.initialized) {
@@ -2497,8 +2497,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 197: {
-          // INC_CMP_LE_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          // INC_CMP_LESS_EQUAL_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot197 = r.readOperand();
           const cell197 = frame.environment[slot197]!;
           if (!cell197.initialized) {
@@ -2536,8 +2536,8 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 198: {
-          // INC_CMP_LE_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          // INC_CMP_LESS_EQUAL_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot198 = r.readOperand();
           const cell198 = frame.environment[slot198]!;
           if (!cell198.initialized) {
@@ -2576,10 +2576,10 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 191: {
-          // INC_CMP_LT_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
+          // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
           // 自增部分与
-          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LT_LOCAL_PROP 一致；两者之间没有可观察点。
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot191 = r.readOperand();
           const cell191 = frame.environment[slot191]!;
           if (!cell191.initialized) {
@@ -2613,9 +2613,9 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 192: {
-          // INC_CMP_LT_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LT_LOCAL_PROP 一致；两者之间没有可观察点。
+          // INC_CMP_LESS_THAN_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot192 = r.readOperand();
           const cell192 = frame.environment[slot192]!;
           if (!cell192.initialized) {
@@ -2650,9 +2650,9 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 193: {
-          // INC_CMP_LE_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LE_LOCAL_PROP 一致；两者之间没有可观察点。
+          // INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot193 = r.readOperand();
           const cell193 = frame.environment[slot193]!;
           if (!cell193.initialized) {
@@ -2686,9 +2686,9 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 194: {
-          // INC_CMP_LE_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
-          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LE_LOCAL_PROP 一致；两者之间没有可观察点。
+          // INC_CMP_LESS_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot194 = r.readOperand();
           const cell194 = frame.environment[slot194]!;
           if (!cell194.initialized) {
@@ -2961,7 +2961,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 156: {
-          // ADD_ACCUM_LOCAL：`first = first + second`，由 `*-locals; store-local` 融合而来。
+          // ADD_ACCUMULATE_LOCAL：`first = first + second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
           const ca156 = frame.environment[r.readOperand()]!;
@@ -2992,7 +2992,7 @@ function step(vm: ExecState): boolean {
         }
 
         case 157: {
-          // SUB_ACCUM_LOCAL：`first = first - second`，由 `*-locals; store-local` 融合而来。
+          // SUB_ACCUMULATE_LOCAL：`first = first - second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
           const ca157 = frame.environment[r.readOperand()]!;
@@ -3023,7 +3023,7 @@ function step(vm: ExecState): boolean {
         }
 
         case 158: {
-          // MUL_ACCUM_LOCAL：`first = first * second`，由 `*-locals; store-local` 融合而来。
+          // MUL_ACCUMULATE_LOCAL：`first = first * second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
           const ca158 = frame.environment[r.readOperand()]!;
@@ -3054,7 +3054,7 @@ function step(vm: ExecState): boolean {
         }
 
         case 159: {
-          // DIV_ACCUM_LOCAL：`first = first / second`，由 `*-locals; store-local` 融合而来。
+          // DIV_ACCUMULATE_LOCAL：`first = first / second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
           const ca159 = frame.environment[r.readOperand()]!;
@@ -3085,7 +3085,7 @@ function step(vm: ExecState): boolean {
         }
 
         case 160: {
-          // MOD_ACCUM_LOCAL：`first = first % second`，由 `*-locals; store-local` 融合而来。
+          // MOD_ACCUMULATE_LOCAL：`first = first % second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
           const ca160 = frame.environment[r.readOperand()]!;
@@ -3115,7 +3115,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 161: {
-          // ADD_CONST_ACCUM_LOCAL：`slot = slot + constant`。顺序照搬
+          // ADD_CONST_ACCUMULATE_LOCAL：`slot = slot + constant`。顺序照搬
           // `load-local; ADD_CONST; store-local`：读槽（TDZ）→ 计算（可能触发
           // valueOf）→ constant / fnNameBinding / tdz → 写回。
           const ci161 = r.readOperand();
@@ -3263,7 +3263,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 166: {
-          // GET_PROP_LOCAL_CONST：从槽位读常量键属性。顺序照搬
+          // GET_PROPERTY_LOCAL_CONST：从槽位读常量键属性。顺序照搬
           // `load-local; get-property-const`：读槽（TDZ）→ null/undefined →
           // 私有 mangled 成员校验 → Reflect.get（receiver 保留原始值）。
           const gpSlot166 = r.readOperand();
@@ -3309,7 +3309,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 167: {
-          // ADD_ACCUM_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
+          // ADD_ACCUMULATE_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
           // 读三槽（TDZ）→ 属性读取（含 getter）→ 算术 → target 检查 → 写回。
           const t167 = frame.environment[r.readOperand()]!;
           const b167 = frame.environment[r.readOperand()]!;
@@ -3456,7 +3456,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 172: {
-          // CMP_LT_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
+          // CMP_LESS_THAN_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
           const f172 = frame.environment[r.readOperand()]!;
           const s172 = frame.environment[r.readOperand()]!;
           const k172 = module.constants[r.readOperand()] as PropertyKey;
@@ -3476,7 +3476,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 174: {
-          // CMP_GT_LOCAL_PROP_SHORT：first > second[key] 为假时短跳转。
+          // CMP_GREATER_THAN_LOCAL_PROP_SHORT：first > second[key] 为假时短跳转。
           const f174 = frame.environment[r.readOperand()]!;
           const s174 = frame.environment[r.readOperand()]!;
           const k174 = module.constants[r.readOperand()] as PropertyKey;
@@ -3496,7 +3496,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 176: {
-          // CMP_LE_LOCAL_PROP_SHORT：first <= second[key] 为假时短跳转。
+          // CMP_LESS_EQUAL_LOCAL_PROP_SHORT：first <= second[key] 为假时短跳转。
           const f176 = frame.environment[r.readOperand()]!;
           const s176 = frame.environment[r.readOperand()]!;
           const k176 = module.constants[r.readOperand()] as PropertyKey;
@@ -3516,7 +3516,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 178: {
-          // CMP_GE_LOCAL_PROP_SHORT：first >= second[key] 为假时短跳转。
+          // CMP_GREATER_EQUAL_LOCAL_PROP_SHORT：first >= second[key] 为假时短跳转。
           const f178 = frame.environment[r.readOperand()]!;
           const s178 = frame.environment[r.readOperand()]!;
           const k178 = module.constants[r.readOperand()] as PropertyKey;
@@ -3536,7 +3536,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 180: {
-          // CMP_SEQ_LOCAL_PROP_SHORT：first === second[key] 为假时短跳转。
+          // CMP_STRICT_EQUAL_LOCAL_PROP_SHORT：first === second[key] 为假时短跳转。
           const f180 = frame.environment[r.readOperand()]!;
           const s180 = frame.environment[r.readOperand()]!;
           const k180 = module.constants[r.readOperand()] as PropertyKey;
@@ -3556,7 +3556,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 182: {
-          // CMP_SNE_LOCAL_PROP_SHORT：first !== second[key] 为假时短跳转。
+          // CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT：first !== second[key] 为假时短跳转。
           const f182 = frame.environment[r.readOperand()]!;
           const s182 = frame.environment[r.readOperand()]!;
           const k182 = module.constants[r.readOperand()] as PropertyKey;
@@ -3576,7 +3576,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 184: {
-          // CMP_EQ_LOCAL_PROP_SHORT：first == second[key] 为假时短跳转。
+          // CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT：first == second[key] 为假时短跳转。
           const f184 = frame.environment[r.readOperand()]!;
           const s184 = frame.environment[r.readOperand()]!;
           const k184 = module.constants[r.readOperand()] as PropertyKey;
@@ -3596,7 +3596,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 186: {
-          // CMP_NE_LOCAL_PROP_SHORT：first != second[key] 为假时短跳转。
+          // CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT：first != second[key] 为假时短跳转。
           const f186 = frame.environment[r.readOperand()]!;
           const s186 = frame.environment[r.readOperand()]!;
           const k186 = module.constants[r.readOperand()] as PropertyKey;

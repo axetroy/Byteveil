@@ -13,7 +13,7 @@ describe("P0 语义修复", () => {
       sourceType: "script",
     });
     const text = disassemble(module);
-    expect(text).toContain("STORE_UP 1");
+    expect(text).toContain("STORE_UPVALUE 1");
     expect(
       createRuntime(serialize(module)).call(0, [{ x: 9 }], undefined),
     ).toBe(9);

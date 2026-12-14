@@ -293,7 +293,7 @@ export abstract class PatternBuilder extends BuilderBase {
         for (const prop of pattern.properties) {
           if (prop.computed) {
             // 计算键必须先于源对象求值，与规范求值顺序一致。
-            // 栈需保持 [obj, key] 供 GET_PROP 使用，故将键暂存在临时槽。
+            // 栈需保持 [obj, key] 供 GET_PROPERTY 使用，故将键暂存在临时槽。
             this.compileExpression(prop.key);
             this.emit({ op: "to-property-key" });
             const keyTemp = this.newTemp();
@@ -313,7 +313,7 @@ export abstract class PatternBuilder extends BuilderBase {
               key.type === "Identifier"
                 ? String(field(key, "name"))
                 : (field(key, "value") as string);
-            // 非计算键直接用 GET_PROP_CONST，省掉每个属性的键临时槽与
+            // 非计算键直接用 GET_PROPERTY_CONST，省掉每个属性的键临时槽与
             // PUSH_CONST / STORE_LOCAL / LOAD_LOCAL 往返。
             this.emit({ op: "get-property-const", key: name });
             // 排除集合按字符串比较：数字字面量键（`{0: x, ...r}`）要转成 "0"，
