@@ -2385,8 +2385,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 133: {
-          const ca165 = frame.environment[r.readOperand()]!;
-          const cb165 = frame.environment[r.readOperand()]!;
+          let ca165Idx: number, cb165Idx: number;
+          if (r.operandWidth === 2) {
+            const posca165Idx = r.pos;
+            r.pos = posca165Idx + 2;
+            ca165Idx = r.bytes[posca165Idx]! | (r.bytes[posca165Idx + 1]! << 8);
+            const poscb165Idx = r.pos;
+            r.pos = poscb165Idx + 2;
+            cb165Idx = r.bytes[poscb165Idx]! | (r.bytes[poscb165Idx + 1]! << 8);
+          } else {
+            ca165Idx = r.readOperand();
+            cb165Idx = r.readOperand();
+          }
+          const ca165 = frame.environment[ca165Idx]!;
+          const cb165 = frame.environment[cb165Idx]!;
           if (!ca165.initialized || !cb165.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2397,8 +2409,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 134: {
-          const ca176 = frame.environment[r.readOperand()]!;
-          const cb176 = frame.environment[r.readOperand()]!;
+          let ca176Idx: number, cb176Idx: number;
+          if (r.operandWidth === 2) {
+            const posca176Idx = r.pos;
+            r.pos = posca176Idx + 2;
+            ca176Idx = r.bytes[posca176Idx]! | (r.bytes[posca176Idx + 1]! << 8);
+            const poscb176Idx = r.pos;
+            r.pos = poscb176Idx + 2;
+            cb176Idx = r.bytes[poscb176Idx]! | (r.bytes[poscb176Idx + 1]! << 8);
+          } else {
+            ca176Idx = r.readOperand();
+            cb176Idx = r.readOperand();
+          }
+          const ca176 = frame.environment[ca176Idx]!;
+          const cb176 = frame.environment[cb176Idx]!;
           if (!ca176.initialized || !cb176.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2409,8 +2433,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 135: {
-          const ca177 = frame.environment[r.readOperand()]!;
-          const cb177 = frame.environment[r.readOperand()]!;
+          let ca177Idx: number, cb177Idx: number;
+          if (r.operandWidth === 2) {
+            const posca177Idx = r.pos;
+            r.pos = posca177Idx + 2;
+            ca177Idx = r.bytes[posca177Idx]! | (r.bytes[posca177Idx + 1]! << 8);
+            const poscb177Idx = r.pos;
+            r.pos = poscb177Idx + 2;
+            cb177Idx = r.bytes[poscb177Idx]! | (r.bytes[poscb177Idx + 1]! << 8);
+          } else {
+            ca177Idx = r.readOperand();
+            cb177Idx = r.readOperand();
+          }
+          const ca177 = frame.environment[ca177Idx]!;
+          const cb177 = frame.environment[cb177Idx]!;
           if (!ca177.initialized || !cb177.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2607,7 +2643,9 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel175 = (r.readU8() << 24) >> 24;
+          const pos175 = r.pos;
+          r.pos = pos175 + 1;
+          const rel175 = (r.bytes[pos175]! << 24) >> 24;
           if (!((cell175.value as number) <= (second175.value as number))) {
             r.pos = r.pos + rel175;
           }
@@ -2661,9 +2699,25 @@ function step(vm: ExecState): boolean {
           // store-local target` 融合而来（matMul 等内环固定形状）。
           // 运行时顺序与展开逐项一致：读三槽（TDZ）→ 乘法（可能触发 valueOf）→
           // 加法 → target 的 constant / fnNameBinding / tdz 检查 → 写回。
-          const ca197 = frame.environment[r.readOperand()]!;
-          const cb197 = frame.environment[r.readOperand()]!;
-          const cc197 = frame.environment[r.readOperand()]!;
+          let idx197a: number, idx197b: number, idx197c: number;
+          if (r.operandWidth === 2) {
+            const pos197a = r.pos;
+            r.pos = pos197a + 2;
+            idx197a = r.bytes[pos197a]! | (r.bytes[pos197a + 1]! << 8);
+            const pos197b = r.pos;
+            r.pos = pos197b + 2;
+            idx197b = r.bytes[pos197b]! | (r.bytes[pos197b + 1]! << 8);
+            const pos197c = r.pos;
+            r.pos = pos197c + 2;
+            idx197c = r.bytes[pos197c]! | (r.bytes[pos197c + 1]! << 8);
+          } else {
+            idx197a = r.readOperand();
+            idx197b = r.readOperand();
+            idx197c = r.readOperand();
+          }
+          const ca197 = frame.environment[idx197a]!;
+          const cb197 = frame.environment[idx197b]!;
+          const cc197 = frame.environment[idx197c]!;
           if (!ca197.initialized || !cb197.initialized || !cc197.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2723,7 +2777,9 @@ function step(vm: ExecState): boolean {
           }
           const second1115 = frame.environment[r.readOperand()]!;
           const key1115 = module.constants[r.readOperand()] as PropertyKey;
-          const rel1115 = (r.readU8() << 24) >> 24;
+          const pos1115 = r.pos;
+          r.pos = pos1115 + 1;
+          const rel1115 = (r.bytes[pos1115]! << 24) >> 24;
           if (!compareLocalProp(frame, cell1115, second1115, key1115, "<")) {
             r.pos = r.pos + rel1115;
           }
@@ -2798,7 +2854,9 @@ function step(vm: ExecState): boolean {
           }
           const second17 = frame.environment[r.readOperand()]!;
           const key17 = module.constants[r.readOperand()] as PropertyKey;
-          const rel17 = (r.readU8() << 24) >> 24;
+          const pos17 = r.pos;
+          r.pos = pos17 + 1;
+          const rel17 = (r.bytes[pos17]! << 24) >> 24;
           if (!compareLocalProp(frame, cell17, second17, key17, "<=")) {
             r.pos = r.pos + rel17;
           }
@@ -2869,8 +2927,22 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 140: {
-          const first184 = frame.environment[r.readOperand()]!;
-          const second184 = frame.environment[r.readOperand()]!;
+          let first184Idx: number, second184Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst184Idx = r.pos;
+            r.pos = posfirst184Idx + 2;
+            first184Idx =
+              r.bytes[posfirst184Idx]! | (r.bytes[posfirst184Idx + 1]! << 8);
+            const possecond184Idx = r.pos;
+            r.pos = possecond184Idx + 2;
+            second184Idx =
+              r.bytes[possecond184Idx]! | (r.bytes[possecond184Idx + 1]! << 8);
+          } else {
+            first184Idx = r.readOperand();
+            second184Idx = r.readOperand();
+          }
+          const first184 = frame.environment[first184Idx]!;
+          const second184 = frame.environment[second184Idx]!;
           if (!first184.initialized || !second184.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2883,21 +2955,53 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 141: {
-          const first1104 = frame.environment[r.readOperand()]!;
-          const second1104 = frame.environment[r.readOperand()]!;
+          let first1104Idx: number, second1104Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst1104Idx = r.pos;
+            r.pos = posfirst1104Idx + 2;
+            first1104Idx =
+              r.bytes[posfirst1104Idx]! | (r.bytes[posfirst1104Idx + 1]! << 8);
+            const possecond1104Idx = r.pos;
+            r.pos = possecond1104Idx + 2;
+            second1104Idx =
+              r.bytes[possecond1104Idx]! |
+              (r.bytes[possecond1104Idx + 1]! << 8);
+          } else {
+            first1104Idx = r.readOperand();
+            second1104Idx = r.readOperand();
+          }
+          const first1104 = frame.environment[first1104Idx]!;
+          const second1104 = frame.environment[second1104Idx]!;
           if (!first1104.initialized || !second1104.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel1104 = (r.readU8() << 24) >> 24;
+          const pos1104 = r.pos;
+          r.pos = pos1104 + 1;
+          const rel1104 = (r.bytes[pos1104]! << 24) >> 24;
           if (!((first1104.value as number) > (second1104.value as number)))
             r.pos = r.pos + rel1104;
           break;
         }
         case 142: {
-          const first1105 = frame.environment[r.readOperand()]!;
-          const second1105 = frame.environment[r.readOperand()]!;
+          let first1105Idx: number, second1105Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst1105Idx = r.pos;
+            r.pos = posfirst1105Idx + 2;
+            first1105Idx =
+              r.bytes[posfirst1105Idx]! | (r.bytes[posfirst1105Idx + 1]! << 8);
+            const possecond1105Idx = r.pos;
+            r.pos = possecond1105Idx + 2;
+            second1105Idx =
+              r.bytes[possecond1105Idx]! |
+              (r.bytes[possecond1105Idx + 1]! << 8);
+          } else {
+            first1105Idx = r.readOperand();
+            second1105Idx = r.readOperand();
+          }
+          const first1105 = frame.environment[first1105Idx]!;
+          const second1105 = frame.environment[second1105Idx]!;
           if (!first1105.initialized || !second1105.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2910,21 +3014,52 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 143: {
-          const first1127 = frame.environment[r.readOperand()]!;
-          const second1127 = frame.environment[r.readOperand()]!;
+          let first1127Idx: number, second1127Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst1127Idx = r.pos;
+            r.pos = posfirst1127Idx + 2;
+            first1127Idx =
+              r.bytes[posfirst1127Idx]! | (r.bytes[posfirst1127Idx + 1]! << 8);
+            const possecond1127Idx = r.pos;
+            r.pos = possecond1127Idx + 2;
+            second1127Idx =
+              r.bytes[possecond1127Idx]! |
+              (r.bytes[possecond1127Idx + 1]! << 8);
+          } else {
+            first1127Idx = r.readOperand();
+            second1127Idx = r.readOperand();
+          }
+          const first1127 = frame.environment[first1127Idx]!;
+          const second1127 = frame.environment[second1127Idx]!;
           if (!first1127.initialized || !second1127.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel1127 = (r.readU8() << 24) >> 24;
+          const pos1127 = r.pos;
+          r.pos = pos1127 + 1;
+          const rel1127 = (r.bytes[pos1127]! << 24) >> 24;
           if (!((first1127.value as number) <= (second1127.value as number)))
             r.pos = r.pos + rel1127;
           break;
         }
         case 144: {
-          const first146 = frame.environment[r.readOperand()]!;
-          const second146 = frame.environment[r.readOperand()]!;
+          let first146Idx: number, second146Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst146Idx = r.pos;
+            r.pos = posfirst146Idx + 2;
+            first146Idx =
+              r.bytes[posfirst146Idx]! | (r.bytes[posfirst146Idx + 1]! << 8);
+            const possecond146Idx = r.pos;
+            r.pos = possecond146Idx + 2;
+            second146Idx =
+              r.bytes[possecond146Idx]! | (r.bytes[possecond146Idx + 1]! << 8);
+          } else {
+            first146Idx = r.readOperand();
+            second146Idx = r.readOperand();
+          }
+          const first146 = frame.environment[first146Idx]!;
+          const second146 = frame.environment[second146Idx]!;
           if (!first146.initialized || !second146.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2937,21 +3072,51 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 145: {
-          const first147 = frame.environment[r.readOperand()]!;
-          const second147 = frame.environment[r.readOperand()]!;
+          let first147Idx: number, second147Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst147Idx = r.pos;
+            r.pos = posfirst147Idx + 2;
+            first147Idx =
+              r.bytes[posfirst147Idx]! | (r.bytes[posfirst147Idx + 1]! << 8);
+            const possecond147Idx = r.pos;
+            r.pos = possecond147Idx + 2;
+            second147Idx =
+              r.bytes[possecond147Idx]! | (r.bytes[possecond147Idx + 1]! << 8);
+          } else {
+            first147Idx = r.readOperand();
+            second147Idx = r.readOperand();
+          }
+          const first147 = frame.environment[first147Idx]!;
+          const second147 = frame.environment[second147Idx]!;
           if (!first147.initialized || !second147.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel147 = (r.readU8() << 24) >> 24;
+          const pos147 = r.pos;
+          r.pos = pos147 + 1;
+          const rel147 = (r.bytes[pos147]! << 24) >> 24;
           if (!((first147.value as number) >= (second147.value as number)))
             r.pos = r.pos + rel147;
           break;
         }
         case 146: {
-          const first148 = frame.environment[r.readOperand()]!;
-          const second148 = frame.environment[r.readOperand()]!;
+          let first148Idx: number, second148Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst148Idx = r.pos;
+            r.pos = posfirst148Idx + 2;
+            first148Idx =
+              r.bytes[posfirst148Idx]! | (r.bytes[posfirst148Idx + 1]! << 8);
+            const possecond148Idx = r.pos;
+            r.pos = possecond148Idx + 2;
+            second148Idx =
+              r.bytes[possecond148Idx]! | (r.bytes[possecond148Idx + 1]! << 8);
+          } else {
+            first148Idx = r.readOperand();
+            second148Idx = r.readOperand();
+          }
+          const first148 = frame.environment[first148Idx]!;
+          const second148 = frame.environment[second148Idx]!;
           if (!first148.initialized || !second148.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2964,21 +3129,51 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 147: {
-          const first149 = frame.environment[r.readOperand()]!;
-          const second149 = frame.environment[r.readOperand()]!;
+          let first149Idx: number, second149Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst149Idx = r.pos;
+            r.pos = posfirst149Idx + 2;
+            first149Idx =
+              r.bytes[posfirst149Idx]! | (r.bytes[posfirst149Idx + 1]! << 8);
+            const possecond149Idx = r.pos;
+            r.pos = possecond149Idx + 2;
+            second149Idx =
+              r.bytes[possecond149Idx]! | (r.bytes[possecond149Idx + 1]! << 8);
+          } else {
+            first149Idx = r.readOperand();
+            second149Idx = r.readOperand();
+          }
+          const first149 = frame.environment[first149Idx]!;
+          const second149 = frame.environment[second149Idx]!;
           if (!first149.initialized || !second149.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel149 = (r.readU8() << 24) >> 24;
+          const pos149 = r.pos;
+          r.pos = pos149 + 1;
+          const rel149 = (r.bytes[pos149]! << 24) >> 24;
           if (!((first149.value as Value) === (second149.value as Value)))
             r.pos = r.pos + rel149;
           break;
         }
         case 148: {
-          const first150 = frame.environment[r.readOperand()]!;
-          const second150 = frame.environment[r.readOperand()]!;
+          let first150Idx: number, second150Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst150Idx = r.pos;
+            r.pos = posfirst150Idx + 2;
+            first150Idx =
+              r.bytes[posfirst150Idx]! | (r.bytes[posfirst150Idx + 1]! << 8);
+            const possecond150Idx = r.pos;
+            r.pos = possecond150Idx + 2;
+            second150Idx =
+              r.bytes[possecond150Idx]! | (r.bytes[possecond150Idx + 1]! << 8);
+          } else {
+            first150Idx = r.readOperand();
+            second150Idx = r.readOperand();
+          }
+          const first150 = frame.environment[first150Idx]!;
+          const second150 = frame.environment[second150Idx]!;
           if (!first150.initialized || !second150.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2991,21 +3186,51 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 149: {
-          const first151 = frame.environment[r.readOperand()]!;
-          const second151 = frame.environment[r.readOperand()]!;
+          let first151Idx: number, second151Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst151Idx = r.pos;
+            r.pos = posfirst151Idx + 2;
+            first151Idx =
+              r.bytes[posfirst151Idx]! | (r.bytes[posfirst151Idx + 1]! << 8);
+            const possecond151Idx = r.pos;
+            r.pos = possecond151Idx + 2;
+            second151Idx =
+              r.bytes[possecond151Idx]! | (r.bytes[possecond151Idx + 1]! << 8);
+          } else {
+            first151Idx = r.readOperand();
+            second151Idx = r.readOperand();
+          }
+          const first151 = frame.environment[first151Idx]!;
+          const second151 = frame.environment[second151Idx]!;
           if (!first151.initialized || !second151.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel151 = (r.readU8() << 24) >> 24;
+          const pos151 = r.pos;
+          r.pos = pos151 + 1;
+          const rel151 = (r.bytes[pos151]! << 24) >> 24;
           if (!((first151.value as Value) !== (second151.value as Value)))
             r.pos = r.pos + rel151;
           break;
         }
         case 150: {
-          const first152 = frame.environment[r.readOperand()]!;
-          const second152 = frame.environment[r.readOperand()]!;
+          let first152Idx: number, second152Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst152Idx = r.pos;
+            r.pos = posfirst152Idx + 2;
+            first152Idx =
+              r.bytes[posfirst152Idx]! | (r.bytes[posfirst152Idx + 1]! << 8);
+            const possecond152Idx = r.pos;
+            r.pos = possecond152Idx + 2;
+            second152Idx =
+              r.bytes[possecond152Idx]! | (r.bytes[possecond152Idx + 1]! << 8);
+          } else {
+            first152Idx = r.readOperand();
+            second152Idx = r.readOperand();
+          }
+          const first152 = frame.environment[first152Idx]!;
+          const second152 = frame.environment[second152Idx]!;
           if (!first152.initialized || !second152.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3018,21 +3243,51 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 151: {
-          const first153 = frame.environment[r.readOperand()]!;
-          const second153 = frame.environment[r.readOperand()]!;
+          let first153Idx: number, second153Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst153Idx = r.pos;
+            r.pos = posfirst153Idx + 2;
+            first153Idx =
+              r.bytes[posfirst153Idx]! | (r.bytes[posfirst153Idx + 1]! << 8);
+            const possecond153Idx = r.pos;
+            r.pos = possecond153Idx + 2;
+            second153Idx =
+              r.bytes[possecond153Idx]! | (r.bytes[possecond153Idx + 1]! << 8);
+          } else {
+            first153Idx = r.readOperand();
+            second153Idx = r.readOperand();
+          }
+          const first153 = frame.environment[first153Idx]!;
+          const second153 = frame.environment[second153Idx]!;
           if (!first153.initialized || !second153.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel153 = (r.readU8() << 24) >> 24;
+          const pos153 = r.pos;
+          r.pos = pos153 + 1;
+          const rel153 = (r.bytes[pos153]! << 24) >> 24;
           if (!((first153.value as Value) == (second153.value as Value)))
             r.pos = r.pos + rel153;
           break;
         }
         case 152: {
-          const first154 = frame.environment[r.readOperand()]!;
-          const second154 = frame.environment[r.readOperand()]!;
+          let first154Idx: number, second154Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst154Idx = r.pos;
+            r.pos = posfirst154Idx + 2;
+            first154Idx =
+              r.bytes[posfirst154Idx]! | (r.bytes[posfirst154Idx + 1]! << 8);
+            const possecond154Idx = r.pos;
+            r.pos = possecond154Idx + 2;
+            second154Idx =
+              r.bytes[possecond154Idx]! | (r.bytes[possecond154Idx + 1]! << 8);
+          } else {
+            first154Idx = r.readOperand();
+            second154Idx = r.readOperand();
+          }
+          const first154 = frame.environment[first154Idx]!;
+          const second154 = frame.environment[second154Idx]!;
           if (!first154.initialized || !second154.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3045,21 +3300,51 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 153: {
-          const first155 = frame.environment[r.readOperand()]!;
-          const second155 = frame.environment[r.readOperand()]!;
+          let first155Idx: number, second155Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst155Idx = r.pos;
+            r.pos = posfirst155Idx + 2;
+            first155Idx =
+              r.bytes[posfirst155Idx]! | (r.bytes[posfirst155Idx + 1]! << 8);
+            const possecond155Idx = r.pos;
+            r.pos = possecond155Idx + 2;
+            second155Idx =
+              r.bytes[possecond155Idx]! | (r.bytes[possecond155Idx + 1]! << 8);
+          } else {
+            first155Idx = r.readOperand();
+            second155Idx = r.readOperand();
+          }
+          const first155 = frame.environment[first155Idx]!;
+          const second155 = frame.environment[second155Idx]!;
           if (!first155.initialized || !second155.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel155 = (r.readU8() << 24) >> 24;
+          const pos155 = r.pos;
+          r.pos = pos155 + 1;
+          const rel155 = (r.bytes[pos155]! << 24) >> 24;
           if (!((first155.value as Value) != (second155.value as Value)))
             r.pos = r.pos + rel155;
           break;
         }
         case 154: {
-          const first156 = frame.environment[r.readOperand()]!;
-          const second156 = frame.environment[r.readOperand()]!;
+          let first156Idx: number, second156Idx: number;
+          if (r.operandWidth === 2) {
+            const posfirst156Idx = r.pos;
+            r.pos = posfirst156Idx + 2;
+            first156Idx =
+              r.bytes[posfirst156Idx]! | (r.bytes[posfirst156Idx + 1]! << 8);
+            const possecond156Idx = r.pos;
+            r.pos = possecond156Idx + 2;
+            second156Idx =
+              r.bytes[possecond156Idx]! | (r.bytes[possecond156Idx + 1]! << 8);
+          } else {
+            first156Idx = r.readOperand();
+            second156Idx = r.readOperand();
+          }
+          const first156 = frame.environment[first156Idx]!;
+          const second156 = frame.environment[second156Idx]!;
           if (!first156.initialized || !second156.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3072,8 +3357,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 155: {
-          const ca157 = frame.environment[r.readOperand()]!;
-          const cb157 = frame.environment[r.readOperand()]!;
+          let ca157Idx: number, cb157Idx: number;
+          if (r.operandWidth === 2) {
+            const posca157Idx = r.pos;
+            r.pos = posca157Idx + 2;
+            ca157Idx = r.bytes[posca157Idx]! | (r.bytes[posca157Idx + 1]! << 8);
+            const poscb157Idx = r.pos;
+            r.pos = poscb157Idx + 2;
+            cb157Idx = r.bytes[poscb157Idx]! | (r.bytes[poscb157Idx + 1]! << 8);
+          } else {
+            ca157Idx = r.readOperand();
+            cb157Idx = r.readOperand();
+          }
+          const ca157 = frame.environment[ca157Idx]!;
+          const cb157 = frame.environment[cb157Idx]!;
           if (!ca157.initialized || !cb157.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3084,8 +3381,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 156: {
-          const ca158 = frame.environment[r.readOperand()]!;
-          const cb158 = frame.environment[r.readOperand()]!;
+          let ca158Idx: number, cb158Idx: number;
+          if (r.operandWidth === 2) {
+            const posca158Idx = r.pos;
+            r.pos = posca158Idx + 2;
+            ca158Idx = r.bytes[posca158Idx]! | (r.bytes[posca158Idx + 1]! << 8);
+            const poscb158Idx = r.pos;
+            r.pos = poscb158Idx + 2;
+            cb158Idx = r.bytes[poscb158Idx]! | (r.bytes[poscb158Idx + 1]! << 8);
+          } else {
+            ca158Idx = r.readOperand();
+            cb158Idx = r.readOperand();
+          }
+          const ca158 = frame.environment[ca158Idx]!;
+          const cb158 = frame.environment[cb158Idx]!;
           if (!ca158.initialized || !cb158.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3099,8 +3408,20 @@ function step(vm: ExecState): boolean {
           // ADD_ACCUMULATE_LOCAL：`first = first + second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
-          const ca126 = frame.environment[r.readOperand()]!;
-          const cb126 = frame.environment[r.readOperand()]!;
+          let idx126a: number, idx126b: number;
+          if (r.operandWidth === 2) {
+            const pos126a = r.pos;
+            r.pos = pos126a + 2;
+            idx126a = r.bytes[pos126a]! | (r.bytes[pos126a + 1]! << 8);
+            const pos126b = r.pos;
+            r.pos = pos126b + 2;
+            idx126b = r.bytes[pos126b]! | (r.bytes[pos126b + 1]! << 8);
+          } else {
+            idx126a = r.readOperand();
+            idx126b = r.readOperand();
+          }
+          const ca126 = frame.environment[idx126a]!;
+          const cb126 = frame.environment[idx126b]!;
           if (!ca126.initialized || !cb126.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3130,8 +3451,20 @@ function step(vm: ExecState): boolean {
           // SUB_ACCUMULATE_LOCAL：`first = first - second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
-          const ca127 = frame.environment[r.readOperand()]!;
-          const cb127 = frame.environment[r.readOperand()]!;
+          let ca127Idx: number, cb127Idx: number;
+          if (r.operandWidth === 2) {
+            const posca127Idx = r.pos;
+            r.pos = posca127Idx + 2;
+            ca127Idx = r.bytes[posca127Idx]! | (r.bytes[posca127Idx + 1]! << 8);
+            const poscb127Idx = r.pos;
+            r.pos = poscb127Idx + 2;
+            cb127Idx = r.bytes[poscb127Idx]! | (r.bytes[poscb127Idx + 1]! << 8);
+          } else {
+            ca127Idx = r.readOperand();
+            cb127Idx = r.readOperand();
+          }
+          const ca127 = frame.environment[ca127Idx]!;
+          const cb127 = frame.environment[cb127Idx]!;
           if (!ca127.initialized || !cb127.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3161,8 +3494,20 @@ function step(vm: ExecState): boolean {
           // MUL_ACCUMULATE_LOCAL：`first = first * second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
-          const ca192 = frame.environment[r.readOperand()]!;
-          const cb192 = frame.environment[r.readOperand()]!;
+          let ca192Idx: number, cb192Idx: number;
+          if (r.operandWidth === 2) {
+            const posca192Idx = r.pos;
+            r.pos = posca192Idx + 2;
+            ca192Idx = r.bytes[posca192Idx]! | (r.bytes[posca192Idx + 1]! << 8);
+            const poscb192Idx = r.pos;
+            r.pos = poscb192Idx + 2;
+            cb192Idx = r.bytes[poscb192Idx]! | (r.bytes[poscb192Idx + 1]! << 8);
+          } else {
+            ca192Idx = r.readOperand();
+            cb192Idx = r.readOperand();
+          }
+          const ca192 = frame.environment[ca192Idx]!;
+          const cb192 = frame.environment[cb192Idx]!;
           if (!ca192.initialized || !cb192.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3192,8 +3537,20 @@ function step(vm: ExecState): boolean {
           // DIV_ACCUMULATE_LOCAL：`first = first / second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
-          const ca159 = frame.environment[r.readOperand()]!;
-          const cb159 = frame.environment[r.readOperand()]!;
+          let ca159Idx: number, cb159Idx: number;
+          if (r.operandWidth === 2) {
+            const posca159Idx = r.pos;
+            r.pos = posca159Idx + 2;
+            ca159Idx = r.bytes[posca159Idx]! | (r.bytes[posca159Idx + 1]! << 8);
+            const poscb159Idx = r.pos;
+            r.pos = poscb159Idx + 2;
+            cb159Idx = r.bytes[poscb159Idx]! | (r.bytes[poscb159Idx + 1]! << 8);
+          } else {
+            ca159Idx = r.readOperand();
+            cb159Idx = r.readOperand();
+          }
+          const ca159 = frame.environment[ca159Idx]!;
+          const cb159 = frame.environment[cb159Idx]!;
           if (!ca159.initialized || !cb159.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3223,8 +3580,20 @@ function step(vm: ExecState): boolean {
           // MOD_ACCUMULATE_LOCAL：`first = first % second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
-          const ca160 = frame.environment[r.readOperand()]!;
-          const cb160 = frame.environment[r.readOperand()]!;
+          let ca160Idx: number, cb160Idx: number;
+          if (r.operandWidth === 2) {
+            const posca160Idx = r.pos;
+            r.pos = posca160Idx + 2;
+            ca160Idx = r.bytes[posca160Idx]! | (r.bytes[posca160Idx + 1]! << 8);
+            const poscb160Idx = r.pos;
+            r.pos = poscb160Idx + 2;
+            cb160Idx = r.bytes[poscb160Idx]! | (r.bytes[poscb160Idx + 1]! << 8);
+          } else {
+            ca160Idx = r.readOperand();
+            cb160Idx = r.readOperand();
+          }
+          const ca160 = frame.environment[ca160Idx]!;
+          const cb160 = frame.environment[cb160Idx]!;
           if (!ca160.initialized || !cb160.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -3449,8 +3818,20 @@ function step(vm: ExecState): boolean {
         case 168: {
           // ADD_ACCUMULATE_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
           // 读三槽（TDZ）→ 属性读取（含 getter）→ 算术 → target 检查 → 写回。
-          const t1108 = frame.environment[r.readOperand()]!;
-          const b1108 = frame.environment[r.readOperand()]!;
+          let t1108Idx: number, b1108Idx: number;
+          if (r.operandWidth === 2) {
+            const post1108Idx = r.pos;
+            r.pos = post1108Idx + 2;
+            t1108Idx = r.bytes[post1108Idx]! | (r.bytes[post1108Idx + 1]! << 8);
+            const posb1108Idx = r.pos;
+            r.pos = posb1108Idx + 2;
+            b1108Idx = r.bytes[posb1108Idx]! | (r.bytes[posb1108Idx + 1]! << 8);
+          } else {
+            t1108Idx = r.readOperand();
+            b1108Idx = r.readOperand();
+          }
+          const t1108 = frame.environment[t1108Idx]!;
+          const b1108 = frame.environment[b1108Idx]!;
           const i1108 = frame.environment[r.readOperand()]!;
           if (!t1108.initialized || !b1108.initialized || !i1108.initialized) {
             throw new ReferenceError(
@@ -3478,8 +3859,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 169: {
-          const t1109 = frame.environment[r.readOperand()]!;
-          const b1109 = frame.environment[r.readOperand()]!;
+          let t1109Idx: number, b1109Idx: number;
+          if (r.operandWidth === 2) {
+            const post1109Idx = r.pos;
+            r.pos = post1109Idx + 2;
+            t1109Idx = r.bytes[post1109Idx]! | (r.bytes[post1109Idx + 1]! << 8);
+            const posb1109Idx = r.pos;
+            r.pos = posb1109Idx + 2;
+            b1109Idx = r.bytes[posb1109Idx]! | (r.bytes[posb1109Idx + 1]! << 8);
+          } else {
+            t1109Idx = r.readOperand();
+            b1109Idx = r.readOperand();
+          }
+          const t1109 = frame.environment[t1109Idx]!;
+          const b1109 = frame.environment[b1109Idx]!;
           const i1109 = frame.environment[r.readOperand()]!;
           if (!t1109.initialized || !b1109.initialized || !i1109.initialized) {
             throw new ReferenceError(
@@ -3507,8 +3900,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 170: {
-          const t1110 = frame.environment[r.readOperand()]!;
-          const b1110 = frame.environment[r.readOperand()]!;
+          let t1110Idx: number, b1110Idx: number;
+          if (r.operandWidth === 2) {
+            const post1110Idx = r.pos;
+            r.pos = post1110Idx + 2;
+            t1110Idx = r.bytes[post1110Idx]! | (r.bytes[post1110Idx + 1]! << 8);
+            const posb1110Idx = r.pos;
+            r.pos = posb1110Idx + 2;
+            b1110Idx = r.bytes[posb1110Idx]! | (r.bytes[posb1110Idx + 1]! << 8);
+          } else {
+            t1110Idx = r.readOperand();
+            b1110Idx = r.readOperand();
+          }
+          const t1110 = frame.environment[t1110Idx]!;
+          const b1110 = frame.environment[b1110Idx]!;
           const i1110 = frame.environment[r.readOperand()]!;
           if (!t1110.initialized || !b1110.initialized || !i1110.initialized) {
             throw new ReferenceError(
@@ -3536,8 +3941,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 171: {
-          const t1130 = frame.environment[r.readOperand()]!;
-          const b1130 = frame.environment[r.readOperand()]!;
+          let t1130Idx: number, b1130Idx: number;
+          if (r.operandWidth === 2) {
+            const post1130Idx = r.pos;
+            r.pos = post1130Idx + 2;
+            t1130Idx = r.bytes[post1130Idx]! | (r.bytes[post1130Idx + 1]! << 8);
+            const posb1130Idx = r.pos;
+            r.pos = posb1130Idx + 2;
+            b1130Idx = r.bytes[posb1130Idx]! | (r.bytes[posb1130Idx + 1]! << 8);
+          } else {
+            t1130Idx = r.readOperand();
+            b1130Idx = r.readOperand();
+          }
+          const t1130 = frame.environment[t1130Idx]!;
+          const b1130 = frame.environment[b1130Idx]!;
           const i1130 = frame.environment[r.readOperand()]!;
           if (!t1130.initialized || !b1130.initialized || !i1130.initialized) {
             throw new ReferenceError(
@@ -3565,8 +3982,20 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 172: {
-          const t1131 = frame.environment[r.readOperand()]!;
-          const b1131 = frame.environment[r.readOperand()]!;
+          let t1131Idx: number, b1131Idx: number;
+          if (r.operandWidth === 2) {
+            const post1131Idx = r.pos;
+            r.pos = post1131Idx + 2;
+            t1131Idx = r.bytes[post1131Idx]! | (r.bytes[post1131Idx + 1]! << 8);
+            const posb1131Idx = r.pos;
+            r.pos = posb1131Idx + 2;
+            b1131Idx = r.bytes[posb1131Idx]! | (r.bytes[posb1131Idx + 1]! << 8);
+          } else {
+            t1131Idx = r.readOperand();
+            b1131Idx = r.readOperand();
+          }
+          const t1131 = frame.environment[t1131Idx]!;
+          const b1131 = frame.environment[b1131Idx]!;
           const i1131 = frame.environment[r.readOperand()]!;
           if (!t1131.initialized || !b1131.initialized || !i1131.initialized) {
             throw new ReferenceError(
@@ -3595,17 +4024,43 @@ function step(vm: ExecState): boolean {
         }
         case 173: {
           // CMP_LESS_THAN_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
-          const f195 = frame.environment[r.readOperand()]!;
-          const s195 = frame.environment[r.readOperand()]!;
+          let f195Idx: number, s195Idx: number;
+          if (r.operandWidth === 2) {
+            const posf195Idx = r.pos;
+            r.pos = posf195Idx + 2;
+            f195Idx = r.bytes[posf195Idx]! | (r.bytes[posf195Idx + 1]! << 8);
+            const poss195Idx = r.pos;
+            r.pos = poss195Idx + 2;
+            s195Idx = r.bytes[poss195Idx]! | (r.bytes[poss195Idx + 1]! << 8);
+          } else {
+            f195Idx = r.readOperand();
+            s195Idx = r.readOperand();
+          }
+          const f195 = frame.environment[f195Idx]!;
+          const s195 = frame.environment[s195Idx]!;
           const k195 = module.constants[r.readOperand()] as PropertyKey;
-          const rel195 = (r.readU8() << 24) >> 24;
+          const pos195 = r.pos;
+          r.pos = pos195 + 1;
+          const rel195 = (r.bytes[pos195]! << 24) >> 24;
           if (!compareLocalProp(frame, f195, s195, k195, "<"))
             r.pos = r.pos + rel195;
           break;
         }
         case 174: {
-          const f196 = frame.environment[r.readOperand()]!;
-          const s196 = frame.environment[r.readOperand()]!;
+          let f196Idx: number, s196Idx: number;
+          if (r.operandWidth === 2) {
+            const posf196Idx = r.pos;
+            r.pos = posf196Idx + 2;
+            f196Idx = r.bytes[posf196Idx]! | (r.bytes[posf196Idx + 1]! << 8);
+            const poss196Idx = r.pos;
+            r.pos = poss196Idx + 2;
+            s196Idx = r.bytes[poss196Idx]! | (r.bytes[poss196Idx + 1]! << 8);
+          } else {
+            f196Idx = r.readOperand();
+            s196Idx = r.readOperand();
+          }
+          const f196 = frame.environment[f196Idx]!;
+          const s196 = frame.environment[s196Idx]!;
           const k196 = module.constants[r.readOperand()] as PropertyKey;
           const target196 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3615,17 +4070,43 @@ function step(vm: ExecState): boolean {
         }
         case 175: {
           // CMP_GREATER_THAN_LOCAL_PROP_SHORT：first > second[key] 为假时短跳转。
-          const f1129 = frame.environment[r.readOperand()]!;
-          const s1129 = frame.environment[r.readOperand()]!;
+          let f1129Idx: number, s1129Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1129Idx = r.pos;
+            r.pos = posf1129Idx + 2;
+            f1129Idx = r.bytes[posf1129Idx]! | (r.bytes[posf1129Idx + 1]! << 8);
+            const poss1129Idx = r.pos;
+            r.pos = poss1129Idx + 2;
+            s1129Idx = r.bytes[poss1129Idx]! | (r.bytes[poss1129Idx + 1]! << 8);
+          } else {
+            f1129Idx = r.readOperand();
+            s1129Idx = r.readOperand();
+          }
+          const f1129 = frame.environment[f1129Idx]!;
+          const s1129 = frame.environment[s1129Idx]!;
           const k1129 = module.constants[r.readOperand()] as PropertyKey;
-          const rel1129 = (r.readU8() << 24) >> 24;
+          const pos1129 = r.pos;
+          r.pos = pos1129 + 1;
+          const rel1129 = (r.bytes[pos1129]! << 24) >> 24;
           if (!compareLocalProp(frame, f1129, s1129, k1129, ">"))
             r.pos = r.pos + rel1129;
           break;
         }
         case 176: {
-          const f197 = frame.environment[r.readOperand()]!;
-          const s197 = frame.environment[r.readOperand()]!;
+          let f197Idx: number, s197Idx: number;
+          if (r.operandWidth === 2) {
+            const posf197Idx = r.pos;
+            r.pos = posf197Idx + 2;
+            f197Idx = r.bytes[posf197Idx]! | (r.bytes[posf197Idx + 1]! << 8);
+            const poss197Idx = r.pos;
+            r.pos = poss197Idx + 2;
+            s197Idx = r.bytes[poss197Idx]! | (r.bytes[poss197Idx + 1]! << 8);
+          } else {
+            f197Idx = r.readOperand();
+            s197Idx = r.readOperand();
+          }
+          const f197 = frame.environment[f197Idx]!;
+          const s197 = frame.environment[s197Idx]!;
           const k197 = module.constants[r.readOperand()] as PropertyKey;
           const target197 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3635,17 +4116,43 @@ function step(vm: ExecState): boolean {
         }
         case 177: {
           // CMP_LESS_EQUAL_LOCAL_PROP_SHORT：first <= second[key] 为假时短跳转。
-          const f198 = frame.environment[r.readOperand()]!;
-          const s198 = frame.environment[r.readOperand()]!;
+          let f198Idx: number, s198Idx: number;
+          if (r.operandWidth === 2) {
+            const posf198Idx = r.pos;
+            r.pos = posf198Idx + 2;
+            f198Idx = r.bytes[posf198Idx]! | (r.bytes[posf198Idx + 1]! << 8);
+            const poss198Idx = r.pos;
+            r.pos = poss198Idx + 2;
+            s198Idx = r.bytes[poss198Idx]! | (r.bytes[poss198Idx + 1]! << 8);
+          } else {
+            f198Idx = r.readOperand();
+            s198Idx = r.readOperand();
+          }
+          const f198 = frame.environment[f198Idx]!;
+          const s198 = frame.environment[s198Idx]!;
           const k198 = module.constants[r.readOperand()] as PropertyKey;
-          const rel198 = (r.readU8() << 24) >> 24;
+          const pos198 = r.pos;
+          r.pos = pos198 + 1;
+          const rel198 = (r.bytes[pos198]! << 24) >> 24;
           if (!compareLocalProp(frame, f198, s198, k198, "<="))
             r.pos = r.pos + rel198;
           break;
         }
         case 178: {
-          const f118 = frame.environment[r.readOperand()]!;
-          const s118 = frame.environment[r.readOperand()]!;
+          let f118Idx: number, s118Idx: number;
+          if (r.operandWidth === 2) {
+            const posf118Idx = r.pos;
+            r.pos = posf118Idx + 2;
+            f118Idx = r.bytes[posf118Idx]! | (r.bytes[posf118Idx + 1]! << 8);
+            const poss118Idx = r.pos;
+            r.pos = poss118Idx + 2;
+            s118Idx = r.bytes[poss118Idx]! | (r.bytes[poss118Idx + 1]! << 8);
+          } else {
+            f118Idx = r.readOperand();
+            s118Idx = r.readOperand();
+          }
+          const f118 = frame.environment[f118Idx]!;
+          const s118 = frame.environment[s118Idx]!;
           const k118 = module.constants[r.readOperand()] as PropertyKey;
           const target118 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3655,17 +4162,43 @@ function step(vm: ExecState): boolean {
         }
         case 179: {
           // CMP_GREATER_EQUAL_LOCAL_PROP_SHORT：first >= second[key] 为假时短跳转。
-          const f199 = frame.environment[r.readOperand()]!;
-          const s199 = frame.environment[r.readOperand()]!;
+          let f199Idx: number, s199Idx: number;
+          if (r.operandWidth === 2) {
+            const posf199Idx = r.pos;
+            r.pos = posf199Idx + 2;
+            f199Idx = r.bytes[posf199Idx]! | (r.bytes[posf199Idx + 1]! << 8);
+            const poss199Idx = r.pos;
+            r.pos = poss199Idx + 2;
+            s199Idx = r.bytes[poss199Idx]! | (r.bytes[poss199Idx + 1]! << 8);
+          } else {
+            f199Idx = r.readOperand();
+            s199Idx = r.readOperand();
+          }
+          const f199 = frame.environment[f199Idx]!;
+          const s199 = frame.environment[s199Idx]!;
           const k199 = module.constants[r.readOperand()] as PropertyKey;
-          const rel199 = (r.readU8() << 24) >> 24;
+          const pos199 = r.pos;
+          r.pos = pos199 + 1;
+          const rel199 = (r.bytes[pos199]! << 24) >> 24;
           if (!compareLocalProp(frame, f199, s199, k199, ">="))
             r.pos = r.pos + rel199;
           break;
         }
         case 180: {
-          const f1100 = frame.environment[r.readOperand()]!;
-          const s1100 = frame.environment[r.readOperand()]!;
+          let f1100Idx: number, s1100Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1100Idx = r.pos;
+            r.pos = posf1100Idx + 2;
+            f1100Idx = r.bytes[posf1100Idx]! | (r.bytes[posf1100Idx + 1]! << 8);
+            const poss1100Idx = r.pos;
+            r.pos = poss1100Idx + 2;
+            s1100Idx = r.bytes[poss1100Idx]! | (r.bytes[poss1100Idx + 1]! << 8);
+          } else {
+            f1100Idx = r.readOperand();
+            s1100Idx = r.readOperand();
+          }
+          const f1100 = frame.environment[f1100Idx]!;
+          const s1100 = frame.environment[s1100Idx]!;
           const k1100 = module.constants[r.readOperand()] as PropertyKey;
           const target1100 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3675,17 +4208,43 @@ function step(vm: ExecState): boolean {
         }
         case 181: {
           // CMP_STRICT_EQUAL_LOCAL_PROP_SHORT：first === second[key] 为假时短跳转。
-          const f1101 = frame.environment[r.readOperand()]!;
-          const s1101 = frame.environment[r.readOperand()]!;
+          let f1101Idx: number, s1101Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1101Idx = r.pos;
+            r.pos = posf1101Idx + 2;
+            f1101Idx = r.bytes[posf1101Idx]! | (r.bytes[posf1101Idx + 1]! << 8);
+            const poss1101Idx = r.pos;
+            r.pos = poss1101Idx + 2;
+            s1101Idx = r.bytes[poss1101Idx]! | (r.bytes[poss1101Idx + 1]! << 8);
+          } else {
+            f1101Idx = r.readOperand();
+            s1101Idx = r.readOperand();
+          }
+          const f1101 = frame.environment[f1101Idx]!;
+          const s1101 = frame.environment[s1101Idx]!;
           const k1101 = module.constants[r.readOperand()] as PropertyKey;
-          const rel1101 = (r.readU8() << 24) >> 24;
+          const pos1101 = r.pos;
+          r.pos = pos1101 + 1;
+          const rel1101 = (r.bytes[pos1101]! << 24) >> 24;
           if (!compareLocalProp(frame, f1101, s1101, k1101, "==="))
             r.pos = r.pos + rel1101;
           break;
         }
         case 182: {
-          const f1120 = frame.environment[r.readOperand()]!;
-          const s1120 = frame.environment[r.readOperand()]!;
+          let f1120Idx: number, s1120Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1120Idx = r.pos;
+            r.pos = posf1120Idx + 2;
+            f1120Idx = r.bytes[posf1120Idx]! | (r.bytes[posf1120Idx + 1]! << 8);
+            const poss1120Idx = r.pos;
+            r.pos = poss1120Idx + 2;
+            s1120Idx = r.bytes[poss1120Idx]! | (r.bytes[poss1120Idx + 1]! << 8);
+          } else {
+            f1120Idx = r.readOperand();
+            s1120Idx = r.readOperand();
+          }
+          const f1120 = frame.environment[f1120Idx]!;
+          const s1120 = frame.environment[s1120Idx]!;
           const k1120 = module.constants[r.readOperand()] as PropertyKey;
           const target1120 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3695,17 +4254,43 @@ function step(vm: ExecState): boolean {
         }
         case 183: {
           // CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT：first !== second[key] 为假时短跳转。
-          const f1121 = frame.environment[r.readOperand()]!;
-          const s1121 = frame.environment[r.readOperand()]!;
+          let f1121Idx: number, s1121Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1121Idx = r.pos;
+            r.pos = posf1121Idx + 2;
+            f1121Idx = r.bytes[posf1121Idx]! | (r.bytes[posf1121Idx + 1]! << 8);
+            const poss1121Idx = r.pos;
+            r.pos = poss1121Idx + 2;
+            s1121Idx = r.bytes[poss1121Idx]! | (r.bytes[poss1121Idx + 1]! << 8);
+          } else {
+            f1121Idx = r.readOperand();
+            s1121Idx = r.readOperand();
+          }
+          const f1121 = frame.environment[f1121Idx]!;
+          const s1121 = frame.environment[s1121Idx]!;
           const k1121 = module.constants[r.readOperand()] as PropertyKey;
-          const rel1121 = (r.readU8() << 24) >> 24;
+          const pos1121 = r.pos;
+          r.pos = pos1121 + 1;
+          const rel1121 = (r.bytes[pos1121]! << 24) >> 24;
           if (!compareLocalProp(frame, f1121, s1121, k1121, "!=="))
             r.pos = r.pos + rel1121;
           break;
         }
         case 184: {
-          const f1122 = frame.environment[r.readOperand()]!;
-          const s1122 = frame.environment[r.readOperand()]!;
+          let f1122Idx: number, s1122Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1122Idx = r.pos;
+            r.pos = posf1122Idx + 2;
+            f1122Idx = r.bytes[posf1122Idx]! | (r.bytes[posf1122Idx + 1]! << 8);
+            const poss1122Idx = r.pos;
+            r.pos = poss1122Idx + 2;
+            s1122Idx = r.bytes[poss1122Idx]! | (r.bytes[poss1122Idx + 1]! << 8);
+          } else {
+            f1122Idx = r.readOperand();
+            s1122Idx = r.readOperand();
+          }
+          const f1122 = frame.environment[f1122Idx]!;
+          const s1122 = frame.environment[s1122Idx]!;
           const k1122 = module.constants[r.readOperand()] as PropertyKey;
           const target1122 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3715,17 +4300,43 @@ function step(vm: ExecState): boolean {
         }
         case 185: {
           // CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT：first == second[key] 为假时短跳转。
-          const f1111 = frame.environment[r.readOperand()]!;
-          const s1111 = frame.environment[r.readOperand()]!;
+          let f1111Idx: number, s1111Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1111Idx = r.pos;
+            r.pos = posf1111Idx + 2;
+            f1111Idx = r.bytes[posf1111Idx]! | (r.bytes[posf1111Idx + 1]! << 8);
+            const poss1111Idx = r.pos;
+            r.pos = poss1111Idx + 2;
+            s1111Idx = r.bytes[poss1111Idx]! | (r.bytes[poss1111Idx + 1]! << 8);
+          } else {
+            f1111Idx = r.readOperand();
+            s1111Idx = r.readOperand();
+          }
+          const f1111 = frame.environment[f1111Idx]!;
+          const s1111 = frame.environment[s1111Idx]!;
           const k1111 = module.constants[r.readOperand()] as PropertyKey;
-          const rel1111 = (r.readU8() << 24) >> 24;
+          const pos1111 = r.pos;
+          r.pos = pos1111 + 1;
+          const rel1111 = (r.bytes[pos1111]! << 24) >> 24;
           if (!compareLocalProp(frame, f1111, s1111, k1111, "=="))
             r.pos = r.pos + rel1111;
           break;
         }
         case 186: {
-          const f1112 = frame.environment[r.readOperand()]!;
-          const s1112 = frame.environment[r.readOperand()]!;
+          let f1112Idx: number, s1112Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1112Idx = r.pos;
+            r.pos = posf1112Idx + 2;
+            f1112Idx = r.bytes[posf1112Idx]! | (r.bytes[posf1112Idx + 1]! << 8);
+            const poss1112Idx = r.pos;
+            r.pos = poss1112Idx + 2;
+            s1112Idx = r.bytes[poss1112Idx]! | (r.bytes[poss1112Idx + 1]! << 8);
+          } else {
+            f1112Idx = r.readOperand();
+            s1112Idx = r.readOperand();
+          }
+          const f1112 = frame.environment[f1112Idx]!;
+          const s1112 = frame.environment[s1112Idx]!;
           const k1112 = module.constants[r.readOperand()] as PropertyKey;
           const target1112 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3735,17 +4346,43 @@ function step(vm: ExecState): boolean {
         }
         case 187: {
           // CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT：first != second[key] 为假时短跳转。
-          const f1113 = frame.environment[r.readOperand()]!;
-          const s1113 = frame.environment[r.readOperand()]!;
+          let f1113Idx: number, s1113Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1113Idx = r.pos;
+            r.pos = posf1113Idx + 2;
+            f1113Idx = r.bytes[posf1113Idx]! | (r.bytes[posf1113Idx + 1]! << 8);
+            const poss1113Idx = r.pos;
+            r.pos = poss1113Idx + 2;
+            s1113Idx = r.bytes[poss1113Idx]! | (r.bytes[poss1113Idx + 1]! << 8);
+          } else {
+            f1113Idx = r.readOperand();
+            s1113Idx = r.readOperand();
+          }
+          const f1113 = frame.environment[f1113Idx]!;
+          const s1113 = frame.environment[s1113Idx]!;
           const k1113 = module.constants[r.readOperand()] as PropertyKey;
-          const rel1113 = (r.readU8() << 24) >> 24;
+          const pos1113 = r.pos;
+          r.pos = pos1113 + 1;
+          const rel1113 = (r.bytes[pos1113]! << 24) >> 24;
           if (!compareLocalProp(frame, f1113, s1113, k1113, "!="))
             r.pos = r.pos + rel1113;
           break;
         }
         case 188: {
-          const f1123 = frame.environment[r.readOperand()]!;
-          const s1123 = frame.environment[r.readOperand()]!;
+          let f1123Idx: number, s1123Idx: number;
+          if (r.operandWidth === 2) {
+            const posf1123Idx = r.pos;
+            r.pos = posf1123Idx + 2;
+            f1123Idx = r.bytes[posf1123Idx]! | (r.bytes[posf1123Idx + 1]! << 8);
+            const poss1123Idx = r.pos;
+            r.pos = poss1123Idx + 2;
+            s1123Idx = r.bytes[poss1123Idx]! | (r.bytes[poss1123Idx + 1]! << 8);
+          } else {
+            f1123Idx = r.readOperand();
+            s1123Idx = r.readOperand();
+          }
+          const f1123 = frame.environment[f1123Idx]!;
+          const s1123 = frame.environment[s1123Idx]!;
           const k1123 = module.constants[r.readOperand()] as PropertyKey;
           const target1123 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
