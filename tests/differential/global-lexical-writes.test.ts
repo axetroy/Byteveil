@@ -89,6 +89,44 @@ describe("差分：全局词法绑定的写入", () => {
     expect(() => runVM(body)).toThrow(ReferenceError);
   });
 
+  it("delete 宿主 let 绑定返回 false，且绑定保留", () => {
+    const name = "__bvHostLexDelete";
+    vm.runInThisContext(`let ${name} = 1;`);
+    const body = `return delete ${name};`;
+
+    expect(runNative(body)).toBe(false);
+    expect(runVM(body)).toBe(false);
+    expect(readHostLexical(name)).toBe(1);
+  });
+
+  it("delete 本 realm 脚本声明的 let 绑定返回 false", () => {
+    const body = `let q = 1; return delete q;`;
+
+    expect(runNative(body)).toBe(false);
+    expect(runVM(body)).toBe(false);
+  });
+
+  it("delete 可配置的全局属性返回 true 并真正删除", () => {
+    const name = "__bvDeletableGlobal";
+    // 隐式全局赋值（sloppy）会新建可配置的全局属性，与 `delete` 的 [[Delete]] 对应。
+    const body = `${name} = 1; return delete ${name};`;
+    const context = vm.createContext({});
+
+    expect(runNative(body, context)).toBe(true);
+    expect((context as Record<string, unknown>)[name]).toBeUndefined();
+
+    const globals: Record<string, unknown> = {};
+    expect(runVM(body, globals)).toBe(true);
+    expect(globals[name]).toBeUndefined();
+  });
+
+  it("delete 未声明的名字返回 true", () => {
+    const body = `return delete __bvNothingDeclared;`;
+
+    expect(runNative(body)).toBe(true);
+    expect(runVM(body)).toBe(true);
+  });
+
   it("sloppy 写入未声明的名字仍创建全局属性", () => {
     const name = "__bvImplicitGlobal";
     const body = `${name} = 9; return ${name};`;
