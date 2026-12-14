@@ -61,6 +61,29 @@ describe("byteveil 插件：完整的运行时入口", () => {
     expect(result?.code).not.toMatch(/^\(function/);
   });
 
+  it("源码只引用全局 createRuntime 时不遮蔽它", () => {
+    // 注入同名 import 会把用户读的宿主全局换成 byteveil 运行时。
+    const source =
+      "/* @virtualize */ export function f(a) { return a + 1; }\n" +
+      "export const hostRuntime = createRuntime;\n";
+    const code =
+      byteveilPlugin().transform(source, "/src/global.js")?.code ?? "";
+
+    expect(code).toContain(
+      'import { createRuntime as createRuntime1 } from "byteveil/runtime"',
+    );
+    expect(code).toContain("export const hostRuntime = createRuntime;");
+  });
+
+  it("别名注入的产物仍然幂等", () => {
+    const source =
+      "/* @virtualize */ function f(a) { return a + 1; }\n" +
+      "const probe = createRuntime;\n";
+    const once = byteveilPlugin().transform(source, "/src/a.js")?.code ?? "";
+    expect(once).toContain("createRuntime as createRuntime1");
+    expect(byteveilPlugin().transform(once, "/src/a.js")).toBeNull();
+  });
+
   it("显式 runtimeSpecifier 覆盖自动选择", () => {
     const result = byteveilPlugin({
       runtimeSpecifier: "custom/runtime",

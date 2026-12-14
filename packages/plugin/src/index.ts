@@ -25,7 +25,7 @@ export type { ByteveilPluginOptions } from "./transform.js";
  *
  * 只处理命中 {@link ByteveilPluginOptions.include} 且包含 `@virtualize` 的模块；
  * 默认 `selection: "annotated"`，未标注的函数保持原生实现。
- * 产物中的运行时 `import` 由插件按实际用到的特性自动注入。
+ * 产物中的运行时 `import` 由插件让 core 写入，入口固定为完整运行时。
  *
  * 插件以 `enforce: "post"` 注册，`transform` 排在其他插件之后，确保拿到的是
  * 转译完成的 ESM 源码。

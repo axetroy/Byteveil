@@ -15,8 +15,8 @@ import { obfuscate, type Diagnostic, type ObfuscateOptions } from "byteveil";
 /**
  * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
  *
- * - `emitRuntimeImport` / `inlineRuntime` / `runtimeSource`：运行时 `import` 与
- *   内联源码由插件自动处理，自行设置会与自动注入冲突；
+ * - `emitRuntimeImport` / `inlineRuntime` / `runtimeSource`：插件固定开启运行时
+ *   `import`，内联源码也由插件接管，自行设置会与自动注入冲突；
  * - `bytecode` / `functionId` / `globalCode`：属于编程式调用与测试运行器场景，
  *   构建插件只处理源码模块。
  */
@@ -45,7 +45,7 @@ type PluginManagedOption =
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
  *
  * `emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`bytecode`、
- * `functionId`、`globalCode` 不在本类型中：插件已接管运行时注入，或这些字段
+ * `functionId`、`globalCode` 不在本类型中：插件固定开启运行时注入，或这些字段
  * 只用于编程式调用，传入会得到类型错误而不是静默忽略。
  */
 export interface ByteveilPluginOptions extends Omit<
@@ -210,39 +210,8 @@ export function toObfuscateOptions(
     compression: options.compression,
     aggregate: options.aggregate,
     obfuscation: options.obfuscation,
+    runtimeSpecifier: options.runtimeSpecifier,
   };
-}
-
-/**
- * 在源码最前面插入一段代码，保留 `#!` 必须位于首行的约束。
- */
-function prepend(code: string, text: string): string {
-  if (!code.startsWith("#!")) return `${text}${code}`;
-
-  const newline = code.indexOf("\n");
-  if (newline === -1) return `${code}\n${text}`;
-  return `${code.slice(0, newline + 1)}${text}${code.slice(newline + 1)}`;
-}
-
-/**
- * 插件负责自动插入运行时 import：obfuscate 产物只引用 `createRuntime`。
- *
- * 运行时只有一个完整入口，不再按产物用到的特性组合子集——特性检测曾要求
- * 编译器、插件、CLI 共同维护一套契约，漏登记一项就会让产物在用户机器上失败。
- * 显式设置 `runtimeSpecifier` 时可替换入口。
- */
-function injectRuntimeImport(
-  code: string,
-  options: ByteveilPluginOptions,
-): string {
-  if (!/\bcreateRuntime\s*\(/.test(code)) return code;
-  if (/\bimport\b[^\n]*\bcreateRuntime\b/.test(code)) return code;
-  return prepend(
-    code,
-    `import { createRuntime } from ${JSON.stringify(
-      options.runtimeSpecifier ?? "byteveil/runtime",
-    )};\n`,
-  );
 }
 
 export interface TransformResult {
@@ -254,8 +223,12 @@ export interface TransformResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-/** 已由本插件改写过的模块特征：运行时初始化行。 */
-const ALREADY_VIRTUALIZED = /\b__byteveil\d*\s*=\s*createRuntime\s*\(/;
+/**
+ * 已由本插件改写过的模块特征：运行时初始化行。
+ *
+ * 工厂名可能是 core 生成的别名（源码引用了同名全局时），所以不写死 `createRuntime`。
+ */
+const ALREADY_VIRTUALIZED = /\b__byteveil\d*\s*=\s*createRuntime\d*\s*\(/;
 
 /**
  * 对单个模块执行虚拟化并注入运行时导入，Vite/Rollup 的 `transform` 钩子与
@@ -297,7 +270,12 @@ export function transformSource(
 
   let result;
   try {
-    result = obfuscate(code, toObfuscateOptions(options));
+    // 运行时 `import` 交给 core 写入：它知道源码里哪些名字被引用 / 声明，
+    // 能在必要时改用别名，插件不必再解析产物文本。
+    result = obfuscate(code, {
+      ...toObfuscateOptions(options),
+      emitRuntimeImport: true,
+    });
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     throw new Error(`byteveil: failed to virtualize ${id}: ${detail}`, {
@@ -305,11 +283,11 @@ export function transformSource(
     });
   }
 
-  // 源码自带 createRuntime 绑定时，core 不生成 `var __byteveil=createRuntime(…)`，
-  // 插件也无法再注入同名 import，产物会在运行期抛 ReferenceError。
+  // 源码自带 createRuntime 绑定时，core 不生成 `var __byteveil=…` 初始化行，
+  // 产物会在运行期抛 ReferenceError。按“有没有初始化行”判断，不看工厂名。
   if (
     /\b__byteveil\d*\.call\(/.test(result.code) &&
-    !/\bcreateRuntime\s*\(/.test(result.code)
+    !/\bvar __byteveil\d*\s*=/.test(result.code)
   ) {
     throw new Error(
       `byteveil: ${id} declares its own \`createRuntime\` binding; ` +
@@ -321,9 +299,5 @@ export function transformSource(
     return { code, map: null, diagnostics: result.diagnostics };
   }
 
-  return {
-    code: injectRuntimeImport(result.code, options),
-    map: null,
-    diagnostics: result.diagnostics,
-  };
+  return { code: result.code, map: null, diagnostics: result.diagnostics };
 }
