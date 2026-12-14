@@ -42,6 +42,14 @@ export const PRODUCT_MARKER = "/* byteveil:v1 */";
  */
 export const MISSING_RUNTIME_MARKER = "/* byteveil:runtime-missing */";
 
+/**
+ * 运行时入口文件里的标记：构建插件据此跳过运行时自身。
+ *
+ * 之前靠 `import.meta.resolve` + realpath 推断运行目录，安装方式一变就漏；
+ * 标记跟着代码走，不依赖目录布局。
+ */
+export const RUNTIME_MARKER = "/* byteveil:runtime */";
+
 /** 开边界里变量名之后的固定尾巴：产者与定位函数共用，避免各写一份形状。 */
 const INLINE_RUNTIME_OPEN_TAIL = "=(function(){\n";
 

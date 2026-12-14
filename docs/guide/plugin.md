@@ -69,7 +69,7 @@ byteveilPlugin({
 });
 ```
 
-匹配前会剥离查询串，因此 Vite 的 `?v=` / `?t=` / `?import` 仍能正常处理；`?raw` / `?url` / `?worker` / `?inline` 以及 commonjs 代理（`?commonjs-proxy`）不是可编译的 JS，直接跳过。自定义 `test` 同样不会拿到 Rollup 的 `\0` 虚拟模块、资源查询模块与 Byteveil 运行时自身。
+匹配前会剥离查询串，因此 Vite 的 `?v=` / `?t=` / `?import` 仍能正常处理；`?raw` / `?url` / `?worker` / `?inline` 以及 commonjs 代理（`?commonjs-proxy`）不是可编译的 JS，直接跳过。自定义 `test` 同样不会拿到 Rollup 的 `\0` 虚拟模块与资源查询模块。运行时自身带 `/* byteveil:runtime */` 标记，插件在 `transform` 里按标记跳过，不靠安装路径推断。
 
 ## 虚拟化范围
 

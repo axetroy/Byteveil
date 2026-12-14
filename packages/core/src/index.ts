@@ -88,6 +88,7 @@ export {
   inlineRuntimeRange,
   MISSING_RUNTIME_MARKER,
   PRODUCT_MARKER,
+  RUNTIME_MARKER,
   toBytecodeLiteral,
   toUint8ArrayLiteral,
 } from "./backend/output/bundle.js";

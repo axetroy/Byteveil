@@ -1,8 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { PRODUCT_MARKER } from "byteveil";
+import { PRODUCT_MARKER, RUNTIME_MARKER } from "byteveil";
 
 import {
   ByteveilWebpackPlugin,
@@ -37,7 +38,9 @@ describe("byteveil 插件：完整的运行时入口", () => {
     }
   });
 
-  it("忽略 Byteveil 自身运行时模块", () => {
+  it("运行时自身带标记时跳过，不看安装路径", () => {
+    // workspace 软链下的运行时不在 node_modules 里，以前靠推断目录；
+    // 现在认文件内的标记，路径怎么写都不影响。
     const runtimeId = join(
       import.meta.dirname,
       "..",
@@ -46,7 +49,21 @@ describe("byteveil 插件：完整的运行时入口", () => {
       "dist",
       "runtime-entry.js",
     );
-    expect(byteveilPlugin().transform(PLAIN, runtimeId)).toBeNull();
+    const source = `${RUNTIME_MARKER}\n${PLAIN}`;
+    expect(byteveilPlugin().transform(source, runtimeId)).toBeNull();
+  });
+
+  it("构建出的运行时入口带标记", async () => {
+    // 跳过运行时自身全靠这行标记；构建产物里丢了就退化。
+    const file = join(
+      import.meta.dirname,
+      "..",
+      "..",
+      "core",
+      "dist",
+      "runtime-entry.js",
+    );
+    expect(await readFile(file, "utf8")).toContain(RUNTIME_MARKER);
   });
 
   it("忽略打包器内部虚拟模块", () => {

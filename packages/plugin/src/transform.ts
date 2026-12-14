@@ -6,14 +6,11 @@
  * 产生非法语法。
  */
 
-import { realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import {
   MISSING_RUNTIME_MARKER,
   obfuscate,
   PRODUCT_MARKER,
+  RUNTIME_MARKER,
   type Diagnostic,
   type ObfuscateOptions,
 } from "byteveil";
@@ -88,58 +85,17 @@ export interface ByteveilPluginOptions extends Omit<
 const DIRECTIVE = "@virtualize";
 
 /**
- * 打包器默认会把 workspace 软链解析成真实路径，此时运行时文件不再位于
- * node_modules 下。解析运行时入口目录并在默认匹配中排除，避免把字节码
- * 运行时自身再次虚拟化。
+ * node_modules 下的运行时路径：快速跳过，避免多读一次文件。
+ *
+ * workspace 软链的路径不在这里，改由文件内的 {@link RUNTIME_MARKER} 判断，
+ * 不再推断安装目录。
  */
-function resolveRuntimeDirs(): string[] {
-  const dirs = new Set<string>();
-  const add = (dir: string) => dirs.add(dir.replace(/\\/g, "/"));
+const RUNTIME_IN_NODE_MODULES =
+  /\/node_modules\/(?:byteveil|@byteveil\/[^/]+)\//;
 
-  const resolve = (
-    import.meta as ImportMeta & {
-      resolve?: (specifier: string) => string;
-    }
-  ).resolve;
-  if (typeof resolve === "function") {
-    for (const specifier of ["byteveil/runtime", "@byteveil/core/runtime"]) {
-      try {
-        add(dirname(fileURLToPath(resolve(specifier))));
-      } catch {
-        // 未安装对应入口时忽略。
-      }
-    }
-  }
-
-  // Vitest/Vite SSR 会把 import.meta.resolve 换成不支持的 stub；
-  // workspace 下直接沿包内 node_modules 软链定位 dist 目录。
-  const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-  for (const pkg of ["byteveil", "@byteveil/core"]) {
-    try {
-      add(join(realpathSync(join(packageRoot, "node_modules", pkg)), "dist"));
-    } catch {
-      // 提升安装（hoisting）时不存在；此时运行时位于 node_modules 内。
-    }
-  }
-
-  return [...dirs];
-}
-
-const RUNTIME_DIRS = resolveRuntimeDirs();
-
-/**
- * 应用侧可能解析到另一份 `byteveil`（pnpm 多副本、提升安装或版本不一致），
- * 此时 {@link RUNTIME_DIRS} 覆盖不到。再按 node_modules 路径段兜底，避免把
- * 运行时自身再虚拟化一次。
- */
-const RUNTIME_PACKAGES = /\/node_modules\/(?:byteveil|@byteveil\/[^/]+)\//;
-
+/** 运行时自身模块：按文件内的标记判断，不看安装路径。 */
 function isRuntimeModule(id: string): boolean {
-  const normalized = id.replace(/\\/g, "/");
-  if (RUNTIME_PACKAGES.test(normalized)) return true;
-  return RUNTIME_DIRS.some(
-    (dir) => normalized === dir || normalized.startsWith(`${dir}/`),
-  );
+  return RUNTIME_IN_NODE_MODULES.test(id.replace(/\\/g, "/"));
 }
 
 /**
@@ -264,6 +220,9 @@ export function transformSource(
       `byteveil: @byteveil/plugin only supports format "module" (received "${format}")`,
     );
   }
+
+  // 运行时自身的模块不处理：按文件内标记判断，不靠安装路径。
+  if (code.includes(RUNTIME_MARKER)) return null;
 
   // 已改写过的模块直接放行，避免重复虚拟化（插件被注册两次等）。
   // 按 core 写入的标记判断，不去认生成代码里的名字。

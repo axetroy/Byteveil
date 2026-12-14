@@ -69,7 +69,7 @@ byteveilPlugin({
 });
 ```
 
-Query strings are stripped before matching, so Vite's `?v=` / `?t=` / `?import` requests are still processed. `?raw` / `?url` / `?worker` / `?inline` and CommonJS proxies (`?commonjs-proxy`) are not compilable JavaScript and are skipped. A custom `test` also never receives Rollup's `\0` virtual modules, resource-query modules, or the Byteveil runtime itself.
+Query strings are stripped before matching, so Vite's `?v=` / `?t=` / `?import` requests are still processed. `?raw` / `?url` / `?worker` / `?inline` and CommonJS proxies (`?commonjs-proxy`) are not compilable JavaScript and are skipped. A custom `test` also never receives Rollup's `\0` virtual modules or resource-query modules. The runtime itself carries a `/* byteveil:runtime */` marker; the plugin skips it in `transform` by that marker, not by install path.
 
 ## Virtualization scope
 
