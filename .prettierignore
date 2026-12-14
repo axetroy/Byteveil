@@ -8,6 +8,9 @@ DESIGN.md
 test262
 docs/.vitepress/dist
 docs/.vitepress/cache
+# 文档站内嵌运行时：由 scripts/bundle-runtime.mjs 产出的 min 产物，
+# 格式化会把它还原成多行文本，直接吃掉压缩收益。
+docs/.vitepress/theme/components/runtime-inline.js
 .kilo/
 .kilo2/
 .workbuddy/

@@ -641,7 +641,11 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     (globalThis as any).console = sandboxConsole;
     try {
       // 支持产物中的顶层 await：将 IIFE 改为 async，并等待其完成。
-      const asyncCode = code.replace("(function () {", "(async function () {");
+      // 产物末尾是 `})();`，这里要把它当表达式求值，先去掉结尾分号——
+      // 否则拼出 `((async function () { … })();)`，括号里的分号是语法错误。
+      const asyncCode = code
+        .replace("(function () {", "(async function () {")
+        .replace(/;\s*$/, "");
       const run = new Function(
         "createRuntime",
         "console",

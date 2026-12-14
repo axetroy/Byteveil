@@ -1029,6 +1029,32 @@ Runtime
 - `ir/builder.ts` 产出的 `BytecodeModule.code` 与 `serialize()` 输出均为 `Uint8Array`，
   可与 `createRuntime(bytes)` 或 `createRuntime(base64)` 直接对接。
 
+### 11.1.2 内嵌运行时：文档站与导出产物共用一份 min 产物
+
+`inlineRuntime: true` 时产物自包含（把打包好的运行时前置进产物）。这份文本有两个
+消费方，且**想要同一样东西：越小越好、不需要人读**：
+
+1. 文档站 Playground 以 `?raw` 引入 `runtime-inline.js`，作为 `runtimeSource` 传给
+   `obfuscate()`；
+2. 于是它同时就是用户导出产物里内嵌的那段运行时。
+
+运行时是机器代码，用户读的是后面那段虚拟化后的业务代码；未压缩的 200 KB 文本只是
+白占产物体积与文档站流量。构建口径唯一写在 `scripts/runtime-bundle.mjs`：
+
+- **`format: "iife"` + `globalName: "__bvRuntime"`**，末尾一行
+  `var createRuntime = __bvRuntime.createRuntime;` 把入口导出提成同作用域的局部变量。
+  刻意不对压缩后的 `export { x as createRuntime }` 做字符串手术：标识符已被压缩，
+  **导出名是唯一稳定的锚点**，而 `globalName` 对象的属性名就是入口导出的原名。
+  `obfuscate()` 的包装只依赖作用域内存在 `createRuntime` 这个绑定。
+- **`minify: true` + `legalComments: "none"`**：没有需要保留的许可证注释。
+- 体积：200.3 KB → **87.2 KB 原始 / 18.0 KB gzip（−56%）**；`dist/runtime` 逐字节不变，
+  所以热路径不受影响。
+
+门禁（`scripts/check-runtime-strings.mjs`，`pnpm test` 里跑）除了查 opcode 名字，还做两件
+事：断言内嵌产物**确实是 min 形态**（非空行 > 4 即失败），以及**与当前源码逐字节一致**
+（防止文档站带着过期运行时上线）。生成物已加入 `.prettierignore`——格式化会把它还原成
+多行，直接吃掉压缩收益。
+
 ### 11.2 VM Frame
 
 ```ts

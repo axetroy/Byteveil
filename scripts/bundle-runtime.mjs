@@ -1,55 +1,23 @@
+/**
+ * 生成文档站内嵌运行时（`docs/.vitepress/theme/components/runtime-inline.js`）。
+ *
+ * 构建口径在 `runtime-bundle.mjs`（与 `check-runtime-strings.mjs` 共用一份），
+ * 这里只负责写盘与报告体积。
+ *
+ * 用法：`pnpm run bundle:runtime`（`docs:dev` / `docs:build` 会自动执行）。
+ */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import esbuild from "esbuild";
+import { gzipSync } from "node:zlib";
+import { dirname } from "node:path";
+import { INLINE_PATH, buildInlineRuntime } from "./runtime-bundle.mjs";
 
-const ROOT = join(import.meta.dirname, "..");
-const ENTRY = join(ROOT, "packages/core/src/runtime-entry.ts");
-const OUT = join(ROOT, "docs/.vitepress/theme/components/runtime-inline.js");
+const { source, bytes } = await buildInlineRuntime();
+const gzipped = gzipSync(source).length;
 
-function stripExportStatements(source) {
-  const lines = source.split("\n");
-  const out = [];
-  let inExport = false;
-  for (const line of lines) {
-    if (inExport) {
-      if (line.trim().endsWith("};")) inExport = false;
-      continue;
-    }
-    if (line.trim().startsWith("export")) {
-      if (line.trim().endsWith("};")) continue;
-      inExport = true;
-      continue;
-    }
-    out.push(line);
-  }
-  return out.join("\n");
-}
+mkdirSync(dirname(INLINE_PATH), { recursive: true });
+writeFileSync(INLINE_PATH, source, "utf8");
 
-async function main() {
-  const result = await esbuild.build({
-    entryPoints: [ENTRY],
-    bundle: true,
-    format: "esm",
-    write: false,
-    resolveExtensions: [".ts", ".js", ".mjs"],
-    logLevel: "silent",
-  });
-
-  const bundled = result.outputFiles[0].text;
-  const plain = stripExportStatements(bundled);
-
-  mkdirSync(join(ROOT, "docs/.vitepress/theme/components"), {
-    recursive: true,
-  });
-  writeFileSync(OUT, plain, "utf8");
-
-  const encoder = new TextEncoder();
-  console.log(
-    `bundled runtime script: ${OUT} (${encoder.encode(plain).length} bytes)`,
-  );
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
+console.log(
+  `bundled runtime script: ${INLINE_PATH} (${kb(bytes)} 原始 / ${kb(gzipped)} gzip)`,
+);

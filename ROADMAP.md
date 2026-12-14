@@ -173,6 +173,9 @@ pnpm run test:262 -- --filter <相关目录>
     （`isa.ts`，只给编译器 / 工具），运行时不再携带 197 条 name / operand 字符串，
     min 后 **104.0 → 88.8 KB（−14.6%）**；边界由 `pnpm run check:runtime` 与
     `compiled-output` 用例守着，见 DESIGN §9.6。
+  - 2026-12-14：`inlineRuntime` 的内嵌运行时改为 min 产物（iife + `globalName` 锚定
+    `createRuntime`），文档站 Playground 与导出产物共用同一份：**200.3 → 87.2 KB
+    原始 / 18.0 KB gzip**；文档站不再带过期运行时（逐字节比对），见 DESIGN §11.1.2。
 - **效率**：解释器主循环基于 `function*` 生成器 + 超大 `switch` 分发；`pushFrame` 对每个局部槽位使用 `Object.defineProperty` 初始化 Cell；变量读写需 `resolveCell` 遍历环境链；操作数栈为动态 `push/pop` 数组。这些在调用密集型、变量访问密集型的热路径上是主要开销。
 
 ### 8.2 核心原则：运行时按模块共享，字节码按函数内联
