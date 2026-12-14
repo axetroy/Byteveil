@@ -1,5 +1,18 @@
 # @byteveil/docs
 
+## 0.0.5
+
+### Patch Changes
+
+- Updated dependencies [d6882a6]
+- Updated dependencies [72c5697]
+- Updated dependencies [ac0c6fa]
+- Updated dependencies [3892eb4]
+- Updated dependencies [407ea91]
+- Updated dependencies [cafaf0d]
+- Updated dependencies [3da61d6]
+  - byteveil@0.4.0
+
 ## 0.0.4
 
 ### Patch Changes

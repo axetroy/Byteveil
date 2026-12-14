@@ -1,5 +1,121 @@
 # byteveil
 
+## 0.4.0
+
+### Minor Changes
+
+- d6882a6: 破坏性变更：主入口收窄，实现构件移到 `@byteveil/core/advanced`
+
+  主入口只保留稳定 API：`obfuscate`、`compile`、`createRuntime`、诊断、字节码容器与反汇编、产物拼装、宿主绑定标记。
+
+  - 移到 `@byteveil/core/advanced`：`IRBuilder`、`BytecodeBuilder`、`IR` 节点类型、`compileIR`、`verifyFunctionIR`、`fuseConstantBinary`、`relocateFunctionGroups`、`createOpcodeMap`、`permuteConstantPool`、`collectUsedOpcodes`、`applyEdits`、`ScopeAnalyzer` 与绑定类型、`execute` / `executeFunction` / `createExecutor` / `makeVMFunction`、AST 断言与 `as*` 辅助、`resolveDirective`、`checkEligibility`
+  - 迁移：把这些名字的导入改成 `from "@byteveil/core/advanced"`（`byteveil` 主包不再导出）
+  - 移除 `version` 常量（值停在 `0.1.0`）；`byteveil --version` 改读包自己的 `package.json`
+
+- ac0c6fa: 虚拟化函数现在可以读写宿主作用域里的模块顶层绑定
+
+  - 新增 `hostBindings` 选项（默认 `"bridge"`）：为被引用到的模块顶层 `const` / `let` / `var` / `function` / `class` / `import` 生成 getter / setter，读写直达原绑定；`const` 与 `import` 的写入仍抛 `TypeError`，TDZ 语义不变
+  - 行为变化：这些名字此前在运行期抛 `ReferenceError`；`import` 绑定此前是取值快照，虚拟化函数内的写入会静默写进桥接对象而不同步到模块
+  - 新增诊断：`BYV106`（已桥接的宿主绑定）、`BYV107`（源码里有同名声明但没有桥接）、`BYV108`（引用了外层函数作用域内的绑定，无法桥接）
+  - 外层函数作用域里的参数与局部变量无法桥接（每次调用都有自己的绑定），现在在构建期被拒绝，而不是等到运行期抛 `ReferenceError`；`fallback: "native"` 只回退该目标
+  - `hostBindings: "off"` 保留旧行为；`"error"` 在检测到宿主绑定引用时中断构建
+  - CLI 新增 `--host-bindings <mode>`（`bridge` / `off` / `error`）
+  - 修复：裸标识符 `delete name` 在指向宿主绑定时原本返回 `true`，现在与原生一致返回 `false`，绑定保留
+  - 修复：产物辅助变量（`__bv_globals` / `__bv_opts` / `__bv_bridge_error`）现在按源码已有顶层名避让，不再与用户声明撞名导致整份产物语法错误；源码里引用到但没声明的全局名也计入避让集合，产物不再遮蔽用户本来读的全局变量；只引用（未声明）`createRuntime` 时仍注入运行时 import 与 `__byteveil` 初始化，但导入改用别名（`import { createRuntime as createRuntime1 }`），不再遮蔽源码读的那个全局
+  - 修复：`inlineRuntime` 内嵌运行时的包装变量（`__bv_createRuntime`）也参与避让，不再遮蔽源码中同名的全局引用；`inlineRuntimeRange()` 仍能定位避让后的运行时段
+  - 产物必须与这些声明留在同一模块作用域，打包器拆 chunk 或提升声明会让桥接失效；此时读取或写入会抛带绑定名的 `ReferenceError`（`host binding "名字" is unreachable from the bridge`），不再是一句无法定位的 `name is not defined`，也不会静默创建全局属性
+
+- 3892eb4: 破坏性变更：`OP` 常量键改为语义化的完整英文名，反汇编输出随之更易读。
+
+  原先不少指令名依赖缩写，读到字符串也猜不出语义：`USHR`、`CMP_SEQ_LOCALS_SHORT`、
+  `MARK_TDZ`、`LOAD_UP`、`ADD_ACCUM_LOCAL` 等。这次统一展开：
+
+  - 位运算与比较：`USHR` → `SHIFT_RIGHT_UNSIGNED`，`SHL/SHR` → `SHIFT_LEFT/SHIFT_RIGHT`，
+    `BIT_NOT` → `BITWISE_NOT`，`NEG` → `NEGATE`；`STRICT_EQ` → `EQUAL_STRICT`，
+    `EQ/NEQ` → `EQUAL_LOOSE/NOT_EQUAL_LOOSE`，`CMP_SEQ_*` → `CMP_STRICT_EQUAL_*`，
+    `CMP_SNE_*` → `CMP_STRICT_NOT_EQUAL_*`。
+  - 其余缩写：`GET_PROP` → `GET_PROPERTY`，`LOAD_UP` → `LOAD_UPVALUE`，
+    `LOAD_LOCAL2` → `LOAD_LOCAL_PAIR`，`MARK_TDZ` → `MARK_TEMPORAL_DEAD_ZONE`，
+    `ACCUM` → `ACCUMULATE`，`PRIV` → `PRIVATE` 等。
+
+  每条指令同时补上中文注释，说明栈效应与容易踩坑的边界。`OP` 表按语义分组重排
+  （栈 / 局部变量 / 绑定 / 全局 / 属性 / 算术 / 比较跳转 / 类 / 迭代器 / 融合指令等），
+  **编号随之按分组顺序重新连续分配**（0–196，无空洞），不再是历史上追加形成的编号。
+  名字只存在于编译与工具侧、不进产物，因此不必为体积牺牲可读性。
+
+  破坏性变更（格式层）：字节码的逻辑 Opcode 编号已改，**此前发布的裸字节码产物不再
+  兼容**，需要用本版本重新编译。操作数形状与运行时语义未变；分发表、布局表、特性
+  处理器、快照与文档中的编号引用已全部同步更新，Test262 门禁无回退。
+
+  迁移方式：使用 `OP.<旧名>` 的代码换成对应新键；依赖 `opcodeName()` 返回字符串或
+  硬编码逻辑编号做判断的代码需同步更新。
+
+- cafaf0d: 破坏性变更：运行时不再树摇 / 按需裁剪，只提供完整的运行时。
+
+  此前编译器按产物用到的 Opcode 推断「可选特性集合」，插件再据此从
+  `runtime/core` 与各 `runtime/features/*` 模块组合出一个定制入口。这套契约要由
+  编译器、插件、CLI 和文档共同维护，漏登记一项新语法就会让产物在用户机器上因
+  invalid opcode 失败。现在运行时启动时一次性装配全部特性，产物只需一个入口。
+
+  移除的 API 与入口：
+
+  - `@byteveil/core/runtime/core`、`byteveil/runtime/core`
+    （`createCoreRuntime`）、`byteveil/runtime/features/*`。
+  - `features.ts` 及其导出的 `RuntimeFeatureSet`、`RuntimeFeatureKey`、
+    `RuntimeFeatureDef`、`RUNTIME_FEATURES`、`collectRuntimeFeatures`、
+    `emptyRuntimeFeatures`。
+  - 指令表的 `OptionalFeature`、`OpcodeOwner`、`FEATURE_OWNERS`、`opcodeOwner()`、
+    `featureOpcodes()`；`CreateRuntimeOptions.features`。
+  - `obfuscate()` 返回值中的 `runtimeFeatures` 字段。
+
+  `obfuscate()` 与构建插件统一引用 `byteveil/runtime`；需要自定义运行时模块时
+  仍可用 `runtimeSpecifier`。代价是产物体积不再享受特性裁剪带来的约 11% 缩减，
+  换来的是「产物一定能跑」的单一契约：不再有按特性组合出的入口漂移。
+
+- 3da61d6: 破坏性变更：运行时输出改用单个 `runtime` 选项
+
+  `emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`runtimeSpecifier` 四个字段组合出多种状态，非法组合只能在运行期报错。现在合并成一处判别联合：
+
+  - `runtime: { mode: "none" }`（默认）：不写入运行时，使用方自行提供 `createRuntime`
+  - `runtime: { mode: "import", specifier? }`：产物头部写入 `import`，仅 `format: "module"` 可用
+  - `runtime: { mode: "inline", source }`：前置打包好的运行时，产物自包含
+
+  迁移：`emitRuntimeImport: true` → `runtime: { mode: "import" }`；`inlineRuntime: true, runtimeSource: xs` → `runtime: { mode: "inline", source: xs }`。
+
+  `runtime.source` 必须是可以直接前置的脚本（不能带 `export`）：以前按行剥离 `export` 语句，遇到字符串或注释里的同形内容会误伤，现在直接报错并提示用 `format: "iife"` 打包。
+
+  插件配置新增显式的 `runtimeSpecifier`（原先经 `ObfuscateOptions` 透传），插件固定以 `import` 方式写入运行时。
+
+### Patch Changes
+
+- 72c5697: `byteveil inspect` 真正输出反汇编，不再是占位
+
+  以前它只打印候选函数并提示「反汇编尚未实现」，而 `disassemble()` 早已可用。现在先把输入编译成字节码，再打印反汇编：
+
+  - 新增 `-f, --function <name>`：只编译并反汇编指定函数
+  - 新增 `--source-type <script|module>`：按脚本或模块解析
+
+- 407ea91: 产物头部写入稳定标记，下游不再解析生成的变量名
+
+  - 新增导出 `PRODUCT_MARKER`（`/* byteveil:v1 */`）：改写过的产物以它开头
+  - 新增导出 `MISSING_RUNTIME_MARKER`：源码自带 `createRuntime` 绑定、产物没有初始化行时写入
+  - 构建插件改用这两个标记判断「已处理」与「缺少运行时」，不再正则匹配 `__byteveil` 与 `createRuntime`
+  - `inlineRuntimeRange()` 改用标记确认运行时段，去掉对包装变量名的形状校验
+  - 新增导出 `RUNTIME_MARKER`：运行时入口文件自带 `/* byteveil:runtime */`，构建插件据此跳过运行时自身，不再用 `import.meta.resolve` 与 realpath 推断安装目录
+
+- Updated dependencies [d6882a6]
+- Updated dependencies [51a20b4]
+- Updated dependencies [368b4fb]
+- Updated dependencies [ac0c6fa]
+- Updated dependencies [28bef75]
+- Updated dependencies [402c05e]
+- Updated dependencies [a66c621]
+- Updated dependencies [3892eb4]
+- Updated dependencies [407ea91]
+- Updated dependencies [cafaf0d]
+- Updated dependencies [3da61d6]
+  - @byteveil/core@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes
