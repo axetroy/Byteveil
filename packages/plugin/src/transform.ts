@@ -42,6 +42,7 @@ type PluginManagedOption =
  * | `fallback` | `"error"` | 标注了但编译失败会中断构建 |
  * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定 |
  * | `compression` | `false` | 载荷不压缩 |
+ * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
  *
  * `emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`bytecode`、
  * `functionId`、`globalCode` 不在本类型中：插件已接管运行时注入，或这些字段
@@ -205,6 +206,7 @@ export function toObfuscateOptions(
     seed: options.seed,
     functionName: options.functionName,
     fallback: options.fallback,
+    hostBindings: options.hostBindings,
     compression: options.compression,
     aggregate: options.aggregate,
     obfuscation: options.obfuscation,
