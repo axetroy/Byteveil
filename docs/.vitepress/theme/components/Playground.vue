@@ -1236,6 +1236,11 @@ async function loadMonaco(): Promise<any> {
       },
     };
   }
+  // 编辑器界面（右键菜单、命令面板等）跟随文档语言：Monaco 在首次 import 时读取
+  // `globalThis._VSCODE_NLS_*`，所以语言包必须在此之前加载。
+  if (isZh.value) {
+    await import("monaco-editor/nls/lang/zh-cn.js");
+  }
   monacoModule = await import("monaco-editor");
   return monacoModule;
 }
@@ -1257,14 +1262,12 @@ onMounted(async () => {
   }
 });
 
+/** 只拦截 Ctrl/Cmd+Enter。Ctrl/Cmd+C 必须留给浏览器：劫持它会让编辑器里选中的
+ * 文本无法复制（之前这里调 copyOutput() 并 preventDefault()）。复制产物走按钮。 */
 handleKeyDown = (e: KeyboardEvent) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
     void run();
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key === "c") {
-    e.preventDefault();
-    void copyOutput();
   }
 };
 
