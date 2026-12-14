@@ -7,7 +7,7 @@
  *
  * 两个消费方想要同一样东西：**越小越好、不需要人读**。运行时是机器代码，
  * 用户读的是上面那段虚拟化后的业务代码；未压缩的 200 KB 文本只是白占产物体积
- * 与文档站首屏流量（min 后 89 KB / gzip 后约 23 KB）。
+ * 与文档站首屏流量（min + gzip 后的实际数字见生成的 `runtime-inline.json`）。
  *
  * 形态：`format: "iife"` + `globalName`，产物是一句 `var __bvRuntime = (() => …)();`，
  * 再由末尾一行把 `createRuntime` 提成同作用域的局部变量。这样避免了对压缩后
@@ -15,6 +15,7 @@
  * 的锚点，而 `globalName` 对象的属性名就是入口导出的原名。
  */
 import esbuild from "esbuild";
+import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 
 export const ROOT = join(import.meta.dirname, "..");
@@ -22,6 +23,11 @@ export const ENTRY = join(ROOT, "packages/core/src/runtime-entry.ts");
 export const INLINE_PATH = join(
   ROOT,
   "docs/.vitepress/theme/components/runtime-inline.js",
+);
+/** 与 {@link INLINE_PATH} 同批产出的体积事实，供 Playground 直接 import。 */
+export const INLINE_STATS_PATH = join(
+  ROOT,
+  "docs/.vitepress/theme/components/runtime-inline.json",
 );
 
 /** 全局名：产物内部使用，不外泄（最终仍被包进 `__bv_createRuntime` 的闭包里）。 */
@@ -60,4 +66,26 @@ export async function buildInlineRuntime() {
     minifiedBytes: Buffer.byteLength(minified, "utf8"),
     bytes: Buffer.byteLength(source, "utf8"),
   };
+}
+
+/**
+ * 内嵌运行时的**构建期体积事实**：原始字节与 gzip 后字节。
+ *
+ * 为什么不在展示层现算：浏览器里量 gzip 得走 `CompressionStream`（异步，还得先
+ * 从产物里切出运行时段），而这两件事打包时都已经知道。Playground 直接读这份
+ * JSON，口径天然与产物一致，也不需要在面板里维护"87 KB"这类会过期的常数。
+ */
+export function runtimeStats(source) {
+  return {
+    bytes: Buffer.byteLength(source, "utf8"),
+    gzipBytes: gzipSync(source).length,
+  };
+}
+
+/**
+ * 体积事实的**稳定文本**：写盘（`bundle-runtime.mjs`）与门禁
+ * （`check-runtime-strings.mjs`）共用一份，过期才能被逐字节比对发现。
+ */
+export function serializeRuntimeStats(stats) {
+  return `${JSON.stringify(stats, null, 2)}\n`;
 }

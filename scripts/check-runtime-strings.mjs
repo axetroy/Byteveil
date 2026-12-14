@@ -14,14 +14,23 @@
  * 3. 产物里不出现历史遗留的操作数形状标签（`slots2-const-target-short` 之类）；
  * 4. 产物确实是 min 形态（没有逐行注释 / 空行，行数极少）；
  * 5. 工作区里的 `runtime-inline.js`（若已生成）与此处的产物逐字节一致，防止
- *    文档站带着过期运行时上线。
+ *    文档站带着过期运行时上线；
+ * 6. 同批生成的 `runtime-inline.json`（体积事实）也必须与当前产物一致——它是
+ *    Playground「体积分解」的数字来源，过期了比没有更糟。
  *
  * 用法：`node scripts/check-runtime-strings.mjs`（也在 `pnpm test` 里跑）
  */
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
-import { INLINE_PATH, ROOT, buildInlineRuntime } from "./runtime-bundle.mjs";
+import {
+  INLINE_PATH,
+  INLINE_STATS_PATH,
+  ROOT,
+  buildInlineRuntime,
+  runtimeStats,
+  serializeRuntimeStats,
+} from "./runtime-bundle.mjs";
 
 const ISA = join(ROOT, "packages/core/src/backend/bytecode/isa.ts");
 
@@ -98,6 +107,24 @@ if (stale) {
   );
 }
 
+// 体积事实与产物同批落盘：JS 在、JSON 不在或不等，都说明文档站会显示过期数字。
+const stats = runtimeStats(source);
+if (existsSync(INLINE_PATH)) {
+  const expectedStats = serializeRuntimeStats(stats);
+  let onDiskStats = "";
+  try {
+    onDiskStats = readFileSync(INLINE_STATS_PATH, "utf8");
+  } catch {
+    // 下面统一按「不一致」处理。
+  }
+  if (onDiskStats !== expectedStats) {
+    failures.push(
+      "docs/.vitepress/theme/components/runtime-inline.json 缺失或与当前产物不一致：" +
+        "运行 `pnpm run bundle:runtime` 重新生成。",
+    );
+  }
+}
+
 if (failures.length > 0) {
   for (const failure of failures) console.error("[RUNTIME] " + failure);
   process.exit(1);
@@ -106,7 +133,7 @@ if (failures.length > 0) {
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 console.log(
   `运行时边界成立：打包 ${inputs.length} 个模块，无 opcode 名字 / 形状标签，` +
-    `min 产物 ${bytes} 字节（gzip ${gzipSync(source).length}）`,
+    `min 产物 ${bytes} 字节（gzip ${stats.gzipBytes}）`,
 );
 console.log(
   `  docs 内嵌运行时：${kb(statSync(INLINE_PATH).size)}（gzip ${kb(

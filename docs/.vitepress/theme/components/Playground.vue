@@ -12,8 +12,12 @@ import { compile, decode, disassemble } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
 import inlineRuntimeSource from "./runtime-inline.js?raw";
+// 内嵌运行时的真实体积由打包脚本同批生成（scripts/bundle-runtime.mjs），
+// 不在面板里现算，也不写死「87 KB」这类会过期的常数。
+import runtimeStats from "./runtime-inline.json";
 import { formatBytes } from "./format-bytes";
 import { foldInlineRuntime } from "./fold-inline-runtime";
+import { computeSizeBreakdown, type SizePart } from "./size-breakdown";
 
 interface DiagnosticLike {
   code?: string;
@@ -79,9 +83,15 @@ const labels = computed(() =>
         diff: "原生 vs VM",
         bytecode: "字节码",
         size: "体积分解",
+        sizeParts: {
+          bytecode: "字节码",
+          runtime: "内嵌运行时",
+          wrapper: "包装器与源码",
+        },
         sizeNoteInline:
-          "体积按完整产物计：内嵌运行时（默认折叠显示）同样计入。",
-        sizeNoteExternal: "未内嵌运行时：运行时由宿主提供，不计入产物。",
+          "体积按完整产物计：折叠起来的运行时 {size}（gzip {gzip}）照样算在里面。",
+        sizeNoteExternal:
+          "运行时由宿主提供（构建期 {size} / gzip {gzip}），不属于产物，所以没有那一栏。",
         console: "运行输出",
         stackEmpty: "无调用栈记录",
         diffEmpty: "无对比数据",
@@ -153,10 +163,15 @@ const labels = computed(() =>
         diff: "Native vs VM",
         bytecode: "Bytecode",
         size: "Size breakdown",
+        sizeParts: {
+          bytecode: "Bytecode",
+          runtime: "Inline runtime",
+          wrapper: "Wrapper & source",
+        },
         sizeNoteInline:
-          "Sizes count the full product: the inline runtime counts too, even though it is folded by default.",
+          "Sizes count the full product: the folded runtime ({size}, {gzip} gzip) is included.",
         sizeNoteExternal:
-          "No inline runtime: the runtime comes from the host and is not part of the product.",
+          "The runtime is supplied by the host ({size} at build time, {gzip} gzip), so the product does not carry it.",
         console: "Console output",
         stackEmpty: "No call stack recorded",
         diffEmpty: "No comparison data",
@@ -489,12 +504,6 @@ interface StackFrame {
   event: "enter" | "exit";
   returnValue?: unknown;
   time: number;
-}
-
-interface SizePart {
-  label: string;
-  bytes: number;
-  percent: number;
 }
 
 const stackFrames = ref<StackFrame[]>([]);
@@ -982,39 +991,6 @@ function renderStack(frames: StackFrame[]): string {
   return lines.join("\n") || "(no frames)";
 }
 
-/** 粗略把产物体积拆分为“字节码”与“运行时/包装器”两部分。 */
-function computeSizeBreakdown(code: string): SizePart[] {
-  const encoder = new TextEncoder();
-  const total = encoder.encode(code).length;
-  if (total === 0) return [];
-
-  // 启发式：以出现的长 base64 字符串为字节码载荷（toBytecodeLiteral 生成）。
-  const base64Matches = code.match(/"[A-Za-z0-9+/=]{40,}"/g);
-  let bytecodeBytes = 0;
-  if (base64Matches) {
-    // base64 每 4 字符 ≈ 3 字节，去掉引号
-    bytecodeBytes = base64Matches.reduce(
-      (sum, s) => sum + Math.floor(((s.length - 2) * 3) / 4),
-      0,
-    );
-  }
-  if (bytecodeBytes > total) bytecodeBytes = total;
-
-  const runtimeBytes = total - bytecodeBytes;
-  return [
-    {
-      label: "字节码",
-      bytes: bytecodeBytes,
-      percent: (bytecodeBytes / total) * 100,
-    },
-    {
-      label: "运行时 + 包装器",
-      bytes: runtimeBytes,
-      percent: (runtimeBytes / total) * 100,
-    },
-  ];
-}
-
 /** 折叠后的产物（未内嵌运行时则与原文相同），见 fold-inline-runtime.ts。 */
 const outputFolded = computed(() =>
   foldInlineRuntime(output.value, {
@@ -1026,9 +1002,14 @@ const outputFolded = computed(() =>
 /** 当前产物是否真的内嵌了运行时（决定是否显示折叠开关）。 */
 const hasInlineRuntime = computed(() => outputFolded.value !== output.value);
 /** 体积分解的计量口径：折叠只改展示；未内嵌时运行时不在产物里。复制时一并带上。 */
-const sizeNote = computed(() =>
-  hasInlineRuntime.value ? t.value.sizeNoteInline : t.value.sizeNoteExternal,
-);
+const sizeNote = computed(() => {
+  const template = hasInlineRuntime.value
+    ? t.value.sizeNoteInline
+    : t.value.sizeNoteExternal;
+  return template
+    .replace("{size}", formatBytes(runtimeStats.bytes))
+    .replace("{gzip}", formatBytes(runtimeStats.gzipBytes));
+});
 /** 编辑器与只读展示使用的文本；始终从 `output` 派生，不反向写回。 */
 const outputDisplay = computed(() =>
   showInlineRuntimeSource.value ? output.value : outputFolded.value,
@@ -1042,7 +1023,8 @@ async function copyOutput(): Promise<void> {
     if (!sizeBreakdown.value.length) return;
     text = [
       ...sizeBreakdown.value.map(
-        (p) => `${p.label}: ${formatBytes(p.bytes)} (${p.percent.toFixed(1)}%)`,
+        (p) =>
+          `${t.value.sizeParts[p.kind]}: ${formatBytes(p.bytes)} (${p.percent.toFixed(1)}%)`,
       ),
       "",
       sizeNote.value,
@@ -1552,10 +1534,10 @@ onMounted(() => {
           <div v-if="activeTab === 'size'" class="bv-pg-size-panel">
             <div
               v-for="part in sizeBreakdown"
-              :key="part.label"
+              :key="part.kind"
               class="bv-pg-size-bar"
             >
-              <span class="bv-pg-size-label">{{ part.label }}</span>
+              <span class="bv-pg-size-label">{{ t.sizeParts[part.kind] }}</span>
               <div class="bv-pg-size-track">
                 <div
                   class="bv-pg-size-fill"
@@ -1568,7 +1550,7 @@ onMounted(() => {
                 }}%)</span
               >
             </div>
-            <!-- 说明计量口径：折叠只改展示，不改变体积统计；未内嵌时运行时不在产物里 -->
+            <!-- 计量口径：折叠只改展示；未内嵌时运行时不在产物里（数字取自构建期统计） -->
             <p v-if="sizeBreakdown.length" class="bv-pg-size-note">
               {{ sizeNote }}
             </p>

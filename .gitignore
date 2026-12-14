@@ -9,8 +9,9 @@ dist/
 # VitePress
 docs/.vitepress/dist/
 docs/.vitepress/cache/
-# 文档站内嵌运行时（由 pnpm run bundle:runtime 生成）
+# 文档站内嵌运行时与它的体积事实（由 pnpm run bundle:runtime 同批生成）
 docs/.vitepress/theme/components/runtime-inline.js
+docs/.vitepress/theme/components/runtime-inline.json
 
 # Test / coverage
 coverage/
