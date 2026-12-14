@@ -26,7 +26,7 @@ The output area provides the following sub-tabs for deeper inspection of virtual
 - **Call stack**: VM call stack frames recorded at runtime, showing function names, arguments, return values, and nesting levels. Useful for debugging recursion and closures.
 - **Native vs VM**: runs the original source and virtualized product in parallel, comparing console output side by side to verify semantic equivalence.
 - **Bytecode**: hex dump of the serialized bytecode alongside logical disassembly, for inspecting physical opcodes and operands.
-- **Size breakdown**: estimates the size share of "bytecode" vs "runtime + wrapper" in the product, helping understand size composition.
+- **Size breakdown**: estimates the size share of "bytecode" vs "runtime + wrapper" in the product, helping understand size composition. Sizes always count the full product: the ~80 KB runtime is included once inline runtime is enabled, even though it is folded in the pane above; with inline runtime off the runtime comes from the host and is not part of the product.
 
 ::: warning Demo environment
 The playground uses the full runtime; compression and constant-pool shuffling are optional. For real projects, build through the CLI / API so the bundler can include only the runtime features you need.

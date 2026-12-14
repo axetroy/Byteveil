@@ -79,6 +79,9 @@ const labels = computed(() =>
         diff: "原生 vs VM",
         bytecode: "字节码",
         size: "体积分解",
+        sizeNoteInline:
+          "体积按完整产物计：内嵌运行时（默认折叠显示）同样计入。",
+        sizeNoteExternal: "未内嵌运行时：运行时由宿主提供，不计入产物。",
         console: "运行输出",
         stackEmpty: "无调用栈记录",
         diffEmpty: "无对比数据",
@@ -150,6 +153,10 @@ const labels = computed(() =>
         diff: "Native vs VM",
         bytecode: "Bytecode",
         size: "Size breakdown",
+        sizeNoteInline:
+          "Sizes count the full product: the inline runtime counts too, even though it is folded by default.",
+        sizeNoteExternal:
+          "No inline runtime: the runtime comes from the host and is not part of the product.",
         console: "Console output",
         stackEmpty: "No call stack recorded",
         diffEmpty: "No comparison data",
@@ -1018,6 +1025,10 @@ const outputFolded = computed(() =>
 
 /** 当前产物是否真的内嵌了运行时（决定是否显示折叠开关）。 */
 const hasInlineRuntime = computed(() => outputFolded.value !== output.value);
+/** 体积分解的计量口径：折叠只改展示；未内嵌时运行时不在产物里。复制时一并带上。 */
+const sizeNote = computed(() =>
+  hasInlineRuntime.value ? t.value.sizeNoteInline : t.value.sizeNoteExternal,
+);
 /** 编辑器与只读展示使用的文本；始终从 `output` 派生，不反向写回。 */
 const outputDisplay = computed(() =>
   showInlineRuntimeSource.value ? output.value : outputFolded.value,
@@ -1028,11 +1039,14 @@ async function copyOutput(): Promise<void> {
   if (activeTab.value === "ir") text = irText.value || irError.value || "";
   else if (activeTab.value === "bytecode") text = bytecodeHex.value || "";
   else if (activeTab.value === "size") {
-    text = sizeBreakdown.value
-      .map(
+    if (!sizeBreakdown.value.length) return;
+    text = [
+      ...sizeBreakdown.value.map(
         (p) => `${p.label}: ${formatBytes(p.bytes)} (${p.percent.toFixed(1)}%)`,
-      )
-      .join("\n");
+      ),
+      "",
+      sizeNote.value,
+    ].join("\n");
   } else text = output.value;
   if (!text) return;
   try {
@@ -1554,6 +1568,10 @@ onMounted(() => {
                 }}%)</span
               >
             </div>
+            <!-- 说明计量口径：折叠只改展示，不改变体积统计；未内嵌时运行时不在产物里 -->
+            <p v-if="sizeBreakdown.length" class="bv-pg-size-note">
+              {{ sizeNote }}
+            </p>
           </div>
 
           <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">
@@ -1849,6 +1867,13 @@ textarea.bv-pg-code {
   text-align: right;
   color: var(--vp-c-text-1);
   font-variant-numeric: tabular-nums;
+}
+
+.bv-pg-size-note {
+  margin: 0;
+  color: var(--vp-c-text-3);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .bv-pg-empty,
