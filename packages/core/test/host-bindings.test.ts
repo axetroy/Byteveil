@@ -312,21 +312,43 @@ describe("宿主绑定桥接", () => {
     }
   });
 
-  it("源码只引用全局 createRuntime 时仍注入 import 与初始化", () => {
-    const src = `
-      const K = 3;
-      /* @virtualize */
-      function f() { return K; }
-      const probe = createRuntime;
-    `;
-    const { code } = obfuscate(src, {
-      format: "module",
-      emitRuntimeImport: true,
-    });
+  it("源码只引用全局 createRuntime 时用别名注入，不遮蔽全局", () => {
+    // 注入同名 import 会把用户的 `probe` 从宿主全局换成 byteveil 运行时。
+    const g = globalThis as Record<string, unknown>;
+    g.createRuntime = "host-runtime";
+    try {
+      const src = `
+        const K = 3;
+        /* @virtualize */
+        function f() { return K; }
+        const probe = createRuntime;
+      `;
+      const { code } = obfuscate(src, {
+        format: "module",
+        emitRuntimeImport: true,
+      });
 
-    expect(code).toContain('import { createRuntime } from "byteveil/runtime";');
-    expect(code).toContain("var __byteveil=createRuntime(");
-    expect(code).not.toContain("用户需要自行提供 createRuntime");
+      expect(code).toContain(
+        'import { createRuntime as createRuntime1 } from "byteveil/runtime";',
+      );
+      expect(code).toContain("var __byteveil=createRuntime1(");
+      expect(code).not.toContain("用户需要自行提供 createRuntime");
+
+      // 模拟打包：去掉 import，把导入的工厂当参数传进来。用户引用仍读全局。
+      const body = code.replace(/^import[^\n]*\n/, "");
+      const factory = new Function(
+        "createRuntime1",
+        `${body}\nreturn { f, probe };`,
+      );
+      const api = factory(createRuntime) as {
+        f: () => number;
+        probe: unknown;
+      };
+      expect(api.f()).toBe(3);
+      expect(api.probe).toBe("host-runtime");
+    } finally {
+      delete g.createRuntime;
+    }
   });
 
   it("引用全局 createRuntime 时产物仍可执行", () => {

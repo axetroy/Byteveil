@@ -121,7 +121,8 @@ export interface ObfuscateOptions {
   runtimeSpecifier?: string;
   /**
    * 是否在产物头部写入 `import { createRuntime } from …`。
-   * 构建插件自行注入 import，会忽略该选项。
+   * 构建插件固定开启该选项。源码只引用、未声明同名全局时，导入改用别名，
+   * 避免遮蔽用户读的那个全局。
    * @default false
    */
   emitRuntimeImport?: boolean;
@@ -1031,14 +1032,24 @@ export function obfuscate(
   const hasCreateRuntimeBinding = hostBindingNames.has("createRuntime");
   // inlineRuntime 时产物自包含运行时，不再写入外部 import；
   // 运行时源码会直接前置到产物中，createRuntime 由产物自身定义。
-  const importLine =
-    options.inlineRuntime === true
-      ? ""
-      : options.emitRuntimeImport === true && !hasCreateRuntimeBinding
-        ? `import { createRuntime } from ${JSON.stringify(
-            options.runtimeSpecifier ?? "byteveil/runtime",
-          )};\n`
-        : "";
+  const injectRuntimeImport =
+    options.inlineRuntime !== true &&
+    options.emitRuntimeImport === true &&
+    !hasCreateRuntimeBinding;
+  // 源码只引用、未声明宿主提供的全局 createRuntime 时，注入同名 import 会遮蔽
+  // 用户读的那个全局（例如 `const probe = createRuntime`）；换一个源码没引用的
+  // 别名注入，产物用自己的工厂，用户引用保持原样。
+  const runtimeFactory =
+    injectRuntimeImport && hostScopes.globalReferences.has("createRuntime")
+      ? reserveName("createRuntime", usedNames)
+      : "createRuntime";
+  const importLine = injectRuntimeImport
+    ? `import { createRuntime${
+        runtimeFactory === "createRuntime" ? "" : ` as ${runtimeFactory}`
+      } } from ${JSON.stringify(
+        options.runtimeSpecifier ?? "byteveil/runtime",
+      )};\n`
+    : "";
   // 只为实际需要的宿主能力生成选项；多个目标共享同一个选项对象。
   // 辅助变量名按源码已有的顶层标识符派生，避免与用户声明撞名。
   const globalsNames =
@@ -1074,7 +1085,7 @@ export function obfuscate(
     : "";
 
   let inlinePrefix = "";
-  let createRuntimeRef = "createRuntime";
+  let createRuntimeRef = runtimeFactory;
   if (options.inlineRuntime === true) {
     if (typeof options.runtimeSource !== "string") {
       throw new Error(
