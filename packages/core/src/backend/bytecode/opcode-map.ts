@@ -6,7 +6,7 @@
  * 解码一致。相同种子产生相同映射，保证可复现构建。种子不是加密密钥。
  */
 
-import { OPCODE_COUNT } from "./isa.js";
+import { OPCODE_COUNT } from "./opcodes.js";
 
 export interface OpcodeMap {
   /** 逻辑编号 → 物理字节（长度 = OPCODE_COUNT）。 */

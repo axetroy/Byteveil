@@ -32,7 +32,8 @@
     "version-packages": "changeset version",
     "release": "pnpm run build && changeset publish",
     "prepare": "husky",
-    "bundle:runtime": "node scripts/bundle-runtime.mjs"
+    "bundle:runtime": "node scripts/bundle-runtime.mjs",
+    "check:runtime": "node scripts/check-runtime-strings.mjs"
   },
   "devDependencies": {
     "@byteveil/plugin": "workspace:*",

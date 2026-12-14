@@ -34,26 +34,17 @@ if (nameOf.size === 0) {
   process.exit(1);
 }
 
-/** `OPCODE_INFO`：名称 → 处理器归属（`owner: "classes"`，未标注为核心）。 */
+/**
+ * 特性归属表：`[OP.X]: "classes"`。未登记即核心运行时——表里只写可选特性的
+ * 指令，所以「哪些指令能被裁掉」在源码里一眼可见。
+ */
 const ownerOf = new Map();
-{
-  const lines = isa.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^ {2}\[OP\.([A-Z0-9_]+)\]: \{/.exec(lines[i]);
-    if (!match) continue;
-    let block = lines[i];
-    // 条目末尾可能带行尾注释：单行条目在同一行闭合，多行条目累积到闭合行。
-    if (!/\},?\s*(\/\/.*)?$/.test(lines[i])) {
-      let j = i + 1;
-      for (; j < lines.length; j++) {
-        block += "\n" + lines[j];
-        if (/^\s*\},?\s*(\/\/.*)?$/.test(lines[j])) break;
-      }
-      i = j;
-    }
-    const owner = /owner: "([a-z]+)"/.exec(block);
-    ownerOf.set(match[1], owner ? owner[1] : "core");
-  }
+for (const match of isa.matchAll(/^ {2}\[OP\.([A-Z0-9_]+)\]: "([a-z]+)",$/gm)) {
+  ownerOf.set(match[1], match[2]);
+}
+if (ownerOf.size === 0) {
+  console.error("[ISA] 未能从 isa.ts 解析出特性归属表，脚本需要更新。");
+  process.exit(1);
 }
 
 /** 内联 switch 中的 case 编号（主循环里的缩进固定为 8 空格）。 */
@@ -127,11 +118,7 @@ if (doubleHandled.length > 0) {
 const missing = [];
 const misplaced = [];
 for (const [op, name] of nameOf) {
-  const owner = ownerOf.get(name);
-  if (owner === undefined) {
-    failures.push(`OPCODE_INFO 缺少 [OP.${name}] 条目`);
-    continue;
-  }
+  const owner = ownerOf.get(name) ?? "core";
   const inCore = inlined.has(op) || coreHandlers.has(op);
   const inFeature = featureHandlers.has(op);
   if (!inCore && !inFeature) missing.push(op);

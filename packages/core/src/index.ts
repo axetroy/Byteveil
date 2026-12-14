@@ -80,18 +80,18 @@ export type {
 // —— M1：字节码与 VM 运行时 ——
 export {
   OP,
-  OPCODE_INFO,
   OPCODE_COUNT,
   featureOpcodes,
   instructionSize,
   isOpcode,
+  layoutLabel,
+  opcodeLayout,
   opcodeName,
+  opcodeOwner,
 } from "./backend/bytecode/isa.js";
 export type {
   Opcode,
-  OpcodeInfo,
   OpcodeOwner,
-  OperandKind,
   OptionalFeature,
 } from "./backend/bytecode/isa.js";
 

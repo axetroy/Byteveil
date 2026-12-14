@@ -11,7 +11,14 @@ import {
   type Constant,
   type FunctionEntry,
 } from "./container.js";
-import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
+import {
+  LAYOUT_CONST,
+  LAYOUT_NAME,
+  instructionSize,
+  isOpcode,
+  opcodeLayout,
+} from "./opcodes.js";
+import { OP } from "./isa.js";
 
 /** 确定性 PRNG（与 opcode-map 相同的 mulberry32）。 */
 function mulberry32(seed: number): () => number {
@@ -82,8 +89,8 @@ export function permuteConstantPool(
   while (pos < code.length) {
     const op = code[pos]!;
     const size = instructionSize(op, module.targetWidth, module.operandWidth);
-    const operand = isOpcode(op) ? OPCODE_INFO[op].operand : undefined;
-    if (operand === "const" || operand === "name") {
+    const layout = isOpcode(op) ? opcodeLayout(op) : -1;
+    if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
       const oldIndex = readOperand(code, pos + 1, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {

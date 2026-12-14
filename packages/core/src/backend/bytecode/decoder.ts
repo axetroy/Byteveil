@@ -16,7 +16,16 @@ import {
   type OperandWidth,
   type TargetWidth,
 } from "./container.js";
-import { instructionSize, isOpcode, OP, OPCODE_INFO } from "./isa.js";
+import {
+  LAYOUT_CONST,
+  LAYOUT_NAME,
+  instructionSize,
+  isOpcode,
+  isShortTarget,
+  layoutSize,
+  opcodeLayout,
+  targetOffset,
+} from "./opcodes.js";
 import { decompressLZ } from "./compress.js";
 import { createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";
@@ -251,104 +260,40 @@ export function validateModule(module: BytecodeModule): void {
       if (!isOpcode(op)) {
         throw new BytecodeFormatError(`invalid opcode ${op} @ ${pos}`);
       }
-      const size = instructionSize(op, module.targetWidth, module.operandWidth);
-      if (size < 0 || pos + size > end) {
+      const layout = opcodeLayout(op);
+      const size = layoutSize(layout, module.targetWidth, module.operandWidth);
+      if (size < 1 || pos + size > end) {
         throw new BytecodeFormatError(`instruction truncated @ ${pos}`);
       }
-      const operand = OPCODE_INFO[op].operand;
-      if (operand === "target") {
-        let u: number;
-        if (module.targetWidth === 2) {
-          u = code[pos + 1]! | (code[pos + 2]! << 8);
-        } else {
-          const value =
-            code[pos + 1]! |
-            (code[pos + 2]! << 8) |
-            (code[pos + 3]! << 16) |
-            (code[pos + 4]! << 24);
-          u = value >>> 0;
-        }
+      const jumpAt = targetOffset(layout, module.operandWidth);
+      if (jumpAt >= 0) {
+        // 短跳转是 i8 相对「操作数结束位置」；绝对跳转按模块的 targetWidth 读。
+        const u = isShortTarget(layout)
+          ? pos + jumpAt + 1 + ((code[pos + jumpAt]! << 24) >> 24)
+          : module.targetWidth === 2
+            ? code[pos + jumpAt]! | (code[pos + jumpAt + 1]! << 8)
+            : (code[pos + jumpAt]! |
+                (code[pos + jumpAt + 1]! << 8) |
+                (code[pos + jumpAt + 2]! << 16) |
+                (code[pos + jumpAt + 3]! << 24)) >>>
+              0;
         if (u < fn.codeOffset || u > end) {
           throw new BytecodeFormatError(
             `跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
           );
         }
-      } else if (operand === "target-short") {
-        const rel = (code[pos + 1]! << 24) >> 24;
-        const u = pos + 2 + rel;
-        if (u < fn.codeOffset || u > end) {
-          throw new BytecodeFormatError(
-            `短跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
-          );
-        }
-      } else if (
-        operand === "slots2-const-target-short" ||
-        operand === "slots2-const-target"
-      ) {
-        const relPos = pos + 1 + 3 * module.operandWidth;
-        let u: number;
-        if (operand === "slots2-const-target-short") {
-          u = relPos + 1 + ((code[relPos]! << 24) >> 24);
-        } else {
-          u =
-            module.targetWidth === 2
-              ? code[relPos]! | (code[relPos + 1]! << 8)
-              : (code[relPos]! |
-                  (code[relPos + 1]! << 8) |
-                  (code[relPos + 2]! << 16) |
-                  (code[relPos + 3]! << 24)) >>>
-                0;
-        }
-        if (u < fn.codeOffset || u > end) {
-          throw new BytecodeFormatError(
-            `短跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
-          );
-        }
-      } else if (
-        operand === "slots2-target-short" ||
-        operand === "slots2-target"
-      ) {
-        const relPos = pos + 1 + 2 * module.operandWidth;
-        let u: number;
-        if (operand === "slots2-target-short") {
-          u = relPos + 1 + ((code[relPos]! << 24) >> 24);
-        } else {
-          u =
-            module.targetWidth === 2
-              ? code[relPos]! | (code[relPos + 1]! << 8)
-              : (code[relPos]! |
-                  (code[relPos + 1]! << 8) |
-                  (code[relPos + 2]! << 16) |
-                  (code[relPos + 3]! << 24)) >>>
-                0;
-        }
-        if (u < fn.codeOffset || u > end) {
-          throw new BytecodeFormatError(
-            `短跳转目标越界: ${u} 不在 [${fn.codeOffset}, ${end}] @ ${pos}`,
-          );
-        }
-      } else if (
-        operand !== "none" &&
-        operand !== "depth-index" &&
-        operand !== "slots3" &&
-        operand !== "slots2"
-      ) {
-        const u =
+      } else if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
+        const index =
           module.operandWidth === 1
             ? code[pos + 1]!
             : code[pos + 1]! | (code[pos + 2]! << 8);
-        if (operand === "const" || operand === "name") {
-          if (u >= constants.length) {
-            throw new BytecodeFormatError(
-              `常量索引越界: ${u} >= ${constants.length} @ ${pos}`,
-            );
-          }
+        if (index >= constants.length) {
+          throw new BytecodeFormatError(
+            `常量索引越界: ${index} >= ${constants.length} @ ${pos}`,
+          );
         }
       }
       pos += size;
     }
   }
 }
-
-/** 便捷构造：跳转到函数代码起点（供反汇编/调试使用）。 */
-export { OP };

@@ -1,14 +1,41 @@
 /**
- * 逻辑指令集（Logical ISA）。
+ * 逻辑指令集（Logical ISA）的**语义层**：编号、名字、特性归属、人读标签。
  *
  * 这里定义的是“逻辑 Opcode”，即编译器前端与反汇编器看到的稳定编号。
  * 物理 Opcode（混淆后的随机编号）在构建期由映射产生，绝不能在前端硬编码。
- * 本阶段（M1）所有操作数统一采用定长 u32 小端编码，换取实现与校验的简单性；
- * 后续可替换为变长整数编码以压缩体积。
+ *
+ * 分层约定（见 `opcodes.ts`）：
+ * - **数值层** `opcodes.ts`：操作数形状、编码长度、跳转位置。运行时（解码器）
+ *   直接引用，**不含任何字符串**。
+ * - **语义层** 本文件：名字、特性归属、反汇编标签。只服务编译器与工具，
+ *   绝不进入运行时包（`scripts/check-runtime-strings.mjs` 守住这条边界）。
+ *
+ * 名字只写一次——就是下面 `OP` 的键；`opcodeName` 据此反查，不再维护第二份
+ * `name: "..."` 副本（历史上那张表有 197 条重复字符串，且整包被拖进运行时）。
  */
 
-import type { OperandWidth, TargetWidth } from "./container.js";
+import {
+  LAYOUT_ARGC,
+  LAYOUT_CONST,
+  LAYOUT_CTOR,
+  LAYOUT_NAME,
+  LAYOUT_NONE,
+  LAYOUT_SLOT,
+  LAYOUT_SLOT2,
+  LAYOUT_SLOT2_CONST_TARGET,
+  LAYOUT_SLOT2_CONST_TARGET_I8,
+  LAYOUT_SLOT2_TARGET,
+  LAYOUT_SLOT2_TARGET_I8,
+  LAYOUT_SLOT3,
+  LAYOUT_TARGET,
+  LAYOUT_TARGET_I8,
+  OPCODE_COUNT,
+  instructionSize,
+  isOpcode,
+  opcodeLayout,
+} from "./opcodes.js";
 
+export { OPCODE_COUNT, instructionSize, isOpcode, opcodeLayout };
 /** 逻辑 Opcode 编号表。新增指令只在末尾追加，避免破坏既有编号。 */
 export const OP = {
   NOP: 0,
@@ -351,24 +378,6 @@ export const OP = {
 
 export type Opcode = (typeof OP)[keyof typeof OP];
 
-/** 操作数种类：决定指令编码后是否跟一个 u32 操作数及其含义。 */
-export type OperandKind =
-  | "none" // 无操作数
-  | "const" // 常量池索引
-  | "slot" // 局部槽位索引
-  | "name" // 全局名（常量池中的字符串）索引
-  | "target" // 绝对代码偏移（跳转目标）
-  | "target-short" // i8 相对跳转偏移（相对操作数结束位置）
-  | "slots2-target-short" // 两个槽位 + i8 相对跳转偏移
-  | "slots2-target" // 两个槽位 + 绝对代码偏移
-  | "slots3" // 三个槽位（累加的目标 / 接收者 / 索引）
-  | "slots2" // 两个槽位（for-of 的迭代器与 next）
-  | "slots2-const-target-short" // 两槽位 + 常量索引 + i8 相对跳转
-  | "slots2-const-target" // 两槽位 + 常量索引 + 绝对跳转
-  | "argc" // 调用参数个数
-  | "ctor" // 构造器函数编号（可能为 NO_NAME，需 32 位）
-  | "depth-index"; // 环境深度 + 单元索引（两个 u16）
-
 /** 可选语法特性：按需组装运行时（`byteveil/runtime/core`）时可以裁掉的分组。 */
 export type OptionalFeature = "classes" | "iterators" | "methods";
 
@@ -384,516 +393,118 @@ export type OptionalFeature = "classes" | "iterators" | "methods";
  */
 export type OpcodeOwner = "core" | "resources" | "delegation" | OptionalFeature;
 
-export interface OpcodeInfo {
-  readonly name: string;
-  readonly operand: OperandKind;
-  /** 处理器归属；缺省为核心解释器。 */
-  readonly owner?: OpcodeOwner;
+/**
+ * 编号 → 名称的反查表：名字只写在 `OP` 的键上，这里一次性展开。
+ *
+ * 只在编译器 / 工具侧构建（模块加载时遍历 197 个键），运行时不引用本模块。
+ */
+const NAME_BY_ID: (string | undefined)[] = [];
+for (const [name, id] of Object.entries(OP)) NAME_BY_ID[id] = name;
+
+/** 取 Opcode 的名称；未知编号回退为 `UNKNOWN_<n>`，便于诊断。 */
+export function opcodeName(op: number): string {
+  return NAME_BY_ID[op] ?? `UNKNOWN_${op}`;
 }
 
-/** Opcode → 名称与操作数种类。反汇编、校验与解释器共用此表。 */
-export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
-  [OP.NOP]: { name: "NOP", operand: "none" },
-  [OP.PUSH_CONST]: { name: "PUSH_CONST", operand: "const" },
-  [OP.PUSH_UNDEFINED]: { name: "PUSH_UNDEFINED", operand: "none" },
-  [OP.LOAD_LOCAL]: { name: "LOAD_LOCAL", operand: "slot" },
-  [OP.STORE_LOCAL]: { name: "STORE_LOCAL", operand: "slot" },
-  [OP.LOAD_GLOBAL]: { name: "LOAD_GLOBAL", operand: "name" },
-  [OP.GET_PROP]: { name: "GET_PROP", operand: "none" },
-  [OP.SET_PROP]: { name: "SET_PROP", operand: "none" },
-  [OP.DUP]: { name: "DUP", operand: "none" },
-  [OP.POP]: { name: "POP", operand: "none" },
-  [OP.ADD]: { name: "ADD", operand: "none" },
-  [OP.SUB]: { name: "SUB", operand: "none" },
-  [OP.MUL]: { name: "MUL", operand: "none" },
-  [OP.DIV]: { name: "DIV", operand: "none" },
-  [OP.STRICT_EQ]: { name: "STRICT_EQ", operand: "none" },
-  [OP.LT]: { name: "LT", operand: "none" },
-  [OP.NOT]: { name: "NOT", operand: "none" },
-  [OP.NEG]: { name: "NEG", operand: "none" },
-  [OP.JUMP]: { name: "JUMP", operand: "target" },
-  [OP.JUMP_IF_FALSE]: { name: "JUMP_IF_FALSE", operand: "target" },
-  [OP.JUMP_SHORT]: { name: "JUMP_SHORT", operand: "target-short" },
-  [OP.JUMP_IF_FALSE_SHORT]: {
-    name: "JUMP_IF_FALSE_SHORT",
-    operand: "target-short",
-  },
-  [OP.SUPER_SET]: { name: "SUPER_SET", operand: "none", owner: "methods" },
-  [OP.SUPER_CHECK_THIS]: {
-    name: "SUPER_CHECK_THIS",
-    operand: "none",
-    owner: "methods",
-  },
-  [OP.MAKE_CONST]: { name: "MAKE_CONST", operand: "slot" },
-  [OP.HAS_PRIV]: { name: "HAS_PRIV", operand: "slot", owner: "classes" },
-  [OP.CHECK_DISPOSE_ERROR]: {
-    name: "CHECK_DISPOSE_ERROR",
-    operand: "none",
-    owner: "resources",
-  },
-  [OP.REFRESH_BINDING]: { name: "REFRESH_BINDING", operand: "slot" },
-  [OP.MARK_TDZ]: { name: "MARK_TDZ", operand: "slot" },
-  [OP.INIT_BINDING]: { name: "INIT_BINDING", operand: "slot" },
-  [OP.CHECK_CONSTRUCTOR]: {
-    name: "CHECK_CONSTRUCTOR",
-    operand: "none",
-    owner: "classes",
-  },
-  [OP.FOR_IN_KEYS]: { name: "FOR_IN_KEYS", operand: "none" },
-  [OP.INIT_FN_NAME]: { name: "INIT_FN_NAME", operand: "slot" },
-  [OP.TO_NUMERIC]: { name: "TO_NUMERIC", operand: "none" },
-  [OP.INC_NUMERIC]: { name: "INC_NUMERIC", operand: "none" },
-  [OP.DEC_NUMERIC]: { name: "DEC_NUMERIC", operand: "none" },
-  [OP.LOAD_TEMPLATE_CACHE]: { name: "LOAD_TEMPLATE_CACHE", operand: "const" },
-  [OP.STORE_TEMPLATE_CACHE]: {
-    name: "STORE_TEMPLATE_CACHE",
-    operand: "const",
-  },
-  [OP.MAKE_TEMPLATE_OBJECT]: {
-    name: "MAKE_TEMPLATE_OBJECT",
-    operand: "none",
-  },
-  [OP.LOAD_LOCAL_OPTIONAL]: {
-    name: "LOAD_LOCAL_OPTIONAL",
-    operand: "slot",
-  },
-  [OP.DECLARE_GLOBAL_VAR]: {
-    name: "DECLARE_GLOBAL_VAR",
-    operand: "name",
-  },
-  [OP.SET_GLOBAL_VAR]: { name: "SET_GLOBAL_VAR", operand: "name" },
-  [OP.SET_PROTO_LITERAL]: {
-    name: "SET_PROTO_LITERAL",
-    operand: "none",
-    owner: "methods",
-  },
-  [OP.CALL]: { name: "CALL", operand: "argc" },
-  [OP.RETURN]: { name: "RETURN", operand: "none" },
-  [OP.THROW]: { name: "THROW", operand: "none" },
-  [OP.HALT]: { name: "HALT", operand: "none" },
-  [OP.MOD]: { name: "MOD", operand: "none" },
-  [OP.STRICT_NEQ]: { name: "STRICT_NEQ", operand: "none" },
-  [OP.EQ]: { name: "EQ", operand: "none" },
-  [OP.NEQ]: { name: "NEQ", operand: "none" },
-  [OP.GT]: { name: "GT", operand: "none" },
-  [OP.LTE]: { name: "LTE", operand: "none" },
-  [OP.GTE]: { name: "GTE", operand: "none" },
-  [OP.LOAD_THIS]: { name: "LOAD_THIS", operand: "none" },
-  [OP.NEW_OBJECT]: { name: "NEW_OBJECT", operand: "none" },
-  [OP.NEW_ARRAY]: { name: "NEW_ARRAY", operand: "argc" },
-  [OP.TYPEOF]: { name: "TYPEOF", operand: "none" },
-  [OP.VOID]: { name: "VOID", operand: "none" },
-  [OP.LOAD_UP]: { name: "LOAD_UP", operand: "depth-index" },
-  [OP.STORE_UP]: { name: "STORE_UP", operand: "depth-index" },
-  [OP.MAKE_CLOSURE]: { name: "MAKE_CLOSURE", operand: "argc" },
-  [OP.REST]: { name: "REST", operand: "argc" },
-  [OP.MAKE_CLASS]: { name: "MAKE_CLASS", operand: "ctor", owner: "classes" },
-  [OP.CONSTRUCT]: { name: "CONSTRUCT", operand: "argc" },
-  [OP.AWAIT]: { name: "AWAIT", operand: "none" },
-  [OP.ADD_CONST]: { name: "ADD_CONST", operand: "const" },
-  [OP.SUB_CONST]: { name: "SUB_CONST", operand: "const" },
-  [OP.MUL_CONST]: { name: "MUL_CONST", operand: "const" },
-  [OP.DIV_CONST]: { name: "DIV_CONST", operand: "const" },
-  [OP.MOD_CONST]: { name: "MOD_CONST", operand: "const" },
-  [OP.BIT_AND]: { name: "BIT_AND", operand: "none" },
-  [OP.BIT_OR]: { name: "BIT_OR", operand: "none" },
-  [OP.BIT_XOR]: { name: "BIT_XOR", operand: "none" },
-  [OP.SHL]: { name: "SHL", operand: "none" },
-  [OP.SHR]: { name: "SHR", operand: "none" },
-  [OP.USHR]: { name: "USHR", operand: "none" },
-  [OP.BIT_NOT]: { name: "BIT_NOT", operand: "none" },
-  [OP.INSTANCEOF]: { name: "INSTANCEOF", operand: "none" },
-  [OP.IN]: { name: "IN", operand: "none" },
-  [OP.DELETE]: { name: "DELETE", operand: "none" },
-  [OP.LOAD_ARGUMENTS]: { name: "LOAD_ARGUMENTS", operand: "none" },
-  [OP.EXP]: { name: "EXP", operand: "none" },
-  [OP.TO_NUMBER]: { name: "TO_NUMBER", operand: "none" },
-  [OP.YIELD]: { name: "YIELD", operand: "none" },
-  [OP.LOAD_HOME]: { name: "LOAD_HOME", operand: "none", owner: "methods" },
-  [OP.MAKE_METHOD]: {
-    name: "MAKE_METHOD",
-    operand: "argc",
-    owner: "methods",
-  },
-  [OP.GET_PROTO]: { name: "GET_PROTO", operand: "none", owner: "methods" },
-  [OP.MAKE_DERIVED_CLASS]: {
-    name: "MAKE_DERIVED_CLASS",
-    operand: "ctor",
-    owner: "classes",
-  },
-  [OP.GET_PRIV]: { name: "GET_PRIV", operand: "slot", owner: "classes" },
-  [OP.SET_PRIV]: { name: "SET_PRIV", operand: "slot", owner: "classes" },
-  [OP.GET_PRIV_STATIC]: {
-    name: "GET_PRIV_STATIC",
-    operand: "slot",
-    owner: "classes",
-  },
-  [OP.SET_PRIV_STATIC]: {
-    name: "SET_PRIV_STATIC",
-    operand: "slot",
-    owner: "classes",
-  },
-  [OP.USING]: { name: "USING", operand: "slot", owner: "resources" }, // slot 存储 async 标志
-  [OP.DISPOSE]: { name: "DISPOSE", operand: "slot", owner: "resources" }, // slot 存储 async 标志
-  [OP.LOAD_NEW_TARGET]: { name: "LOAD_NEW_TARGET", operand: "none" },
-  [OP.SUPER_CALL]: { name: "SUPER_CALL", operand: "slot" }, // slot 存储 argc
-  [OP.YIELD_DELEGATE]: {
-    name: "YIELD_DELEGATE",
-    operand: "none",
-    owner: "delegation",
-  },
-  [OP.LOAD_IMPORT_META]: { name: "LOAD_IMPORT_META", operand: "none" },
-  [OP.DYNAMIC_IMPORT]: { name: "DYNAMIC_IMPORT", operand: "slot" }, // slot 存储 argc
-  [OP.TYPEOF_GLOBAL]: { name: "TYPEOF_GLOBAL", operand: "none" },
-  [OP.SUPER_GET]: { name: "SUPER_GET", operand: "none", owner: "methods" },
-  [OP.MAKE_ACCESSOR]: {
-    name: "MAKE_ACCESSOR",
-    operand: "slot",
-    owner: "methods",
-  }, // slot 存储 function
-  [OP.LOAD_DYNAMIC_HOME]: { name: "LOAD_DYNAMIC_HOME", operand: "none" },
-  [OP.GET_ITERATOR]: {
-    name: "GET_ITERATOR",
-    operand: "none",
-    owner: "iterators",
-  },
-  [OP.ITERATOR_STEP]: {
-    name: "ITERATOR_STEP",
-    operand: "none",
-    owner: "iterators",
-  },
-  [OP.ITERATOR_CLOSE]: {
-    name: "ITERATOR_CLOSE",
-    operand: "none",
-    owner: "iterators",
-  },
-  [OP.ITERATOR_CLOSE_THROW]: {
-    name: "ITERATOR_CLOSE_THROW",
-    operand: "none",
-    owner: "iterators",
-  },
-  [OP.SET_CONSTRUCT_RESULT]: { name: "SET_CONSTRUCT_RESULT", operand: "none" },
-  [OP.CONSTRUCT_SPREAD]: { name: "CONSTRUCT_SPREAD", operand: "none" },
-  [OP.INIT_PRIV]: { name: "INIT_PRIV", operand: "slot", owner: "classes" },
-  [OP.TO_PROPERTY_KEY]: { name: "TO_PROPERTY_KEY", operand: "none" },
-  [OP.DEFINE_FIELD]: {
-    name: "DEFINE_FIELD",
-    operand: "none",
-    owner: "methods",
-  },
-  [OP.SET_HANDLE_BRAND]: {
-    name: "SET_HANDLE_BRAND",
-    operand: "none",
-    owner: "classes",
-  },
-  [OP.INIT_BRAND]: { name: "INIT_BRAND", operand: "none", owner: "classes" },
-  [OP.BRAND_CHECK]: {
-    name: "BRAND_CHECK",
-    operand: "argc",
-    owner: "classes",
-  },
-  [OP.COPY_LOCAL]: { name: "COPY_LOCAL", operand: "depth-index" },
-  [OP.GET_PROP_CONST]: { name: "GET_PROP_CONST", operand: "const" },
-  [OP.LOAD_LOCAL2]: { name: "LOAD_LOCAL2", operand: "depth-index" },
-  [OP.ADD_LOCALS]: { name: "ADD_LOCALS", operand: "depth-index" },
-  [OP.SUB_LOCALS]: { name: "SUB_LOCALS", operand: "depth-index" },
-  [OP.MUL_LOCALS]: { name: "MUL_LOCALS", operand: "depth-index" },
-  [OP.DIV_LOCALS]: { name: "DIV_LOCALS", operand: "depth-index" },
-  [OP.MOD_LOCALS]: { name: "MOD_LOCALS", operand: "depth-index" },
-  [OP.MAKE_ARRAY]: { name: "MAKE_ARRAY", operand: "argc" },
-  [OP.MAKE_OBJECT]: { name: "MAKE_OBJECT", operand: "argc" },
-  [OP.DEFINE_DATA_PROPERTY]: {
-    name: "DEFINE_DATA_PROPERTY",
-    operand: "none",
-  },
-  [OP.ARRAY_PUSH]: { name: "ARRAY_PUSH", operand: "none" },
-  [OP.SET_FUNCTION_NAME]: { name: "SET_FUNCTION_NAME", operand: "const" },
-  [OP.COPY_DATA_EXCLUDED]: { name: "COPY_DATA_EXCLUDED", operand: "argc" },
-  // 两个 u16：名字常量索引 + 槽位。复用 depth-index 的编码形状（常量池打乱时
-  // 由 transform 负责重映射第一个操作数）。
-  [OP.DECLARE_GLOBAL_LEX]: {
-    name: "DECLARE_GLOBAL_LEX",
-    operand: "depth-index",
-  },
-  [OP.ASYNC_FROM_SYNC]: {
-    name: "ASYNC_FROM_SYNC",
-    operand: "none",
-    owner: "iterators",
-  },
-  [OP.PREPARE_REF_KEY]: {
-    name: "PREPARE_REF_KEY",
-    operand: "none",
-  },
-  [OP.INIT_PRIV_STATIC]: {
-    name: "INIT_PRIV_STATIC",
-    operand: "slot",
-    owner: "classes",
-  },
-  [OP.RESOLVE_GLOBAL]: { name: "RESOLVE_GLOBAL", operand: "name" },
-  [OP.SET_GLOBAL_REF]: { name: "SET_GLOBAL_REF", operand: "name" },
-  [OP.INC_LOCAL]: { name: "INC_LOCAL", operand: "slot" },
-  [OP.DEC_LOCAL]: { name: "DEC_LOCAL", operand: "slot" },
-  [OP.CMP_LT_LOCALS_SHORT]: {
-    name: "CMP_LT_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_LT_LOCALS]: { name: "CMP_LT_LOCALS", operand: "slots2-target" },
-  [OP.CMP_GT_LOCALS_SHORT]: {
-    name: "CMP_GT_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_GT_LOCALS]: { name: "CMP_GT_LOCALS", operand: "slots2-target" },
-  [OP.CMP_LE_LOCALS_SHORT]: {
-    name: "CMP_LE_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_LE_LOCALS]: { name: "CMP_LE_LOCALS", operand: "slots2-target" },
-  [OP.CMP_GE_LOCALS_SHORT]: {
-    name: "CMP_GE_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_GE_LOCALS]: { name: "CMP_GE_LOCALS", operand: "slots2-target" },
-  [OP.CMP_SEQ_LOCALS_SHORT]: {
-    name: "CMP_SEQ_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_SEQ_LOCALS]: { name: "CMP_SEQ_LOCALS", operand: "slots2-target" },
-  [OP.CMP_SNE_LOCALS_SHORT]: {
-    name: "CMP_SNE_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_SNE_LOCALS]: { name: "CMP_SNE_LOCALS", operand: "slots2-target" },
-  [OP.CMP_EQ_LOCALS_SHORT]: {
-    name: "CMP_EQ_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_EQ_LOCALS]: { name: "CMP_EQ_LOCALS", operand: "slots2-target" },
-  [OP.CMP_NE_LOCALS_SHORT]: {
-    name: "CMP_NE_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.CMP_NE_LOCALS]: { name: "CMP_NE_LOCALS", operand: "slots2-target" },
-  [OP.ADD_ACCUM_LOCAL]: { name: "ADD_ACCUM_LOCAL", operand: "depth-index" },
-  [OP.SUB_ACCUM_LOCAL]: { name: "SUB_ACCUM_LOCAL", operand: "depth-index" },
-  [OP.MUL_ACCUM_LOCAL]: { name: "MUL_ACCUM_LOCAL", operand: "depth-index" },
-  [OP.DIV_ACCUM_LOCAL]: { name: "DIV_ACCUM_LOCAL", operand: "depth-index" },
-  [OP.MOD_ACCUM_LOCAL]: { name: "MOD_ACCUM_LOCAL", operand: "depth-index" },
-  [OP.ADD_CONST_ACCUM_LOCAL]: {
-    name: "ADD_CONST_ACCUM_LOCAL",
-    operand: "depth-index",
-  },
-  [OP.SUB_CONST_ACCUM_LOCAL]: {
-    name: "SUB_CONST_ACCUM_LOCAL",
-    operand: "depth-index",
-  },
-  [OP.MUL_CONST_ACCUM_LOCAL]: {
-    name: "MUL_CONST_ACCUM_LOCAL",
-    operand: "depth-index",
-  },
-  [OP.DIV_CONST_ACCUM_LOCAL]: {
-    name: "DIV_CONST_ACCUM_LOCAL",
-    operand: "depth-index",
-  },
-  [OP.MOD_CONST_ACCUM_LOCAL]: {
-    name: "MOD_CONST_ACCUM_LOCAL",
-    operand: "depth-index",
-  },
-  [OP.GET_PROP_LOCAL_CONST]: {
-    name: "GET_PROP_LOCAL_CONST",
-    operand: "depth-index",
-  },
-  [OP.ADD_ACCUM_LOCAL_INDEX]: {
-    name: "ADD_ACCUM_LOCAL_INDEX",
-    operand: "slots3",
-  },
-  [OP.SUB_ACCUM_LOCAL_INDEX]: {
-    name: "SUB_ACCUM_LOCAL_INDEX",
-    operand: "slots3",
-  },
-  [OP.MUL_ACCUM_LOCAL_INDEX]: {
-    name: "MUL_ACCUM_LOCAL_INDEX",
-    operand: "slots3",
-  },
-  [OP.DIV_ACCUM_LOCAL_INDEX]: {
-    name: "DIV_ACCUM_LOCAL_INDEX",
-    operand: "slots3",
-  },
-  [OP.MOD_ACCUM_LOCAL_INDEX]: {
-    name: "MOD_ACCUM_LOCAL_INDEX",
-    operand: "slots3",
-  },
-  [OP.CMP_LT_LOCAL_PROP_SHORT]: {
-    name: "CMP_LT_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_LT_LOCAL_PROP]: {
-    name: "CMP_LT_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_GT_LOCAL_PROP_SHORT]: {
-    name: "CMP_GT_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_GT_LOCAL_PROP]: {
-    name: "CMP_GT_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_LE_LOCAL_PROP_SHORT]: {
-    name: "CMP_LE_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_LE_LOCAL_PROP]: {
-    name: "CMP_LE_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_GE_LOCAL_PROP_SHORT]: {
-    name: "CMP_GE_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_GE_LOCAL_PROP]: {
-    name: "CMP_GE_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_SEQ_LOCAL_PROP_SHORT]: {
-    name: "CMP_SEQ_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_SEQ_LOCAL_PROP]: {
-    name: "CMP_SEQ_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_SNE_LOCAL_PROP_SHORT]: {
-    name: "CMP_SNE_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_SNE_LOCAL_PROP]: {
-    name: "CMP_SNE_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_EQ_LOCAL_PROP_SHORT]: {
-    name: "CMP_EQ_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_EQ_LOCAL_PROP]: {
-    name: "CMP_EQ_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.CMP_NE_LOCAL_PROP_SHORT]: {
-    name: "CMP_NE_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.CMP_NE_LOCAL_PROP]: {
-    name: "CMP_NE_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.ITERATOR_OPEN]: {
-    name: "ITERATOR_OPEN",
-    operand: "none",
-    owner: "iterators",
-  },
-  [OP.ITERATOR_NEXT]: {
-    name: "ITERATOR_NEXT",
-    operand: "slots2",
-    owner: "iterators",
-  },
-  [OP.PAUSE]: { name: "PAUSE", operand: "none" },
-  [OP.INC_CMP_LT_LOCAL_PROP_SHORT]: {
-    name: "INC_CMP_LT_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.INC_CMP_LT_LOCAL_PROP]: {
-    name: "INC_CMP_LT_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.INC_CMP_LE_LOCAL_PROP_SHORT]: {
-    name: "INC_CMP_LE_LOCAL_PROP_SHORT",
-    operand: "slots2-const-target-short",
-  },
-  [OP.INC_CMP_LE_LOCAL_PROP]: {
-    name: "INC_CMP_LE_LOCAL_PROP",
-    operand: "slots2-const-target",
-  },
-  [OP.INC_CMP_LT_LOCALS_SHORT]: {
-    name: "INC_CMP_LT_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.INC_CMP_LT_LOCALS]: {
-    name: "INC_CMP_LT_LOCALS",
-    operand: "slots2-target",
-  },
-  [OP.INC_CMP_LE_LOCALS_SHORT]: {
-    name: "INC_CMP_LE_LOCALS_SHORT",
-    operand: "slots2-target-short",
-  },
-  [OP.INC_CMP_LE_LOCALS]: {
-    name: "INC_CMP_LE_LOCALS",
-    operand: "slots2-target",
-  },
+/**
+ * 可选特性的归属表：**只登记需要按需裁剪的指令**，未登记的一律属于核心运行时。
+ *
+ * 把它写成紧凑映射而不是每条指令一个 `{ name, operand, owner }` 条目，是为了
+ * 让「哪些指令属于可选特性」一眼可见：这里 33 行就是全部可选指令。
+ */
+const FEATURE_OWNERS: Readonly<Record<number, Exclude<OpcodeOwner, "core">>> = {
+  [OP.MAKE_CLASS]: "classes",
+  [OP.MAKE_DERIVED_CLASS]: "classes",
+  [OP.GET_PRIV]: "classes",
+  [OP.SET_PRIV]: "classes",
+  [OP.GET_PRIV_STATIC]: "classes",
+  [OP.SET_PRIV_STATIC]: "classes",
+  [OP.INIT_PRIV]: "classes",
+  [OP.INIT_PRIV_STATIC]: "classes",
+  [OP.INIT_BRAND]: "classes",
+  [OP.BRAND_CHECK]: "classes",
+  [OP.SET_HANDLE_BRAND]: "classes",
+  [OP.HAS_PRIV]: "classes",
+  [OP.CHECK_CONSTRUCTOR]: "classes",
+  [OP.LOAD_HOME]: "methods",
+  [OP.MAKE_METHOD]: "methods",
+  [OP.GET_PROTO]: "methods",
+  [OP.SUPER_GET]: "methods",
+  [OP.SUPER_SET]: "methods",
+  [OP.SUPER_CHECK_THIS]: "methods",
+  [OP.MAKE_ACCESSOR]: "methods",
+  [OP.DEFINE_FIELD]: "methods",
+  [OP.SET_PROTO_LITERAL]: "methods",
+  [OP.GET_ITERATOR]: "iterators",
+  [OP.ITERATOR_STEP]: "iterators",
+  [OP.ITERATOR_CLOSE]: "iterators",
+  [OP.ITERATOR_CLOSE_THROW]: "iterators",
+  [OP.ITERATOR_OPEN]: "iterators",
+  [OP.ITERATOR_NEXT]: "iterators",
+  [OP.ASYNC_FROM_SYNC]: "iterators",
+  [OP.USING]: "resources",
+  [OP.DISPOSE]: "resources",
+  [OP.CHECK_DISPOSE_ERROR]: "resources",
+  [OP.YIELD_DELEGATE]: "delegation",
 };
+
+/** 某条指令的处理器归属；未在归属表里登记即核心运行时。 */
+export function opcodeOwner(op: number): OpcodeOwner {
+  return FEATURE_OWNERS[op] ?? "core";
+}
 
 /**
  * 归属某个可选特性的 opcode 列表（按逻辑编号升序）。
  *
  * `features.ts` 的特性清单由此派生：特性归属只写在指令表一处，新增 opcode
- * 时不会漏登记或重复登记。未标注 `feature` 的 opcode 属于核心运行时。
+ * 时不会漏登记或重复登记。
  */
 export function featureOpcodes(feature: OptionalFeature): Opcode[] {
   const out: Opcode[] = [];
-  for (const [id, info] of Object.entries(OPCODE_INFO)) {
-    if (info.owner === feature) out.push(Number(id) as Opcode);
+  for (const id of Object.keys(FEATURE_OWNERS)) {
+    const op = Number(id) as Opcode;
+    if (FEATURE_OWNERS[op] === feature) out.push(op);
   }
   return out.sort((a, b) => a - b);
 }
 
-/** 判断给定字节是否为已知的逻辑 Opcode。 */
-export function isOpcode(value: number): value is Opcode {
-  return Object.prototype.hasOwnProperty.call(OPCODE_INFO, value);
-}
-
-/** 取 Opcode 的名称；未知编号回退为 `UNKNOWN_<n>`，便于诊断。 */
-export function opcodeName(op: number): string {
-  return isOpcode(op) ? OPCODE_INFO[op].name : `UNKNOWN_${op}`;
-}
-
 /**
- * 指令编码长度：1 字节 Opcode + 操作数。
- * - none：1
- * - target（跳转绝对偏移）：5（u32）
- * - depth-index：5（两个 u16）
- * - 其余（slot / const / name / argc）：3（u16）
- */
-/**
- * 逻辑 Opcode 编码后的字节长度。
- * `targetWidth` 决定跳转目标位宽（默认 4），`operandWidth` 决定其余操作数位宽（默认 2）。
- */
-export function instructionSize(
-  op: number,
-  targetWidth: TargetWidth = 4,
-  operandWidth: OperandWidth = 2,
-): number {
-  if (!isOpcode(op)) return -1;
-  const operand = OPCODE_INFO[op].operand;
-  if (operand === "none") return 1;
-  if (operand === "ctor") return 5;
-  if (operand === "target") return 1 + targetWidth;
-  if (operand === "target-short") return 2;
-  if (operand === "slots2-target-short") return 2 + 2 * operandWidth;
-  if (operand === "slots2-target") return 1 + 2 * operandWidth + targetWidth;
-  if (operand === "slots3") return 1 + 3 * operandWidth;
-  if (operand === "slots2") return 1 + 2 * operandWidth;
-  if (operand === "slots2-const-target-short") return 2 + 3 * operandWidth;
-  if (operand === "slots2-const-target")
-    return 1 + 3 * operandWidth + targetWidth;
-  if (operand === "depth-index") return 1 + 2 * operandWidth;
-  return 1 + operandWidth;
-}
-
-/**
- * 逻辑 Opcode 的编号空间大小（最大编号 + 1，包含编号空洞）。
+ * 操作数形状的人读标签（反汇编、文档与格式快照用，不参与执行）。
  *
- * 物理映射以逻辑编号为数组下标，因此必须覆盖到最大编号；
- * 用 `Object.keys().length` 会在存在空洞或新增编号时漏掉尾部指令。
+ * 写法刻意选「操作数序列」而不是缩写：`slot,slot,const,target:i8` 能直接读出
+ * 「两个槽位 + 常量下标 + 一字节相对跳转」，一眼就知道指令怎么编码。
  */
-export const OPCODE_COUNT =
-  Object.keys(OPCODE_INFO).reduce((max, id) => Math.max(max, Number(id)), 0) +
-  1;
+export function layoutLabel(layout: number): string {
+  switch (layout) {
+    case LAYOUT_NONE:
+      return "none";
+    case LAYOUT_SLOT:
+      return "slot";
+    case LAYOUT_CONST:
+      return "const";
+    case LAYOUT_NAME:
+      return "name";
+    case LAYOUT_ARGC:
+      return "argc";
+    case LAYOUT_SLOT2:
+      return "slot,slot";
+    case LAYOUT_SLOT3:
+      return "slot,slot,slot";
+    case LAYOUT_TARGET:
+      return "target";
+    case LAYOUT_TARGET_I8:
+      return "target:i8";
+    case LAYOUT_CTOR:
+      return "ctor";
+    case LAYOUT_SLOT2_TARGET:
+      return "slot,slot,target";
+    case LAYOUT_SLOT2_TARGET_I8:
+      return "slot,slot,target:i8";
+    case LAYOUT_SLOT2_CONST_TARGET:
+      return "slot,slot,const,target";
+    case LAYOUT_SLOT2_CONST_TARGET_I8:
+      return "slot,slot,const,target:i8";
+    default:
+      return "<invalid>";
+  }
+}

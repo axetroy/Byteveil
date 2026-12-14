@@ -741,9 +741,10 @@ JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
 
 指令表是逻辑 ISA。实际物理 Opcode 数字由构建期映射产生，不能让编译器前端直接硬编码混淆后的编号。
 
-上表是首版的最小集合，**唯一真源始终是 `backend/bytecode/isa.ts`**（编号、操作数
-种类、归属特性都在那里）。后续为削减分发次数补入的融合指令族，语义都是几条基础
-指令的固定组合，压缩的是编码与分发而不是语义：
+上表是首版的最小集合，**编号的唯一真源是 `backend/bytecode/isa.ts`**；操作数形状
+与编码长度在 `backend/bytecode/opcodes.ts`（运行时只引这一个，见 §9.6）。后续为削减
+分发次数补入的融合指令族，语义都是几条基础指令的固定组合，压缩的是编码与分发而
+不是语义：
 
 | 族 | 展开形态 | 融合后 |
 |---|---|---|
@@ -828,6 +829,39 @@ RETURN
 首版可在 Runtime 中借助宿主 JavaScript 运算符和原生属性操作实现所支持的语义，避免不必要地重写 ECMAScript 抽象操作。例如 `ADD` 的执行逻辑应最终等价于 `a + b`，而不是默认 `Number(a) + Number(b)`。
 
 对于尚未建模的运算符或特殊语义，资格分析器应拒绝虚拟化。
+
+### 9.6 指令集分层：数值层与语义层（运行时零字符串）
+
+指令集的元数据一份是**给人读的**（名字、操作数形状、特性归属），一份是**运行时
+要用的**（这条指令多长、跳转目标在哪）。两者混在一张表里，运行时就会被迫背上
+全部字符串——历史上 `isa.ts` 就是一张 197 条的 `{ name, operand, owner }` 表，
+因为 `decoder` 需要「长度 + 跳转形状」而被整包拖进运行时（打包后约 17.5 KB）。
+
+现在拆成两层：
+
+| 模块 | 内容 | 谁引用 | 含字符串 |
+|---|---|---|---|
+| `opcodes.ts` | `LAYOUT_*` 数字枚举、`OPCODE_LAYOUT`（下标 = 逻辑编号，值 = 形状）、`instructionSize` / `targetOffset` / `isShortTarget` / `operandCount` | 运行时（`decoder` / `opcode-map`）与编译器 | **否** |
+| `isa.ts` | `OP` 编号表（名字就是键）、特性归属映射、`opcodeName` / `opcodeOwner` / `layoutLabel` | 编译器、反汇编器、文档、校验脚本 | 是 |
+
+几条刻意的取舍：
+
+- **名字只写一次**：就是 `OP` 的键，`opcodeName` 在模块加载时建一张反查表。
+  旧的表里每条指令都把名字重写一遍（`[OP.LOAD_LOCAL]: { name: "LOAD_LOCAL" }`），
+  既容易改漏，也是运行时包里最大的一块字符串。
+- **形状用数字不用字符串**：`operand: "slots2-const-target-short"` 这类标签既难读，
+  又让解码器每解释一条指令都要做两三次字符串比较。现在是一张 199 字节的布局表，
+  判定全走数字；人读的标签只在反汇编 / 快照里用 `layoutLabel()` 现算。
+- **归属表只写可选特性**：`FEATURE_OWNERS` 里 33 行就是全部「能被裁掉」的指令，
+  未登记即核心运行时——比在 197 条里逐条标 `owner: "core"` 直观得多。
+- **边界有门禁**：`scripts/check-runtime-strings.mjs`（`pnpm run check:runtime`，
+  也由 `runtime-bundle.test.ts` 在 `pnpm test` 里跑）打包运行时入口后断言
+  `isa.ts` 不在打包图里、产物中没有任何 opcode 名字或形状标签；`compiled-output.test.ts`
+  再断言编译产物本身也不携带这些名字。
+
+效果：运行时入口打包（未压缩）217.9 KB → 200.3 KB，**min 后 104.0 KB → 88.8 KB
+（−15.2 KB，−14.6%）**；冷启动（解码 + 校验 + `createRuntime`，7 µs 量级）与热执行
+都在噪声内——这条改动买的是体积与可读性，不是速度。
 
 ## 10. 字节码容器与序列化
 
@@ -1273,7 +1307,7 @@ frame.pauseAt`。两个问题：
 1. 主循环每步多一次字段加载 + 比较（同步函数永远为 `undefined`）。
 2. 帧对象出现**两种 shape**：普通帧没有 `pauseAt`，生成器首帧有一个外部追加的字段。
 
-改为编译器在 `prologue-end` 处发射一条 `PAUSE`（逻辑编号 190，`operand: none`），
+改为编译器在 `prologue-end` 处发射一条 `PAUSE`（逻辑编号 190，形状 `none`），
 运行时在 case 里直接 `return false` 挂起。`bodyOffset` 同时改为「PAUSE 之后」的偏移；
 `pauseAt` 字段、两处外部赋值、主循环的比较一并删除。
 

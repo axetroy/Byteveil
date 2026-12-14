@@ -13,7 +13,7 @@ import {
   type OperandWidth,
   type TargetWidth,
 } from "./container.js";
-import { instructionSize } from "./isa.js";
+import { instructionSize } from "./opcodes.js";
 import { compressLZ } from "./compress.js";
 import { createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";

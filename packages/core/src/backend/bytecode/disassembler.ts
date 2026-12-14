@@ -5,7 +5,18 @@
  */
 
 import { NO_NAME, type BytecodeModule, type Constant } from "./container.js";
-import { instructionSize, isOpcode, OPCODE_INFO } from "./isa.js";
+import { opcodeName } from "./isa.js";
+import {
+  LAYOUT_CONST,
+  LAYOUT_CTOR,
+  LAYOUT_NAME,
+  instructionSize,
+  isOpcode,
+  isShortTarget,
+  opcodeLayout,
+  operandCount,
+  targetOffset,
+} from "./opcodes.js";
 
 function readU16(code: Uint8Array, pos: number): number {
   return code[pos]! | (code[pos + 1]! << 8);
@@ -23,6 +34,17 @@ function readU32(code: Uint8Array, pos: number): number {
 
 function readOperand(code: Uint8Array, pos: number, width: 1 | 2): number {
   return width === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
+}
+
+/** 读跳转目标：宽度由模块的 targetWidth 决定。 */
+function readTarget(code: Uint8Array, pos: number, targetWidth: 2 | 4): number {
+  return targetWidth === 2 ? readU16(code, pos) : readU32(code, pos);
+}
+
+/** 短跳转：打印解析后的绝对目标，并保留原始相对偏移。 */
+function formatShortTarget(code: Uint8Array, pos: number): string {
+  const rel = (code[pos]! << 24) >> 24;
+  return `${pos + 1 + rel} (rel ${rel})`;
 }
 
 function formatConstant(value: Constant | undefined): string {
@@ -68,68 +90,30 @@ export function disassemble(module: BytecodeModule): string {
         lines.push(`  ${pos}: <非法 Opcode ${op}>`);
         break;
       }
-      const info = OPCODE_INFO[op];
-      let operand = "";
-      if (info.operand === "target") {
-        operand =
-          module.targetWidth === 2
-            ? ` ${readU16(module.code, pos + 1)}`
-            : ` ${readU32(module.code, pos + 1)}`;
-      } else if (info.operand === "target-short") {
-        const rel = (module.code[pos + 1]! << 24) >> 24;
-        operand = ` ${pos + 2 + rel} (rel ${rel})`;
-      } else if (
-        info.operand === "slots2-target-short" ||
-        info.operand === "slots2-target"
-      ) {
-        const w = module.operandWidth;
-        const first = readOperand(module.code, pos + 1, w);
-        const second = readOperand(module.code, pos + 1 + w, w);
-        const relPos = pos + 1 + 2 * w;
-        if (info.operand === "slots2-target-short") {
-          const rel = (module.code[relPos]! << 24) >> 24;
-          operand = ` ${first} ${second} ${relPos + 1 + rel} (rel ${rel})`;
-        } else {
-          const target =
-            module.targetWidth === 2
-              ? readU16(module.code, relPos)
-              : readU32(module.code, relPos);
-          operand = ` ${first} ${second} ${target}`;
-        }
-      } else if (
-        info.operand === "slots2-const-target-short" ||
-        info.operand === "slots2-const-target"
-      ) {
-        const w = module.operandWidth;
-        const first = readOperand(module.code, pos + 1, w);
-        const second = readOperand(module.code, pos + 1 + w, w);
-        const key = readOperand(module.code, pos + 1 + 2 * w, w);
-        const relPos = pos + 1 + 3 * w;
-        if (info.operand === "slots2-const-target-short") {
-          const rel = (module.code[relPos]! << 24) >> 24;
-          operand = ` ${first} ${second} ${key} ${relPos + 1 + rel} (rel ${rel})`;
-        } else {
-          const target =
-            module.targetWidth === 2
-              ? readU16(module.code, relPos)
-              : readU32(module.code, relPos);
-          operand = ` ${first} ${second} ${key} ${target}`;
-        }
-      } else if (info.operand === "slots3") {
-        const w = module.operandWidth;
-        operand = ` ${readOperand(module.code, pos + 1, w)} ${readOperand(module.code, pos + 1 + w, w)} ${readOperand(module.code, pos + 1 + 2 * w, w)}`;
-      } else if (info.operand === "ctor") {
-        operand = ` ${readU32(module.code, pos + 1)}`;
-      } else if (info.operand === "depth-index" || info.operand === "slots2") {
-        const w = module.operandWidth;
-        operand = ` ${readOperand(module.code, pos + 1, w)} ${readOperand(module.code, pos + 1 + w, w)}`;
-      } else if (info.operand === "const" || info.operand === "name") {
-        const value = readOperand(module.code, pos + 1, module.operandWidth);
-        operand = ` ${value} ; ${formatConstant(module.constants[value])}`;
-      } else if (info.operand !== "none") {
-        operand = ` ${readOperand(module.code, pos + 1, module.operandWidth)}`;
+      const layout = opcodeLayout(op);
+      const w = module.operandWidth;
+      // 先按形状读 0–3 个 u16 操作数，再按需要追加跳转目标。
+      const parts: string[] = [];
+      const plain = operandCount(layout);
+      for (let i = 0; i < plain; i++) {
+        parts.push(String(readOperand(module.code, pos + 1 + i * w, w)));
       }
-      lines.push(`  ${pos}: ${info.name}${operand}`);
+      const jumpAt = targetOffset(layout, w);
+      if (jumpAt >= 0) {
+        parts.push(
+          isShortTarget(layout)
+            ? formatShortTarget(module.code, pos + jumpAt)
+            : String(readTarget(module.code, pos + jumpAt, module.targetWidth)),
+        );
+      } else if (layout === LAYOUT_CTOR) {
+        parts.push(String(readU32(module.code, pos + 1)));
+      } else if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
+        // 常量 / 全局名下标后面补一段解析结果，便于阅读。
+        const value = Number(parts[0]);
+        parts[0] = `${value} ; ${formatConstant(module.constants[value])}`;
+      }
+      const operand = parts.length > 0 ? ` ${parts.join(" ")}` : "";
+      lines.push(`  ${pos}: ${opcodeName(op)}${operand}`);
       pos += instructionSize(op, module.targetWidth, module.operandWidth);
     }
   });

@@ -169,6 +169,10 @@ pnpm run test:262 -- --filter <相关目录>
 ### 8.1 现状与问题
 
 - **体积**：min 后完整运行时约 74.9 KB，仅核心约 66.5 KB（2026-12-13 实测）。无论函数实际使用多少条 Opcode，默认入口都引用一份完整运行时，对小函数而言固定开销占主导；按 Opcode 并集裁剪是体积的最大杠杆（见 8.3 A）。
+  - 2026-12-14：指令集元数据拆成数值层（`opcodes.ts`，运行时只引这个）与语义层
+    （`isa.ts`，只给编译器 / 工具），运行时不再携带 197 条 name / operand 字符串，
+    min 后 **104.0 → 88.8 KB（−14.6%）**；边界由 `pnpm run check:runtime` 与
+    `compiled-output` 用例守着，见 DESIGN §9.6。
 - **效率**：解释器主循环基于 `function*` 生成器 + 超大 `switch` 分发；`pushFrame` 对每个局部槽位使用 `Object.defineProperty` 初始化 Cell；变量读写需 `resolveCell` 遍历环境链；操作数栈为动态 `push/pop` 数组。这些在调用密集型、变量访问密集型的热路径上是主要开销。
 
 ### 8.2 核心原则：运行时按模块共享，字节码按函数内联
