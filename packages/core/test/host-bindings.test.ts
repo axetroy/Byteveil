@@ -569,3 +569,132 @@ describe("宿主作用域边界", () => {
     expect(diagnostics.some((d) => d.code === "BYV108")).toBe(false);
   });
 });
+
+/** 声明种类、模式与诊断去重的补充场景。 */
+describe("宿主绑定：补充场景", () => {
+  it("函数与类声明也能按名桥接", () => {
+    const src = `
+      function helper(x) { return x + 1; }
+      class Box { static size() { return 10; } }
+      /* @virtualize */
+      function run(x) { return helper(x) + Box.size(); }
+    `;
+    const { code, diagnostics } = obfuscate(src, { format: "module" });
+
+    expect(code).toContain('Object.defineProperty(__bv_globals, "helper"');
+    expect(code).toContain('Object.defineProperty(__bv_globals, "Box"');
+    expect(diagnostics.some((d) => d.code === "BYV106")).toBe(true);
+
+    const { run } = load<{ run: (x: number) => number }>(code, "{ run }");
+    expect(run(1)).toBe(12);
+  });
+
+  it("目标里的同名局部绑定不触发桥接", () => {
+    const src = `
+      const K = 3;
+      /* @virtualize */
+      function f(x) { const K = 2; return x * K; }
+    `;
+    const { code, diagnostics } = obfuscate(src, { format: "module" });
+
+    expect(code).not.toContain('__bv_globals, "K"');
+    expect(diagnostics.some((d) => d.code === "BYV106")).toBe(false);
+
+    const { f } = load<{ f: (x: number) => number }>(code, "{ f }");
+    expect(f(3)).toBe(6);
+  });
+
+  it("聚合模式下多个目标共用同一份桥接", () => {
+    const src = `
+      const K = 3;
+      /* @virtualize */
+      function a(x) { return x * K; }
+      /* @virtualize */
+      function b(x) { return x + K; }
+    `;
+    const { code } = obfuscate(src, { aggregate: "module" });
+
+    const accessors = code.match(/Object\.defineProperty\(__bv_globals, "K"/g);
+    expect(accessors).toHaveLength(1);
+
+    const api = load<{ a: (x: number) => number; b: (x: number) => number }>(
+      code,
+      "{ a, b }",
+    );
+    expect(api.a(2)).toBe(6);
+    expect(api.b(2)).toBe(5);
+  });
+
+  it("const 初始化前调用：ReferenceError 仍带绑定名", () => {
+    const src = `
+      /* @virtualize */
+      function f() { return __bvTdzK; }
+      f();
+      const __bvTdzK = 3;
+    `;
+    const { code } = obfuscate(src, { format: "module" });
+
+    // 目标是 TDZ 而不是桥接失效，错误必须同时保留两者信息。
+    expect(() => load(code, "{ f }")).toThrow(/__bvTdzK/);
+    expect(() => load(code, "{ f }")).toThrow(/before initialization/);
+  });
+
+  it('hostBindings: "off" 下 import 退回取值快照', () => {
+    const src = `
+      import { helper } from "./h.js";
+      /* @virtualize */
+      function f(x) { return helper(x); }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      hostBindings: "off",
+    });
+
+    expect(code).toContain('__bv_globals["helper"] = helper;');
+    expect(code).not.toContain("Object.defineProperty(__bv_globals");
+  });
+
+  it('hostBindings: "error" 且没有宿主引用时正常编译', () => {
+    const src = `
+      /* @virtualize */
+      function f(x) { return x * 2; }
+    `;
+    const { diagnostics } = obfuscate(src, { hostBindings: "error" });
+    expect(diagnostics.map((d) => d.code)).toEqual(["BYV100"]);
+  });
+
+  it("内嵌运行时下桥接仍写在运行时之外（同一模块作用域）", () => {
+    const src = `
+      const K = 3;
+      /* @virtualize */
+      function f(x) { return x * K; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      inlineRuntime: true,
+      runtimeSource: "function createRuntime(){ return { call: () => 0 }; }\n",
+    });
+
+    // 桥接代码必须在内嵌运行时外壳之后：被包进外层就会拿不到模块作用域的绑定。
+    const runtimeEnd = code.indexOf("return createRuntime;");
+    expect(runtimeEnd).toBeGreaterThan(-1);
+    expect(
+      code.indexOf("var __bv_globals = Object.create(globalThis);"),
+    ).toBeGreaterThan(runtimeEnd);
+    expect(code).toContain('Object.defineProperty(__bv_globals, "K"');
+  });
+
+  it("BYV107 同一个名字只报一次", () => {
+    const src = `
+      function other() { let missing = 1; return missing; }
+      /* @virtualize */
+      function a() { return missing; }
+      /* @virtualize */
+      function b() { return missing + 1; }
+    `;
+    const { diagnostics } = obfuscate(src, { hostBindings: "off" });
+    const warnings = diagnostics.filter((d) => d.code === "BYV107");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toContain('"missing"');
+  });
+});
