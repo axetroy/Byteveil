@@ -29,8 +29,6 @@ import {
   permuteConstantPool,
 } from "./backend/bytecode/transform.js";
 import { OP } from "./backend/bytecode/isa.js";
-import { collectRuntimeFeatures, emptyRuntimeFeatures } from "./features.js";
-import type { RuntimeFeatureSet } from "./features.js";
 import {
   compileFunctionNode,
   compileFunctionNodes,
@@ -101,7 +99,7 @@ export interface ObfuscateOptions {
   /**
    * 运行时模块标识符，仅用于 `emitRuntimeImport` 与构建插件自动插入 import。
    * 设置后不再按特性集合推导入口。
-   * @default undefined（按产物特性选择 `byteveil/runtime` 或 `byteveil/runtime/core`）
+   * @default "byteveil/runtime"
    */
   runtimeSpecifier?: string;
   /**
@@ -174,8 +172,6 @@ export interface ObfuscateResult {
    * `BYV103` 命中动态代码，`BYV104` 目标已包含在外层虚拟化范围内。
    */
   readonly diagnostics: Diagnostic[];
-  /** 产物实际需要的运行时特性（供插件选择精简运行时入口）。 */
-  readonly runtimeFeatures: RuntimeFeatureSet;
 }
 
 /** 取原始源码中的形参列表文本。 */
@@ -273,7 +269,6 @@ interface TargetBuild {
   readonly instance: RuntimeInstance;
   readonly usesImportMeta: boolean;
   readonly usesImportFn: boolean;
-  readonly features: RuntimeFeatureSet;
 }
 
 /**
@@ -484,7 +479,6 @@ function buildTarget(
     bytes = serializeModule(module, options);
   }
 
-  const features = collectRuntimeFeatures(module);
   const used = collectUsedOpcodes(module);
   // 生成运行时变量名时避开源码中已有的顶层标识符，防止污染用户代码。
   let runtimeVar: string;
@@ -507,7 +501,6 @@ function buildTarget(
     instance: { runtimeVar, bytes },
     usesImportMeta: used.has(OP.LOAD_IMPORT_META),
     usesImportFn: used.has(OP.DYNAMIC_IMPORT),
-    features,
   };
 }
 
@@ -543,7 +536,6 @@ function buildAggregate(
     options.globalCode === true,
   );
   const bytes = serializeModule(compiled.module, options);
-  const features = collectRuntimeFeatures(compiled.module);
   const used = collectUsedOpcodes(compiled.module);
 
   let runtimeVar = "__byteveil";
@@ -569,20 +561,8 @@ function buildAggregate(
       instance,
       usesImportMeta: used.has(OP.LOAD_IMPORT_META),
       usesImportFn: used.has(OP.DYNAMIC_IMPORT),
-      features,
     };
   });
-}
-
-/** 合并多个目标的特性集合（任一目标需要即视为需要）。 */
-function unionFeatures(builds: readonly TargetBuild[]): RuntimeFeatureSet {
-  const result = emptyRuntimeFeatures();
-  for (const build of builds) {
-    for (const key of Object.keys(result) as (keyof RuntimeFeatureSet)[]) {
-      if (build.features[key]) result[key] = true;
-    }
-  }
-  return result;
 }
 
 /**
@@ -712,14 +692,9 @@ export function obfuscate(
           : "没有可虚拟化的函数，已回退为原生代码",
       ),
     );
-    return {
-      code: source,
-      diagnostics,
-      runtimeFeatures: emptyRuntimeFeatures(),
-    };
+    return { code: source, diagnostics };
   }
 
-  const runtimeFeatures = unionFeatures(builds);
   const format = options.format ?? "module";
   if (options.emitRuntimeImport === true && format !== "module") {
     throw new Error(
@@ -727,9 +702,6 @@ export function obfuscate(
     );
   }
 
-  const needsFullRuntime = (
-    Object.keys(runtimeFeatures) as (keyof RuntimeFeatureSet)[]
-  ).some((key) => runtimeFeatures[key]);
   // 源码中是否已有 createRuntime 绑定（导入或变量声明）。
   // 如果有，就不自动插入 import { createRuntime }，避免与源码中的
   // 同名导入冲突。用户需要自己处理 createRuntime 的导入和 __byteveil
@@ -742,8 +714,7 @@ export function obfuscate(
       ? ""
       : options.emitRuntimeImport === true && !hasCreateRuntimeBinding
         ? `import { createRuntime } from ${JSON.stringify(
-            options.runtimeSpecifier ??
-              (needsFullRuntime ? "byteveil/runtime" : "byteveil/runtime/core"),
+            options.runtimeSpecifier ?? "byteveil/runtime",
           )};\n`
         : "";
   // 只为实际需要的宿主能力生成选项；多个目标共享同一个选项对象。
@@ -811,5 +782,5 @@ export function obfuscate(
   diagnostics.unshift(
     info("BYV100", `已虚拟化 ${builds.length} 个函数 (${format})`),
   );
-  return { code, diagnostics, runtimeFeatures };
+  return { code, diagnostics };
 }

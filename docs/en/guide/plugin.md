@@ -94,13 +94,7 @@ byteveilPlugin({ selection: "auto" });
 
 ## Runtime injection
 
-The plugin picks a runtime entry from the opcodes the output actually uses:
-
-- No optional features: `byteveil/runtime/core`
-- Some features: core runtime + the matching `features/*` modules
-- All features: `byteveil/runtime`
-
-This lets the bundler tree-shake unused handlers. If `runtimeSpecifier` is set explicitly, the plugin respects it and skips automatic composition.
+The plugin always injects the complete `byteveil/runtime`: the core interpreter and every syntax feature are assembled together, with no trimmed entry chosen from the output's opcodes. If `runtimeSpecifier` is set explicitly, the plugin uses that value instead.
 
 ## Options and defaults
 

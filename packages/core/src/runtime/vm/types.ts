@@ -195,8 +195,7 @@ export type ResumeHandler = (
  * handlers 按逻辑 Opcode 索引；resumeSites 按挂起续点编号索引。核心解释器
  * 不认识任何具体语义，只按这两张表分派 —— 新增特性无需修改解释器。
  *
- * opcode 清单属于编译侧的特性检测契约（见 src/features.ts），运行时不重复
- * 声明，避免运行时反向依赖编译器工具链。
+ * 运行时启动时统一装配全部特性；调用方无需（也不能）按产物选择子集。
  */
 export interface RuntimeFeature {
   readonly key: string;
@@ -222,10 +221,8 @@ export interface CreateRuntimeOptions {
   importMeta?: object;
   /** 宿主提供的动态 import 实现。 */
   importFn?: ImportFn;
-  /** 可选特性处理器（按逻辑 Opcode 索引），用于按需组合运行时能力。 */
+  /** 覆盖 / 扩展特性处理器（按逻辑 Opcode 索引）；同名项覆盖内建实现。 */
   featureHandlers?: Record<number, OpcodeHandler>;
-  /** 结构化特性：同时注入 opcode 处理器与挂起恢复钩子。 */
-  features?: readonly RuntimeFeature[];
 }
 
 /** 供 Cell 复用的类型（环境单元）。 */

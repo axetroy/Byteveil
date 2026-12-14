@@ -67,7 +67,7 @@ function add(a, b) {
 }
 `;
 
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   fallback: "native",
@@ -77,7 +77,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 console.log(code);
 ```
 
-`code` is complete runnable source code; `diagnostics` is the diagnostic list; `runtimeFeatures` indicates which optional runtime features the product actually needs.
+`code` is complete runnable source code; `diagnostics` is the diagnostic list.
 
 ## Packages
 

@@ -44,7 +44,7 @@ const candidates = findVirtualizationCandidates(source, {
 console.log(candidates.map((c) => c.name));
 
 // 2. 编译为字节码产物
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   fallback: "native",
@@ -53,7 +53,6 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 
 console.log(code); // 完整可运行的源码
 console.log(diagnostics); // 诊断列表
-console.log(runtimeFeatures); // 产物实际需要的可选运行时特性
 ```
 
 ## 支持语法

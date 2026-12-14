@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`ESM 模块边界 > import 绑定通过 __bv_globals 传递给 VM 执行 1`] = `
-"import { createRuntime } from "byteveil/runtime/core";
+"import { createRuntime } from "byteveil/runtime";
 var __bv_globals = Object.create(globalThis);
 __bv_globals["helper"] = helper;
 var __bv_opts={globals:__bv_globals};

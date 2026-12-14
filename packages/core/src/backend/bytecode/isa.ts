@@ -1,5 +1,5 @@
 /**
- * 逻辑指令集（Logical ISA）的**语义层**：编号、名字、特性归属、人读标签。
+ * 逻辑指令集（Logical ISA）的**语义层**：编号、名字、人读标签。
  *
  * 这里定义的是“逻辑 Opcode”，即编译器前端与反汇编器看到的稳定编号。
  * 物理 Opcode（混淆后的随机编号）在构建期由映射产生，绝不能在前端硬编码。
@@ -7,7 +7,7 @@
  * 分层约定（见 `opcodes.ts`）：
  * - **数值层** `opcodes.ts`：操作数形状、编码长度、跳转位置。运行时（解码器）
  *   直接引用，**不含任何字符串**。
- * - **语义层** 本文件：名字、特性归属、反汇编标签。只服务编译器与工具，
+ * - **语义层** 本文件：名字、反汇编标签。只服务编译器与工具，
  *   绝不进入运行时包（`scripts/check-runtime-strings.mjs` 守住这条边界）。
  *
  * 名字只写一次——就是下面 `OP` 的键；`opcodeName` 据此反查，不再维护第二份
@@ -501,21 +501,6 @@ export const OP = {
 
 export type Opcode = (typeof OP)[keyof typeof OP];
 
-/** 可选语法特性：按需组装运行时（`byteveil/runtime/core`）时可以裁掉的分组。 */
-export type OptionalFeature = "classes" | "iterators" | "methods";
-
-/**
- * opcode 处理器的归属位置。
- *
- * `core` 内联在主循环或登记在 `OP_HANDLERS`；`resources` / `delegation` 是
- * 代码组织上独立、但属于语言控制流（using 释放、`yield*` 委托）所以任何
- * 运行时都必须带上的特性模块；其余三个是按需可选特性。
- *
- * 这是「某个 opcode 的实现在哪」的唯一真源：`features.ts` 的特性清单由它派生，
- * `scripts/check-dispatch.mjs` 校验实际注册位置与标注一致。
- */
-export type OpcodeOwner = "core" | "resources" | "delegation" | OptionalFeature;
-
 /**
  * 编号 → 名称的反查表：名字只写在 `OP` 的键上，这里一次性展开。
  *
@@ -527,68 +512,6 @@ for (const [name, id] of Object.entries(OP)) NAME_BY_ID[id] = name;
 /** 取 Opcode 的名称；未知编号回退为 `UNKNOWN_<n>`，便于诊断。 */
 export function opcodeName(op: number): string {
   return NAME_BY_ID[op] ?? `UNKNOWN_${op}`;
-}
-
-/**
- * 可选特性的归属表：**只登记需要按需裁剪的指令**，未登记的一律属于核心运行时。
- *
- * 把它写成紧凑映射而不是每条指令一个 `{ name, operand, owner }` 条目，是为了
- * 让「哪些指令属于可选特性」一眼可见：这里 33 行就是全部可选指令。
- */
-const FEATURE_OWNERS: Readonly<Record<number, Exclude<OpcodeOwner, "core">>> = {
-  [OP.MAKE_CLASS]: "classes",
-  [OP.MAKE_DERIVED_CLASS]: "classes",
-  [OP.GET_PRIVATE]: "classes",
-  [OP.SET_PRIVATE]: "classes",
-  [OP.GET_PRIVATE_STATIC]: "classes",
-  [OP.SET_PRIVATE_STATIC]: "classes",
-  [OP.INIT_PRIVATE]: "classes",
-  [OP.INIT_PRIVATE_STATIC]: "classes",
-  [OP.INIT_BRAND]: "classes",
-  [OP.BRAND_CHECK]: "classes",
-  [OP.SET_HANDLE_BRAND]: "classes",
-  [OP.HAS_PRIVATE]: "classes",
-  [OP.CHECK_CONSTRUCTOR]: "classes",
-  [OP.LOAD_HOME_OBJECT]: "methods",
-  [OP.MAKE_METHOD]: "methods",
-  [OP.GET_PROTOTYPE]: "methods",
-  [OP.SUPER_GET]: "methods",
-  [OP.SUPER_SET]: "methods",
-  [OP.SUPER_CHECK_THIS]: "methods",
-  [OP.MAKE_ACCESSOR]: "methods",
-  [OP.DEFINE_FIELD]: "methods",
-  [OP.SET_PROTOTYPE_LITERAL]: "methods",
-  [OP.GET_ITERATOR]: "iterators",
-  [OP.ITERATOR_STEP]: "iterators",
-  [OP.ITERATOR_CLOSE]: "iterators",
-  [OP.ITERATOR_CLOSE_THROW]: "iterators",
-  [OP.ITERATOR_OPEN]: "iterators",
-  [OP.ITERATOR_NEXT]: "iterators",
-  [OP.ASYNC_FROM_SYNC]: "iterators",
-  [OP.USING]: "resources",
-  [OP.DISPOSE]: "resources",
-  [OP.CHECK_DISPOSE_ERROR]: "resources",
-  [OP.YIELD_DELEGATE]: "delegation",
-};
-
-/** 某条指令的处理器归属；未在归属表里登记即核心运行时。 */
-export function opcodeOwner(op: number): OpcodeOwner {
-  return FEATURE_OWNERS[op] ?? "core";
-}
-
-/**
- * 归属某个可选特性的 opcode 列表（按逻辑编号升序）。
- *
- * `features.ts` 的特性清单由此派生：特性归属只写在指令表一处，新增 opcode
- * 时不会漏登记或重复登记。
- */
-export function featureOpcodes(feature: OptionalFeature): Opcode[] {
-  const out: Opcode[] = [];
-  for (const id of Object.keys(FEATURE_OWNERS)) {
-    const op = Number(id) as Opcode;
-    if (FEATURE_OWNERS[op] === feature) out.push(op);
-  }
-  return out.sort((a, b) => a - b);
 }
 
 /**

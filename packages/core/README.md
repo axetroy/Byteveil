@@ -44,7 +44,7 @@ const candidates = findVirtualizationCandidates(source, {
 console.log(candidates.map((c) => c.name));
 
 // 2. Compile to a bytecode artifact
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   fallback: "native",
@@ -53,7 +53,6 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 
 console.log(code); // complete, runnable source
 console.log(diagnostics); // diagnostics list
-console.log(runtimeFeatures); // optional runtime features required by the artifact
 ```
 
 ## Supported Syntax

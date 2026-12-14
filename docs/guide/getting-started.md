@@ -125,7 +125,7 @@ function add(a, b) {
 }
 `;
 
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   fallback: "native",
@@ -135,7 +135,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 console.log(code);
 ```
 
-`obfuscate()` 返回的 `code` 已经是完整可运行（或可打包）的源码；`diagnostics` 是诊断列表，`runtimeFeatures` 表示产物实际需要的可选运行时特性。
+`obfuscate()` 返回的 `code` 已经是完整可运行（或可打包）的源码；`diagnostics` 是诊断列表。
 
 ## 在浏览器里试一试
 

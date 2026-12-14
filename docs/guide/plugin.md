@@ -92,15 +92,9 @@ export function helper(value) {
 byteveilPlugin({ selection: "auto" });
 ```
 
-## 运行时按需注入
+## 运行时注入
 
-插件根据产物实际使用的指令选择运行时入口：
-
-- 不使用可选特性：`byteveil/runtime/core`
-- 使用部分特性：核心运行时 + 对应 `features/*` 模块
-- 使用全部特性：`byteveil/runtime`
-
-因此打包器可以通过 tree-shaking 去掉未使用的特性处理器。如果显式设置 `runtimeSpecifier`，插件会尊重该值而不做自动组合。
+插件统一注入完整的 `byteveil/runtime`：核心解释器与全部语法特性一起装配，不再根据产物指令拆出精简入口。如果显式设置 `runtimeSpecifier`，插件会改用该值。
 
 ## 选项与默认值
 

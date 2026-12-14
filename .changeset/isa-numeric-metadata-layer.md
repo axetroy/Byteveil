@@ -14,17 +14,16 @@
 - `opcodes.ts`（运行时引用，**零字符串**）：`LAYOUT_*` 数字枚举、
   `OPCODE_LAYOUT`（下标 = 逻辑编号，值 = 形状）、`instructionSize` / `targetOffset` /
   `isShortTarget` / `operandCount`。
-- `isa.ts`（编译器 / 工具）：`OP` 编号表（名字只写在这里）、`FEATURE_OWNERS`
-  （只登记 33 条可选特性指令，未登记即核心）、`opcodeName` / `opcodeOwner` /
-  `layoutLabel` 与 `featureOpcodes`。
+- `isa.ts`（编译器 / 工具）：`OP` 编号表（名字只写在这里）、`opcodeName` 与
+  `layoutLabel`。
 
 操作数形状改用具名数字常量，人读标签改由 `layoutLabel()` 现算，写法从缩写换成
 操作数序列（`slot,slot,const,target:i8`），一眼能看出编码形状；`isa-format` 的
 格式快照同步更新，编号 / 宽度契约不变。
 
 破坏性变更：移除 `OPCODE_INFO` 与 `OpcodeInfo` / `OperandKind` 类型。需要按编号查
-元数据的调用方改用 `opcodeName` / `opcodeOwner` / `opcodeLayout` / `layoutLabel`；
-运行时侧改用 `opcodes.ts` 的 `instructionSize` 等函数。
+元数据的调用方改用 `opcodeName` / `opcodeLayout` / `layoutLabel`；运行时侧改用
+`opcodes.ts` 的 `instructionSize` 等函数。
 
 新增门禁：`pnpm run check:runtime`（也在 `pnpm test` 里跑）打包运行时入口，断言
 `isa.ts` 不在打包图里、产物中没有任何 opcode 名字或形状标签；`compiled-output`

@@ -17,38 +17,22 @@ const BOTH =
 const METHODS =
   "/* @virtualize */ function f(){ return { m(){ return super.toString(); } }.m(); }";
 
-describe("byteveil 插件：按特性选择运行时入口", () => {
-  it("无可选特性时插入精简运行时", () => {
-    const result = byteveilPlugin().transform(PLAIN, "/src/a.js");
-    expect(result?.code).toContain('from "byteveil/runtime/core"');
-    expect(result?.code).toContain("createCoreRuntime as createRuntime");
-  });
-
-  it("仅迭代器特性时组合核心 + 迭代器模块", () => {
-    const result = byteveilPlugin().transform(ITER, "/src/iter.js");
-    expect(result?.code).toContain('from "byteveil/runtime/core"');
-    expect(result?.code).toContain('from "byteveil/runtime/features/iterator"');
-    expect(result?.code).not.toContain("features/class");
-  });
-
-  it("仅类特性时组合核心 + 类模块", () => {
-    const result = byteveilPlugin().transform(CLASS, "/src/cls.js");
-    expect(result?.code).toContain('from "byteveil/runtime/core"');
-    expect(result?.code).toContain('from "byteveil/runtime/features/class"');
-    expect(result?.code).not.toContain("features/iterator");
-  });
-
-  it("仅方法 / super 特性时组合核心 + 方法模块", () => {
-    const result = byteveilPlugin().transform(METHODS, "/src/methods.js");
-    expect(result?.code).toContain('from "byteveil/runtime/core"');
-    expect(result?.code).toContain('from "byteveil/runtime/features/methods"');
-    expect(result?.code).not.toContain("features/class");
-  });
-
-  it("全部特性时使用预组合的完整运行时", () => {
-    const result = byteveilPlugin().transform(BOTH, "/src/both.js");
-    expect(result?.code).toContain('from "byteveil/runtime"');
-    expect(result?.code).not.toContain("byteveil/runtime/core");
+describe("byteveil 插件：完整的运行时入口", () => {
+  it("任何产物都只插入完整运行时", () => {
+    for (const [source, id] of [
+      [PLAIN, "/src/a.js"],
+      [ITER, "/src/iter.js"],
+      [CLASS, "/src/cls.js"],
+      [METHODS, "/src/methods.js"],
+      [BOTH, "/src/both.js"],
+    ] as const) {
+      const code = byteveilPlugin().transform(source, id)?.code ?? "";
+      expect(code).toContain(
+        'import { createRuntime } from "byteveil/runtime"',
+      );
+      expect(code).not.toContain("runtime/core");
+      expect(code).not.toContain("runtime/features/");
+    }
   });
 
   it("忽略 Byteveil 自身运行时模块", () => {
@@ -322,7 +306,7 @@ describe("byteveil 插件：产物约束", () => {
     const code = byteveilPlugin().transform(source, "/bin/cli.js")?.code ?? "";
 
     expect(code.startsWith("#!/usr/bin/env node\n")).toBe(true);
-    expect(code).toContain("import { createCoreRuntime as createRuntime }");
+    expect(code).toContain('import { createRuntime } from "byteveil/runtime"');
   });
 
   it("重复处理同一模块时不再改写（幂等）", () => {

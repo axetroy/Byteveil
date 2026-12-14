@@ -842,7 +842,7 @@ RETURN
 | 模块 | 内容 | 谁引用 | 含字符串 |
 |---|---|---|---|
 | `opcodes.ts` | `LAYOUT_*` 数字枚举、`OPCODE_LAYOUT`（下标 = 逻辑编号，值 = 形状）、`instructionSize` / `targetOffset` / `isShortTarget` / `operandCount` | 运行时（`decoder` / `opcode-map`）与编译器 | **否** |
-| `isa.ts` | `OP` 编号表（名字就是键）、特性归属映射、`opcodeName` / `opcodeOwner` / `layoutLabel` | 编译器、反汇编器、文档、校验脚本 | 是 |
+| `isa.ts` | `OP` 编号表（名字就是键）、`opcodeName` / `layoutLabel` | 编译器、反汇编器、文档、校验脚本 | 是 |
 
 几条刻意的取舍：
 
@@ -852,8 +852,8 @@ RETURN
 - **形状用数字不用字符串**：`operand: "slots2-const-target-short"` 这类标签既难读，
   又让解码器每解释一条指令都要做两三次字符串比较。现在是一张 197 字节的布局表，
   判定全走数字；人读的标签只在反汇编 / 快照里用 `layoutLabel()` 现算。
-- **归属表只写可选特性**：`FEATURE_OWNERS` 里 33 行就是全部「能被裁掉」的指令，
-  未登记即核心运行时——比在 197 条里逐条标 `owner: "core"` 直观得多。
+- **特性归属不再下沉到指令表**：运行时只有一个完整入口，按需组合已被移除；
+  处理器分布在多个模块只是代码组织，不需要在指令表里标注归属。
 - **边界有门禁**：`scripts/check-runtime-strings.mjs`（`pnpm run check:runtime`，
   也由 `runtime-bundle.test.ts` 在 `pnpm test` 里跑）打包运行时入口后断言
   `isa.ts` 不在打包图里、产物中没有任何 opcode 名字或形状标签；`compiled-output.test.ts`
@@ -1675,27 +1675,16 @@ Build B:
 运行时按“核心解释器 + 可选特性处理器”组合：
 
 - 核心解释器的 switch 只内联“几乎所有产物都会用到”的 Opcode；
-- 仅在特定语法出现时才会发射的 Opcode 交给可选 **特性处理器**：核心 switch
-  的 `default` 分支查表 `featureHandlers[opcode]`，命中则由处理器执行，未命中
-  才报“invalid opcode”。核心 Opcode 不产生额外查表开销。
+- 其余 Opcode 交给模块化的 **特性处理器**：核心 switch 的 `default` 分支查表
+  `featureHandlers[opcode]`，命中则由处理器执行，未命中才报“invalid opcode”。
+  核心 Opcode 不产生额外查表开销。
 
-当前拆分的可选特性：
-
-| 特性 | Opcode | 触发语法 |
-| --- | --- | --- |
-| `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIVATE*` / `INIT_PRIVATE` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
-| `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_OPEN` / `ITERATOR_NEXT` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径与循环头 |
-| `methods` | `LOAD_HOME_OBJECT` / `MAKE_METHOD` / `GET_PROTOTYPE` / `SUPER_GET` / `SUPER_SET` / `MAKE_ACCESSOR` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super`（含 `super.x = v`） |
-
-（`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME_OBJECT` 只是压入标记，亦留在核心。
-`DEFINE_FIELD`（CreateDataProperty）与 `SET_PROTOTYPE_LITERAL`（字面量 `__proto__:`）由普通
-数组 / 对象字面量发射，也在核心。普通对象字面量方法 / 访问器由闭包 + 属性写入实现，不需要
-`methods` 特性。）
-
-特性表本身是**机器可读的单一真源**（`packages/core/src/features.ts` 的
-`RUNTIME_FEATURES`）：每项的 Opcode 集合、处理器导出名与子路径由它统一描述，
-`collectRuntimeFeatures` 与构建插件的导入组合都从这里派生。弃用陈旧的
-`analysis/eligibility.ts` 作为编译门禁；能力判定以能否成功降级到 IR/字节码为准。
+处理器按代码组织拆成几个模块：`classes`（`class` / 私有成员）、`iterators`
+（展开 / 解构 / `for-of`）、`methods`（方法 / 访问器 / `super` 写入）、
+`delegation`（`yield*`）与 `resources`（`using`）。**运行时启动时一次性装配全部模块**，
+不再按产物用到的 Opcode 组合子集——原先的 `features.ts` / `FEATURE_OWNERS` /
+`collectRuntimeFeatures` 契约要求编译器、插件、CLI 同步维护，漏登记一项就会让产物
+在用户机器上因 invalid opcode 失败。能力判定以能否成功降级到 IR/字节码为准。
 
 `obfuscate` 以**函数粒度**工作：所有候选函数逐个尝试，成功者各自生成包装器与
 运行时实例（不重叠的源码范围一次性打补丁），失败者在 `fallback: "native"` 下
@@ -1710,26 +1699,12 @@ Build B:
 下同样按 `BYV101` 回退。默认 CLI `build` 输出
 `format=module` 并写入运行时 import，产物可被打包器直接消费。
 
-`obfuscate` 依据实际使用的 Opcode 计算出
-[`RuntimeFeatureSet`](packages/core/src/backend/bytecode/transform.ts) 并随结果返回
-（`result.runtimeFeatures`）。运行时可从以下入口组合：
+`obfuscate` 返回 `{ code, diagnostics }`，不再计算或返回特性集合。运行时只有一个入口：
 
-- `byteveil/runtime`：核心 + 全部特性（默认，向后兼容）；
-- `byteveil/runtime/core`：仅核心；
-- `byteveil/runtime/features/<name>`：单个特性处理器模块。
+- `byteveil/runtime`：核心解释器 + 全部语法特性（`@byteveil/core/runtime` 等价）。
 
-构建插件据此选择与组合（避免 2^N 个预组合入口）：
-
-| 产物特性 | 插件插入 |
-| --- | --- |
-| 无可选特性 | `import { createRuntime } from "byteveil/runtime/core"` |
-| 全部可选特性 | `import { createRuntime } from "byteveil/runtime"` |
-| 部分特性 | 导入 `runtime/core` 与用到的 `runtime/features/*`，并就地定义 `createRuntime` 组合 `featureHandlers` |
-
-由于包声明 `sideEffects: false`，未被导入的特性处理器会被打包器摇树。实测
-（esbuild min，2026-12-13）：完整运行时 74.9KB，仅核心 66.5KB（≈ −11%）。
-这个固定开销仍是体积主导项；按实际 Opcode 并集进一步裁剪解释器分支（去掉未用的
-`case`）是更大的杠杆，属于后续工作。
+构建插件统一插入该入口；`runtimeSpecifier` 可替换为自定义运行时模块。按实际 Opcode
+并集裁剪解释器分支（去掉未用的 `case`）是后续工作。
 
 `AWAIT` / `YIELD` / `YIELD_DELEGATE` / `DISPOSE` 依赖 `run` 生成器的 `yield`，
 无法移出核心解释器，暂不拆分（需“双解释器”才能彻底剔除 async/generator）。
@@ -1871,12 +1846,11 @@ byteveil/
 │   │       │   │   ├── wrapper.ts
 │   │       │   │   └── bundle.ts
 │   │       │   └── execute.ts          # 编译产物 → 运行时的执行桥接
-│   │       ├── runtime-core-entry.ts   # 精简运行时入口（仅核心）
-│   │       ├── runtime-entry.ts        # 完整运行时入口（核心 + 全部特性）
+│   │       ├── runtime-entry.ts        # 唯一的完整运行时入口
 │   │       ├── runtime/
-│   │       │   ├── loader.ts           # createRuntime：组合核心 + 特性
+│   │       │   ├── loader.ts           # createRuntime 再导出
 │   │       │   └── vm/                 # 唯一运行时实现（类 + 子模块）
-│   │       │       ├── runtime.ts      # 核心解释器 + createCoreRuntime
+│   │       │       ├── runtime.ts      # 核心解释器 + createRuntime（装配全部特性）
 │   │       │       ├── interpreter.ts  # 表驱动处理器 + 热路径内联 switch
 │   │       │       ├── helpers.ts
 │   │       │       ├── completion.ts   # 完成记录与 super() 绑定

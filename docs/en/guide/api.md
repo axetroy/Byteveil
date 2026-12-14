@@ -20,7 +20,7 @@ Compile target functions to bytecode and produce patched source plus runtime ini
 ```ts
 import { obfuscate } from "byteveil";
 
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   functionName: "checksum",
@@ -50,27 +50,24 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 
 ### Result
 
-| Field             | Description                                                   |
-| ----------------- | ------------------------------------------------------------- |
-| `code`            | Final source with runtime initialization and wrappers         |
-| `diagnostics`     | `Diagnostic[]` with info / warning entries                    |
-| `runtimeFeatures` | Optional features needed: `classes` / `iterators` / `methods` |
+| Field         | Description                                           |
+| ------------- | ----------------------------------------------------- |
+| `code`        | Final source with runtime initialization and wrappers |
+| `diagnostics` | `Diagnostic[]` with info / warning entries            |
 
 ::: tip Output format and runtime
 Default output is `module` format, which automatically inserts `import { createRuntime } from "byteveil/runtime";`. If using `format: "iife"`, `createRuntime(...)` in the output is a free variable that must be provided globally.
 :::
 
-## Runtime entries
+## Runtime entry
 
-| Entry                                | Contents                                           |
-| ------------------------------------ | -------------------------------------------------- |
-| `byteveil/runtime`                   | Core interpreter + all optional features           |
-| `byteveil/runtime/core`              | Core interpreter only                              |
-| `byteveil/runtime/features/class`    | class / private members / inheritance              |
-| `byteveil/runtime/features/iterator` | Iteration protocol (spread, destructuring, for-of) |
-| `byteveil/runtime/features/methods`  | Methods, accessors, fields and `super` writes      |
+There is a single, complete runtime: the core interpreter plus class / private members, iteration protocol, methods / accessors and every other syntax feature are assembled together. No trimmed variants are produced:
 
-`@byteveil/core/runtime` and `@byteveil/core/runtime/core` are equivalent entries.
+| Entry              | Contents                               |
+| ------------------ | -------------------------------------- |
+| `byteveil/runtime` | Core interpreter + all syntax features |
+
+`@byteveil/core/runtime` is an equivalent entry. `runtimeSpecifier` can replace it with a custom runtime module.
 
 ## compile(source, options?)
 

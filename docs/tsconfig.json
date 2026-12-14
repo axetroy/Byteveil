@@ -14,12 +14,8 @@
     "paths": {
       "byteveil": ["./packages/cli/src/index.ts"],
       "byteveil/runtime": ["./packages/core/src/runtime-entry.ts"],
-      "byteveil/runtime/core": ["./packages/core/src/runtime-core-entry.ts"],
       "@byteveil/core": ["./packages/core/src/index.ts"],
-      "@byteveil/core/runtime": ["./packages/core/src/runtime-entry.ts"],
-      "@byteveil/core/runtime/core": [
-        "./packages/core/src/runtime-core-entry.ts"
-      ]
+      "@byteveil/core/runtime": ["./packages/core/src/runtime-entry.ts"]
     }
   },
   "include": [".vitepress/**/*.ts", ".vitepress/**/*.vue", "env.d.ts"],

@@ -15,7 +15,6 @@ import type {
   OpcodeHandler,
   PrivateSlot,
   ResumeHandler,
-  RuntimeFeature,
   RuntimeHandle,
   Task,
   Value,
@@ -24,8 +23,26 @@ import type {
 
 import { pushFrame, makeGeneratorObject, run, runSync } from "./interpreter.js";
 import { ensureResourceManagementGlobals } from "./realm.js";
+import { classesFeature } from "./features/classes/index.js";
 import { delegationFeature } from "./features/delegation/index.js";
+import { iteratorsFeature } from "./features/iterators/index.js";
+import { methodsFeature } from "./features/methods/index.js";
 import { resourcesFeature } from "./features/resources/index.js";
+
+/**
+ * 运行时始终携带全部特性：不再按产物用到的 Opcode 组合子集。
+ *
+ * 树摇曾让精简入口体积更小，但要求编译器、插件、CLI 与文档共同维护一套
+ * 特性检测契约；命中新语法时一旦漏登记，产物就会在用户机器上因 invalid
+ * opcode 失败。完整运行时把这份复杂度收回运行时内部，产物只需一个入口。
+ */
+const ALL_FEATURES = [
+  delegationFeature,
+  resourcesFeature,
+  classesFeature,
+  iteratorsFeature,
+  methodsFeature,
+] as const;
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 
@@ -259,7 +276,6 @@ export class Runtime {
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
-    features?: readonly RuntimeFeature[],
   ) {
     this.module = module;
     this.globals =
@@ -279,21 +295,16 @@ export class Runtime {
     this.nameToFunc = {};
     this.privMaps = [];
     this.privStatic = [];
-    // 结构化特性的 handlers 与旧的 featureHandlers 合并：后者优先，保持
-    // 既有调用方传入的覆盖能力。
-    if (features !== undefined) {
-      const merged: Record<number, OpcodeHandler> = {};
-      for (const feature of features) {
-        Object.assign(merged, feature.handlers);
-        if (feature.resumeSites !== undefined) {
-          Object.assign(this.resumeSites, feature.resumeSites);
-        }
+    // 全部特性一次性装配；用户传入的 featureHandlers 覆盖表优先级最高。
+    const merged: Record<number, OpcodeHandler> = {};
+    for (const feature of ALL_FEATURES) {
+      Object.assign(merged, feature.handlers);
+      if (feature.resumeSites !== undefined) {
+        Object.assign(this.resumeSites, feature.resumeSites);
       }
-      Object.assign(merged, featureHandlers);
-      this.featureHandlers = merged;
-    } else {
-      this.featureHandlers = featureHandlers;
     }
+    Object.assign(merged, featureHandlers);
+    this.featureHandlers = merged;
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     // 复用宿主的 %GeneratorFunction% / %AsyncFunction% 内建原型，使 VM 内
@@ -733,18 +744,10 @@ const ByteveilRuntime = {
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
-    features?: readonly RuntimeFeature[],
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
     const m = decode(typeof input === "string" ? decodeBase64(input) : input);
-    const rt = new Runtime(
-      m,
-      globals,
-      importMeta,
-      importFn,
-      featureHandlers,
-      features,
-    );
+    const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
         const args = argv || [];
@@ -775,18 +778,8 @@ const ByteveilRuntime = {
   },
 };
 
-/**
- * 核心运行时必备的特性：yield* 委托与 using 释放是语言控制流的一部分，
- * 与 await / yield 同级，任何运行时都要能执行。它们在代码组织上是独立的
- * RuntimeFeature 模块，但不属于按需可选的语法特性。
- */
-const CORE_FEATURES: readonly RuntimeFeature[] = [
-  delegationFeature,
-  resourcesFeature,
-];
-
-/** 创建“核心”运行时实例：内联核心 Opcode + 必备控制流特性。 */
-export function createCoreRuntime(
+/** 创建运行时实例：完整解释器 + 全部语法特性。 */
+export function createRuntime(
   bytes: Uint8Array | string,
   options: CreateRuntimeOptions = {},
 ): RuntimeHandle {
@@ -796,8 +789,5 @@ export function createCoreRuntime(
     options.importMeta ?? {},
     options.importFn,
     options.featureHandlers,
-    options.features === undefined
-      ? CORE_FEATURES
-      : [...CORE_FEATURES, ...options.features],
   );
 }

@@ -231,7 +231,7 @@ console.log(JSON.stringify({ sum: sumTo(100) }));
     const code = await readFile(bundle, "utf8");
     // 标注是前置 loader 注入的：只有 Byteveil loader 后执行才会出现虚拟化调用。
     expect(code).toContain("__byteveil.call");
-    expect(code).toContain("byteveil/runtime/core");
+    expect(code).toContain("byteveil/runtime");
     expect(code).not.toContain("total += i");
     expect(runBundle(bundle)).toEqual({ sum: 5050 });
   });

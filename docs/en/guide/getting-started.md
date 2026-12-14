@@ -125,7 +125,7 @@ function add(a, b) {
 }
 `;
 
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   fallback: "native",
@@ -135,7 +135,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 console.log(code);
 ```
 
-`code` is complete output ready to run or bundle. `diagnostics` lists warnings and information, and `runtimeFeatures` reports which optional runtime features the output needs.
+`code` is complete output ready to run or bundle. `diagnostics` lists warnings and information.
 
 ## Try it in the browser
 

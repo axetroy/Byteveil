@@ -3,13 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   OP,
   OPCODE_COUNT,
-  featureOpcodes,
   instructionSize,
   isOpcode,
   layoutLabel,
   opcodeLayout,
   opcodeName,
-  opcodeOwner,
 } from "@byteveil/core";
 
 /**
@@ -27,9 +25,7 @@ describe("逻辑指令集格式契约", () => {
     const table: string[] = [];
     for (let id = 0; id < OPCODE_COUNT; id++) {
       const name = isOpcode(id) ? opcodeName(id) : "-";
-      table.push(
-        `${id} ${name} ${layoutLabel(opcodeLayout(id))} ${opcodeOwner(id)}`,
-      );
+      table.push(`${id} ${name} ${layoutLabel(opcodeLayout(id))}`);
     }
     expect(table.join("\n")).toMatchSnapshot();
   });
@@ -68,21 +64,5 @@ describe("逻辑指令集格式契约", () => {
     expect(instructionSize(OP.LOAD_LOCAL, 4, 1)).toBe(2);
     expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 2, 1)).toBe(5);
     expect(instructionSize(999)).toBe(-1);
-  });
-
-  it("可选特性的 opcode 列表由归属标注派生", () => {
-    const classes = featureOpcodes("classes");
-    const owned = Object.values(OP)
-      .filter((id) => opcodeOwner(id) === "classes")
-      .sort((a, b) => a - b);
-    expect(classes).toEqual(owned);
-    // 派生列表必须非空，避免标注整体丢失后特性变成永远关闭。
-    expect(classes.length).toBeGreaterThan(0);
-    expect(featureOpcodes("iterators").length).toBeGreaterThan(0);
-    expect(featureOpcodes("methods").length).toBeGreaterThan(0);
-    // 归属属于代码组织而非语言语义的分组也必须存在：任何运行时都要带上。
-    expect(opcodeOwner(OP.USING)).toBe("resources");
-    expect(opcodeOwner(OP.YIELD_DELEGATE)).toBe("delegation");
-    expect(opcodeOwner(OP.ADD)).toBe("core");
   });
 });

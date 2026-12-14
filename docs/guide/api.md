@@ -20,7 +20,7 @@ import {
 ```ts
 import { obfuscate } from "byteveil";
 
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   functionName: "checksum",
@@ -50,11 +50,10 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 
 ### 返回值
 
-| 字段              | 说明                                                    |
-| ----------------- | ------------------------------------------------------- |
-| `code`            | 最终源码（含运行时初始化与替换后的函数）                |
-| `diagnostics`     | `Diagnostic[]`，包含 info / warning                     |
-| `runtimeFeatures` | 产物需要的可选特性：`classes` / `iterators` / `methods` |
+| 字段          | 说明                                     |
+| ------------- | ---------------------------------------- |
+| `code`        | 最终源码（含运行时初始化与替换后的函数） |
+| `diagnostics` | `Diagnostic[]`，包含 info / warning      |
 
 ::: tip 运行时与输出格式
 默认输出 `module` 格式，会自动插入 `import { createRuntime } from "byteveil/runtime";`。若使用 `format: "iife"`，产物中的 `createRuntime(...)` 是自由变量，需要在使用作用域中自行提供全局运行时。
@@ -62,15 +61,13 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 
 ## 运行时入口
 
-| 入口                                 | 内容                              |
-| ------------------------------------ | --------------------------------- |
-| `byteveil/runtime`                   | 核心解释器 + 全部可选特性         |
-| `byteveil/runtime/core`              | 仅核心解释器                      |
-| `byteveil/runtime/features/class`    | class / 私有成员 / 继承           |
-| `byteveil/runtime/features/iterator` | 迭代协议（展开、解构、for-of）    |
-| `byteveil/runtime/features/methods`  | 方法、访问器、字段与 `super` 写入 |
+运行时是完整的单一入口，核心解释器连同 class / 私有成员、迭代协议、方法 / 访问器等全部特性一起装配，不再按产物拆出精简版本：
 
-`@byteveil/core/runtime` 与 `@byteveil/core/runtime/core` 提供等价入口。
+| 入口               | 内容                      |
+| ------------------ | ------------------------- |
+| `byteveil/runtime` | 核心解释器 + 全部语法特性 |
+
+`@byteveil/core/runtime` 提供等价入口。`runtimeSpecifier` 可替换为自定义运行时模块。
 
 ## compile(source, options?)
 

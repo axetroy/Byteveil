@@ -2,16 +2,15 @@
 /**
  * 校验解释器分发表与逻辑指令集的一致性。
  *
- * 关注的漂移有四种，历史上都真实发生过：
+ * 关注的漂移有三种，历史上都真实发生过：
  * 1) 同一个 opcode 既内联在主循环、又登记在 OP_HANDLERS：内联 case 先命中，
  *    表项永远不执行（清理过 21 个）。
  * 2) 新增 opcode 忘了登记处理器：只有真正跑到该指令才会在运行期抛 invalid
  *    opcode，测试覆盖不到的路径会漏。
  * 3) 内联 case 的编号写错：指令落进 default 分支，绕开为它写的内联实现
  *    （语义仍对，热路径性能悄悄回落）。
- * 4) 指令表标注的特性归属与处理器实际所在位置不一致：按需裁剪运行时时会
- *    裁掉仍在使用的处理器，或把核心指令算进可选特性。
  *
+ * 运行时已不再按特性裁剪，处理器可以分布多个模块，但每条指令必须恰好有一份实现。
  * 编号本身是字节码格式契约，由 `isa-format` 的编号快照守护；这里只校验结构。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -31,19 +30,6 @@ for (const match of isa.matchAll(/^ {2}([A-Z][A-Z0-9_]*): (\d+),$/gm)) {
 }
 if (nameOf.size === 0) {
   console.error("[ISA] 未能从 isa.ts 解析出任何 opcode，脚本需要更新。");
-  process.exit(1);
-}
-
-/**
- * 特性归属表：`[OP.X]: "classes"`。未登记即核心运行时——表里只写可选特性的
- * 指令，所以「哪些指令能被裁掉」在源码里一眼可见。
- */
-const ownerOf = new Map();
-for (const match of isa.matchAll(/^ {2}\[OP\.([A-Z0-9_]+)\]: "([a-z]+)",$/gm)) {
-  ownerOf.set(match[1], match[2]);
-}
-if (ownerOf.size === 0) {
-  console.error("[ISA] 未能从 isa.ts 解析出特性归属表，脚本需要更新。");
   process.exit(1);
 }
 
@@ -115,39 +101,15 @@ if (doubleHandled.length > 0) {
   );
 }
 
-const missing = [];
-const misplaced = [];
-for (const [op, name] of nameOf) {
-  const owner = ownerOf.get(name) ?? "core";
-  const inCore = inlined.has(op) || coreHandlers.has(op);
-  const inFeature = featureHandlers.has(op);
-  if (!inCore && !inFeature) missing.push(op);
-  else if (owner === "core" && inFeature) misplaced.push(op);
-  else if (owner !== "core" && inCore) misplaced.push(op);
-  else if (owner !== "core" && inFeature) {
-    // 特性处理器必须落在对应特性目录下，否则按需裁剪时会被组装错。
-    const path = featureHandlers.get(op) ?? "";
-    if (!path.startsWith(`/${owner}/`)) misplaced.push(op);
-  }
-}
+const missing = [...nameOf.keys()].filter(
+  (op) => !inlined.has(op) && !coreHandlers.has(op) && !featureHandlers.has(op),
+);
 if (missing.length > 0) {
   failures.push(
     "以下 opcode 没有任何处理器（既没内联，也没登记在 OP_HANDLERS / 特性处理器）：\n    " +
       missing
         .sort((a, b) => a - b)
         .map(label)
-        .join(", "),
-  );
-}
-if (misplaced.length > 0) {
-  failures.push(
-    "以下 opcode 的处理器位置与指令表标注的特性归属不一致：\n    " +
-      misplaced
-        .sort((a, b) => a - b)
-        .map(
-          (op) =>
-            `${label(op)}（标注 ${ownerOf.get(nameOf.get(op))}，实现于 ${featureHandlers.get(op) ?? "核心解释器"}）`,
-        )
         .join(", "),
   );
 }
@@ -159,6 +121,5 @@ if (failures.length > 0) {
 
 console.log(
   `分发不变量成立：逻辑指令 ${nameOf.size} 个，内联 ${inlined.size} 个，` +
-    `核心表驱动 ${coreHandlers.size} 个，特性处理器 ${featureHandlers.size} 个，` +
-    `位置与特性归属一致`,
+    `核心表驱动 ${coreHandlers.size} 个，模块处理器 ${featureHandlers.size} 个，无遗漏与重复`,
 );

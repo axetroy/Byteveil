@@ -67,7 +67,7 @@ function add(a, b) {
 }
 `;
 
-const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
+const { code, diagnostics } = obfuscate(source, {
   format: "module",
   emitRuntimeImport: true,
   fallback: "native",
@@ -77,7 +77,7 @@ const { code, diagnostics, runtimeFeatures } = obfuscate(source, {
 console.log(code);
 ```
 
-`code` 是完整可运行的源码；`diagnostics` 是诊断列表；`runtimeFeatures` 表示产物实际需要的可选运行时特性。
+`code` 是完整可运行的源码；`diagnostics` 是诊断列表。
 
 ## 包
 

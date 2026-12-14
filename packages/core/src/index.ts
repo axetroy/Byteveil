@@ -81,19 +81,13 @@ export type {
 export {
   OP,
   OPCODE_COUNT,
-  featureOpcodes,
   instructionSize,
   isOpcode,
   layoutLabel,
   opcodeLayout,
   opcodeName,
-  opcodeOwner,
 } from "./backend/bytecode/isa.js";
-export type {
-  Opcode,
-  OpcodeOwner,
-  OptionalFeature,
-} from "./backend/bytecode/isa.js";
+export type { Opcode } from "./backend/bytecode/isa.js";
 
 export {
   FORMAT_VERSION,
@@ -122,17 +116,6 @@ export {
   permuteConstantPool,
   collectUsedOpcodes,
 } from "./backend/bytecode/transform.js";
-
-export {
-  RUNTIME_FEATURES,
-  collectRuntimeFeatures,
-  emptyRuntimeFeatures,
-} from "./features.js";
-export type {
-  RuntimeFeatureDef,
-  RuntimeFeatureKey,
-  RuntimeFeatureSet,
-} from "./features.js";
 
 export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
@@ -201,7 +184,6 @@ export {
 export type { OutputFormat } from "./backend/output/bundle.js";
 export {
   createRuntime,
-  createCoreRuntime,
   type RuntimeHandle,
   type CreateRuntimeOptions,
 } from "./runtime/loader.js";

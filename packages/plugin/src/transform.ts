@@ -10,13 +10,7 @@ import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  RUNTIME_FEATURES,
-  obfuscate,
-  type Diagnostic,
-  type ObfuscateOptions,
-  type RuntimeFeatureSet,
-} from "byteveil";
+import { obfuscate, type Diagnostic, type ObfuscateOptions } from "byteveil";
 
 /**
  * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
@@ -143,17 +137,6 @@ function isRuntimeModule(id: string): boolean {
   );
 }
 
-/** 可选运行时特性 → 处理器模块与导出名（派生自单一契约）。 */
-const FEATURE_MODULES: readonly {
-  readonly key: keyof RuntimeFeatureSet;
-  readonly exportName: string;
-  readonly path: string;
-}[] = RUNTIME_FEATURES.map((f) => ({
-  key: f.key,
-  exportName: f.handlerExport,
-  path: f.modulePath,
-}));
-
 /**
  * 非 JS 模块的资源查询：打包器同样会把它们交给 transform，但内容不是可编译
  * 的 JS（`?raw` 是字符串、`?url` 是 URL、`?worker` 是包装代码）。这类 id 直接
@@ -242,74 +225,22 @@ function prepend(code: string, text: string): string {
 /**
  * 插件负责自动插入运行时 import：obfuscate 产物只引用 `createRuntime`。
  *
- * 依据产物实际用到的特性选择入口：
- * - 无特性 → `byteveil/runtime/core`（仅核心）；
- * - 全部特性 → `byteveil/runtime`（预组合，向后兼容）；
- * - 部分特性 → 组合核心 + 用到的特性模块（打包器摇树剔除其余特性）。
- *
- * 若源码未调用 `createRuntime`、已自带该绑定，或显式设置了
- * {@link ByteveilPluginOptions.runtimeSpecifier}，则按对应分支直接返回。
- *
- * @param code `obfuscate()` 产出的模块源码
- * @param options 插件配置，只读取 `runtimeSpecifier`
- * @param runtimeFeatures 产物实际用到的运行时特性集合
- * @returns 注入了运行时 import 的源码
+ * 运行时只有一个完整入口，不再按产物用到的特性组合子集——特性检测曾要求
+ * 编译器、插件、CLI 共同维护一套契约，漏登记一项就会让产物在用户机器上失败。
+ * 显式设置 `runtimeSpecifier` 时可替换入口。
  */
 function injectRuntimeImport(
   code: string,
   options: ByteveilPluginOptions,
-  runtimeFeatures: RuntimeFeatureSet,
 ): string {
   if (!/\bcreateRuntime\s*\(/.test(code)) return code;
   if (/\bimport\b[^\n]*\bcreateRuntime\b/.test(code)) return code;
-
-  // 显式指定运行时标识符：直接使用，不做特性组合。
-  if (options.runtimeSpecifier) {
-    return prepend(
-      code,
-      `import { createRuntime } from ${JSON.stringify(
-        options.runtimeSpecifier,
-      )};\n`,
-    );
-  }
-
-  const base = "byteveil/runtime";
-  const active = FEATURE_MODULES.filter((m) => runtimeFeatures[m.key]);
-
-  if (active.length === 0) {
-    // 精简入口导出的是 createCoreRuntime；用别名保持产物统一的 createRuntime 调用。
-    return prepend(
-      code,
-      `import { createCoreRuntime as createRuntime } from ${JSON.stringify(
-        `${base}/core`,
-      )};\n`,
-    );
-  }
-
-  // 全部特性（或源码已自带同名绑定）时使用预组合的完整运行时，避免冲突。
-  const declaresCreateRuntime =
-    /\b(?:function|class|const|let|var)\s+createRuntime\b/.test(code);
-  if (active.length === FEATURE_MODULES.length || declaresCreateRuntime) {
-    return prepend(
-      code,
-      `import { createRuntime } from ${JSON.stringify(base)};\n`,
-    );
-  }
-
-  const imports = [
-    `import { createCoreRuntime } from ${JSON.stringify(`${base}/core`)};`,
-    ...active.map(
-      (m) =>
-        `import { ${m.exportName} } from ${JSON.stringify(
-          `${base}/${m.path}`,
-        )};`,
-    ),
-  ].join("\n");
-  const spread = active.map((m) => `...${m.exportName}`).join(", ");
-  const factory =
-    `const createRuntime = (bytes, opts = {}) => ` +
-    `createCoreRuntime(bytes, { ...opts, featureHandlers: { ${spread} } });`;
-  return prepend(code, `${imports}\n${factory}\n`);
+  return prepend(
+    code,
+    `import { createRuntime } from ${JSON.stringify(
+      options.runtimeSpecifier ?? "byteveil/runtime",
+    )};\n`,
+  );
 }
 
 export interface TransformResult {
@@ -389,7 +320,7 @@ export function transformSource(
   }
 
   return {
-    code: injectRuntimeImport(result.code, options, result.runtimeFeatures),
+    code: injectRuntimeImport(result.code, options),
     map: null,
     diagnostics: result.diagnostics,
   };
