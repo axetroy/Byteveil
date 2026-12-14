@@ -108,6 +108,41 @@ describe("byteveil CLI", () => {
     expect((code.match(/createRuntime\(/g) ?? []).length).toBe(1);
   });
 
+  it("build 默认拒绝引用外层函数作用域绑定的目标", async () => {
+    const input = join(dir, "input.js");
+    const out = join(dir, "out.js");
+    await writeFile(
+      input,
+      `function outer(k) {\n  /* @virtualize */\n  function inner(x) { return x + k; }\n  return inner;\n}\n`,
+    );
+
+    const { stderr } = await runCli(["build", input, "--out", out]);
+
+    expect(stderr).toContain("BYV108");
+  });
+
+  it("build --host-bindings off 只警告，照常生成产物", async () => {
+    const input = join(dir, "input.js");
+    const out = join(dir, "out.js");
+    await writeFile(
+      input,
+      `function outer(k) {\n  /* @virtualize */\n  function inner(x) { return x + k; }\n  return inner;\n}\n`,
+    );
+
+    const { stderr } = await runCli([
+      "build",
+      input,
+      "--out",
+      out,
+      "--host-bindings",
+      "off",
+    ]);
+
+    expect(stderr).toContain("没有桥接");
+    const code = await readFile(out, "utf8");
+    expect(code).toContain("__byteveil");
+  });
+
   it("reports a parse error on invalid input", async () => {
     const file = join(dir, "broken.js");
     await writeFile(file, "function ( {");

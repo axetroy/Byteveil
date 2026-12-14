@@ -56,6 +56,11 @@ export function createProgram(): Command {
       "聚合粒度：module 让同文件多个目标共用一份运行时与字节码容器（减小体积），function 逐个独立（默认）",
       "function",
     )
+    .option(
+      "--host-bindings <mode>",
+      "宿主绑定处理：bridge 生成 accessor 活桥接（默认），off 不桥接，error 检测到就中断",
+      "bridge",
+    )
     .description("将受限函数编译为自包含的虚拟化 JS 文件")
     .action(
       async (
@@ -66,16 +71,22 @@ export function createProgram(): Command {
           function?: string;
           seed?: string;
           aggregate: string;
+          hostBindings: string;
         },
       ) => {
         const source = await readFile(file, "utf8");
         const format = opts.format === "iife" ? "iife" : "module";
         const aggregate = opts.aggregate === "module" ? "module" : "function";
+        const hostBindings =
+          opts.hostBindings === "off" || opts.hostBindings === "error"
+            ? opts.hostBindings
+            : "bridge";
         const result = obfuscate(source, {
           format,
           functionName: opts.function,
           seed: opts.seed !== undefined ? Number(opts.seed) : undefined,
           aggregate,
+          hostBindings,
           // 运行时不再内嵌：module 产物自带 import，交给使用方打包器解析。
           emitRuntimeImport: format === "module",
         });
