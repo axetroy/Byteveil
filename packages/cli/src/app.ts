@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 
 import { Command } from "commander";
 
@@ -9,9 +10,13 @@ import {
   findVirtualizationCandidates,
   formatDiagnostics,
   obfuscate,
-  version,
   type CandidateReport,
 } from "@byteveil/core";
+
+// 版本号以包自己的 package.json 为准：core 里的常量曾停在 0.1.0，与发布版本脱节。
+const { version } = createRequire(import.meta.url)("../package.json") as {
+  version: string;
+};
 
 export interface ListOptions {
   sourceType: string;

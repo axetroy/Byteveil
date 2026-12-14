@@ -44,6 +44,14 @@ async function runCli(args: string[]) {
 }
 
 describe("byteveil CLI", () => {
+  it("--version 打印包版本，不读 core 的旧常量", async () => {
+    const { stdout } = await runCli(["--version"]);
+    const pkg = JSON.parse(
+      await readFile(join(import.meta.dirname, "..", "package.json"), "utf8"),
+    ) as { version: string };
+    expect(stdout.trim()).toBe(pkg.version);
+  });
+
   it("lists function candidates with eligibility", async () => {
     const file = join(dir, "input.js");
     await writeFile(

@@ -6,8 +6,6 @@
  * `@byteveil/core/advanced`，不承诺兼容。
  */
 
-export const version = "0.1.0";
-
 export { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 export type { ParserAdapter } from "./frontend/parser/parser-adapter.js";
 export type {
