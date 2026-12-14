@@ -133,6 +133,14 @@ describe("内联运行时 (runtime: inline)", () => {
     expect(() => obfuscate(source, options)).toThrow(/runtime source/);
   });
 
+  it("运行时源码带 export 时直接报错，不在消费端做文本手术", () => {
+    expect(() =>
+      obfuscate(source, {
+        runtime: { mode: "inline", source: "export const x = 1;\n" },
+      }),
+    ).toThrow(/without export statements/);
+  });
+
   it("前置运行时源码，不再写入外部 import，createRuntime 由产物自身定义", () => {
     const runtimeSource = `function createRuntime(bytes) {
       return { call: () => 42 };

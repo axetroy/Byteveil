@@ -228,26 +228,6 @@ function makeWrapper(
   throw new Error("M3: arrow function virtualization is not supported");
 }
 
-/** 剔除运行时源码中的 `export` 语句，使其可作为普通脚本前置到产物中。 */
-function stripExportStatements(source: string): string {
-  const lines = source.split("\n");
-  const out: string[] = [];
-  let inExport = false;
-  for (const line of lines) {
-    if (inExport) {
-      if (line.trim().endsWith("};")) inExport = false;
-      continue;
-    }
-    if (line.trim().startsWith("export")) {
-      if (line.trim().endsWith("};")) continue;
-      inExport = true;
-      continue;
-    }
-    out.push(line);
-  }
-  return out.join("\n");
-}
-
 /** 一份运行时实例：一个变量名 + 一坨载荷。多目标聚合时被共享。 */
 interface RuntimeInstance {
   readonly runtimeVar: string;
@@ -740,8 +720,15 @@ export function obfuscate(
     // 只把 createRuntime 暴露到产物作用域，避免名称冲突。
     // 这个变量也声明在用户模块里：源码引用同名全局时同样要避让。
     createRuntimeRef = reserveName("__bv_createRuntime", usedNames);
-    const stripped = stripExportStatements(runtime.source);
-    inlinePrefix = `${inlineRuntimeOpen(createRuntimeRef)}${stripped}${INLINE_RUNTIME_CLOSE}\n`;
+    // 运行时会被包进函数体，ESM 的 export 在那里是非法语法。以前在消费端按行
+    // 剔除，遇到字符串或注释里的同形内容会误伤，现在要求上游交出脚本形态
+    // （`scripts/runtime-bundle.mjs` 已按 `format: "iife"` 打包）。
+    if (/^\s*export\b/m.test(runtime.source)) {
+      throw new Error(
+        'byteveil: runtime mode "inline" requires a script without export statements (bundle it with format: "iife")',
+      );
+    }
+    inlinePrefix = `${inlineRuntimeOpen(createRuntimeRef)}${runtime.source}${INLINE_RUNTIME_CLOSE}\n`;
   }
 
   // 同一份运行时实例只初始化一次：聚合模式下多个目标共享同一个实例。
