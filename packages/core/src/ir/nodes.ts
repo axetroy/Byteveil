@@ -209,6 +209,38 @@ export type IRInstruction =
       readonly key: Constant;
       readonly target: BlockId;
     }
+  /**
+   * 回边融合：`slot += 1` 后立即与 `second[key]` 比较，为假则跳转。
+   *
+   * 由块末的 `inc-local`（delta = 1）与紧接块内**唯一**的
+   * `cmp-local-prop-const`（`<` / `<=`）融合而来。`for (let i = 0;
+   * i < arr.length; i++)` 的回边原本是「inc + jump + cmp」两条指令加一次
+   * 跳转，现在压成一条分发。
+   *
+   * 语义与展开形态逐字一致：先自增（含 TDZ / 常量检查），再读属性，再比较。
+   * 因此它是纯粹的指令数削减，不涉及「把哪次读取提到循环外」的问题。
+   */
+  /**
+   * 回边融合的本地比较版：`slot += 1` 后与另一个槽位比较，为假则跳转。
+   *
+   * 与 {@link inc-cmp-local-prop-const} 同构，用于 `for (let i = 0; i < n; i++)`
+   * （循环上界是参数 / 局部变量）的回边。
+   */
+  | {
+      readonly op: "inc-cmp-local";
+      readonly operator: "<" | "<=";
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly target: BlockId;
+    }
+  | {
+      readonly op: "inc-cmp-local-prop-const";
+      readonly operator: "<" | "<=";
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly key: Constant;
+      readonly target: BlockId;
+    }
   | {
       readonly op: "binary-const";
       readonly operator: BinaryOperator;

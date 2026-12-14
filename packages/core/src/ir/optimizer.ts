@@ -660,8 +660,89 @@ function fuseComparePropertyBranch(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
-/** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */
-function threadJumps(blocks: BasicBlock[]): BasicBlock[] {
+/**
+ * 回边融合：`inc-local` + 紧接块内单条属性比较 → 一条 inc-cmp 指令。
+ *
+ * `for (let i = 0; i < arr.length; i++)` 的 IR 是「块 A: inc-local; jump B」
+ * 加「块 B: cmp-local-prop-const; jump 体」。回边每轮要走两次分发，而自增与
+ * 比较之间没有任何可观察点，可以合并成一条指令（先自增，再读属性比较），
+ * 语义逐字一致。B 若还有其他前驱（首次进入循环）则保留，融合后的块直接跳到
+ * B 的「条件为真」目标，B 不被引用时由不可达块消除回收。
+ */
+function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  return blocks.map((block) => {
+    const term = block.terminator;
+    if (term.op !== "jump") return block;
+    const cond = byId.get(term.target);
+    if (!cond || cond.instructions.length !== 1) return block;
+    const cmp = cond.instructions[0]!;
+    if (cmp.op !== "cmp-local-prop-const") return block;
+    if (cmp.operator !== "<" && cmp.operator !== "<=") return block;
+    if (cond.terminator.op !== "jump") return block;
+    const last = block.instructions[block.instructions.length - 1];
+    if (last?.op !== "inc-local" || last.delta !== 1) return block;
+    if (last.binding !== cmp.first) return block;
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, -1),
+        {
+          op: "inc-cmp-local-prop-const",
+          operator: cmp.operator,
+          first: cmp.first,
+          second: cmp.second,
+          key: cmp.key,
+          target: cmp.target,
+        },
+      ],
+      terminator: { op: "jump", target: cond.terminator.target },
+    };
+  });
+}
+
+/**
+ * 回边融合（本地比较版）：`inc-local` + 紧接块内单条 `cmp-branch`。
+ *
+ * `for (let i = 0; i < n; i++)` 的循环上界是参数或局部变量，形状与属性版相同，
+ * 融合后回边同样少一次分发。
+ */
+function fuseLoopBackEdgeLocal(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  return blocks.map((block) => {
+    const term = block.terminator;
+    if (term.op !== "jump") return block;
+    const cond = byId.get(term.target);
+    if (!cond || cond.instructions.length !== 1) return block;
+    const cmp = cond.instructions[0]!;
+    if (cmp.op !== "cmp-branch") return block;
+    if (cmp.operator !== "<" && cmp.operator !== "<=") return block;
+    if (cond.terminator.op !== "jump") return block;
+    const last = block.instructions[block.instructions.length - 1];
+    if (last?.op !== "inc-local" || last.delta !== 1) return block;
+    if (last.binding !== cmp.first) return block;
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, -1),
+        {
+          op: "inc-cmp-local",
+          operator: cmp.operator,
+          first: cmp.first,
+          second: cmp.second,
+          target: cmp.target,
+        },
+      ],
+      terminator: { op: "jump", target: cond.terminator.target },
+    };
+  });
+}
+
+/** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */ function threadJumps(
+  blocks: BasicBlock[],
+): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
   for (const b of blocks) byId.set(b.id, b);
   const resolve = (target: BlockId): BlockId => {
@@ -739,6 +820,8 @@ export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
   blocks = simplifyTerminators(blocks);
   blocks = fuseCompareBranch(blocks);
   blocks = fuseComparePropertyBranch(blocks);
+  blocks = fuseLoopBackEdge(blocks);
+  blocks = fuseLoopBackEdgeLocal(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);

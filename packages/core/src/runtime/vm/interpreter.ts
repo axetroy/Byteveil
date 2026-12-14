@@ -2413,6 +2413,311 @@ function step(vm: ExecState): boolean {
           cell137.initialized = true;
           break;
         }
+        case 195: {
+          // INC_CMP_LT_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot195 = r.readOperand();
+          const cell195 = frame.environment.cells[slot195]!;
+          if (!cell195.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric195 = toNumeric(cell195.value);
+          if (cell195.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell195.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell195.tdz === true && !cell195.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell195.value =
+              typeof numeric195 === "bigint" ? numeric195 + 1n : numeric195 + 1;
+            cell195.initialized = true;
+          }
+          const second195 = frame.environment.cells[r.readOperand()]!;
+          if (!second195.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel195 = (r.readU8() << 24) >> 24;
+          if (!((cell195.value as number) < (second195.value as number))) {
+            r.pos = r.pos + rel195;
+          }
+          break;
+        }
+        case 196: {
+          // INC_CMP_LT_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot196 = r.readOperand();
+          const cell196 = frame.environment.cells[slot196]!;
+          if (!cell196.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric196 = toNumeric(cell196.value);
+          if (cell196.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell196.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell196.tdz === true && !cell196.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell196.value =
+              typeof numeric196 === "bigint" ? numeric196 + 1n : numeric196 + 1;
+            cell196.initialized = true;
+          }
+          const second196 = frame.environment.cells[r.readOperand()]!;
+          if (!second196.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target196 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((cell196.value as number) < (second196.value as number))) {
+            r.pos = target196;
+          }
+          break;
+        }
+        case 197: {
+          // INC_CMP_LE_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot197 = r.readOperand();
+          const cell197 = frame.environment.cells[slot197]!;
+          if (!cell197.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric197 = toNumeric(cell197.value);
+          if (cell197.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell197.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell197.tdz === true && !cell197.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell197.value =
+              typeof numeric197 === "bigint" ? numeric197 + 1n : numeric197 + 1;
+            cell197.initialized = true;
+          }
+          const second197 = frame.environment.cells[r.readOperand()]!;
+          if (!second197.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel197 = (r.readU8() << 24) >> 24;
+          if (!((cell197.value as number) <= (second197.value as number))) {
+            r.pos = r.pos + rel197;
+          }
+          break;
+        }
+        case 198: {
+          // INC_CMP_LE_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot198 = r.readOperand();
+          const cell198 = frame.environment.cells[slot198]!;
+          if (!cell198.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric198 = toNumeric(cell198.value);
+          if (cell198.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell198.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell198.tdz === true && !cell198.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell198.value =
+              typeof numeric198 === "bigint" ? numeric198 + 1n : numeric198 + 1;
+            cell198.initialized = true;
+          }
+          const second198 = frame.environment.cells[r.readOperand()]!;
+          if (!second198.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target198 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((cell198.value as number) <= (second198.value as number))) {
+            r.pos = target198;
+          }
+          break;
+        }
+        case 191: {
+          // INC_CMP_LT_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
+          // 自增部分与
+          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LT_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot191 = r.readOperand();
+          const cell191 = frame.environment.cells[slot191]!;
+          if (!cell191.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric191 = toNumeric(cell191.value);
+          if (cell191.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell191.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell191.tdz === true && !cell191.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell191.value =
+              typeof numeric191 === "bigint" ? numeric191 + 1n : numeric191 + 1;
+            cell191.initialized = true;
+          }
+          const second191 = frame.environment.cells[r.readOperand()]!;
+          const key191 = module.constants[r.readOperand()] as PropertyKey;
+          const rel191 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, cell191, second191, key191, "<")) {
+            r.pos = r.pos + rel191;
+          }
+          break;
+        }
+        case 192: {
+          // INC_CMP_LT_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LT_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot192 = r.readOperand();
+          const cell192 = frame.environment.cells[slot192]!;
+          if (!cell192.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric192 = toNumeric(cell192.value);
+          if (cell192.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell192.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell192.tdz === true && !cell192.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell192.value =
+              typeof numeric192 === "bigint" ? numeric192 + 1n : numeric192 + 1;
+            cell192.initialized = true;
+          }
+          const second192 = frame.environment.cells[r.readOperand()]!;
+          const key192 = module.constants[r.readOperand()] as PropertyKey;
+          const target192 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, cell192, second192, key192, "<")) {
+            r.pos = target192;
+          }
+          break;
+        }
+        case 193: {
+          // INC_CMP_LE_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LE_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot193 = r.readOperand();
+          const cell193 = frame.environment.cells[slot193]!;
+          if (!cell193.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric193 = toNumeric(cell193.value);
+          if (cell193.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell193.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell193.tdz === true && !cell193.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell193.value =
+              typeof numeric193 === "bigint" ? numeric193 + 1n : numeric193 + 1;
+            cell193.initialized = true;
+          }
+          const second193 = frame.environment.cells[r.readOperand()]!;
+          const key193 = module.constants[r.readOperand()] as PropertyKey;
+          const rel193 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, cell193, second193, key193, "<=")) {
+            r.pos = r.pos + rel193;
+          }
+          break;
+        }
+        case 194: {
+          // INC_CMP_LE_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INC_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LE_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot194 = r.readOperand();
+          const cell194 = frame.environment.cells[slot194]!;
+          if (!cell194.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric194 = toNumeric(cell194.value);
+          if (cell194.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell194.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell194.tdz === true && !cell194.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell194.value =
+              typeof numeric194 === "bigint" ? numeric194 + 1n : numeric194 + 1;
+            cell194.initialized = true;
+          }
+          const second194 = frame.environment.cells[r.readOperand()]!;
+          const key194 = module.constants[r.readOperand()] as PropertyKey;
+          const target194 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, cell194, second194, key194, "<=")) {
+            r.pos = target194;
+          }
+          break;
+        }
         case 138: {
           const first138 = frame.environment.cells[r.readOperand()]!;
           const second138 = frame.environment.cells[r.readOperand()]!;

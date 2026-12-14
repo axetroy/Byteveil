@@ -73,6 +73,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "cmp-branch":
     case "cmp-local-prop-const":
+    case "inc-cmp-local-prop-const":
+    case "inc-cmp-local":
       return 0; // 直接读槽位/属性比较，不经过操作数栈
     case "declare-global-var":
       return 0; // 仅在全局对象上创建/收紧属性，不影响操作数栈
@@ -489,6 +491,14 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
+            break;
+          case "inc-cmp-local-prop-const":
+          case "inc-cmp-local":
+            // 自增槽位既读又写，比较基准只读。
+            for (const binding of [ins.first, ins.second]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.first);
             break;
           case "copy-local":
             if (!current.has(ins.source)) {

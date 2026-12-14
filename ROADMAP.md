@@ -283,6 +283,13 @@ update-numeric; store-local` → `inc-local`）。
     现在编译器在 `prologue-end` 发射一条指令，`bodyOffset` 指向其后，`pauseAt` 字段与
     两处外部赋值删除。性能**未测出稳定差异**（独立进程、新旧 dist 交替 3 轮全在抖动内），
     保留理由是结构：暂停语义由指令表达，帧少一个可选字段。见 DESIGN §11.2.9。
+  - **循环回边融合（`inc-cmp-*`，编号 191–198）**：`for (let i = 0; i < n; i++)` 的
+    回边原本是 `inc-local` + `jump` + `cmp-*` 两次分发，融合成一条指令（自增部分与
+    `INC_LOCAL` 逐字一致，比较部分不变）。这是指令数削减而非提升，`arr.length` 仍
+    每轮重读。独立进程、7 轮取 min、新旧 dist 交替：`arithmetic-sum` −11%、
+    `nested-loop` −5%、`array-sum` −7%。第一版把 case 追加在 switch 末尾是负收益
+    （`array-sum` 反而 +15%），移到 `INC_LOCAL` 附近后消失——V8 对大型 switch 的
+    分支布局敏感，新增 opcode 必须贴着同类热指令放，见 DESIGN §11.2.11。
   - **已证伪：`stPush` 手工内联**。`--trace-turbo-inlining` 显示 `stPush` / `stPop` /
     `readU8` 早已被内联进 `step`，它们的占比是写入与边界检查本身，不是调用开销。
   - **已证伪：帧加 `cells` 字段**（`frame.cells[slot]` 取代 `frame.environment.cells[slot]`，

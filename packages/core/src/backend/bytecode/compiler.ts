@@ -49,8 +49,22 @@ const COMPARE_PROP_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
   "!=": [OP.CMP_NE_LOCAL_PROP_SHORT, OP.CMP_NE_LOCAL_PROP],
 };
 
-/** 算术运算符 → 累加（读改写同槽）opcode。 */
-const ACCUM_OPCODE: Record<AccumOperator, Opcode> = {
+/** 升序循环回边：`slot += 1` 后属性比较 + 为假跳转的「短 / 长」opcode 对。 */
+const INC_COMPARE_PROP_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
+  "<": [OP.INC_CMP_LT_LOCAL_PROP_SHORT, OP.INC_CMP_LT_LOCAL_PROP],
+  "<=": [OP.INC_CMP_LE_LOCAL_PROP_SHORT, OP.INC_CMP_LE_LOCAL_PROP],
+};
+
+/** 升序循环回边（本地比较）：`slot += 1` 后槽位比较 + 为假跳转的 opcode 对。 */
+const INC_COMPARE_LOCALS_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
+  "<": [OP.INC_CMP_LT_LOCALS_SHORT, OP.INC_CMP_LT_LOCALS],
+  "<=": [OP.INC_CMP_LE_LOCALS_SHORT, OP.INC_CMP_LE_LOCALS],
+};
+
+/** 算术运算符 → 累加（读改写同槽）opcode。 */ const ACCUM_OPCODE: Record<
+  AccumOperator,
+  Opcode
+> = {
   "+": OP.ADD_ACCUM_LOCAL,
   "-": OP.SUB_ACCUM_LOCAL,
   "*": OP.MUL_ACCUM_LOCAL,
@@ -559,6 +573,29 @@ function emitInstruction(
     }
     case "cmp-local-prop-const": {
       const [shortOp, longOp] = COMPARE_PROP_JUMP[instruction.operator];
+      builder.cmpLocalPropShort(
+        shortOp,
+        longOp,
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+        builder.addConstant(instruction.key),
+        blockLabel(instruction.target),
+      );
+      return;
+    }
+    case "inc-cmp-local": {
+      const [shortOp, longOp] = INC_COMPARE_LOCALS_JUMP[instruction.operator];
+      builder.cmpLocalsShort(
+        shortOp,
+        longOp,
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+        blockLabel(instruction.target),
+      );
+      return;
+    }
+    case "inc-cmp-local-prop-const": {
+      const [shortOp, longOp] = INC_COMPARE_PROP_JUMP[instruction.operator];
       builder.cmpLocalPropShort(
         shortOp,
         longOp,

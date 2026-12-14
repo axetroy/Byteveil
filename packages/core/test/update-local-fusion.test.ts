@@ -25,10 +25,14 @@ function ops(source: string): string[] {
 
 describe("槽位自增融合", () => {
   it("语句位置的 ++/-- 融合成 inc-local", () => {
+    // 循环回边上的自增还会与条件比较再融合成 inc-cmp-local（见
+    // loop-back-edge-fusion.test.ts），所以这里断言「是 inc-local 家族」。
     const loop = ops(
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }`,
     );
-    expect(loop).toContain("inc-local");
+    expect(
+      loop.some((op) => op.startsWith("inc-cmp-local") || op === "inc-local"),
+    ).toBe(true);
     expect(loop).not.toContain("update-numeric");
     expect(loop).not.toContain("to-numeric");
 

@@ -331,6 +331,22 @@ export const OP = {
    * 发射一条显式指令后，只有生成器会执行它。
    */
   PAUSE: 190,
+  /**
+   * 回边融合：`slot += 1` 后与 `second[key]` 比较，为假则跳转。
+   *
+   * `for (let i = 0; i < arr.length; i++)` 的回边原本是 inc-local + jump +
+   * cmp-local-prop-const 两次分发，合并后每轮少一次分发。语义与展开形态一致
+   * （先自增并做 TDZ / 常量检查，再读属性比较），操作数形状与 cmp-*-local-prop 相同。
+   */
+  INC_CMP_LT_LOCAL_PROP_SHORT: 191,
+  INC_CMP_LT_LOCAL_PROP: 192,
+  INC_CMP_LE_LOCAL_PROP_SHORT: 193,
+  INC_CMP_LE_LOCAL_PROP: 194,
+  /** 回边融合的本地比较版（循环上界是槽位而不是属性）。 */
+  INC_CMP_LT_LOCALS_SHORT: 195,
+  INC_CMP_LT_LOCALS: 196,
+  INC_CMP_LE_LOCALS_SHORT: 197,
+  INC_CMP_LE_LOCALS: 198,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -781,6 +797,38 @@ export const OPCODE_INFO: Readonly<Record<Opcode, OpcodeInfo>> = {
     owner: "iterators",
   },
   [OP.PAUSE]: { name: "PAUSE", operand: "none" },
+  [OP.INC_CMP_LT_LOCAL_PROP_SHORT]: {
+    name: "INC_CMP_LT_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.INC_CMP_LT_LOCAL_PROP]: {
+    name: "INC_CMP_LT_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.INC_CMP_LE_LOCAL_PROP_SHORT]: {
+    name: "INC_CMP_LE_LOCAL_PROP_SHORT",
+    operand: "slots2-const-target-short",
+  },
+  [OP.INC_CMP_LE_LOCAL_PROP]: {
+    name: "INC_CMP_LE_LOCAL_PROP",
+    operand: "slots2-const-target",
+  },
+  [OP.INC_CMP_LT_LOCALS_SHORT]: {
+    name: "INC_CMP_LT_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.INC_CMP_LT_LOCALS]: {
+    name: "INC_CMP_LT_LOCALS",
+    operand: "slots2-target",
+  },
+  [OP.INC_CMP_LE_LOCALS_SHORT]: {
+    name: "INC_CMP_LE_LOCALS_SHORT",
+    operand: "slots2-target-short",
+  },
+  [OP.INC_CMP_LE_LOCALS]: {
+    name: "INC_CMP_LE_LOCALS",
+    operand: "slots2-target",
+  },
 };
 
 /**
