@@ -31,10 +31,8 @@ import {
   makeArgumentsObject,
   createOperandStack,
   resolveCell,
-  stPeek,
   stPop,
   stPush,
-  stPush2,
   stTakeTop,
   stTakeTopArray,
   toIterableArgs,
@@ -2217,11 +2215,11 @@ function step(vm: ExecState): boolean {
           if (idx >= module.constants.length) {
             throw new Error("constant index out of range");
           }
-          stPush(frame, module.constants[idx]);
+          frame.stack[frame.sp++] = module.constants[idx];
           break;
         }
         case 2: {
-          stPush(frame, undefined);
+          frame.stack[frame.sp++] = undefined;
           break;
         }
         case 5: {
@@ -2231,7 +2229,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, c3.value);
+          frame.stack[frame.sp++] = c3.value;
           break;
         }
         case 6: {
@@ -2241,7 +2239,9 @@ function step(vm: ExecState): boolean {
           }
           // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
           if (c4.fnNameBinding === true) {
-            const v4 = stPop(frame);
+            const sp4 = frame.sp;
+            const v4 = frame.stack[sp4 - 1];
+            frame.sp = sp4 - 1;
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
@@ -2253,54 +2253,86 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          c4.value = stPop(frame);
+          const sp4 = frame.sp;
+          if (sp4 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          c4.value = frame.stack[sp4 - 1];
+          frame.sp = sp4 - 1;
           c4.initialized = true;
           break;
         }
         case 3: {
-          stPush(frame, stPeek(frame));
+          frame.stack[frame.sp] = frame.stack[frame.sp - 1];
+          frame.sp++;
           break;
         }
         case 4: {
-          stPop(frame);
+          frame.sp--;
           break;
         }
         case 37: {
-          const rhs = stPop(frame);
-          stPush(frame, stPop(frame) + rhs);
+          const sp37 = frame.sp;
+          if (sp37 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs37 = frame.stack[sp37 - 1];
+          const lhs37 = frame.stack[sp37 - 2];
+          frame.stack[sp37 - 2] = lhs37 + rhs37;
+          frame.sp = sp37 - 1;
           break;
         }
         case 38: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) - (rhs as number));
+          const sp38 = frame.sp;
+          if (sp38 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs38 = frame.stack[sp38 - 1];
+          const lhs38 = frame.stack[sp38 - 2];
+          frame.stack[sp38 - 2] = (lhs38 as number) - (rhs38 as number);
+          frame.sp = sp38 - 1;
           break;
         }
         case 39: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) * (rhs as number));
+          const sp39 = frame.sp;
+          if (sp39 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs39 = frame.stack[sp39 - 1];
+          const lhs39 = frame.stack[sp39 - 2];
+          frame.stack[sp39 - 2] = (lhs39 as number) * (rhs39 as number);
+          frame.sp = sp39 - 1;
           break;
         }
         case 40: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) / (rhs as number));
+          const sp40 = frame.sp;
+          if (sp40 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs40 = frame.stack[sp40 - 1];
+          const lhs40 = frame.stack[sp40 - 2];
+          frame.stack[sp40 - 2] = (lhs40 as number) / (rhs40 as number);
+          frame.sp = sp40 - 1;
           break;
         }
         case 64: {
-          const rhs = stPop(frame);
-          stPush(frame, stPop(frame) === rhs);
+          const sp64 = frame.sp;
+          if (sp64 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs64 = frame.stack[sp64 - 1];
+          const lhs64 = frame.stack[sp64 - 2];
+          frame.stack[sp64 - 2] = lhs64 === rhs64;
+          frame.sp = sp64 - 1;
           break;
         }
         case 65: {
-          const rhs = stPop(frame);
-          stPush(frame, (stPop(frame) as number) < (rhs as number));
+          const sp65 = frame.sp;
+          if (sp65 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs65 = frame.stack[sp65 - 1];
+          const lhs65 = frame.stack[sp65 - 2];
+          frame.stack[sp65 - 2] = (lhs65 as number) < (rhs65 as number);
+          frame.sp = sp65 - 1;
           break;
         }
         case 41: {
-          stPush(frame, !stPop(frame));
+          const sp41 = frame.sp;
+          if (sp41 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp41 - 1] = !frame.stack[sp41 - 1];
           break;
         }
         case 42: {
-          stPush(frame, -(stPop(frame) as number));
+          const sp42 = frame.sp;
+          if (sp42 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp42 - 1] = -(frame.stack[sp42 - 1] as number);
           break;
         }
         case 66: {
@@ -2310,7 +2342,10 @@ function step(vm: ExecState): boolean {
         }
         case 67: {
           const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!stPop(frame)) r.pos = target;
+          const sp67 = frame.sp;
+          if (sp67 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (!frame.stack[sp67 - 1]) r.pos = target;
+          frame.sp = sp67 - 1;
           break;
         }
         case 74: {
@@ -2323,7 +2358,10 @@ function step(vm: ExecState): boolean {
         }
         case 75: {
           const rel75 = (r.readU8() << 24) >> 24;
-          if (!stPop(frame)) r.pos = r.pos + rel75;
+          const sp75 = frame.sp;
+          if (sp75 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (!frame.stack[sp75 - 1]) r.pos = r.pos + rel75;
+          frame.sp = sp75 - 1;
           break;
         }
         case 133: {
@@ -2334,7 +2372,8 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca165.value as number) + (cb165.value as number));
+          frame.stack[frame.sp++] =
+            (ca165.value as number) + (cb165.value as number);
           break;
         }
         case 134: {
@@ -2345,7 +2384,8 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca176.value as number) - (cb176.value as number));
+          frame.stack[frame.sp++] =
+            (ca176.value as number) - (cb176.value as number);
           break;
         }
         case 135: {
@@ -2356,7 +2396,8 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca177.value as number) * (cb177.value as number));
+          frame.stack[frame.sp++] =
+            (ca177.value as number) * (cb177.value as number);
           break;
         }
         case 137: {
@@ -2987,7 +3028,8 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca157.value as number) / (cb157.value as number));
+          frame.stack[frame.sp++] =
+            (ca157.value as number) / (cb157.value as number);
           break;
         }
         case 156: {
@@ -2998,7 +3040,8 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca158.value as number) % (cb158.value as number));
+          frame.stack[frame.sp++] =
+            (ca158.value as number) % (cb158.value as number);
           break;
         }
         case 157: {
@@ -3343,13 +3386,13 @@ function step(vm: ExecState): boolean {
                   "Byteveil VM: cannot access private member on non-instance",
                 );
               }
-              stPush(frame, via1107.value);
+              frame.stack[frame.sp++] = via1107.value;
               break;
             }
-            stPush(frame, getPrivateMember(gpObj1107, gpKey1107));
+            frame.stack[frame.sp++] = getPrivateMember(gpObj1107, gpKey1107);
             break;
           }
-          stPush(frame, gpObj1107[gpKey1107]);
+          frame.stack[frame.sp++] = gpObj1107[gpKey1107];
           break;
         }
         case 168: {
@@ -3683,7 +3726,10 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush2(frame, ca8.value, cb8.value);
+          const sp8 = frame.sp;
+          frame.stack[sp8] = ca8.value;
+          frame.stack[sp8 + 1] = cb8.value;
+          frame.sp = sp8 + 2;
           break;
         }
         case 17: {
@@ -3701,29 +3747,26 @@ function step(vm: ExecState): boolean {
                   "Byteveil VM: cannot access binding before initialization",
                 );
               }
-              stPush(frame, cell5.value);
+              frame.stack[frame.sp++] = cell5.value;
               break;
             }
           }
           if (vm.rt.nameToFunc && Object.hasOwn(vm.rt.nameToFunc, gname5)) {
             const fid5 = vm.rt.nameToFunc[gname5]!;
-            stPush(
-              frame,
-              vm.rt.getGlobalFunction(
-                fid5,
-                // fid 0 是模块入口本身：它的句柄按 (fid, undefined) 缓存，
-                // 环境由入口帧自己持有，不再从调用帧借用。
-                fid5 === 0 ? undefined : frame.environment,
-              ),
+            frame.stack[frame.sp++] = vm.rt.getGlobalFunction(
+              fid5,
+              // fid 0 是模块入口本身：它的句柄按 (fid, undefined) 缓存，
+              // 环境由入口帧自己持有，不再从调用帧借用。
+              fid5 === 0 ? undefined : frame.environment,
             );
           } else if (gname5 in vm.rt.globals) {
-            stPush(frame, Reflect.get(vm.rt.globals, gname5));
+            frame.stack[frame.sp++] = Reflect.get(vm.rt.globals, gname5);
           } else {
             const lx5 = readHostLexical(gname5);
             if (lx5 === LEXICAL_NOT_FOUND) {
               throw new ReferenceError(gname5 + " is not defined");
             }
-            stPush(frame, lx5 as Value);
+            frame.stack[frame.sp++] = lx5 as Value;
           }
           break;
         }
@@ -3734,40 +3777,40 @@ function step(vm: ExecState): boolean {
           // CALL 与 RETURN 递归场景里占指令数的一半以上，内联后 fib 快约 10%。
           const argc76 = r.readOperand();
           const argv76 = stTakeTop(frame, argc76);
-          const callee76 = stPop(frame);
-          const thisArg76 = stPop(frame);
+          const sp76c = frame.sp;
+          const callee76 = frame.stack[sp76c - 1];
+          const thisArg76 = frame.stack[sp76c - 2];
+          frame.sp = sp76c - 2;
           if (isHandle(callee76)) {
             // 同上：一次读出 metadata 与 flags，按位判定生成器 / 异步 / 严格。
             const fnMeta76 = module.functions[callee76.functionId];
             const flags76 = fnMeta76 !== undefined ? fnMeta76.flags : 0;
             if ((flags76 & 4) !== 0) {
-              stPush(
-                frame,
-                makeGeneratorObject(
-                  vm.rt,
-                  callee76.functionId,
-                  callee76.environment,
-                  thisArg76,
-                  argv76,
-                  callee76.brand,
-                  callee76,
-                  callee76.home,
-                ),
+              const sp76g = frame.sp;
+              frame.stack[sp76g] = makeGeneratorObject(
+                vm.rt,
+                callee76.functionId,
+                callee76.environment,
+                thisArg76,
+                argv76,
+                callee76.brand,
+                callee76,
+                callee76.home,
               );
+              frame.sp = sp76g + 1;
             } else if ((flags76 & 1) !== 0) {
-              stPush(
-                frame,
-                vm.rt.spawn(
-                  callee76.functionId,
-                  argv76,
-                  thisArg76,
-                  callee76.environment,
-                  callee76.home,
-                  undefined,
-                  callee76.brand,
-                  callee76,
-                ),
+              const sp76a = frame.sp;
+              frame.stack[sp76a] = vm.rt.spawn(
+                callee76.functionId,
+                argv76,
+                thisArg76,
+                callee76.environment,
+                callee76.home,
+                undefined,
+                callee76.brand,
+                callee76,
               );
+              frame.sp = sp76a + 1;
             } else {
               const isStrict76 = (flags76 & 2) !== 0;
               const t76 =
@@ -3794,7 +3837,9 @@ function step(vm: ExecState): boolean {
             }
           } else {
             assertNoDynamicCode(callee76);
-            stPush(frame, callHost(callee76, thisArg76, argv76));
+            const sp76h = frame.sp;
+            frame.stack[sp76h] = callHost(callee76, thisArg76, argv76);
+            frame.sp = sp76h + 1;
           }
           break;
         }
@@ -3802,7 +3847,7 @@ function step(vm: ExecState): boolean {
           // RETURN：弹出返回值、退帧、把结果压回调用方；没有调用方时结束 VM。
           let rv77;
           if (frame.derived) {
-            const exp77 = frame.sp > 0 ? stPop(frame) : undefined;
+            const exp77 = frame.sp > 0 ? frame.stack[--frame.sp] : undefined;
             if (exp77 === undefined) {
               if (frame.constructResult === undefined) {
                 throw new ReferenceError(
@@ -3820,7 +3865,7 @@ function step(vm: ExecState): boolean {
               rv77 = exp77;
             }
           } else {
-            const exp77 = frame.sp > 0 ? stPop(frame) : undefined;
+            const exp77 = frame.sp > 0 ? frame.stack[--frame.sp] : undefined;
             // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
             rv77 =
               exp77 !== null &&
