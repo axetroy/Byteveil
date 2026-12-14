@@ -178,6 +178,8 @@ export type { SourceEdit } from "./backend/output/source-patcher.js";
 export {
   assembleOutput,
   inlineRuntimeRange,
+  MISSING_RUNTIME_MARKER,
+  PRODUCT_MARKER,
   toBytecodeLiteral,
   toUint8ArrayLiteral,
 } from "./backend/output/bundle.js";

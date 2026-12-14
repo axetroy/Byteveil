@@ -335,7 +335,7 @@ describe("宿主绑定桥接", () => {
       expect(code).not.toContain("用户需要自行提供 createRuntime");
 
       // 模拟打包：去掉 import，把导入的工厂当参数传进来。用户引用仍读全局。
-      const body = code.replace(/^import[^\n]*\n/, "");
+      const body = code.replace(/^import[^\n]*\n/m, "");
       const factory = new Function(
         "createRuntime1",
         `${body}\nreturn { f, probe };`,

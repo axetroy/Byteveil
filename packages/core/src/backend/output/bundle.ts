@@ -27,8 +27,20 @@ export function toUint8ArrayLiteral(bytes: Uint8Array): string {
   return `new Uint8Array([${parts.join(",")}])`;
 }
 
-/** 内嵌运行时包装的作用域变量名，`obfuscate()` 会加序号避让同名的全局引用。 */
-const INLINE_RUNTIME_VAR = "__bv_createRuntime";
+/**
+ * 产物头部标记：生成的代码从这里开始。
+ *
+ * 下游（构建插件、文档站）靠它判断「这个模块已经处理过」「运行时段从这里开始」，
+ * 不再用正则去认 `__byteveil` / `createRuntime` 这些会变的名字。
+ */
+export const PRODUCT_MARKER = "/* byteveil:v1 */";
+
+/**
+ * 产物没有写运行时初始化行（源码自带 `createRuntime` 绑定）时的标记。
+ *
+ * 构建插件据此报错，也不必解析 `__byteveil` 初始化行的形状。
+ */
+export const MISSING_RUNTIME_MARKER = "/* byteveil:runtime-missing */";
 
 /** 开边界里变量名之后的固定尾巴：产者与定位函数共用，避免各写一份形状。 */
 const INLINE_RUNTIME_OPEN_TAIL = "=(function(){\n";
@@ -44,11 +56,6 @@ export function inlineRuntimeOpen(name: string): string {
   return `var ${name}${INLINE_RUNTIME_OPEN_TAIL}`;
 }
 
-/** 变量名部分：允许 `obfuscate()` 加上的序号后缀。 */
-const INLINE_RUNTIME_VAR_PATTERN = new RegExp(
-  `^var ${INLINE_RUNTIME_VAR}\\d*$`,
-);
-
 /** 内嵌运行时包装的**闭边界**（IIFE 末尾 + 分号）。 */
 export const INLINE_RUNTIME_CLOSE = "\nreturn createRuntime;\n})();";
 
@@ -57,17 +64,21 @@ export const INLINE_RUNTIME_CLOSE = "\nreturn createRuntime;\n})();";
  *
  * 给展示层折叠 / 体积归因用：这一段是机器代码（VM 解释器与解码器），产物里它可能
  * 是压缩后的一整行，直接塞进编辑器既慢又淹没业务代码。
+ *
+ * 区间从包装那一行开始，不含产物头部标记；标记只用来确认“这段确实是我们写的”，
+ * 避免碰巧相同的形状被当成运行时段。
  */
 export function inlineRuntimeRange(
   code: string,
 ): { start: number; end: number } | null {
-  // 从闭边界往前找开边界：变量名可能被避让成 `__bv_createRuntime1`。
   const close = code.indexOf(INLINE_RUNTIME_CLOSE);
   if (close === -1) return null;
   const tail = code.lastIndexOf(INLINE_RUNTIME_OPEN_TAIL, close);
   if (tail === -1) return null;
   const start = code.lastIndexOf("\n", tail) + 1;
-  if (!INLINE_RUNTIME_VAR_PATTERN.test(code.slice(start, tail))) return null;
+  // 包装行前面紧贴一行产物标记。
+  const marker = start - PRODUCT_MARKER.length - 1;
+  if (marker < 0 || !code.startsWith(PRODUCT_MARKER, marker)) return null;
   return { start, end: close + INLINE_RUNTIME_CLOSE.length };
 }
 

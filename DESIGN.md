@@ -1028,6 +1028,10 @@ Runtime
 - Opcode 随机化种子写入容器头部，`createRuntime(bytes)` 自描述、无需额外参数。
 - `ir/builder.ts` 产出的 `BytecodeModule.code` 与 `serialize()` 输出均为 `Uint8Array`，
   可与 `createRuntime(bytes)` 或 `createRuntime(base64)` 直接对接。
+- 改写过的产物以 `/* byteveil:v1 */` 开头（`PRODUCT_MARKER`）。构建插件靠它判断
+  「已处理过」，展示层靠它确认运行时段，都不再去认 `__byteveil` / `createRuntime`
+  这些会因避让而变的名字；源码自带 `createRuntime` 绑定、产物没有初始化行时，
+  同一位置换成 `MISSING_RUNTIME_MARKER`。
 
 ### 11.1.2 内嵌运行时：文档站与导出产物共用一份 min 产物
 

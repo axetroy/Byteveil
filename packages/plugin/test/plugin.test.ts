@@ -2,6 +2,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { PRODUCT_MARKER } from "byteveil";
+
 import {
   ByteveilWebpackPlugin,
   byteveilPlugin,
@@ -330,6 +332,11 @@ describe("byteveil 插件：产物约束", () => {
 
     expect(code.startsWith("#!/usr/bin/env node\n")).toBe(true);
     expect(code).toContain('import { createRuntime } from "byteveil/runtime"');
+  });
+
+  it("按产物标记判定已处理，与生成的变量名无关", () => {
+    const marked = `${PRODUCT_MARKER}\n// @virtualize\nfunction f(){ return 1; }`;
+    expect(byteveilPlugin().transform(marked, "/src/marked.js")).toBeNull();
   });
 
   it("重复处理同一模块时不再改写（幂等）", () => {

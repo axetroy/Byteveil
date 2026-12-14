@@ -14,6 +14,7 @@ import {
   decode,
   inlineRuntimeRange,
   obfuscate,
+  PRODUCT_MARKER,
   serialize,
 } from "@byteveil/core";
 
@@ -104,6 +105,22 @@ describe("可导入运行时", () => {
     const base64 = Buffer.from(bytes).toString("base64");
     const rt = createRuntime(base64);
     expect(rt.call(0, [21], undefined)).toBe(42);
+  });
+});
+
+describe("产物标记", () => {
+  it("改写过的产物以标记开头", () => {
+    const { code } = obfuscate(
+      `/* @virtualize */ function f(a){ return a + 1; }`,
+    );
+    expect(code.startsWith(PRODUCT_MARKER)).toBe(true);
+  });
+
+  it("没有候选函数时原样返回，不带标记", () => {
+    const src = "const a = 1;\nconsole.log(a);\n";
+    const { code } = obfuscate(src);
+    expect(code).toBe(src);
+    expect(code).not.toContain(PRODUCT_MARKER);
   });
 });
 

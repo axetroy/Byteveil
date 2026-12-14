@@ -10,7 +10,13 @@ import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { obfuscate, type Diagnostic, type ObfuscateOptions } from "byteveil";
+import {
+  MISSING_RUNTIME_MARKER,
+  obfuscate,
+  PRODUCT_MARKER,
+  type Diagnostic,
+  type ObfuscateOptions,
+} from "byteveil";
 
 /**
  * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
@@ -233,13 +239,6 @@ export interface TransformResult {
 }
 
 /**
- * 已由本插件改写过的模块特征：运行时初始化行。
- *
- * 工厂名可能是 core 生成的别名（源码引用了同名全局时），所以不写死 `createRuntime`。
- */
-const ALREADY_VIRTUALIZED = /\b__byteveil\d*\s*=\s*createRuntime\d*\s*\(/;
-
-/**
  * 对单个模块执行虚拟化并注入运行时导入，Vite/Rollup 的 `transform` 钩子与
  * Webpack loader 共用。
  *
@@ -267,7 +266,8 @@ export function transformSource(
   }
 
   // 已改写过的模块直接放行，避免重复虚拟化（插件被注册两次等）。
-  if (ALREADY_VIRTUALIZED.test(code)) return null;
+  // 按 core 写入的标记判断，不去认生成代码里的名字。
+  if (code.includes(PRODUCT_MARKER)) return null;
 
   // 快速路径：默认的 annotated 模式下，没有指令标记的模块不必进入解析 / 编译。
   if (
@@ -292,12 +292,9 @@ export function transformSource(
     });
   }
 
-  // 源码自带 createRuntime 绑定时，core 不生成 `var __byteveil=…` 初始化行，
-  // 产物会在运行期抛 ReferenceError。按“有没有初始化行”判断，不看工厂名。
-  if (
-    /\b__byteveil\d*\.call\(/.test(result.code) &&
-    !/\bvar __byteveil\d*\s*=/.test(result.code)
-  ) {
+  // 源码自带 createRuntime 绑定时，core 不写初始化行，产物会在运行期抛
+  // ReferenceError。core 为这种情况留下了标记，不必解析生成的代码形状。
+  if (result.code.includes(MISSING_RUNTIME_MARKER)) {
     throw new Error(
       `byteveil: ${id} declares its own \`createRuntime\` binding; ` +
         `rename or remove it so the plugin can inject the runtime`,

@@ -23,6 +23,8 @@ import {
   assembleOutput,
   INLINE_RUNTIME_CLOSE,
   inlineRuntimeOpen,
+  MISSING_RUNTIME_MARKER,
+  PRODUCT_MARKER,
   toBytecodeLiteral,
   type OutputFormat,
 } from "./backend/output/bundle.js";
@@ -1096,25 +1098,19 @@ export function obfuscate(
 
   // 同一份运行时实例只初始化一次：聚合模式下多个目标共享同一个实例。
   const instances = [...new Set(builds.map((b) => b.instance))];
-  const runtimeSource =
-    inlinePrefix +
-    importLine +
-    globalsInit +
-    runtimeOptionsLine +
-    instances
-      .map((instance) => {
-        if (hasCreateRuntimeBinding) {
-          // 源码中已有 createRuntime 绑定，不自动生成 __byteveil =
-          // createRuntime(...) 行，避免与源码中的导入冲突。用户需要
-          // 自己处理运行时导入和 __byteveil 变量的初始化。
-          return `// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`;
-        }
-        return (
-          `var ${instance.runtimeVar}=${createRuntimeRef}(${toBytecodeLiteral(instance.bytes)}` +
-          `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`
-        );
-      })
-      .join("");
+  // 源码中已有 createRuntime 绑定时不写初始化行，避免与源码中的导入冲突；
+  // 留一个稳定的标记，构建插件据此报错，不必去解析初始化行的形状。
+  const initLines = hasCreateRuntimeBinding
+    ? `${MISSING_RUNTIME_MARKER}\n// 用户需要自行提供 createRuntime 并初始化 __byteveil 变量\n`
+    : instances
+        .map(
+          (instance) =>
+            `var ${instance.runtimeVar}=${createRuntimeRef}(${toBytecodeLiteral(instance.bytes)}` +
+            `${runtimeOptionsName ? `, ${runtimeOptionsName}` : ""});\n`,
+        )
+        .join("");
+  // 产物头部标记：下游据此识别「已处理过」与运行时段起点。
+  const runtimeSource = `${PRODUCT_MARKER}\n${inlinePrefix}${importLine}${globalsInit}${runtimeOptionsLine}${initLines}`;
   const patched = applyEdits(
     source,
     builds.map((b) => b.edit),
