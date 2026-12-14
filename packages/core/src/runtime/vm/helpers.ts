@@ -17,7 +17,7 @@
 import type {
   BytecodeModule,
   ExceptionEntry,
-} from "../../backend/bytecode/container.js";
+} from "../../bytecode/container.js";
 import { createBareArray } from "../bare-array.js";
 import { envParent } from "../frame.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";

@@ -8,7 +8,7 @@
  * - "module"：在模块作用域前置运行时代码，保留源码原有的 import/export。
  */
 
-import { encodeBase64 } from "../bytecode/base64.js";
+import { encodeBase64 } from "../../bytecode/base64.js";
 
 export type OutputFormat = "iife" | "module";
 

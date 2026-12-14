@@ -5,8 +5,8 @@
  */
 
 import { ByteveilError } from "../diagnostics/diagnostic.js";
-import type { BytecodeModule } from "./bytecode/container.js";
-import { serialize } from "./bytecode/serializer.js";
+import type { BytecodeModule } from "../bytecode/container.js";
+import { serialize } from "../bytecode/serializer.js";
 import { createRuntime } from "../runtime/loader.js";
 import type { ImportFn } from "../runtime/loader.js";
 import type { EnvironmentRecord } from "../runtime/frame.js";

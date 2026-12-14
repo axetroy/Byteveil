@@ -9,7 +9,7 @@
  *
  * 本脚本用与 `bundle-runtime.mjs` **同一份构建口径**（`runtime-bundle.mjs`）打包，
  * 然后断言：
- * 1. `backend/bytecode/isa.ts`（语义层）不在打包图里；
+ * 1. `bytecode/isa.ts`（语义层）不在打包图里；
  * 2. 产物里不出现任何 opcode 名字的字符串形态；
  * 3. 产物里不出现历史遗留的操作数形状标签（`slots2-const-target-short` 之类）；
  * 4. 产物确实是 min 形态（没有逐行注释 / 空行，行数极少）；
@@ -32,7 +32,7 @@ import {
   serializeRuntimeStats,
 } from "./runtime-bundle.mjs";
 
-const ISA = join(ROOT, "packages/core/src/backend/bytecode/isa.ts");
+const ISA = join(ROOT, "packages/core/src/bytecode/isa.ts");
 
 /** ISA 语义层里 `OP` 表的全部名字。 */
 const names = [

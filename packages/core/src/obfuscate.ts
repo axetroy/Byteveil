@@ -34,14 +34,14 @@ import {
   buildLegacyGlobalsInit,
 } from "./obfuscate/host-bindings.js";
 import { reserveName } from "./obfuscate/naming.js";
-import { serialize } from "./backend/bytecode/serializer.js";
-import { decode } from "./backend/bytecode/decoder.js";
-import type { BytecodeModule } from "./backend/bytecode/container.js";
+import { serialize } from "./bytecode/serializer.js";
+import { decode } from "./bytecode/decoder.js";
+import type { BytecodeModule } from "./bytecode/container.js";
 import {
   collectUsedOpcodes,
   permuteConstantPool,
-} from "./backend/bytecode/transform.js";
-import { OP } from "./backend/bytecode/isa.js";
+} from "./bytecode/transform.js";
+import { OP } from "./bytecode/isa.js";
 import {
   compileFunctionNode,
   compileFunctionNodes,

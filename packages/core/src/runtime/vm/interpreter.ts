@@ -3,8 +3,8 @@
  * 字节码运行时解释器：Opcode 分发表、帧管理、run / runSync 主循环。
  */
 
-import { BytecodeReader } from "../../backend/bytecode/reader.js";
-import type { BytecodeModule } from "../../backend/bytecode/container.js";
+import { BytecodeReader } from "../../bytecode/reader.js";
+import type { BytecodeModule } from "../../bytecode/container.js";
 import { createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import type { Cell } from "../frame.js";

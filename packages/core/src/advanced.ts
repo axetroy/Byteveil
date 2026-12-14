@@ -51,19 +51,19 @@ export type {
   Terminator,
   UnaryOperator,
 } from "./ir/nodes.js";
-export { compileIR, compileFunctionIRs } from "./backend/bytecode/compiler.js";
+export { compileIR, compileFunctionIRs } from "./bytecode/compiler.js";
 export { relocateFunctionGroups } from "./ir/relocate.js";
 export type { RelocationResult } from "./ir/relocate.js";
 
 // —— 后端：字节码构建、Opcode 映射与补丁 ——
-export { BytecodeBuilder } from "./backend/bytecode/builder.js";
-export type { BeginFunctionOptions } from "./backend/bytecode/builder.js";
-export { createOpcodeMap } from "./backend/bytecode/opcode-map.js";
-export type { OpcodeMap } from "./backend/bytecode/opcode-map.js";
+export { BytecodeBuilder } from "./bytecode/builder.js";
+export type { BeginFunctionOptions } from "./bytecode/builder.js";
+export { createOpcodeMap } from "./bytecode/opcode-map.js";
+export type { OpcodeMap } from "./bytecode/opcode-map.js";
 export {
   permuteConstantPool,
   collectUsedOpcodes,
-} from "./backend/bytecode/transform.js";
+} from "./bytecode/transform.js";
 export { applyEdits } from "./backend/output/source-patcher.js";
 export type { SourceEdit } from "./backend/output/source-patcher.js";
 

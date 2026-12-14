@@ -17,7 +17,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const INTERPRETER = resolve("packages/core/src/runtime/vm/interpreter.ts");
-const ISA = resolve("packages/core/src/backend/bytecode/isa.ts");
+const ISA = resolve("packages/core/src/bytecode/isa.ts");
 const FEATURES_DIR = resolve("packages/core/src/runtime/vm/features");
 
 const interpreter = readFileSync(INTERPRETER, "utf8").replace(/\r\n/g, "\n");

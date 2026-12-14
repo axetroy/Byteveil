@@ -6,7 +6,7 @@
  * STORE_UPVALUE，嵌套函数编译为 MAKE_CLOSURE。
  */
 
-import type { BindingId } from "../../analysis/binding.js";
+import type { BindingId } from "../analysis/binding.js";
 import type {
   AccumOperator,
   BinaryOperator,
@@ -16,7 +16,7 @@ import type {
   IRInstruction,
   Terminator,
   UnaryOperator,
-} from "../../ir/nodes.js";
+} from "../ir/nodes.js";
 import {
   BytecodeBuilder,
   JumpTargetOverflowError,

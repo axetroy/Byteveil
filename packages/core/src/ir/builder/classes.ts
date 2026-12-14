@@ -7,7 +7,7 @@
 
 import type { ClassInfo, StaticInit } from "../../analysis/scope.js";
 import type { BindingId } from "../../analysis/binding.js";
-import { NO_NAME } from "../../backend/bytecode/container.js";
+import { NO_NAME } from "../../bytecode/container.js";
 import { asNode, field, type Node } from "../../frontend/parser/ast-types.js";
 import { isAnonymousFunctionLike } from "./helpers.js";
 import { ExpressionBuilder } from "./expressions.js";

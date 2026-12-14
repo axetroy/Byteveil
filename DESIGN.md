@@ -741,8 +741,8 @@ JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
 
 指令表是逻辑 ISA。实际物理 Opcode 数字由构建期映射产生，不能让编译器前端直接硬编码混淆后的编号。
 
-上表是首版的最小集合，**编号的唯一真源是 `backend/bytecode/isa.ts`**；操作数形状
-与编码长度在 `backend/bytecode/opcodes.ts`（运行时只引这一个，见 §9.6）。后续为削减
+上表是首版的最小集合，**编号的唯一真源是 `bytecode/isa.ts`**；操作数形状
+与编码长度在 `bytecode/opcodes.ts`（运行时只引这一个，见 §9.6）。后续为削减
 分发次数补入的融合指令族，语义都是几条基础指令的固定组合，压缩的是编码与分发而
 不是语义：
 
@@ -1846,18 +1846,19 @@ byteveil/
 │   │       │   ├── slots.ts            # 临时槽位复用
 │   │       │   ├── cfg.ts
 │   │       │   └── verifier.ts
+│   │       ├── bytecode/           # 编译期与运行期共用的契约：指令集 / 容器 / 编解码
+│   │       │   ├── isa.ts
+│   │       │   ├── opcodes.ts
+│   │       │   ├── container.ts
+│   │       │   ├── reader.ts
+│   │       │   ├── compiler.ts
+│   │       │   ├── transform.ts
+│   │       │   ├── compress.ts      # LZSS 压缩 / 解压（P4）
+│   │       │   ├── serializer.ts
+│   │       │   └── disassembler.ts
 │   │       ├── backend/            # 后端：IR → 字节码 → 产物
-│   │       │   ├── bytecode/
-│   │       │   │   ├── isa.ts
-│   │       │   │   ├── compiler.ts
-│   │       │   │   ├── optimizer.ts
-│   │       │   │   ├── transform.ts
-│   │       │   │   ├── compress.ts      # LZSS 压缩 / 解压（P4）
-│   │       │   │   ├── serializer.ts
-│   │       │   │   └── disassembler.ts
 │   │       │   ├── output/
 │   │       │   │   ├── source-patcher.ts
-│   │       │   │   ├── wrapper.ts
 │   │       │   │   └── bundle.ts
 │   │       │   └── execute.ts          # 编译产物 → 运行时的执行桥接
 │   │       ├── runtime-entry.ts        # 唯一的完整运行时入口

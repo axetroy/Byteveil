@@ -52,28 +52,21 @@ export {
   layoutLabel,
   opcodeLayout,
   opcodeName,
-} from "./backend/bytecode/isa.js";
-export type { Opcode } from "./backend/bytecode/isa.js";
+} from "./bytecode/isa.js";
+export type { Opcode } from "./bytecode/isa.js";
 
-export {
-  FORMAT_VERSION,
-  MAGIC,
-  NO_NAME,
-} from "./backend/bytecode/container.js";
+export { FORMAT_VERSION, MAGIC, NO_NAME } from "./bytecode/container.js";
 export type {
   BytecodeModule,
   Constant,
   FunctionEntry,
   RuntimeFeatures,
-} from "./backend/bytecode/container.js";
+} from "./bytecode/container.js";
 
-export {
-  BytecodeReader,
-  BytecodeFormatError,
-} from "./backend/bytecode/reader.js";
-export { serialize } from "./backend/bytecode/serializer.js";
-export { decode, validateModule } from "./backend/bytecode/decoder.js";
-export { disassemble } from "./backend/bytecode/disassembler.js";
+export { BytecodeReader, BytecodeFormatError } from "./bytecode/reader.js";
+export { serialize } from "./bytecode/serializer.js";
+export { decode, validateModule } from "./bytecode/decoder.js";
+export { disassemble } from "./bytecode/disassembler.js";
 
 // —— 编译入口 ——
 export {
