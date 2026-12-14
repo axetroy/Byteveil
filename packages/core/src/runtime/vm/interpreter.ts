@@ -307,6 +307,40 @@ OP_HANDLERS[22] = (ctx) => {
   stPush(ctx.frame, found144);
 };
 
+// DELETE_GLOBAL：删除全局名对应的绑定，压入删除结果。
+//
+// `delete name`（适配未解析名）按 ResolveBinding 语义：命中全局词法绑定（本 realm
+// 脚本的顶层 let / const / class，或宿主脚本声明、只存在于 realm 全局词法环境的
+// 绑定）时引用基是环境记录而不是全局属性，[[Delete]] 返回 false；属性删除会错成
+// true 并留下绑定。其余名字才对全局对象做真正的属性删除。
+OP_HANDLERS[198] = (ctx) => {
+  const name = ctx.module.constants[ctx.r.readOperand()];
+  if (typeof name !== "string") {
+    throw new Error("invalid global name index");
+  }
+  const lex = lookupGlobalLex(ctx.rt);
+  // 全局词法绑定，以及不在全局对象上的名字（入口函数名、宿主脚本的顶层词法
+  // 绑定）：引用基是环境记录，删除恒为 false。查找顺序与 LOAD_GLOBAL 一致。
+  const globals = ctx.rt.globals as Record<string, unknown>;
+  const isBinding =
+    lex?.has(name) === true ||
+    (!(name in globals) &&
+      ((ctx.rt.nameToFunc !== undefined &&
+        Object.hasOwn(ctx.rt.nameToFunc, name)) ||
+        isHostLexical(name)));
+  if (isBinding) {
+    stPush(ctx.frame, false);
+    return;
+  }
+  // 全局对象可能是 `Object.create(globalThis)`（桥接产物），沿原型链找到真正
+  // 持有该属性的对象再删除，否则会「删掉空气」并错报 true。
+  let owner: object | null = globals;
+  while (owner !== null && !Object.hasOwn(owner, name)) {
+    owner = Object.getPrototypeOf(owner) as object | null;
+  }
+  stPush(ctx.frame, Reflect.deleteProperty(owner ?? globals, name));
+};
+
 // SET_GLOBAL_REFERENCE：写入全局名并压回值。
 // 名字在全局对象上时走属性写入（保留 setter / 只读语义）；否则若 realm 的全局
 // 词法环境里有同名绑定，就写入那个绑定。宿主脚本（如 Test262 harness）的顶层

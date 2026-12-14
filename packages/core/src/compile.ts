@@ -32,12 +32,27 @@ export interface CompileOptions {
   sourceType?: SourceType;
   ecmaVersion?: ParseOptions["ecmaVersion"];
   functionName?: string;
+  /**
+   * 目标函数树之外、但在同一作用域里可见的声明名（模块顶层绑定）。
+   *
+   * 产物层替这些名字建桥接后，`delete name` 仍要返回 false（原生解析到绑定
+   * 而非属性）。拿到整份源码的调用方（`obfuscate`）负责传入；直接编译单个
+   * 函数时不知道宿主作用域，省略即可。
+   */
+  hostBindings?: ReadonlySet<string>;
 }
 
 export interface CompileResult {
   readonly module: BytecodeModule;
   readonly ir: FunctionIR;
   readonly name: string;
+  /**
+   * 目标函数树里未在 VM 作用域内解析的标识符名（`references` 里值为 `null`）。
+   *
+   * IR 会把它们编译成 `load-global`，但此时还看不出它们是宿主作用域里的局部
+   * 绑定还是真正的全局：只有产物层（持有整份源码）能判断并决定是否桥接。
+   */
+  readonly unresolved: ReadonlySet<string>;
 }
 
 export function functionName(fn: FunctionLikeNode): string {
@@ -76,6 +91,8 @@ export interface CompiledTarget {
 export interface CompileGroupResult {
   readonly module: BytecodeModule;
   readonly targets: readonly CompiledTarget[];
+  /** 所有目标未解析标识符名的并集，语义同 {@link CompileResult.unresolved}。 */
+  readonly unresolved: ReadonlySet<string>;
 }
 
 /** 分析 + 降级 + 单函数优化，得到一个目标的全部函数 IR（含嵌套闭包）。 */
@@ -83,7 +100,8 @@ function lowerFunction(
   fn: FunctionLikeNode,
   strictContext: boolean,
   globalCode: boolean,
-): { irs: FunctionIR[]; name: string } {
+  hostBindings?: ReadonlySet<string>,
+): { irs: FunctionIR[]; name: string; unresolved: Set<string> } {
   // 先在解析器边界确认整棵子树（含嵌套闭包）都是编译器认识的节点类型：
   // 不支持的语法在这里就以 BYV105 报出准确区间，而不是等 IR builder 走到
   // 那一句才抛 `unsupported expression`。
@@ -92,8 +110,19 @@ function lowerFunction(
   const analyzer = new ScopeAnalyzer();
   const root = analyzer.analyze(fn, strictContext, globalCode);
 
+  // 收集未解析名：读取、`typeof` 与隐式全局赋值都由同一份引用驱动，
+  // 所以这里覆盖三条路径。名字集合交给产物层做「宿主绑定 vs 真全局」判定。
+  const unresolved = new Set<string>();
+  for (const analyzed of analyzer.allFunctions) {
+    for (const [node, resolved] of analyzed.references) {
+      if (resolved !== null) continue;
+      if (node.type !== "Identifier") continue;
+      unresolved.add(String(field(node, "name")));
+    }
+  }
+
   const rawIrs: FunctionIR[] = analyzer.allFunctions.map((analyzed) => {
-    const builder = new IRBuilder(analyzed, analyzed.fn);
+    const builder = new IRBuilder(analyzed, analyzed.fn, hostBindings);
     builder.compileBody();
     return builder.build();
   });
@@ -113,7 +142,7 @@ function lowerFunction(
     .map(shareLocalSlots);
   for (const ir of irs) verifyFunctionIR(ir);
 
-  return { irs, name: root.name };
+  return { irs, name: root.name, unresolved };
 }
 
 /**
@@ -127,8 +156,11 @@ export function compileFunctionNodes(
   fns: readonly FunctionLikeNode[],
   strictContext = false,
   globalCode = false,
+  hostBindings?: ReadonlySet<string>,
 ): CompileGroupResult {
-  const lowered = fns.map((fn) => lowerFunction(fn, strictContext, globalCode));
+  const lowered = fns.map((fn) =>
+    lowerFunction(fn, strictContext, globalCode, hostBindings),
+  );
   const { irs, rootIds } = relocateFunctionGroups(lowered.map((l) => l.irs));
 
   // 全局 绑定 → 槽位 映射：既包含真实绑定（含祖先），也包含 IR 临时绑定。
@@ -140,8 +172,13 @@ export function compileFunctionNodes(
   }
 
   const module = compileFunctionIRs([...irs], slotMap);
+  const unresolved = new Set<string>();
+  for (const loweredTarget of lowered) {
+    for (const name of loweredTarget.unresolved) unresolved.add(name);
+  }
   return {
     module,
+    unresolved,
     targets: lowered.map((loweredTarget, index) => ({
       name: loweredTarget.name,
       functionId: rootIds[index]!,
@@ -157,14 +194,16 @@ export function compileFunctionNode(
   _functionId = 0,
   strictContext = false,
   globalCode = false,
+  hostBindings?: ReadonlySet<string>,
 ): CompileResult {
-  const { module, targets } = compileFunctionNodes(
+  const { module, targets, unresolved } = compileFunctionNodes(
     [fn],
     strictContext,
     globalCode,
+    hostBindings,
   );
   const target = targets[0]!;
-  return { module, ir: target.ir, name: target.name };
+  return { module, ir: target.ir, name: target.name, unresolved };
 }
 
 /** 编译单个受限函数。遇到不支持语法时抛错（由上层决定回退策略）。 */
@@ -193,5 +232,11 @@ export function compile(
     );
   }
 
-  return compileFunctionNode(target, 0, hasUseStrictDirective(ast));
+  return compileFunctionNode(
+    target,
+    0,
+    hasUseStrictDirective(ast),
+    false,
+    options.hostBindings,
+  );
 }

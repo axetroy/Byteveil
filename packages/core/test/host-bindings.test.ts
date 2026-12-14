@@ -1,0 +1,538 @@
+import { describe, expect, it } from "vitest";
+
+import { compile, createRuntime, obfuscate } from "@byteveil/core";
+
+/**
+ * 在函数作用域里执行产物，模拟产物与宿主声明同处一个作用域的真实场景。
+ *
+ * 与打包器输出等价：`var __bv_globals` 与 `const` 声明都在同一个函数体里，
+ * 所以 getter 能闭包到那些绑定。原生模块作用域同理。
+ */
+function load<T>(code: string, returnExpr: string): T {
+  const factory = new Function(
+    "createRuntime",
+    `${code}\nreturn (${returnExpr});`,
+  );
+  return factory(createRuntime) as T;
+}
+
+describe("宿主绑定桥接", () => {
+  it("compile 收集未解析名", () => {
+    const { unresolved } = compile("function f(){ return FACTOR + other; }", {
+      functionName: "f",
+    });
+    expect([...unresolved].sort()).toEqual(["FACTOR", "other"]);
+  });
+
+  it("模块顶层 const 通过 accessor 桥接并可读", () => {
+    const src = `
+      const FACTOR = 3;
+      /* @virtualize */
+      function mul(x) { return x * FACTOR; }
+    `;
+    const { code, diagnostics } = obfuscate(src, { format: "module" });
+
+    expect(code).toContain('Object.defineProperty(__bv_globals, "FACTOR"');
+    expect(code).toContain("get: function () { return FACTOR; }");
+    expect(diagnostics.some((d) => d.code === "BYV106")).toBe(true);
+
+    const { mul } = load<{ mul: (x: number) => number }>(code, "{ mul }");
+    expect(mul(4)).toBe(12);
+  });
+
+  it("let 是活绑定：VM 写入后宿主可见，宿主写入后 VM 可见", () => {
+    const src = `
+      let counter = 0;
+      /* @virtualize */
+      function bump() { counter = counter + 1; return counter; }
+    `;
+    const { code } = obfuscate(src, {});
+
+    const api = load<{
+      bump: () => number;
+      read: () => number;
+      set: (v: number) => void;
+    }>(code, "{ bump, read: () => counter, set: (v) => { counter = v; } }");
+
+    expect(api.bump()).toBe(1);
+    expect(api.bump()).toBe(2);
+    expect(api.read()).toBe(2);
+
+    api.set(41);
+    expect(api.bump()).toBe(42);
+  });
+
+  it("写入 const 抛 TypeError，且宿主值不变", () => {
+    const src = `
+      const FACTOR = 3;
+      /* @virtualize */
+      function setFactor(v) { FACTOR = v; }
+    `;
+    const { code } = obfuscate(src, {});
+    const api = load<{ setFactor: (v: number) => void; read: () => number }>(
+      code,
+      "{ setFactor, read: () => FACTOR }",
+    );
+
+    expect(() => api.setFactor(5)).toThrow(TypeError);
+    expect(api.read()).toBe(3);
+  });
+
+  it("import 绑定用 accessor 桥接，不再是取值快照", () => {
+    const src = `
+      import { helper } from "./h.js";
+      /* @virtualize */
+      function f(x) { return helper(x) + 1; }
+    `;
+    const { code } = obfuscate(src, { format: "module" });
+
+    expect(code).toContain("get: function () { return helper; }");
+    expect(code).not.toContain('__bv_globals["helper"] = helper');
+  });
+
+  it("typeof 未声明名仍返回 undefined，不抛错", () => {
+    const src = `
+      /* @virtualize */
+      function t() { return typeof notDeclared_xyz; }
+    `;
+    const { code, diagnostics } = obfuscate(src, {});
+    expect(diagnostics.some((d) => d.code === "BYV106")).toBe(false);
+
+    const { t } = load<{ t: () => string }>(code, "{ t }");
+    expect(t()).toBe("undefined");
+  });
+
+  it("内置全局不触发任何宿主绑定诊断", () => {
+    const src = `
+      /* @virtualize */
+      function f(x) { return Math.max(x, 1); }
+    `;
+    const { diagnostics } = obfuscate(src, {});
+    expect(
+      diagnostics.some((d) => d.code === "BYV106" || d.code === "BYV107"),
+    ).toBe(false);
+  });
+
+  it("外层函数参数：默认拒绝并给出 BYV108", () => {
+    const src = `
+      function outer(k) {
+        /* @virtualize */
+        function inner(x) { return x + k; }
+        return inner;
+      }
+    `;
+    expect(() => obfuscate(src, {})).toThrow(/外层函数作用域内的绑定/);
+  });
+
+  it('外层局部绑定 + fallback: "native"：只退出该目标', () => {
+    const src = `
+      function outer(k) {
+        /* @virtualize */
+        function inner(x) { return x + k; }
+        return inner;
+      }
+    `;
+    const { code, diagnostics } = obfuscate(src, { fallback: "native" });
+
+    expect(diagnostics.some((d) => d.code === "BYV101")).toBe(true);
+    expect(code).toContain("return x + k;");
+
+    const { outer } = load<{ outer: (k: number) => (x: number) => number }>(
+      code,
+      "{ outer }",
+    );
+    expect(outer(2)(3)).toBe(5);
+  });
+
+  it("全部目标被拒绝时只报 BYV101，不重复 BYV102", () => {
+    const src = `
+      function outer(k) {
+        /* @virtualize */
+        function inner(x) { return x + k; }
+        return inner;
+      }
+    `;
+    const { diagnostics } = obfuscate(src, { fallback: "native" });
+    expect(diagnostics.map((d) => d.code)).toEqual(["BYV101"]);
+  });
+
+  it("宿主 var 提升（隔一层块）也拒绝", () => {
+    const src = `
+      function outer() {
+        if (true) { var hidden = 7; }
+        /* @virtualize */
+        function inner() { return hidden; }
+        return inner;
+      }
+    `;
+    expect(() => obfuscate(src, {})).toThrow(/外层函数作用域内的绑定/);
+  });
+
+  it("外层块级 let 也拒绝", () => {
+    const src = `
+      function outer() {
+        {
+          let scoped = 1;
+          /* @virtualize */
+          function inner() { return scoped; }
+          return inner;
+        }
+      }
+    `;
+    expect(() => obfuscate(src, {})).toThrow(/外层函数作用域内的绑定/);
+  });
+
+  it("兄弟函数里的同名声明不算宿主绑定", () => {
+    const src = `
+      globalThis.sharedThing = 5;
+      function other() { const sharedThing = 1; return sharedThing; }
+      /* @virtualize */
+      function read() { return sharedThing; }
+    `;
+    const { code, diagnostics } = obfuscate(src, {});
+
+    expect(diagnostics.some((d) => d.code === "BYV108")).toBe(false);
+    const { read } = load<{ read: () => number }>(code, "{ read }");
+    expect(read()).toBe(5);
+  });
+
+  it('hostBindings: "off" 回到旧行为：只警告，不拒绝', () => {
+    const src = `
+      function outer(k) {
+        /* @virtualize */
+        function inner(x) { return x + k; }
+        return inner;
+      }
+    `;
+    const { code, diagnostics } = obfuscate(src, { hostBindings: "off" });
+
+    expect(diagnostics.some((d) => d.code === "BYV107")).toBe(true);
+    const { outer } = load<{ outer: (k: number) => (x: number) => number }>(
+      code,
+      "{ outer }",
+    );
+    expect(() => outer(2)(3)).toThrow(ReferenceError);
+  });
+
+  it('hostBindings: "off" 不生成桥接', () => {
+    const src = `
+      const FACTOR = 3;
+      /* @virtualize */
+      function mul(x) { return x * FACTOR; }
+    `;
+    const { code } = obfuscate(src, { hostBindings: "off" });
+    expect(code).not.toContain("__bv_globals");
+  });
+
+  it("用户声明 __bv_globals / __bv_opts 时自动改名", () => {
+    const src = `
+      const __bv_globals = "user-globals";
+      const __bv_opts = "user-opts";
+      const K = 3;
+      /* @virtualize */
+      function f() { return K; }
+    `;
+    const { code } = obfuscate(src, {});
+
+    expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
+    expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
+
+    const api = load<{
+      f: () => number;
+      readGlobals: () => string;
+      readOpts: () => string;
+    }>(
+      code,
+      "{ f, readGlobals: () => __bv_globals, readOpts: () => __bv_opts }",
+    );
+
+    expect(api.f()).toBe(3);
+    expect(api.readGlobals()).toBe("user-globals");
+    expect(api.readOpts()).toBe("user-opts");
+  });
+
+  it("delete 宿主绑定返回 false，且绑定保留", () => {
+    const src = `
+      var K = 3;
+      /* @virtualize */
+      function del() { return delete K; }
+    `;
+    const { code } = obfuscate(src, { sourceType: "script" });
+    const api = load<{ del: () => boolean; read: () => number }>(
+      code,
+      "{ del, read: () => K }",
+    );
+
+    expect(api.del()).toBe(false);
+    expect(api.read()).toBe(3);
+  });
+
+  it("delete 未声明的名字返回 true", () => {
+    const src = `
+      /* @virtualize */
+      function del() { return delete notDeclared_abc; }
+    `;
+    const { code } = obfuscate(src, { sourceType: "script" });
+    const { del } = load<{ del: () => boolean }>(code, "{ del }");
+    expect(del()).toBe(true);
+  });
+
+  it("delete 全局属性返回 true 并真正删除", () => {
+    const src = `
+      globalThis.__bvDeleteProbe = 1;
+      /* @virtualize */
+      function del() { return delete __bvDeleteProbe; }
+    `;
+    const { code } = obfuscate(src, { sourceType: "script" });
+    const { del } = load<{ del: () => boolean }>(code, "{ del }");
+
+    try {
+      expect(del()).toBe(true);
+      expect("__bvDeleteProbe" in globalThis).toBe(false);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__bvDeleteProbe;
+    }
+  });
+
+  it('hostBindings: "error" 遇到宿主绑定引用直接失败', () => {
+    const src = `
+      const FACTOR = 3;
+      /* @virtualize */
+      function mul(x) { return x * FACTOR; }
+    `;
+    expect(() => obfuscate(src, { hostBindings: "error" })).toThrow(
+      /宿主作用域绑定/,
+    );
+  });
+});
+
+/**
+ * 作用域分析边界表：`hit` 表示目标引用的名字确实在某个外层函数作用域里，
+ * `false` 表示同名声明写在目标看不到的作用域（不能误报）。
+ *
+ * 覆盖 `for` 头部声明、`catch` 参数、块级声明、`switch` 分支穿透、类方法参数、
+ * 默认参数里的嵌套函数与类静态块。
+ */
+const SCOPE_CASES: ReadonlyArray<{
+  readonly label: string;
+  readonly hit: boolean;
+  readonly src: string;
+}> = [
+  {
+    label: "for 头部 let：循环体内的目标引用它",
+    hit: true,
+    src: `
+      function outer() {
+        for (let i = 0; i < 3; i++) {
+          /* @virtualize */
+          function inner() { return i; }
+          globalThis.use = inner;
+        }
+      }
+    `,
+  },
+  {
+    label: "for 头部 let：目标在循环外，看不到它",
+    hit: false,
+    src: `
+      function other() {
+        for (let i = 0; i < 1; i++) { globalThis.probe = i; }
+      }
+      /* @virtualize */
+      function read() { return i; }
+    `,
+  },
+  {
+    label: "for 头部 var：提升到外层函数，循环后仍可见",
+    hit: true,
+    src: `
+      function outer() {
+        for (var j = 0; j < 1; j++) {}
+        /* @virtualize */
+        function inner() { return j; }
+        return inner;
+      }
+    `,
+  },
+  {
+    label: "catch 参数：catch 块内的目标引用它",
+    hit: true,
+    src: `
+      function outer() {
+        try { throw 1; } catch (err) {
+          /* @virtualize */
+          function inner() { return err; }
+          globalThis.use = inner;
+        }
+      }
+    `,
+  },
+  {
+    label: "catch 参数：目标在 catch 块外",
+    hit: false,
+    src: `
+      function other() {
+        try { throw 1; } catch (err) { globalThis.probe = err; }
+      }
+      /* @virtualize */
+      function read() { return err; }
+    `,
+  },
+  {
+    label: "块级 let：声明写在目标之后也算可见",
+    hit: true,
+    src: `
+      function outer() {
+        {
+          /* @virtualize */
+          function inner() { return later; }
+          let later = 1;
+          globalThis.use = inner;
+        }
+      }
+    `,
+  },
+  {
+    label: "块级 let：目标在块外，看不到它",
+    hit: false,
+    src: `
+      { let hidden = 1; globalThis.probe = hidden; }
+      /* @virtualize */
+      function read() { return hidden; }
+    `,
+  },
+  {
+    label: "块级 var：隔一层块仍提升到外层函数",
+    hit: true,
+    src: `
+      function outer() {
+        { var hoisted = 1; }
+        /* @virtualize */
+        function inner() { return hoisted; }
+        return inner;
+      }
+    `,
+  },
+  {
+    label: "块级 var：写在别的函数里，不外泄",
+    hit: false,
+    src: `
+      function other() { { var local = 1; } return local; }
+      /* @virtualize */
+      function read() { return local; }
+    `,
+  },
+  {
+    label: "switch 分支穿透：后一个 case 看得到前一个 case 的 let",
+    hit: true,
+    src: `
+      function outer(k) {
+        switch (k) {
+          case 1:
+            let v = 1;
+            break;
+          case 2: {
+            /* @virtualize */
+            function inner() { return v; }
+            globalThis.use = inner;
+          }
+        }
+      }
+    `,
+  },
+  {
+    label: "switch：目标在 switch 外，看不到分支里的 let",
+    hit: false,
+    src: `
+      function other(k) {
+        switch (k) {
+          case 1: { let v = 1; globalThis.probe = v; }
+        }
+      }
+      /* @virtualize */
+      function read() { return v; }
+    `,
+  },
+  {
+    label: "类方法参数：方法内嵌套的目标引用参数",
+    hit: true,
+    src: `
+      class Box {
+        read(p) {
+          /* @virtualize */
+          function inner() { return p; }
+          return inner;
+        }
+      }
+    `,
+  },
+  {
+    label: "类方法参数：方法外的目标看不到它",
+    hit: false,
+    src: `
+      class Box {
+        read(p) { globalThis.probe = p; return p; }
+      }
+      /* @virtualize */
+      function read() { return p; }
+    `,
+  },
+  {
+    label: "默认参数里的嵌套函数：看得到外层函数的参数",
+    hit: true,
+    src: `
+      function outer(a) {
+        function make(b = /* @virtualize */ function deep() { return a + b; }) {
+          return b;
+        }
+        return make;
+      }
+    `,
+  },
+  {
+    label: "默认参数里的嵌套函数：只看得到自己的参数",
+    hit: false,
+    src: `
+      function outer(a = /* @virtualize */ function deep(c) { return c; }) {
+        return a;
+      }
+    `,
+  },
+  {
+    label: "类静态块 var：块内的目标引用它",
+    hit: true,
+    src: `
+      class Box {
+        static {
+          var v = 1;
+          /* @virtualize */
+          function inner() { return v; }
+          globalThis.use = inner;
+        }
+      }
+    `,
+  },
+  {
+    label: "类静态块 var：不外泄到外层函数",
+    hit: false,
+    src: `
+      function outer() {
+        class Box { static { var v = 1; } }
+        /* @virtualize */
+        function inner() { return v; }
+        return inner;
+      }
+    `,
+  },
+];
+
+describe("宿主作用域边界", () => {
+  it.each(SCOPE_CASES)("$label", ({ hit, src }) => {
+    if (hit) {
+      expect(() => obfuscate(src, {})).toThrow(/外层函数作用域内的绑定/);
+      return;
+    }
+    const { diagnostics } = obfuscate(src, {});
+    expect(diagnostics.some((d) => d.code === "BYV108")).toBe(false);
+  });
+});

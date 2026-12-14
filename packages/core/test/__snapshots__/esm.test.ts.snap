@@ -3,7 +3,7 @@
 exports[`ESM 模块边界 > import 绑定通过 __bv_globals 传递给 VM 执行 1`] = `
 "import { createRuntime } from "byteveil/runtime";
 var __bv_globals = Object.create(globalThis);
-__bv_globals["helper"] = helper;
+Object.defineProperty(__bv_globals, "helper", { get: function () { return helper; }, set: function (v) { helper = v; }, configurable: true });
 var __bv_opts={globals:__bv_globals};
 var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAwkBZgkGaGVscGVyCAIBAQEBBAAKQAAAAhEBBQBMAS4CTQ==", __bv_opts);
 
@@ -16,7 +16,7 @@ var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAwkBZgkGaGVscGVyCAIBAQEBBAAKQAAAAh
 
 exports[`ESM 模块边界 > obfuscate 注入导入全局初始化 1`] = `
 "var __bv_globals = Object.create(globalThis);
-__bv_globals["helper"] = helper;
+Object.defineProperty(__bv_globals, "helper", { get: function () { return helper; }, set: function (v) { helper = v; }, configurable: true });
 var __bv_opts={globals:__bv_globals};
 var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAgkBZgkGaGVscGVyAQEBAQQACEAAAAIRAQUATAFN", __bv_opts);
 

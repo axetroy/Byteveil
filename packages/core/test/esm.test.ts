@@ -44,7 +44,8 @@ describe("ESM 模块边界", () => {
 
     // 3. 关键断言：__bv_globals 必须包含导入绑定，供 VM 沙箱查找
     expect(code).toContain("__bv_globals");
-    expect(code).toContain('__bv_globals["helper"] = helper');
+    expect(code).toContain('Object.defineProperty(__bv_globals, "helper"');
+    expect(code).toContain("get: function () { return helper; }");
     expect(code).toContain("createRuntime");
     // 保留原始 import，供编译器解析为外部绑定
     expect(code).toContain('import { helper } from "./h.js"');

@@ -382,6 +382,9 @@ function emitInstruction(
     case "typeof-global":
       builder.typeofGlobal();
       return;
+    case "delete-global":
+      builder.deleteGlobal(instruction.name);
+      return;
     case "to-property-key":
       builder.toPropertyKey();
       return;

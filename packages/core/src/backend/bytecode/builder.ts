@@ -265,6 +265,11 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  deleteGlobal(name: string): this {
+    this.emit(OP.DELETE_GLOBAL);
+    this.emitOperand(this.addConstant(name));
+    return this;
+  }
   setGlobalRef(name: string): this {
     this.emit(OP.SET_GLOBAL_REFERENCE);
     this.emitOperand(this.addConstant(name));

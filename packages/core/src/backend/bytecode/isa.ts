@@ -507,6 +507,14 @@ export const OP = {
    * 检查 → 写回。
    */
   ADD_ACCUMULATE_MUL_LOCAL: 197,
+  /**
+   * 删除全局名（`delete name`，未解析名）：[] → [boolean]。
+   *
+   * 按 ResolveBinding 语义：命中全局词法绑定（本 realm 顶层 `let` / `const` /
+   * `class`，或宿主脚本声明的顶层词法绑定）时引用基是环境记录，[[Delete]] 返回
+   * false；否则对全局对象做属性删除，返回删除结果。
+   */
+  DELETE_GLOBAL: 198,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -514,7 +522,7 @@ export type Opcode = (typeof OP)[keyof typeof OP];
 /**
  * 编号 → 名称的反查表：名字只写在 `OP` 的键上，这里一次性展开。
  *
- * 只在编译器 / 工具侧构建（模块加载时遍历 197 个键），运行时不引用本模块。
+ * 只在编译器 / 工具侧构建（模块加载时遍历 198 个键），运行时不引用本模块。
  */
 const NAME_BY_ID: (string | undefined)[] = [];
 for (const [name, id] of Object.entries(OP)) NAME_BY_ID[id] = name;

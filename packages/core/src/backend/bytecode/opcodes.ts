@@ -5,7 +5,7 @@
  * 语义字符串**：数组下标即逻辑编号，元素是 `LAYOUT_*` 数字。名字、特性归属、
  * 反汇编用的文字标签都在 `isa.ts`——那个模块只服务编译器与工具，不进运行时包。
  *
- * 为什么分成两层：整个 ISA 元数据（197 条 name/operand/owner 字符串）约 34 KB，
+ * 为什么分成两层：整个 ISA 元数据（198 条 name/operand/owner 字符串）约 34 KB，
  * 原先因为 `decoder` 需要「这条指令多长、跳转目标在哪」而被整包拖进运行时。
  * 运行时真正需要的只有「长度 + 跳转形状」，用一张紧凑的布局表就够了。
  * 分层后 `scripts/check-runtime-strings.mjs` 会守住这条边界（运行时包里不允许
@@ -248,6 +248,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 195 INC_CMP_LESS_EQUAL_LOCALS_SHORT */ LAYOUT_SLOT2_TARGET_I8,
   /* 196 INC_CMP_LESS_EQUAL_LOCALS      */ LAYOUT_SLOT2_TARGET,
   /* 197 ADD_ACCUMULATE_MUL_LOCAL       */ LAYOUT_SLOT3,
+  /* 198 DELETE_GLOBAL                  */ LAYOUT_NAME,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

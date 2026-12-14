@@ -258,6 +258,13 @@ export type IRInstruction =
   | { readonly op: "load-import-meta" }
   | { readonly op: "dynamic-import"; readonly argc: number }
   | { readonly op: "typeof-global" }
+  /**
+   * `delete name`（未解析名）：[] → [boolean]。
+   *
+   * 不能编译成 `delete globalThis[name]`：命中全局词法绑定时原生解析到绑定、返回
+   * false，而全局对象上并没有同名属性，属性删除会错成 true。
+   */
+  | { readonly op: "delete-global"; readonly name: string }
   | { readonly op: "to-property-key" }
   /** 栈 [base, key] → [propertyKey]：先检查 base 非空，再转换并缓存键。 */
   | { readonly op: "prepare-ref-key" }

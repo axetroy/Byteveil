@@ -325,9 +325,15 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           }
         }
         const name = String(field(argument, "name"));
-        this.emit({ op: "load-global", name: "globalThis" });
-        this.emit({ op: "push-const", value: name });
-        this.emit({ op: "delete" });
+        // 宿主作用域里的声明不是可删除属性：原生解析到绑定，[[Delete]] 返回 false。
+        // 这些名字也不在 globalThis 上，走属性删除会错成 true。
+        if (this.hostBindings?.has(name)) {
+          this.emit({ op: "push-const", value: false });
+          return;
+        }
+        // 交给运行时按 ResolveBinding 语义判断：命中realm / 宿主的全局词法绑定
+        // 时删除失败（false），否则才对全局对象做属性删除。
+        this.emit({ op: "delete-global", name });
         return;
       }
       this.compileExpression(argument);

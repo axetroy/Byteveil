@@ -75,6 +75,14 @@ export abstract class BuilderBase {
   constructor(
     protected readonly analyzed: AnalyzedFunction,
     protected readonly fn: FunctionLikeNode,
+    /**
+     * 目标函数树之外、但同属宿主作用域的声明名（模块顶层绑定）。
+     *
+     * 只用于还原「裸标识符 delete」的返回值：原生会解析到那个绑定，[[Delete]]
+     * 返回 false；而这些名字在 VM 侧并不存在于 globalThis 上，按属性删除会得到
+     * 相反的 true。
+     */
+    protected readonly hostBindings?: ReadonlySet<string>,
   ) {
     this.nextSlot = analyzed.params.length + analyzed.locals.length;
     this.current = this.newBlock();

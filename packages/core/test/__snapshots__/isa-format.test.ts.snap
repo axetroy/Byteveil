@@ -198,5 +198,6 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 194 INC_CMP_LESS_THAN_LOCALS slot,slot,target
 195 INC_CMP_LESS_EQUAL_LOCALS_SHORT slot,slot,target:i8
 196 INC_CMP_LESS_EQUAL_LOCALS slot,slot,target
-197 ADD_ACCUMULATE_MUL_LOCAL slot,slot,slot"
+197 ADD_ACCUMULATE_MUL_LOCAL slot,slot,slot
+198 DELETE_GLOBAL name"
 `;
