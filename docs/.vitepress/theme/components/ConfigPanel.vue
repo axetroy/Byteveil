@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+type HostBindingMode = "bridge" | "off" | "error";
+
 interface Labels {
   seed: string;
   fallback: string;
+  hostBindings: string;
   functionName: string;
   functionNamePlaceholder: string;
   sourceType: string;
@@ -27,6 +30,7 @@ interface Emits {
   (e: "update:selectedExample", value: string): void;
   (e: "update:sourceType", value: "module" | "script"): void;
   (e: "update:outputFormat", value: "iife" | "module"): void;
+  (e: "update:hostBindings", value: HostBindingMode): void;
   (e: "update:fallbackNative", value: boolean): void;
   (e: "update:compression", value: boolean): void;
   (e: "update:constantPoolShuffle", value: boolean): void;
@@ -45,6 +49,7 @@ const props = defineProps<{
   sourceType: "module" | "script";
   outputFormat: "iife" | "module";
   fallbackNative: boolean;
+  hostBindings: HostBindingMode;
   compression: boolean;
   constantPoolShuffle: boolean;
   inlineRuntime: boolean;
@@ -140,6 +145,23 @@ const selectedExampleLabel = computed(
         >
           <option value="iife">iife</option>
           <option value="module">module</option>
+        </select>
+      </label>
+      <label class="bv-pg-field">
+        <span>{{ labels.hostBindings }}</span>
+        <select
+          :value="hostBindings"
+          @change="
+            $emit(
+              'update:hostBindings',
+              ($event.target as HTMLSelectElement).value as
+                'bridge' | 'off' | 'error',
+            )
+          "
+        >
+          <option value="bridge">bridge</option>
+          <option value="off">off</option>
+          <option value="error">error</option>
         </select>
       </label>
       <label class="bv-pg-check">

@@ -54,6 +54,7 @@ const labels = computed(() =>
     ? {
         seed: "随机种子",
         fallback: "无法编译时保留原生",
+        hostBindings: "宿主绑定",
         functionName: "函数名（可选）",
         functionNamePlaceholder: "留空则使用注释",
         sourceType: "源类型",
@@ -126,6 +127,7 @@ const labels = computed(() =>
           recursion: "递归（斐波那契）",
           unsupported: "不支持语法（with 语句）",
           class: "类与私有字段",
+          host: "宿主绑定桥接（模块顶层 const）",
           esm: "ESM 导入与导出",
         },
         unsavedChanges: "您有未保存的更改，确定要切换示例吗？",
@@ -133,6 +135,7 @@ const labels = computed(() =>
     : {
         seed: "Seed",
         fallback: "Keep native when a function cannot compile",
+        hostBindings: "Host bindings",
         functionName: "Function name (optional)",
         functionNamePlaceholder: "empty = use directives",
         sourceType: "Source type",
@@ -208,6 +211,7 @@ const labels = computed(() =>
           recursion: "Recursion (Fibonacci)",
           unsupported: "Unsupported syntax (with statement)",
           class: "Class & private fields",
+          host: "Host binding bridge (module-level const)",
           esm: "ESM import & export",
         },
         unsavedChanges:
@@ -410,13 +414,29 @@ const p = new Point(3, 4);
 console.log("p.distance() =", p.distance());`,
   },
   {
+    name: "host",
+    desc: labels.value.examples.host,
+    code: `// Module-level bindings: the bridge reads and writes them live.
+const RATE = 3;
+let calls = 0;
+
+/* @virtualize */
+function scale(n) {
+  calls += 1;
+  return n * RATE;
+}
+
+console.log("scale(4) =", scale(4));
+console.log("calls =", calls);`,
+  },
+  {
     name: "esm",
     desc: labels.value.examples.esm,
     code: `// @virtualize
 import { add } from "./math.js";
 import { PI } from "./constants.js";
 
-function circleArea(radius: number) {
+function circleArea(radius) {
   return PI * add(radius, radius);
 }
 
@@ -477,6 +497,7 @@ const error = ref("");
 const diagnostics = ref<DiagnosticLike[]>([]);
 const seed = ref(2026);
 const fallbackNative = ref(true);
+const hostBindings = ref<"bridge" | "off" | "error">("bridge");
 const functionName = ref("");
 const sourceType = ref<"module" | "script">("module");
 const outputFormat = ref<"module" | "iife">("module");
@@ -632,8 +653,12 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
   };
 
   /** 包装 createRuntime，在 VM 调用边界记录调用栈帧（仅 Playground 演示用）。 */
-  const tracedCreateRuntime = (bytes: Uint8Array) => {
-    const rt = createRuntimeFn!(bytes);
+  // 必须把 options 原样传下去：产物靠它拿到宿主绑定桥接用的 globals 对象。
+  const tracedCreateRuntime = (
+    bytes: Uint8Array,
+    options?: Record<string, unknown>,
+  ) => {
+    const rt = createRuntimeFn!(bytes, options);
     const originalCall = rt.call.bind(rt);
     rt.call = (id: number, args: unknown[], thisArg?: unknown) => {
       const name = `f${id}`;
@@ -752,6 +777,12 @@ function loadStateFromHash(): void {
         (params.get("format") as "module" | "iife") ?? "module";
     if (params.has("fallback"))
       fallbackNative.value = params.get("fallback") === "1";
+    if (params.has("hostBindings"))
+      hostBindings.value =
+        params.get("hostBindings") === "off" ||
+        params.get("hostBindings") === "error"
+          ? (params.get("hostBindings") as "off" | "error")
+          : "bridge";
     if (params.has("compression"))
       compression.value = params.get("compression") === "1";
     if (params.has("constantPool"))
@@ -773,6 +804,7 @@ function saveStateToHash(): void {
   params.set("sourceType", sourceType.value);
   params.set("format", outputFormat.value);
   params.set("fallback", fallbackNative.value ? "1" : "0");
+  params.set("hostBindings", hostBindings.value);
   params.set("compression", compression.value ? "1" : "0");
   params.set("constantPool", constantPoolShuffle.value ? "1" : "0");
   params.set("inlineRuntime", inlineRuntime.value ? "1" : "0");
@@ -852,6 +884,7 @@ async function compileProduct() {
   return obfuscateFn(source.value, {
     format: outputFormat.value,
     fallback: fallbackNative.value ? "native" : "error",
+    hostBindings: hostBindings.value,
     seed: Number(seed.value) || 0,
     sourceType: sourceType.value,
     functionName: functionName.value.trim() || undefined,
@@ -1398,6 +1431,7 @@ onMounted(() => {
       v-model:sourceType="sourceType"
       v-model:outputFormat="outputFormat"
       v-model:fallbackNative="fallbackNative"
+      v-model:hostBindings="hostBindings"
       v-model:compression="compression"
       v-model:constantPoolShuffle="constantPoolShuffle"
       v-model:inlineRuntime="inlineRuntime"
