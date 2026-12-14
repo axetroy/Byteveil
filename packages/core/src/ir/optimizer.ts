@@ -339,6 +339,35 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local2 target first; load-local second; binary *; binary +;
+      // store-local target` → `accum-local-mul target first second`
+      //
+      // `s += i * j` 的固定形状：两个乘法操作数 + 一次加法 + 回写，原本 5 条
+      // 指令（LOAD_LOCAL_PAIR 5B + LOAD_LOCAL 3B + BINARY 1B + BINARY 1B +
+      // STORE_LOCAL 3B = 13B，五次分发）合成一条 7B 指令，少四次分发且
+      // 中间值不入栈。运行时顺序照搬展开：读三槽 TDZ → 乘法（可能 valueOf）→
+      // 加法 → target 槽检查 → 写回。
+      if (
+        current.op === "load-local2" &&
+        next?.op === "load-local" &&
+        third?.op === "binary" &&
+        third.operator === "*" &&
+        fourth?.op === "binary" &&
+        fourth.operator === "+" &&
+        fifth?.op === "store-local" &&
+        fifth.binding === current.first
+      ) {
+        output.push({
+          op: "accum-local-mul",
+          target: current.first,
+          first: current.second,
+          second: next.binding,
+        });
+        i += 4;
+        changed = true;
+        continue;
+      }
+
       if (
         (current.op === "add-locals" ||
           current.op === "sub-locals" ||

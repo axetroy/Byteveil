@@ -2577,6 +2577,41 @@ function step(vm: ExecState): boolean {
           }
           break;
         }
+        case 197: {
+          // ADD_ACCUMULATE_MUL_LOCAL：`target = target + first * second`，由
+          // `load-local2 target first; load-local second; binary *; binary +;
+          // store-local target` 融合而来（matMul 等内环固定形状）。
+          // 运行时顺序与展开逐项一致：读三槽（TDZ）→ 乘法（可能触发 valueOf）→
+          // 加法 → target 的 constant / fnNameBinding / tdz 检查 → 写回。
+          const ca197 = frame.environment[r.readOperand()]!;
+          const cb197 = frame.environment[r.readOperand()]!;
+          const cc197 = frame.environment[r.readOperand()]!;
+          if (!ca197.initialized || !cb197.initialized || !cc197.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next197 =
+            (ca197.value as number) +
+            (cb197.value as number) * (cc197.value as number);
+          if (ca197.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca197.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca197.tdz === true && !ca197.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca197.value = next197;
+          ca197.initialized = true;
+          break;
+        }
         case 189: {
           // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
           // 自增部分与

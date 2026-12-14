@@ -463,6 +463,14 @@ export class BytecodeBuilder {
     this.emitOperand(index);
     return this;
   }
+  /** 索引元素累加乘法：`target = target + first * second`（三槽操作数）。 */
+  accumLocalMul(target: number, first: number, second: number): this {
+    this.emit(OP.ADD_ACCUMULATE_MUL_LOCAL);
+    this.emitOperand(target);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    return this;
+  }
   loadTemplateCache(site: number): this {
     this.emit(OP.LOAD_TEMPLATE_CACHE);
     this.emitOperand(this.addConstant(site));

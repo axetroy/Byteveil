@@ -497,6 +497,16 @@ export const OP = {
   INC_CMP_LESS_THAN_LOCALS: 194,
   INC_CMP_LESS_EQUAL_LOCALS_SHORT: 195,
   INC_CMP_LESS_EQUAL_LOCALS: 196,
+  /**
+   * 索引元素累加乘法：`[op][target][first][second]`，把
+   * `LOAD_LOCAL_PAIR t f; LOAD_LOCAL s; BINARY *; BINARY +; STORE_LOCAL t`
+   * 合成一条。即 `t = t + f * s`（matMul 等内环的固定形状）。
+   *
+   * 运行时顺序照搬展开：读三槽（TDZ）→ 计算 first * second（可能触发
+   * 用户 valueOf）→ target + 结果 → target 的 constant / fnNameBinding / tdz
+   * 检查 → 写回。
+   */
+  ADD_ACCUMULATE_MUL_LOCAL: 197,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

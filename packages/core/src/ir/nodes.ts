@@ -316,6 +316,20 @@ export type IRInstruction =
       readonly index: BindingId;
       readonly operator: AccumOperator;
     }
+  /**
+   * 索引元素累加乘法：`target = target + first * second`，无栈效应。
+   *
+   * 由 `load-local2 target first; load-local second; binary *; binary +;
+   * store-local target` 融合而来（`s += i * j` 的固定形状，如 matMul）。
+   * 运行时顺序与展开一致：读三个槽（TDZ）→ 乘法（可能触发 valueOf）→
+   * 加法 → target 的 constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  | {
+      readonly op: "accum-local-mul";
+      readonly target: BindingId;
+      readonly first: BindingId;
+      readonly second: BindingId;
+    }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
   | { readonly op: "make-template-object" }

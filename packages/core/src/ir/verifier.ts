@@ -70,6 +70,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-local":
     case "accum-const-local":
     case "accum-local-index-local":
+    case "accum-local-mul":
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "cmp-branch":
     case "cmp-local-prop-const":
