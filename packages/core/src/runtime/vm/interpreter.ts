@@ -2223,7 +2223,15 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 5: {
-          const c3 = frame.environment[r.readOperand()]!;
+          let idx5: number;
+          if (r.operandWidth === 2) {
+            const pos5 = r.pos;
+            r.pos = pos5 + 2;
+            idx5 = r.bytes[pos5]! | (r.bytes[pos5 + 1]! << 8);
+          } else {
+            idx5 = r.readOperand();
+          }
+          const c3 = frame.environment[idx5]!;
           if (!c3.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2233,7 +2241,15 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 6: {
-          const c4 = frame.environment[r.readOperand()]!;
+          let idx6: number;
+          if (r.operandWidth === 2) {
+            const pos6 = r.pos;
+            r.pos = pos6 + 2;
+            idx6 = r.bytes[pos6]! | (r.bytes[pos6 + 1]! << 8);
+          } else {
+            idx6 = r.readOperand();
+          }
+          const c4 = frame.environment[idx6]!;
           if (c4.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -2350,14 +2366,18 @@ function step(vm: ExecState): boolean {
         }
         case 74: {
           // 注意求值顺序：偏移是相对「操作数结束位置」的，必须先读操作数
-          // （readU8 内部已推进 pos）再取 r.pos；写成 r.pos + readU8() 会让
+          // readU8 内部已推进 pos，再取 r.pos；写成 r.pos + readU8() 会让
           // 左操作数在推进前求值，导致目标少 1 字节。
-          const rel74 = (r.readU8() << 24) >> 24;
+          const pos74 = r.pos;
+          r.pos = pos74 + 1;
+          const rel74 = (r.bytes[pos74]! << 24) >> 24;
           r.pos = r.pos + rel74;
           break;
         }
         case 75: {
-          const rel75 = (r.readU8() << 24) >> 24;
+          const pos75 = r.pos;
+          r.pos = pos75 + 1;
+          const rel75 = (r.bytes[pos75]! << 24) >> 24;
           const sp75 = frame.sp;
           if (sp75 < 1) throw new Error("Byteveil VM: operand stack underflow");
           if (!frame.stack[sp75 - 1]) r.pos = r.pos + rel75;
@@ -2461,8 +2481,15 @@ function step(vm: ExecState): boolean {
         case 193: {
           // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
           // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
-          const slot18 = r.readOperand();
-          const cell18 = frame.environment[slot18]!;
+          let slotIdx193: number;
+          if (r.operandWidth === 2) {
+            const pos193a = r.pos;
+            r.pos = pos193a + 2;
+            slotIdx193 = r.bytes[pos193a]! | (r.bytes[pos193a + 1]! << 8);
+          } else {
+            slotIdx193 = r.readOperand();
+          }
+          const cell18 = frame.environment[slotIdx193]!;
           if (!cell18.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
@@ -2485,13 +2512,23 @@ function step(vm: ExecState): boolean {
               typeof numeric18 === "bigint" ? numeric18 + 1n : numeric18 + 1;
             cell18.initialized = true;
           }
-          const second18 = frame.environment[r.readOperand()]!;
+          let secondIdx193: number;
+          if (r.operandWidth === 2) {
+            const pos193b = r.pos;
+            r.pos = pos193b + 2;
+            secondIdx193 = r.bytes[pos193b]! | (r.bytes[pos193b + 1]! << 8);
+          } else {
+            secondIdx193 = r.readOperand();
+          }
+          const second18 = frame.environment[secondIdx193]!;
           if (!second18.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel18 = (r.readU8() << 24) >> 24;
+          const pos193c = r.pos;
+          r.pos = pos193c + 1;
+          const rel18 = (r.bytes[pos193c]! << 24) >> 24;
           if (!((cell18.value as number) < (second18.value as number))) {
             r.pos = r.pos + rel18;
           }
@@ -2805,14 +2842,28 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 139: {
-          const first183 = frame.environment[r.readOperand()]!;
-          const second183 = frame.environment[r.readOperand()]!;
+          let firstIdx139: number, secondIdx139: number;
+          if (r.operandWidth === 2) {
+            const pos139a = r.pos;
+            r.pos = pos139a + 2;
+            firstIdx139 = r.bytes[pos139a]! | (r.bytes[pos139a + 1]! << 8);
+            const pos139b = r.pos;
+            r.pos = pos139b + 2;
+            secondIdx139 = r.bytes[pos139b]! | (r.bytes[pos139b + 1]! << 8);
+          } else {
+            firstIdx139 = r.readOperand();
+            secondIdx139 = r.readOperand();
+          }
+          const first183 = frame.environment[firstIdx139]!;
+          const second183 = frame.environment[secondIdx139]!;
           if (!first183.initialized || !second183.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel183 = (r.readU8() << 24) >> 24;
+          const pos139c = r.pos;
+          r.pos = pos139c + 1;
+          const rel183 = (r.bytes[pos139c]! << 24) >> 24;
           if (!((first183.value as number) < (second183.value as number)))
             r.pos = r.pos + rel183;
           break;
@@ -3717,10 +3768,20 @@ function step(vm: ExecState): boolean {
           return false;
         }
         case 8: {
-          const a8 = r.readOperand();
-          const b8 = r.readOperand();
-          const ca8 = frame.environment[a8]!;
-          const cb8 = frame.environment[b8]!;
+          let a8b: number, b8b: number;
+          if (r.operandWidth === 2) {
+            const pos8a = r.pos;
+            r.pos = pos8a + 2;
+            a8b = r.bytes[pos8a]! | (r.bytes[pos8a + 1]! << 8);
+            const pos8b = r.pos;
+            r.pos = pos8b + 2;
+            b8b = r.bytes[pos8b]! | (r.bytes[pos8b + 1]! << 8);
+          } else {
+            a8b = r.readOperand();
+            b8b = r.readOperand();
+          }
+          const ca8 = frame.environment[a8b]!;
+          const cb8 = frame.environment[b8b]!;
           if (!ca8.initialized || !cb8.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
