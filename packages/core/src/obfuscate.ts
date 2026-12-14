@@ -1034,7 +1034,9 @@ export function obfuscate(
   // 如果有，就不自动插入 import { createRuntime }，避免与源码中的
   // 同名导入冲突。用户需要自己处理 createRuntime 的导入和 __byteveil
   // 变量的初始化。
-  const hasCreateRuntimeBinding = usedNames.has("createRuntime");
+  // 这里只能看顶层声明：`usedNames` 还包含未声明的全局引用，若拿它判断，
+  // 源码只是引用宿主提供的 createRuntime 就会跳过初始化，产物直接跑不起来。
+  const hasCreateRuntimeBinding = hostBindingNames.has("createRuntime");
   // inlineRuntime 时产物自包含运行时，不再写入外部 import；
   // 运行时源码会直接前置到产物中，createRuntime 由产物自身定义。
   const importLine =

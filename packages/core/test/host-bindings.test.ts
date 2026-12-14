@@ -312,6 +312,56 @@ describe("宿主绑定桥接", () => {
     }
   });
 
+  it("源码只引用全局 createRuntime 时仍注入 import 与初始化", () => {
+    const src = `
+      const K = 3;
+      /* @virtualize */
+      function f() { return K; }
+      const probe = createRuntime;
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      emitRuntimeImport: true,
+    });
+
+    expect(code).toContain('import { createRuntime } from "byteveil/runtime";');
+    expect(code).toContain("var __byteveil=createRuntime(");
+    expect(code).not.toContain("用户需要自行提供 createRuntime");
+  });
+
+  it("引用全局 createRuntime 时产物仍可执行", () => {
+    const src = `
+      const K = 3;
+      /* @virtualize */
+      function f() { return K; }
+      const RuntimeRef = createRuntime;
+    `;
+    const { code } = obfuscate(src, {});
+    const api = load<{ f: () => number; RuntimeRef: unknown }>(
+      code,
+      "{ f, RuntimeRef }",
+    );
+
+    expect(api.f()).toBe(3);
+    expect(typeof api.RuntimeRef).toBe("function");
+  });
+
+  it("源码自己声明 createRuntime 时不注入 import 与初始化", () => {
+    const src = `
+      function createRuntime() { return { run: () => 1 }; }
+      const K = 3;
+      /* @virtualize */
+      function f() { return K; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      emitRuntimeImport: true,
+    });
+
+    expect(code).not.toContain("import { createRuntime }");
+    expect(code).toContain("用户需要自行提供 createRuntime");
+  });
+
   it("delete 宿主绑定返回 false，且绑定保留", () => {
     const src = `
       var K = 3;
