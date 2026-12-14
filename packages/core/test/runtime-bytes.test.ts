@@ -138,7 +138,16 @@ describe("内联运行时 (runtime: inline)", () => {
       obfuscate(source, {
         runtime: { mode: "inline", source: "export const x = 1;\n" },
       }),
-    ).toThrow(/without export statements/);
+    ).toThrow(/without import\/export statements/);
+  });
+
+  it("字符串里的 export 字样不会被误判", () => {
+    const runtimeSource = `function createRuntime(){ return { call: () => "export const x" }; }\n`;
+    expect(() =>
+      obfuscate(source, {
+        runtime: { mode: "inline", source: runtimeSource },
+      }),
+    ).not.toThrow();
   });
 
   it("前置运行时源码，不再写入外部 import，createRuntime 由产物自身定义", () => {

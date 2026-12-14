@@ -393,6 +393,20 @@ export function obfuscate(
   source: string,
   options: ObfuscateOptions = {},
 ): ObfuscateResult {
+  // 选项组合先校验：不合法的组合不必等到编译完才发现。
+  const format = options.format ?? "module";
+  const runtime: RuntimeOutput = options.runtime ?? { mode: "none" };
+  if (runtime.mode === "import" && format !== "module") {
+    throw new Error(
+      'byteveil: runtime mode "import" requires format=module (imports are not valid in iife/script)',
+    );
+  }
+  if (runtime.mode === "inline" && typeof runtime.source !== "string") {
+    throw new Error(
+      'byteveil: runtime mode "inline" requires a runtime source string (bundled runtime script)',
+    );
+  }
+
   const parseOptions: ParseOptions = {
     sourceType: options.sourceType ?? "module",
     ecmaVersion: options.ecmaVersion ?? "latest",
@@ -642,14 +656,6 @@ export function obfuscate(
     );
   }
 
-  const format = options.format ?? "module";
-  const runtime: RuntimeOutput = options.runtime ?? { mode: "none" };
-  if (runtime.mode === "import" && format !== "module") {
-    throw new Error(
-      'byteveil: runtime mode "import" requires format=module (imports are not valid in iife/script)',
-    );
-  }
-
   // 源码中是否已有 createRuntime 绑定（导入或变量声明）。
   // 如果有，就不自动插入 import { createRuntime }，避免与源码中的
   // 同名导入冲突。用户需要自己处理 createRuntime 的导入和 __byteveil
@@ -709,23 +715,23 @@ export function obfuscate(
   let inlinePrefix = "";
   let createRuntimeRef = runtimeFactory;
   if (runtime.mode === "inline") {
-    // 类型上必填，但 JS 调用方仍可能漏传，这里守一道。
-    if (typeof runtime.source !== "string") {
-      throw new Error(
-        'byteveil: runtime mode "inline" requires a runtime source string (bundled runtime script)',
-      );
-    }
     // 运行时源码包含顶层声明（如 VM 执行器 `run`），直接前置会与产物中
     // 生成的包装函数同名并导致覆盖 / 递归。将运行时封装在独立作用域中，
     // 只把 createRuntime 暴露到产物作用域，避免名称冲突。
     // 这个变量也声明在用户模块里：源码引用同名全局时同样要避让。
     createRuntimeRef = reserveName("__bv_createRuntime", usedNames);
-    // 运行时会被包进函数体，ESM 的 export 在那里是非法语法。以前在消费端按行
-    // 剔除，遇到字符串或注释里的同形内容会误伤，现在要求上游交出脚本形态
-    // （`scripts/runtime-bundle.mjs` 已按 `format: "iife"` 打包）。
-    if (/^\s*export\b/m.test(runtime.source)) {
+    // 运行时会被包进函数体，ESM 的 import / export 在那里是非法语法。
+    // 按脚本语法实际解析一次：字符串里出现同形文本不会误判。
+    try {
+      new AcornParserAdapter().parse(runtime.source, {
+        sourceType: "script",
+        ecmaVersion: "latest",
+        preserveComments: false,
+      });
+    } catch (cause) {
       throw new Error(
-        'byteveil: runtime mode "inline" requires a script without export statements (bundle it with format: "iife")',
+        'byteveil: runtime mode "inline" requires a script without import/export statements (bundle it with format: "iife")',
+        { cause },
       );
     }
     inlinePrefix = `${inlineRuntimeOpen(createRuntimeRef)}${runtime.source}${INLINE_RUNTIME_CLOSE}\n`;

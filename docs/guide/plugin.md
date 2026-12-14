@@ -108,7 +108,7 @@ byteveilPlugin({ selection: "auto" });
 | `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定                       |
 | `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                               |
 | `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                        |
-| `runtimeSpecifier`                | `"byteveil/runtime"`      | 覆盖按特性自动组合的运行时入口                                       |
+| `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                                   |
 | `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                             |
 | `include`                         | `[/\.(m?js)$/]`           | 参与虚拟化的模块 id                                                  |
 | `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                        |

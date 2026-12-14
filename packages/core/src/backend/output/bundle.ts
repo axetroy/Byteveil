@@ -57,8 +57,8 @@ const INLINE_RUNTIME_OPEN_TAIL = "=(function(){\n";
  * 内嵌运行时包装的**开边界**：`runtime: { mode: "inline" }` 时产物头部的 IIFE 开头。
  *
  * 与 {@link INLINE_RUNTIME_CLOSE} 一起由 `obfuscate()` 拼接，也供展示层（文档站
- * Playground）定位折叠。放在这里是为了让**产者与消费者共用一份形状**：运行时源码
- * 压缩后只剩这两处固定换行可以锚定，各自写一份正则必然漂。
+ * Playground）定位折叠。放在这里是为了让**产者与消费者共用一份形状**：压缩后的
+ * 运行时只剩这两处固定换行与产物标记可以锚定，各自写一份正则必然漂。
  */
 export function inlineRuntimeOpen(name: string): string {
   return `var ${name}${INLINE_RUNTIME_OPEN_TAIL}`;

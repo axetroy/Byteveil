@@ -108,7 +108,7 @@ The plugin always injects the complete `byteveil/runtime`: the core interpreter 
 | `seed`                            | `undefined` (equivalent to `0`) | Drives opcode numbering and constant-pool shuffling; the same seed yields stable output                         |
 | `compression`                     | `false`                         | LZSS-compress the payload, only when it actually gets smaller                                                   |
 | `functionName`                    | `undefined`                     | Only process functions with that name; takes precedence over `@virtualize`                                      |
-| `runtimeSpecifier`                | `"byteveil/runtime"`            | Override the feature-based runtime entry selection                                                              |
+| `runtimeSpecifier`                | `"byteveil/runtime"`            | Runtime module specifier used for the injected import                                                           |
 | `obfuscation.constantPoolShuffle` | `false`                         | Shuffle the constant pool together with `seed`                                                                  |
 | `include`                         | `[/\.(m?js)$/]`                 | Module ids to virtualize                                                                                        |
 | `exclude`                         | `[/node_modules/]`              | Module ids to skip                                                                                              |
