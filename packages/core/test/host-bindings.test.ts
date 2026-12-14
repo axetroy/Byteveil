@@ -325,7 +325,7 @@ describe("宿主绑定桥接", () => {
       `;
       const { code } = obfuscate(src, {
         format: "module",
-        emitRuntimeImport: true,
+        runtime: { mode: "import" },
       });
 
       expect(code).toContain(
@@ -399,7 +399,7 @@ describe("宿主绑定桥接", () => {
     `;
     const { code } = obfuscate(src, {
       format: "module",
-      emitRuntimeImport: true,
+      runtime: { mode: "import" },
     });
 
     expect(code).not.toContain("import { createRuntime }");
@@ -824,8 +824,10 @@ describe("宿主绑定：补充场景", () => {
     `;
     const { code } = obfuscate(src, {
       format: "module",
-      inlineRuntime: true,
-      runtimeSource: "function createRuntime(){ return { call: () => 0 }; }\n",
+      runtime: {
+        mode: "inline",
+        source: "function createRuntime(){ return { call: () => 0 }; }\n",
+      },
     });
 
     // 桥接代码必须在内嵌运行时外壳之后：被包进外层就会拿不到模块作用域的绑定。

@@ -88,7 +88,7 @@ export function createProgram(): Command {
           aggregate,
           hostBindings,
           // 运行时不再内嵌：module 产物自带 import，交给使用方打包器解析。
-          emitRuntimeImport: format === "module",
+          runtime: { mode: format === "module" ? "import" : "none" },
         });
         if (format === "iife") {
           process.stderr.write(

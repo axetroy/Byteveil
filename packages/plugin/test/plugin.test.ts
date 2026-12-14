@@ -382,8 +382,8 @@ describe("byteveil 插件：配置类型", () => {
   it("由插件接管的字段不属于插件配置", () => {
     // 运行时 import 与内联源码由插件处理，编程式字段也不适用于构建插件；
     // 这些字段被 Omit 掉，传入应当是类型错误而不是静默忽略。
-    // @ts-expect-error inlineRuntime 由插件接管
-    const inline: ByteveilPluginOptions = { inlineRuntime: true };
+    // @ts-expect-error runtime 由插件接管
+    const inline: ByteveilPluginOptions = { runtime: { mode: "none" } };
     // @ts-expect-error bytecode 只用于编程式调用
     const bytecode: ByteveilPluginOptions = { bytecode: new Uint8Array() };
 

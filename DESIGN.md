@@ -1022,7 +1022,7 @@ Runtime
 - 使用方（或其构建插件）`import { createRuntime } from "byteveil/runtime"`；
   `obfuscate()` 产物**不内嵌运行时**，只引用 `createRuntime`。
 - Vite / Rollup / Webpack 插件会自动在模块顶部插入该 import；也可用
-  `emitRuntimeImport: true` 让 `obfuscate()` 直接写入 import（需 `format: "module"`）。
+  `runtime: { mode: "import" }` 让 `obfuscate()` 直接写入 import（需 `format: "module"`）。
 - 运行时输入可以是 `Uint8Array` 字节码容器，也可以是产物中的 base64 字符串；
   base64 只影响传输层，解码后仍走同一容器与指令校验。
 - Opcode 随机化种子写入容器头部，`createRuntime(bytes)` 自描述、无需额外参数。
@@ -1031,10 +1031,10 @@ Runtime
 
 ### 11.1.2 内嵌运行时：文档站与导出产物共用一份 min 产物
 
-`inlineRuntime: true` 时产物自包含（把打包好的运行时前置进产物）。这份文本有两个
+`runtime: { mode: "inline" }` 时产物自包含（把打包好的运行时前置进产物）。这份文本有两个
 消费方，且**想要同一样东西：越小越好、不需要人读**：
 
-1. 文档站 Playground 以 `?raw` 引入 `runtime-inline.js`，作为 `runtimeSource` 传给
+1. 文档站 Playground 以 `?raw` 引入 `runtime-inline.js`，作为 `runtime.source` 传给
    `obfuscate()`；
 2. 于是它同时就是用户导出产物里内嵌的那段运行时。
 

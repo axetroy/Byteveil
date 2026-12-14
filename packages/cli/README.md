@@ -37,7 +37,7 @@ import { obfuscate } from "byteveil";
 
 const { code } = obfuscate(source, {
   format: "module",
-  emitRuntimeImport: true,
+  runtime: { mode: "import" },
   fallback: "native",
 });
 ```

@@ -213,7 +213,7 @@ function f() { return 1; }
 console.log(f());`;
     const { code } = obfuscate(src, {
       format: "module",
-      emitRuntimeImport: true,
+      runtime: { mode: "import" },
     });
 
     // 产物中不应自动生成 __byteveil = createRuntime(...) 行，由用户自己处理

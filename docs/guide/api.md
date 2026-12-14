@@ -22,7 +22,7 @@ import { obfuscate } from "byteveil";
 
 const { code, diagnostics } = obfuscate(source, {
   format: "module",
-  emitRuntimeImport: true,
+  runtime: { mode: "import" },
   functionName: "checksum",
   seed: 2026,
   fallback: "native",
@@ -32,21 +32,20 @@ const { code, diagnostics } = obfuscate(source, {
 
 ### 选项
 
-| 选项                              | 默认值               | 说明                                                          |
-| --------------------------------- | -------------------- | ------------------------------------------------------------- |
-| `sourceType`                      | `"module"`           | `"script"` 或 `"module"`                                      |
-| `ecmaVersion`                     | `"latest"`           | 传给解析器的 ECMAScript 版本                                  |
-| `functionName`                    | —                    | 只虚拟化指定名称的函数                                        |
-| `format`                          | `"module"`           | 输出格式：`"module"` 或 `"iife"`                              |
-| `seed`                            | `0`                  | Opcode 随机化种子；相同种子得到可复现映射                     |
-| `fallback`                        | `"error"`            | `"native"` 保留无法编译的函数；`"error"` 直接抛错             |
-| `runtimeSpecifier`                | `"byteveil/runtime"` | 运行时模块标识符，用于自动插入 import                         |
-| `emitRuntimeImport`               | `false`              | 是否在产物中写入运行时 `import`（仅 `format: "module"` 可用） |
-| `bytecode`                        | —                    | 直接提供已序列化字节码，跳过源码编译（配合 `functionId`）     |
-| `functionId`                      | `0`                  | 使用外部字节码时的入口函数编号                                |
-| `compression`                     | `false`              | 对容器载荷使用 LZSS 压缩，仅在确实变小时采用                  |
-| `aggregate`                       | `"function"`         | `"module"` 把多个目标合进同一模块，共享常量池与一份运行时实例 |
-| `obfuscation.constantPoolShuffle` | `false`              | 配合 `seed` 扰动常量池布局                                    |
+| 选项                              | 默认值             | 说明                                                          |
+| --------------------------------- | ------------------ | ------------------------------------------------------------- |
+| `sourceType`                      | `"module"`         | `"script"` 或 `"module"`                                      |
+| `ecmaVersion`                     | `"latest"`         | 传给解析器的 ECMAScript 版本                                  |
+| `functionName`                    | —                  | 只虚拟化指定名称的函数                                        |
+| `format`                          | `"module"`         | 输出格式：`"module"` 或 `"iife"`                              |
+| `seed`                            | `0`                | Opcode 随机化种子；相同种子得到可复现映射                     |
+| `fallback`                        | `"error"`          | `"native"` 保留无法编译的函数；`"error"` 直接抛错             |
+| `runtime`                         | `{ mode: "none" }` | 产物如何获得运行时：`none` / `import`（仅 module）/ `inline`  |
+| `bytecode`                        | —                  | 直接提供已序列化字节码，跳过源码编译（配合 `functionId`）     |
+| `functionId`                      | `0`                | 使用外部字节码时的入口函数编号                                |
+| `compression`                     | `false`            | 对容器载荷使用 LZSS 压缩，仅在确实变小时采用                  |
+| `aggregate`                       | `"function"`       | `"module"` 把多个目标合进同一模块，共享常量池与一份运行时实例 |
+| `obfuscation.constantPoolShuffle` | `false`            | 配合 `seed` 扰动常量池布局                                    |
 
 ### 返回值
 
@@ -67,7 +66,7 @@ const { code, diagnostics } = obfuscate(source, {
 | ------------------ | ------------------------- |
 | `byteveil/runtime` | 核心解释器 + 全部语法特性 |
 
-`@byteveil/core/runtime` 提供等价入口。`runtimeSpecifier` 可替换为自定义运行时模块。
+`@byteveil/core/runtime` 提供等价入口。`runtime: { mode: "import", specifier }` 可替换为自定义运行时模块。
 
 ## compile(source, options?)
 

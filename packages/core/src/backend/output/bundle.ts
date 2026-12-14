@@ -34,7 +34,7 @@ const INLINE_RUNTIME_VAR = "__bv_createRuntime";
 const INLINE_RUNTIME_OPEN_TAIL = "=(function(){\n";
 
 /**
- * 内嵌运行时包装的**开边界**：`inlineRuntime: true` 时产物头部的 IIFE 开头。
+ * 内嵌运行时包装的**开边界**：`runtime: { mode: "inline" }` 时产物头部的 IIFE 开头。
  *
  * 与 {@link INLINE_RUNTIME_CLOSE} 一起由 `obfuscate()` 拼接，也供展示层（文档站
  * Playground）定位折叠。放在这里是为了让**产者与消费者共用一份形状**：运行时源码

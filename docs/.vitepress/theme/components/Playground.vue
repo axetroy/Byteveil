@@ -893,8 +893,9 @@ async function compileProduct() {
     functionName: functionName.value.trim() || undefined,
     compression: compression.value,
     obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
-    inlineRuntime: inlineRuntime.value,
-    runtimeSource: inlineRuntime.value ? inlineRuntimeSource : undefined,
+    runtime: inlineRuntime.value
+      ? { mode: "inline", source: inlineRuntimeSource }
+      : { mode: "none" },
   });
 }
 

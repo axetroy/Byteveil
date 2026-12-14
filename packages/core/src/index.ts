@@ -188,4 +188,8 @@ export {
   type CreateRuntimeOptions,
 } from "./runtime/loader.js";
 export { obfuscate } from "./obfuscate.js";
-export type { ObfuscateOptions, ObfuscateResult } from "./obfuscate.js";
+export type {
+  ObfuscateOptions,
+  ObfuscateResult,
+  RuntimeOutput,
+} from "./obfuscate.js";

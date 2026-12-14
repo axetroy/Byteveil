@@ -114,7 +114,7 @@ The plugin always injects the complete `byteveil/runtime`: the core interpreter 
 | `exclude`                         | `[/node_modules/]`              | Module ids to skip                                                                                              |
 | `test`                            | `undefined`                     | Custom matcher; ignores `include` / `exclude` when set                                                          |
 
-`emitRuntimeImport`, `inlineRuntime`, `runtimeSource`, `bytecode`, `functionId` and `globalCode` are not part of the plugin options type: the runtime `import` is injected by the plugin, and the rest only apply to programmatic calls, so passing them is a type error instead of being silently ignored.
+`runtime`, `bytecode`, `functionId` and `globalCode` are not part of the plugin options type: the plugin always writes the runtime as an `import`, and the rest only apply to programmatic calls, so passing them is a type error instead of being silently ignored.
 
 ## Execution order
 

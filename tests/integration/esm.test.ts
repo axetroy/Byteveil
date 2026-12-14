@@ -45,8 +45,7 @@ console.log(f(5));`;
     const { code } = obfuscate(main, {
       sourceType: "module",
       format: "module",
-      emitRuntimeImport: true,
-      runtimeSpecifier: runtimeEntry,
+      runtime: { mode: "import", specifier: runtimeEntry },
     });
     const out = join(dir, "out.mjs");
     await writeFile(out, code);

@@ -18,7 +18,9 @@ const runtimeSource = `function createRuntime(){ return { call: () => 42 }; }\n$
 
 describe("foldInlineRuntime", () => {
   it("换掉机器代码，保留业务代码与体积说明", () => {
-    const { code } = obfuscate(source, { inlineRuntime: true, runtimeSource });
+    const { code } = obfuscate(source, {
+      runtime: { mode: "inline", source: runtimeSource },
+    });
     const folded = foldInlineRuntime(code, text);
 
     expect(folded).not.toContain("return { call: () => 42 }");
@@ -32,8 +34,7 @@ describe("foldInlineRuntime", () => {
   it("折叠后的文本仍是合法 JS，调用时给出明确错误", () => {
     const { code } = obfuscate(source, {
       format: "iife",
-      inlineRuntime: true,
-      runtimeSource,
+      runtime: { mode: "inline", source: runtimeSource },
     });
     const folded = foldInlineRuntime(code, text);
     // 语法必须成立，否则有人复制折叠片段会得到一堆解析错误。
@@ -43,7 +44,7 @@ describe("foldInlineRuntime", () => {
   });
 
   it("未内嵌运行时原样返回（调用方据此隐藏折叠开关）", () => {
-    const { code } = obfuscate(source, { runtimeSource });
+    const { code } = obfuscate(source);
     expect(foldInlineRuntime(code, text)).toBe(code);
   });
 });

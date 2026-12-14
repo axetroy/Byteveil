@@ -114,7 +114,7 @@ byteveilPlugin({ selection: "auto" });
 | `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                        |
 | `test`                            | `undefined`               | 自定义匹配函数，设置后忽略 `include` / `exclude`                     |
 
-`emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：运行时 `import` 由插件按需注入，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
+`runtime`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：插件固定把运行时写成 `import`，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
 
 ## 执行顺序
 

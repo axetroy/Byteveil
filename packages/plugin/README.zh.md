@@ -25,7 +25,6 @@ export default defineConfig({
   plugins: [
     byteveilPlugin({
       format: "module",
-      emitRuntimeImport: true,
       fallback: "native",
     }),
   ],
@@ -44,7 +43,6 @@ export default {
   plugins: [
     byteveilPlugin({
       format: "esm",
-      emitRuntimeImport: true,
     }),
   ],
 };
@@ -62,7 +60,6 @@ module.exports = {
   plugins: [
     byteveilPlugin.webpack({
       format: "module",
-      emitRuntimeImport: true,
     }),
   ],
 };
@@ -70,12 +67,12 @@ module.exports = {
 
 ## 插件选项
 
-| 选项                | 说明                                         | 默认值     |
-| ------------------- | -------------------------------------------- | ---------- |
-| `format`            | 产物模块格式：`module` / `esm` / `iife`      | `"module"` |
-| `emitRuntimeImport` | 是否在产物中插入运行时 import                | `true`     |
-| `fallback`          | 不支持语法的回退策略：`"native"` / `"error"` | `"native"` |
-| `seed`              | Opcode 随机化种子，用于可复现构建            | 随机       |
+| 选项               | 说明                                         | 默认值               |
+| ------------------ | -------------------------------------------- | -------------------- |
+| `format`           | 产物模块格式：`module` / `esm` / `iife`      | `"module"`           |
+| `runtimeSpecifier` | 注入运行时 import 使用的模块标识符           | `"byteveil/runtime"` |
+| `fallback`         | 不支持语法的回退策略：`"native"` / `"error"` | `"native"`           |
+| `seed`             | Opcode 随机化种子，用于可复现构建            | 随机                 |
 
 ## 更多
 

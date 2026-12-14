@@ -15,18 +15,12 @@ import { obfuscate, type Diagnostic, type ObfuscateOptions } from "byteveil";
 /**
  * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
  *
- * - `emitRuntimeImport` / `inlineRuntime` / `runtimeSource`：插件固定开启运行时
- *   `import`，内联源码也由插件接管，自行设置会与自动注入冲突；
+ * - `runtime`：构建插件固定写成 `import`（入口可用 `runtimeSpecifier` 换），
+ *   内联运行时只适用于自包含单文件场景；
  * - `bytecode` / `functionId` / `globalCode`：属于编程式调用与测试运行器场景，
  *   构建插件只处理源码模块。
  */
-type PluginManagedOption =
-  | "emitRuntimeImport"
-  | "inlineRuntime"
-  | "runtimeSource"
-  | "bytecode"
-  | "functionId"
-  | "globalCode";
+type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
 
 /**
  * 构建插件配置，继承 `ObfuscateOptions`（已剔除由插件接管的字段）。
@@ -44,9 +38,8 @@ type PluginManagedOption =
  * | `compression` | `false` | 载荷不压缩 |
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
  *
- * `emitRuntimeImport`、`inlineRuntime`、`runtimeSource`、`bytecode`、
- * `functionId`、`globalCode` 不在本类型中：插件固定开启运行时注入，或这些字段
- * 只用于编程式调用，传入会得到类型错误而不是静默忽略。
+ * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件固定把
+ * 运行时写成 `import`，或这些字段只用于编程式调用，传入会得到类型错误而不是静默忽略。
  */
 export interface ByteveilPluginOptions extends Omit<
   ObfuscateOptions,
@@ -75,6 +68,11 @@ export interface ByteveilPluginOptions extends Omit<
    * @default "annotated"
    */
   selection?: "auto" | "annotated";
+  /**
+   * 运行时模块标识符，插件据此写入 `import { createRuntime } from …`。
+   * @default "byteveil/runtime"
+   */
+  runtimeSpecifier?: string;
 }
 
 /**
@@ -186,17 +184,28 @@ export function createMatcher(
 }
 
 /**
+ * loader 收到的配置：`obfuscate()` 选项加上插件自用的运行时入口。
+ *
+ * webpack 侧先把插件配置收敛成这份再交给 loader，loader 再用它调用
+ * {@link transformSource}；`runtimeSpecifier` 随字段一起传递，不会被丢掉。
+ */
+export type LoaderOptions = ObfuscateOptions & {
+  readonly runtimeSpecifier?: string;
+};
+
+/**
  * 把插件配置收敛成 `obfuscate()` 的入参。
  *
  * 只挑选插件真正支持的字段，并为打包场景写入更安全的默认值：
- * `selection` → `"annotated"`、`format` → `"module"`。
+ * `selection` → `"annotated"`、`format` → `"module"`。运行时写入方式不在这里
+ * 决定，由 {@link transformSource} 统一固定为 `import`。
  *
  * @param options 插件配置
  * @returns 传给 `obfuscate()` 的选项对象
  */
 export function toObfuscateOptions(
   options: ByteveilPluginOptions,
-): ObfuscateOptions {
+): LoaderOptions {
   return {
     sourceType: options.sourceType ?? "module",
     ecmaVersion: options.ecmaVersion,
@@ -239,7 +248,7 @@ const ALREADY_VIRTUALIZED = /\b__byteveil\d*\s*=\s*createRuntime\d*\s*\(/;
  * 诊断，由调用方决定透传与上报。
  *
  * @param code 模块源码（应为 ES 模块，与 {@link ByteveilPluginOptions.format} 匹配）
- * @param options 插件配置；`selection` 默认 `"annotated"`，`format` 默认 `"module"`
+ * @param options 插件配置；`selection` 默认 `"annotated"`，`format` 默认 `"module"`，运行时固定写成 `import`
  * @param id 模块路径，仅用于报错定位
  * @returns 改写后的源码与诊断；无需进入编译时为 `null`
  * @throws 当 `format` 不是 `"module"`、被标注函数编译失败（`fallback: "error"`），
@@ -274,7 +283,7 @@ export function transformSource(
     // 能在必要时改用别名，插件不必再解析产物文本。
     result = obfuscate(code, {
       ...toObfuscateOptions(options),
-      emitRuntimeImport: true,
+      runtime: { mode: "import", specifier: options.runtimeSpecifier },
     });
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);

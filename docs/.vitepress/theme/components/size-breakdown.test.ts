@@ -36,7 +36,9 @@ describe("base64ByteLength", () => {
 
 describe("computeSizeBreakdown", () => {
   it("内嵌运行时：字节码 / 运行时 / 包装器三段相加等于总量", () => {
-    const { code } = obfuscate(source, { inlineRuntime: true, runtimeSource });
+    const { code } = obfuscate(source, {
+      runtime: { mode: "inline", source: runtimeSource },
+    });
     const total = bytesOf(code);
     const parts = computeSizeBreakdown(code);
 
@@ -60,7 +62,7 @@ describe("computeSizeBreakdown", () => {
   });
 
   it("未内嵌运行时：不出现运行时那一段，也不留 0 B 的空条", () => {
-    const { code } = obfuscate(source, { inlineRuntime: false });
+    const { code } = obfuscate(source);
     const total = bytesOf(code);
     const parts = computeSizeBreakdown(code);
 

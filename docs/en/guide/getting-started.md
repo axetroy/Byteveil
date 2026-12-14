@@ -127,7 +127,7 @@ function add(a, b) {
 
 const { code, diagnostics } = obfuscate(source, {
   format: "module",
-  emitRuntimeImport: true,
+  runtime: { mode: "import" },
   fallback: "native",
   seed: 2026,
 });

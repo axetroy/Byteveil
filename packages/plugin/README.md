@@ -25,7 +25,6 @@ export default defineConfig({
   plugins: [
     byteveilPlugin({
       format: "module",
-      emitRuntimeImport: true,
       fallback: "native",
     }),
   ],
@@ -44,7 +43,6 @@ export default {
   plugins: [
     byteveilPlugin({
       format: "esm",
-      emitRuntimeImport: true,
     }),
   ],
 };
@@ -62,7 +60,6 @@ module.exports = {
   plugins: [
     byteveilPlugin.webpack({
       format: "module",
-      emitRuntimeImport: true,
     }),
   ],
 };
@@ -70,12 +67,12 @@ module.exports = {
 
 ## Plugin Options
 
-| Option              | Description                                                      | Default    |
-| ------------------- | ---------------------------------------------------------------- | ---------- |
-| `format`            | Output module format: `module` / `esm` / `iife`                  | `"module"` |
-| `emitRuntimeImport` | Whether to insert a runtime import into the output               | `true`     |
-| `fallback`          | Fallback strategy for unsupported syntax: `"native"` / `"error"` | `"native"` |
-| `seed`              | Opcode randomization seed for reproducible builds                | random     |
+| Option             | Description                                                      | Default              |
+| ------------------ | ---------------------------------------------------------------- | -------------------- |
+| `format`           | Output module format: `module` / `esm` / `iife`                  | `"module"`           |
+| `runtimeSpecifier` | Runtime module specifier for the injected import                 | `"byteveil/runtime"` |
+| `fallback`         | Fallback strategy for unsupported syntax: `"native"` / `"error"` | `"native"`           |
+| `seed`             | Opcode randomization seed for reproducible builds                | random               |
 
 ## More
 

@@ -33,10 +33,10 @@ describe("ESM 模块边界", () => {
       function f(x) { return helper(x) + 1; }
     `;
 
-    // 1. 生成虚拟化产物，显式开启 emitRuntimeImport 让产物带上 createRuntime import
+    // 1. 生成虚拟化产物，显式要求写入运行时 import
     const { code } = obfuscate(src, {
       format: "module",
-      emitRuntimeImport: true,
+      runtime: { mode: "import" },
     });
 
     // 2. 产物层面快照（任何意外的代码结构改动都会被捕获）

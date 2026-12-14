@@ -46,7 +46,7 @@ console.log(candidates.map((c) => c.name));
 // 2. 编译为字节码产物
 const { code, diagnostics } = obfuscate(source, {
   format: "module",
-  emitRuntimeImport: true,
+  runtime: { mode: "import" },
   fallback: "native",
   seed: 2026,
 });

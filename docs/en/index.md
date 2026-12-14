@@ -91,7 +91,7 @@ byteveil build src.js -o protected.js
 import { obfuscate } from "byteveil";
 const { code } = obfuscate(source, {
   format: "module",
-  emitRuntimeImport: true,
+  runtime: { mode: "import" },
   seed: 2026,
 });
 ```

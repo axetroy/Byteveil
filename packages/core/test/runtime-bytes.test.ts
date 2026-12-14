@@ -39,7 +39,7 @@ function runInNode(code: string): string {
   return execFileSync(process.execPath, [file], { encoding: "utf8" }).trim();
 }
 
-/** 指向本包 dist 的运行时入口（供 emitRuntimeImport 测试解析）。 */
+/** 指向本包 dist 的运行时入口（供 runtime: import 测试解析）。 */
 const runtimeEntry = pathToFileURL(
   join(import.meta.dirname, "..", "dist", "runtime-entry.js"),
 ).href;
@@ -57,14 +57,13 @@ describe("可导入运行时", () => {
     expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
   });
 
-  it("emitRuntimeImport 写入 import 并可运行", () => {
+  it("runtime: import 写入 import 并可运行", () => {
     const { code } = obfuscate(
       `/* @virtualize */ function run(){ return 3 * 3; }\nexport const v = run();\nconsole.log(v);`,
       {
         format: "module",
         sourceType: "module",
-        emitRuntimeImport: true,
-        runtimeSpecifier: runtimeEntry,
+        runtime: { mode: "import", specifier: runtimeEntry },
       },
     );
     expect(code).toMatch(/import\s*\{\s*createRuntime\s*\}/);
@@ -108,13 +107,13 @@ describe("可导入运行时", () => {
   });
 });
 
-describe("内联运行时 (inlineRuntime)", () => {
+describe("内联运行时 (runtime: inline)", () => {
   const source = `/* @virtualize */ function run(){ return 6 * 7; }\nconsole.log(run());`;
 
-  it("未提供 runtimeSource 时抛错", () => {
-    expect(() => obfuscate(source, { inlineRuntime: true })).toThrow(
-      /runtimeSource/,
-    );
+  it("未提供运行时源码时抛错", () => {
+    // 类型上必填；这条守住 JS 调用方漏传时仍有明确错误。
+    const options = { runtime: { mode: "inline" } } as never;
+    expect(() => obfuscate(source, options)).toThrow(/runtime source/);
   });
 
   it("前置运行时源码，不再写入外部 import，createRuntime 由产物自身定义", () => {
@@ -122,8 +121,7 @@ describe("内联运行时 (inlineRuntime)", () => {
       return { call: () => 42 };
     }`;
     const { code } = obfuscate(source, {
-      inlineRuntime: true,
-      runtimeSource,
+      runtime: { mode: "inline", source: runtimeSource },
     });
     expect(code).toContain("__bv_createRuntime");
     expect(code).toContain("__bv_createRuntime(");
@@ -146,8 +144,7 @@ describe("内联运行时 (inlineRuntime)", () => {
     const runtimeSource = readFileSync(inlineRuntimePath, "utf8");
     const { code } = obfuscate(source, {
       format: "iife",
-      inlineRuntime: true,
-      runtimeSource,
+      runtime: { mode: "inline", source: runtimeSource },
     });
     expect(code).not.toMatch(/import\b[^\n]*createRuntime/);
     const out = runInNode(code);
@@ -164,8 +161,7 @@ describe("内联运行时 (inlineRuntime)", () => {
 
     it("定位到内嵌运行时段，且不含后面的业务代码", () => {
       const { code } = obfuscate(source, {
-        inlineRuntime: true,
-        runtimeSource,
+        runtime: { mode: "inline", source: runtimeSource },
       });
       const range = inlineRuntimeRange(code);
       expect(range).not.toBeNull();
@@ -187,7 +183,9 @@ describe("内联运行时 (inlineRuntime)", () => {
         function run(x) { return x + 1; }
         const ref = __bv_createRuntime;
       `;
-      const { code } = obfuscate(src, { inlineRuntime: true, runtimeSource });
+      const { code } = obfuscate(src, {
+        runtime: { mode: "inline", source: runtimeSource },
+      });
 
       expect(code).toContain("var __bv_createRuntime1=(function(){");
       expect(code).toContain("const ref = __bv_createRuntime;");
@@ -202,14 +200,13 @@ describe("内联运行时 (inlineRuntime)", () => {
     });
 
     it("未内嵌运行时返回 null", () => {
-      const { code } = obfuscate(source, { runtimeSource });
+      const { code } = obfuscate(source);
       expect(inlineRuntimeRange(code)).toBeNull();
     });
 
     it("折叠（替换区间）后产物结构与原文一致", () => {
       const { code } = obfuscate(source, {
-        inlineRuntime: true,
-        runtimeSource,
+        runtime: { mode: "inline", source: runtimeSource },
       });
       const range = inlineRuntimeRange(code)!;
       const folded = `${code.slice(0, range.start)}var __bv_createRuntime = 0;${code.slice(range.end)}`;

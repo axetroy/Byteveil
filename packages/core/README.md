@@ -46,7 +46,7 @@ console.log(candidates.map((c) => c.name));
 // 2. Compile to a bytecode artifact
 const { code, diagnostics } = obfuscate(source, {
   format: "module",
-  emitRuntimeImport: true,
+  runtime: { mode: "import" },
   fallback: "native",
   seed: 2026,
 });

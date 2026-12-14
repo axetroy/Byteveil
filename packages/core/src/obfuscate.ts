@@ -52,10 +52,24 @@ import {
 } from "./frontend/parser/ast-types.js";
 
 /**
+ * 产物获取运行时的方式。
+ *
+ * 三个取值互斥，产物里只会有其中之一：不写运行时、写一条 `import`、
+ * 或把打包好的运行时源码前置进产物。
+ */
+export type RuntimeOutput =
+  /** 不写入运行时；产物中的 `createRuntime` 由使用方提供。 */
+  | { readonly mode: "none" }
+  /** 产物头部写入 `import { createRuntime } from "<specifier>"`。 */
+  | { readonly mode: "import"; readonly specifier?: string }
+  /** 把 `source`（已打包、含 `createRuntime` 的脚本）前置进产物，自包含。 */
+  | { readonly mode: "inline"; readonly source: string };
+
+/**
  * 单文件虚拟化选项，`obfuscate()`、CLI 与 `@byteveil/plugin` 共用。
  *
  * 每项都标注了生效默认值。构建插件会在其上层覆盖少数默认值
- * （如 `selection`、`format`），并接管运行时 import 的注入。
+ * （如 `selection`、`format`），并固定让产物写入运行时 `import`。
  */
 export interface ObfuscateOptions {
   /**
@@ -114,31 +128,13 @@ export interface ObfuscateOptions {
    */
   hostBindings?: "bridge" | "off" | "error";
   /**
-   * 运行时模块标识符，仅用于 `emitRuntimeImport` 与构建插件自动插入 import。
-   * 设置后不再按特性集合推导入口。
-   * @default "byteveil/runtime"
+   * 产物如何获得运行时。
+   *
+   * 用一处判别联合代替旧的 `emitRuntimeImport` / `inlineRuntime` / `runtimeSource`
+   * 三个开关：它们组合出的非法状态（例如内嵌但没给源码）只能在运行期报错。
+   * @default { mode: "none" }
    */
-  runtimeSpecifier?: string;
-  /**
-   * 是否在产物头部写入 `import { createRuntime } from …`。
-   * 构建插件固定开启该选项。源码只引用、未声明同名全局时，导入改用别名，
-   * 避免遮蔽用户读的那个全局。
-   * @default false
-   */
-  emitRuntimeImport?: boolean;
-  /**
-   * 是否把打包后的运行时源码内联进产物（产物自包含，无外部依赖）。
-   * 开启时必须同时提供 {@link ObfuscateOptions.runtimeSource}；构建插件会忽略该选项。
-   * @default false
-   */
-  inlineRuntime?: boolean;
-  /**
-   * 已打包为单文件的运行时脚本源码（需包含 `createRuntime`）。
-   * `inlineRuntime: true` 时必填；其中的 `export` 语句会被剔除后前置到产物。
-   * 构建插件会忽略该选项。
-   * @default undefined
-   */
-  runtimeSource?: string;
+  runtime?: RuntimeOutput;
   /**
    * 直接提供已序列化字节码，跳过源码编译（编程式场景）。
    * 提供后只处理一个函数，`@virtualize` 选择逻辑不再适用；构建插件不使用。
@@ -182,7 +178,7 @@ export interface ObfuscateOptions {
 export interface ObfuscateResult {
   /**
    * 产物源码；没有候选函数时原样返回输入源码。
-   * 是否注入了运行时 import 取决于 `emitRuntimeImport` / `inlineRuntime`。
+   * 是否写入了运行时取决于 {@link ObfuscateOptions.runtime}。
    */
   readonly code: string;
   /**
@@ -1017,9 +1013,10 @@ export function obfuscate(
   }
 
   const format = options.format ?? "module";
-  if (options.emitRuntimeImport === true && format !== "module") {
+  const runtime: RuntimeOutput = options.runtime ?? { mode: "none" };
+  if (runtime.mode === "import" && format !== "module") {
     throw new Error(
-      "byteveil: emitRuntimeImport requires format=module (imports are not valid in iife/script)",
+      'byteveil: runtime mode "import" requires format=module (imports are not valid in iife/script)',
     );
   }
 
@@ -1030,12 +1027,9 @@ export function obfuscate(
   // 这里只能看顶层声明：`usedNames` 还包含未声明的全局引用，若拿它判断，
   // 源码只是引用宿主提供的 createRuntime 就会跳过初始化，产物直接跑不起来。
   const hasCreateRuntimeBinding = hostBindingNames.has("createRuntime");
-  // inlineRuntime 时产物自包含运行时，不再写入外部 import；
-  // 运行时源码会直接前置到产物中，createRuntime 由产物自身定义。
+  // 内嵌运行时自包含，不写外部 import；createRuntime 由前置的运行时定义。
   const injectRuntimeImport =
-    options.inlineRuntime !== true &&
-    options.emitRuntimeImport === true &&
-    !hasCreateRuntimeBinding;
+    runtime.mode === "import" && !hasCreateRuntimeBinding;
   // 源码只引用、未声明宿主提供的全局 createRuntime 时，注入同名 import 会遮蔽
   // 用户读的那个全局（例如 `const probe = createRuntime`）；换一个源码没引用的
   // 别名注入，产物用自己的工厂，用户引用保持原样。
@@ -1046,9 +1040,7 @@ export function obfuscate(
   const importLine = injectRuntimeImport
     ? `import { createRuntime${
         runtimeFactory === "createRuntime" ? "" : ` as ${runtimeFactory}`
-      } } from ${JSON.stringify(
-        options.runtimeSpecifier ?? "byteveil/runtime",
-      )};\n`
+      } } from ${JSON.stringify(runtime.specifier ?? "byteveil/runtime")};\n`
     : "";
   // 只为实际需要的宿主能力生成选项；多个目标共享同一个选项对象。
   // 辅助变量名按源码已有的顶层标识符派生，避免与用户声明撞名。
@@ -1086,10 +1078,11 @@ export function obfuscate(
 
   let inlinePrefix = "";
   let createRuntimeRef = runtimeFactory;
-  if (options.inlineRuntime === true) {
-    if (typeof options.runtimeSource !== "string") {
+  if (runtime.mode === "inline") {
+    // 类型上必填，但 JS 调用方仍可能漏传，这里守一道。
+    if (typeof runtime.source !== "string") {
       throw new Error(
-        "byteveil: inlineRuntime requires a runtimeSource string (bundled runtime script)",
+        'byteveil: runtime mode "inline" requires a runtime source string (bundled runtime script)',
       );
     }
     // 运行时源码包含顶层声明（如 VM 执行器 `run`），直接前置会与产物中
@@ -1097,7 +1090,7 @@ export function obfuscate(
     // 只把 createRuntime 暴露到产物作用域，避免名称冲突。
     // 这个变量也声明在用户模块里：源码引用同名全局时同样要避让。
     createRuntimeRef = reserveName("__bv_createRuntime", usedNames);
-    const stripped = stripExportStatements(options.runtimeSource);
+    const stripped = stripExportStatements(runtime.source);
     inlinePrefix = `${inlineRuntimeOpen(createRuntimeRef)}${stripped}${INLINE_RUNTIME_CLOSE}\n`;
   }
 

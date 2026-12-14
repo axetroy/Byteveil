@@ -2,7 +2,7 @@
  * 文档站内嵌运行时的**唯一构建口径**。
  *
  * 这份产物有两个消费方：
- * 1. `Playground.vue` 以 `?raw` 引入，作为 `inlineRuntime` 选项的 `runtimeSource`；
+ * 1. `Playground.vue` 以 `?raw` 引入，作为 `runtime: { mode: "inline" }` 的源码；
  * 2. 因此它同时就是用户导出产物里内嵌的那段运行时（产物自包含）。
  *
  * 两个消费方想要同一样东西：**越小越好、不需要人读**。运行时是机器代码，
