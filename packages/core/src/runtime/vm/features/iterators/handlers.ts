@@ -33,7 +33,7 @@ function isFastIterator(value: Value): value is FastIter {
  * 展开形态的抛错时机完全一致（字节码被篡改或 ir 生成错误时也不会静默读 undefined）。
  */
 function readCellValue(frame: VMFrame, slot: number): Value {
-  const cell = frame.environment.cells[slot]!;
+  const cell = frame.environment[slot]!;
   if (!cell.initialized) {
     throw new ReferenceError(
       "Byteveil VM: cannot access binding before initialization",

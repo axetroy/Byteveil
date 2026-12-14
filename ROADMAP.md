@@ -295,6 +295,14 @@ update-numeric; store-local` → `inc-local`）。
     起点，实测 `closure-capture` −6% 但 `countdown(80)` +4%、其余打平，净收益为零，
     已回退。下一步的正确形态是「环境记录即槽位数组」（`EnvironmentRecord extends
 BareArray<Cell>` + `parent` 属性），每帧一次分配且不多帧字段，见 DESIGN §11.2.12。
+  - **已落地：环境记录即槽位数组**（`EnvironmentRecord extends BareArray<Cell>`，
+    词法外层存末尾多出来的那一格元素，`envParent()` 读回）。每帧少一次对象分配、
+    每次绑定读取少一次字段加载；帧字段不增（这就是它比惰性环境强的地方）。
+    父指针**不能**做命名属性：数组实例挂命名属性要单独分配一份 PropertyArray，
+    正好吃掉省下的 ~2 ns/帧（微基准 29.0 vs 22.6 ms / 3e6 次），工厂形态更差。
+    独立进程、7 采样、新旧 dist 交替、四块时间窗：`array-sum` −2~3%、
+    `nested-loop` −1~2%、`deep-recursion` −1~4%，递归 / 闭包 / 短调用在噪声带内，
+    六场景中位数合计 −2.5%。收益来自读少一次加载而非分配，见 DESIGN §11.2.13。
   - **已证伪：`stPush` 手工内联**。`--trace-turbo-inlining` 显示 `stPush` / `stPop` /
     `readU8` 早已被内联进 `step`，它们的占比是写入与边界检查本身，不是调用开销。
   - **已证伪：帧加 `cells` 字段**（`frame.cells[slot]` 取代 `frame.environment.cells[slot]`，
@@ -310,9 +318,10 @@ BareArray<Cell>` + `parent` 属性），每帧一次分配且不多帧字段，�
   回归请用新旧 dist 交替的 min-of-5）；短函数场景单次顶层调用 1.7 µs → 0.5 µs。
   `sum` 载荷 218 B → 202 B。
 - 剩余空间：单函数顶层调用仍有 ~0.5 µs 固定成本，其中大头是每帧的
-  frame / reader / stack / cells（含每槽一个 Cell）；`recursive-fib`（125×）与深度
-  递归（120×）同样停在「分发 + 帧构建」的量级，再往下要动帧的表示，属于结构性改造
-  （池化已证伪，见 DESIGN §11.2.1）。`array-iteration`（≈290× 单轮样本波动大，
+  frame / reader / stack / cells（含每槽一个 Cell，环境对象已与 cells 合并，
+  见上一条）；`recursive-fib` 与深度递归同样停在「分发 + 帧构建」的量级，再往下
+  要动帧的表示，属于结构性改造（池化已证伪，见 DESIGN §11.2.1）。`array-iteration`
+  （≈290× 单轮样本波动大，
   绝对耗时 54–67 ms）与属性访问（78–110×）仍以对象模型为主。属性访问曾尝试
   `Object()` 装箱微优化，无稳定提升已回滚；再往下需要先有类型反馈才能做单态内联
   缓存，属于独立议题。

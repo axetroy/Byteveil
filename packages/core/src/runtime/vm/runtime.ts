@@ -6,6 +6,7 @@
 import { decode } from "../../backend/bytecode/decoder.js";
 import { decodeBase64 } from "../../backend/bytecode/base64.js";
 import type { BytecodeModule } from "../../backend/bytecode/container.js";
+import { createBareArray } from "../bare-array.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import type {
   CreateRuntimeOptions,
@@ -28,13 +29,7 @@ import { resourcesFeature } from "./features/resources/index.js";
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 
-import {
-  NO_NAME,
-  copyArgs,
-  createBareArray,
-  isAsync,
-  isGenerator,
-} from "./helpers.js";
+import { NO_NAME, copyArgs, isAsync, isGenerator } from "./helpers.js";
 
 // 内建函数原型在模块加载时解析一次，避免每次创建 Runtime 都构造临时函数。
 const GENERATOR_FUNCTION_PROTO = Object.getPrototypeOf(

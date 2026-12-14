@@ -18,6 +18,8 @@ import type {
   BytecodeModule,
   ExceptionEntry,
 } from "../../backend/bytecode/container.js";
+import { createBareArray } from "../bare-array.js";
+import { envParent } from "../frame.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import { CLASS_META } from "./types.js";
 import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
@@ -26,42 +28,11 @@ export const NO_NAME = 4294967295;
 
 // ── 操作数栈 ──
 // 帧的操作数栈用「截断原型链的数组 + 栈指针（frame.sp）+ 下标访问」表示。
+// 裸数组的定义与理由见 `runtime/bare-array.ts`（同一份实现也被环境记录复用）。
 //
 // 为什么不是普通数组的 push/pop：早先的实现给每个栈实例装了 null 原型，同时把
 // push/pop/slice 等挂成自有属性（本意是隔离用户对 Array.prototype 的改写）。
 // 代价是每次栈操作都要在字典属性上查找再间接调用，实测比下标访问慢 60~110 倍。
-//
-// 为什么需要截断原型链：数组字面量/空洞数组的 [[Set]] 会沿原型链查找，若测试在
-// Array.prototype 上装了只读的数字属性（如 Test262 的
-// expressions/array/11.1.4_4-5-1.js），`s[i] = v` 会命中它并抛 TypeError。
-//
-// 但**不能**用 `Object.setPrototypeOf([], null)`：V8 在把数组原型改成非
-// Array.prototype 时会把元素规范化成**字典模式**，此后每次下标读写都走哈希表。
-// 实测单次写入 2 ns → 17 ns，且帧的操作数栈与槽位数组都是每帧新建，代价直接
-// 落在每次函数调用上（`recursive-fib` 985 → 322 ms）。下面用 Array 子类把
-// 「原型链截断」放在原型对象上，实例元素保持快速模式。
-
-/**
- * 原型链立即截断的 Array 子类：实例不继承 `Array.prototype`，也就不会被用户
- * 在其上安装的数字 setter / 只读属性拦截，更拿不到任何一个数组方法（调用点
- * 只用下标与 `length`，与原先的零原型数组一致）。
- */
-class BareArray<T> extends Array<T> {}
-Object.setPrototypeOf(BareArray.prototype, null);
-// 派生数组一律落成普通数组：`Array.prototype.slice.call(bare)` 会按
-// ArraySpeciesCreate 用 `constructor[@@species]` 建结果，若不指定就会返回
-// 一个没有数组方法的裸数组（`toIterableArgs(...).slice()` 会炸）。
-Object.defineProperty(BareArray, Symbol.species, {
-  value: Array,
-  configurable: true,
-});
-
-/** 建一个「裸数组」；传 n 时与 `new Array(n)` 同义（HOLEY，长度 n）。 */
-export function createBareArray<T = Value>(n?: number): T[] {
-  return (n === undefined
-    ? new BareArray<T>()
-    : new BareArray<T>(n)) as unknown as T[];
-}
 
 /** 创建帧的操作数栈：下标写入时由 V8 自动扩容。 */
 export function createOperandStack(): Value[] {
@@ -667,12 +638,12 @@ export function resolveCell(
 ): Cell {
   let env: EnvironmentRecord | undefined = frame.environment;
   for (let d = 0; d < depth; d++) {
-    env = env ? env.parent : undefined;
+    env = env ? envParent(env) : undefined;
     if (!env) {
       throw new Error("Byteveil VM: environment depth out of range: " + depth);
     }
   }
-  const cell = env.cells[index];
+  const cell = env[index];
   if (!cell) {
     throw new Error("Byteveil VM: cell index out of range: " + index);
   }
