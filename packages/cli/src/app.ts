@@ -4,6 +4,8 @@ import { Command } from "commander";
 
 import {
   ByteveilError,
+  compile,
+  disassemble,
   findVirtualizationCandidates,
   formatDiagnostics,
   obfuscate,
@@ -105,18 +107,20 @@ export function createProgram(): Command {
 
   program
     .command("inspect")
-    .argument("<file>", "JavaScript file to analyse")
-    .description(
-      "Placeholder for bytecode disassembly (available after the bytecode pipeline lands in M1+).",
-    )
-    .action(async (file: string) => {
-      const source = await readFile(file, "utf8");
-      const report = findVirtualizationCandidates(source);
-      process.stderr.write(
-        "byteveil inspect: bytecode disassembly is not implemented yet. Showing function candidates instead.\n",
-      );
-      printReport(report, file, false);
-    });
+    .argument("<file>", "JavaScript file to compile")
+    .option("-f, --function <name>", "只反汇编指定名称的函数")
+    .option("--source-type <type>", "script or module", "module")
+    .description("编译后打印字节码反汇编，用于检查编译器输出")
+    .action(
+      async (file: string, opts: { function?: string; sourceType: string }) => {
+        const source = await readFile(file, "utf8");
+        const { module } = compile(source, {
+          sourceType: opts.sourceType === "script" ? "script" : "module",
+          functionName: opts.function,
+        });
+        process.stdout.write(`${disassemble(module)}\n`);
+      },
+    );
 
   return program;
 }

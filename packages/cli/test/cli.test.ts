@@ -143,6 +143,16 @@ describe("byteveil CLI", () => {
     expect(code).toContain("__byteveil");
   });
 
+  it("inspect 打印字节码反汇编", async () => {
+    const file = join(dir, "input.js");
+    await writeFile(file, "function add(a, b) { return a + b; }\n");
+
+    const { stdout } = await runCli(["inspect", file]);
+
+    expect(stdout).toContain("Byteveil 字节码");
+    expect(stdout).toContain("add");
+  });
+
   it("reports a parse error on invalid input", async () => {
     const file = join(dir, "broken.js");
     await writeFile(file, "function ( {");

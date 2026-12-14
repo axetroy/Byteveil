@@ -41,10 +41,11 @@ Default output is `module` format, which inserts `import { createRuntime } from 
 
 ## byteveil inspect
 
-Disassemble bytecode products to view logical opcodes, constant pools, function tables, and jump targets. The underlying disassembler is exported by `@byteveil/core` as `disassemble` and usable programmatically.
+Compile the source to bytecode first, then print the disassembly: logical opcodes, constant pools, function tables and jump targets. The underlying disassembler is exported by `@byteveil/core` as `disassemble` and usable programmatically.
 
 ```bash
 byteveil inspect output.js
+byteveil inspect output.js --function checksum --source-type script
 ```
 
 ## Exit codes and diagnostics

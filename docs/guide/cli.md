@@ -41,10 +41,11 @@ byteveil build src.js --function checksum
 
 ## byteveil inspect
 
-反汇编字节码产物，查看逻辑 Opcode、常量池、函数表和跳转目标。底层反汇编器由 `@byteveil/core` 的 `disassemble` 导出，也可在编程式 API 中使用。
+先把源码编译成字节码，再打印反汇编，查看逻辑 Opcode、常量池、函数表和跳转目标。底层反汇编器由 `@byteveil/core` 的 `disassemble` 导出，也可在编程式 API 中使用。
 
 ```bash
 byteveil inspect output.js
+byteveil inspect output.js --function checksum --source-type script
 ```
 
 ## 退出码与诊断
