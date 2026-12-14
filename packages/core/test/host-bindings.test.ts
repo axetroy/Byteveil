@@ -253,6 +253,65 @@ describe("宿主绑定桥接", () => {
     expect(api.readOpts()).toBe("user-opts");
   });
 
+  it("源码引用但没声明的全局名也参与辅助变量避让", () => {
+    // 三个辅助变量名在源码里都是「未声明的引用」，运行时读的是宿主全局。
+    const g = globalThis as Record<string, unknown>;
+    g.__bv_globals = "host-globals";
+    g.__bv_opts = "host-opts";
+    g.__bv_bridge_error = "host-error";
+    try {
+      const src = `
+        const K = 3;
+        /* @virtualize */
+        function f() { return K; }
+        /* @virtualize */
+        function readGlobals() {
+          return [__bv_globals, __bv_opts, __bv_bridge_error];
+        }
+      `;
+      const { code } = obfuscate(src, {});
+
+      expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
+      expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
+      expect(code).toContain("function __bv_bridge_error1(name, cause)");
+
+      const api = load<{
+        f: () => number;
+        readGlobals: () => [unknown, unknown, unknown];
+      }>(code, "{ f, readGlobals }");
+
+      expect(api.f()).toBe(3);
+      // 产物不能遮蔽这些全局：虚拟化函数读到的仍然是宿主全局的值。
+      expect(api.readGlobals()).toEqual([
+        "host-globals",
+        "host-opts",
+        "host-error",
+      ]);
+    } finally {
+      delete g.__bv_globals;
+      delete g.__bv_opts;
+      delete g.__bv_bridge_error;
+    }
+  });
+
+  it("delete 未声明的全局名不受命名避让集合影响", () => {
+    const g = globalThis as Record<string, unknown>;
+    g.__bv_globals = 1;
+    try {
+      const src = `
+        /* @virtualize */
+        function del() { return delete __bv_globals; }
+      `;
+      const { code } = obfuscate(src, { sourceType: "script" });
+      const api = load<{ del: () => boolean }>(code, "{ del }");
+
+      expect(api.del()).toBe(true);
+      expect("__bv_globals" in globalThis).toBe(false);
+    } finally {
+      delete g.__bv_globals;
+    }
+  });
+
   it("delete 宿主绑定返回 false，且绑定保留", () => {
     const src = `
       var K = 3;

@@ -330,11 +330,20 @@ interface TargetBuild {
   readonly unresolved: ReadonlySet<string>;
 }
 
-/** 递归收集绑定模式中的标识符（支持解构模式）。 */
-function collectBindingNames(node: Node, names: Set<string>): void {
+/**
+ * 递归收集绑定模式中的标识符（支持解构模式）。
+ *
+ * 传入 `nodes` 时会同时记下“绑定位置”的节点，后续遍历据此把它们与普通引用区分开。
+ */
+function collectBindingNames(
+  node: Node,
+  names: Set<string>,
+  nodes?: Set<Node>,
+): void {
   switch (node.type) {
     case "Identifier": {
       names.add(String(field(node, "name")));
+      nodes?.add(node);
       break;
     }
     case "ObjectPattern": {
@@ -345,10 +354,10 @@ function collectBindingNames(node: Node, names: Set<string>): void {
           if (!p) continue;
           if (p.type === "RestElement") {
             const arg = asNode(field(p, "argument"));
-            if (arg) collectBindingNames(arg, names);
+            if (arg) collectBindingNames(arg, names, nodes);
           } else {
             const value = asNode(field(p, "value"));
-            if (value) collectBindingNames(value, names);
+            if (value) collectBindingNames(value, names, nodes);
           }
         }
       }
@@ -360,14 +369,14 @@ function collectBindingNames(node: Node, names: Set<string>): void {
         for (const el of elements) {
           if (!el) continue;
           const e = asNode(el);
-          if (e) collectBindingNames(e, names);
+          if (e) collectBindingNames(e, names, nodes);
         }
       }
       break;
     }
     case "AssignmentPattern": {
       const left = asNode(field(node, "left"));
-      if (left) collectBindingNames(left, names);
+      if (left) collectBindingNames(left, names, nodes);
       break;
     }
     // MemberExpression、Literal 等不是绑定目标，忽略
@@ -397,6 +406,12 @@ interface HostScopeAnalysis {
   readonly imported: ReadonlySet<string>;
   /** 整份源码里任意位置声明过的名字（含函数参数、块内声明）。 */
   readonly declared: ReadonlySet<string>;
+  /**
+   * 源码里引用到、但整份模块都没声明的名字（也就是最终落到全局的词法引用）。
+   *
+   * 产物在同一模块里注入的辅助变量会遮蔽同名的全局，所以命名时要一并避开。
+   */
+  readonly globalReferences: ReadonlySet<string>;
   /** 目标所在位置确实可见的宿主绑定（不含模块顶层）。 */
   visibleAt(target: Node): ReadonlySet<string>;
 }
@@ -428,6 +443,9 @@ function analyzeHostScopes(
   };
   const declared = new Set<string>();
   const imported = new Set<string>();
+  // 绑定位置的节点单独记：遍历时它们不是引用（不是全局名）。
+  const bindingNodes = new Set<Node>();
+  const referenced = new Set<string>();
   const targetNodes = new Set<Node>(targets);
   const chainByTarget = new Map<Node, HostScope>();
   const visibleCache = new Map<HostScope, Set<string>>();
@@ -440,7 +458,7 @@ function analyzeHostScopes(
     const node = asNode(value);
     if (!node) return;
     const names = new Set<string>();
-    collectBindingNames(node, names);
+    collectBindingNames(node, names, bindingNodes);
     for (const name of names) {
       scope.names.add(name);
       declared.add(name);
@@ -569,6 +587,12 @@ function analyzeHostScopes(
         visitChildren(node, inner);
         return;
       }
+      case "Identifier": {
+        // 绑定位置已经在 addPattern 里登记过，剩下的才算引用。
+        if (!bindingNodes.has(node))
+          referenced.add(String(field(node, "name")));
+        return;
+      }
       default:
         visitChildren(node, scope);
     }
@@ -587,10 +611,17 @@ function analyzeHostScopes(
 
   visit(ast, moduleScope);
 
+  // 先声明后引用都能命中：声明集合在这里才最终确定。
+  const globalReferences = new Set<string>();
+  for (const name of referenced) {
+    if (!declared.has(name)) globalReferences.add(name);
+  }
+
   return {
     topLevel: moduleScope.names,
     imported,
     declared,
+    globalReferences,
     visibleAt(target: Node) {
       return visibleFrom(chainByTarget.get(target) ?? null);
     },
@@ -605,6 +636,7 @@ function buildTarget(
   ast: ProgramNode,
   index: number,
   usedNames: Set<string>,
+  hostNames: ReadonlySet<string>,
 ): TargetBuild {
   const name = functionName(target);
   let bytes: Uint8Array;
@@ -624,7 +656,8 @@ function buildTarget(
       hasUseStrictDirective(ast),
       options.globalCode === true,
       // 模块顶层声明名：让 `delete name` 回到原生语义（解析到绑定，返回 false）。
-      usedNames,
+      // 这里只能用声明名，不能用命名避让集合：全局引用仍然可删。
+      hostNames,
     );
     module = compiled.module;
     strict = compiled.ir.strict;
@@ -684,12 +717,13 @@ function buildAggregate(
   options: ObfuscateOptions,
   ast: ProgramNode,
   usedNames: Set<string>,
+  hostNames: ReadonlySet<string>,
 ): TargetBuild[] {
   const compiled = compileFunctionNodes(
     targets,
     hasUseStrictDirective(ast),
     options.globalCode === true,
-    usedNames,
+    hostNames,
   );
   const bytes = serializeModule(compiled.module, options);
   const used = collectUsedOpcodes(compiled.module);
@@ -766,8 +800,15 @@ export function obfuscate(
   // 一次遍历拿到全部宿主声明信息：顶层名（桥接与辅助变量命名）、全部声明名
   // （诊断）、以及每个目标位置真正可见的宿主绑定（拒绝判定）。
   const hostScopes = analyzeHostScopes(ast, candidates);
-  // 复制一份：辅助变量命名会往里塞生成的名字，不能污染宿主声明集合。
-  const usedNames = new Set(hostScopes.topLevel);
+  // 顶层声明名：编译期判定 `delete name`、以及桥接用，不能混入别的名字。
+  const hostBindingNames = new Set(hostScopes.topLevel);
+  // 命名避让集合：辅助变量与运行时变量都在用户模块里声明，同名的全局引用会被
+  // 我们遮蔽，所以除了顶层声明还要避开源码里引用却没声明的全局名。后续生成
+  // 的名字会往这份里加，不会污染 hostBindingNames。
+  const usedNames = new Set([
+    ...hostBindingNames,
+    ...hostScopes.globalReferences,
+  ]);
 
   const fallback = options.fallback ?? "error";
   const diagnostics: Diagnostic[] = [];
@@ -795,7 +836,16 @@ export function obfuscate(
     }
     if (roots.length > 1) {
       try {
-        builds.push(...buildAggregate(source, roots, options, ast, usedNames));
+        builds.push(
+          ...buildAggregate(
+            source,
+            roots,
+            options,
+            ast,
+            usedNames,
+            hostBindingNames,
+          ),
+        );
         for (const target of nested) {
           diagnostics.push(
             info(
@@ -831,7 +881,15 @@ export function obfuscate(
       }
       try {
         builds.push(
-          buildTarget(source, target, options, ast, builds.length, usedNames),
+          buildTarget(
+            source,
+            target,
+            options,
+            ast,
+            builds.length,
+            usedNames,
+            hostBindingNames,
+          ),
         );
       } catch (err) {
         diagnostics.push(

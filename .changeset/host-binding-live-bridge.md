@@ -13,5 +13,5 @@
 - `hostBindings: "off"` 保留旧行为；`"error"` 在检测到宿主绑定引用时中断构建
 - CLI 新增 `--host-bindings <mode>`（`bridge` / `off` / `error`）
 - 修复：裸标识符 `delete name` 在指向宿主绑定时原本返回 `true`，现在与原生一致返回 `false`，绑定保留
-- 修复：产物辅助变量（`__bv_globals` / `__bv_opts`）现在按源码已有顶层名避让，不再与用户声明撞名导致整份产物语法错误
+- 修复：产物辅助变量（`__bv_globals` / `__bv_opts` / `__bv_bridge_error`）现在按源码已有顶层名避让，不再与用户声明撞名导致整份产物语法错误；源码里引用到但没声明的全局名也计入避让集合，产物不再遮蔽用户本来读的全局变量
 - 产物必须与这些声明留在同一模块作用域，打包器拆 chunk 或提升声明会让桥接失效；此时读取或写入会抛带绑定名的 `ReferenceError`（`host binding "名字" is unreachable from the bridge`），不再是一句无法定位的 `name is not defined`，也不会静默创建全局属性
