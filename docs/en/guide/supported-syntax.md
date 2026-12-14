@@ -169,7 +169,7 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `arguments`      | No parameter aliasing; `arguments[i]` is not linked to parameters                                                                                                                                                                              |
 | Host scope       | Module-level bindings are bridged with getters / setters (`hostBindings: "bridge"`, the default); bindings local to an enclosing function cannot be bridged and fail the build with `BYV108` (`fallback: "native"` keeps that function native) |
-| Bridge placement | The output must stay in the same module scope as the bridged declarations; moving it to another chunk breaks the bridge                                                                                                                        |
+| Bridge placement | The output must stay in the same module scope as the bridged declarations; moving it to another chunk breaks the bridge and throws a `ReferenceError` that names the binding (`host binding "x" is unreachable from the bridge`)               |
 
 ## Boundaries by design
 

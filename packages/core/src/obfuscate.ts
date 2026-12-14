@@ -259,18 +259,35 @@ function buildLegacyGlobalsInit(
  * 必须是 accessor，不能是取值拷贝：拷贝会让 `let` 的后续写入与 `import` 的活绑定
  * 全部失效。accessor 与绑定同处一个作用域，因此 TDZ、`const` / `import` 的写入报错
  * 都由宿主引擎给出，与原生一致，不需要在 VM 里模拟。
+ *
+ * 两边都包一层 try：产物被搬到别的作用域后，绑定名在 accessor 里就变成未解析名，
+ * 原生只会抛一句「K is not defined」，看不出是桥接失效。`errorVar` 把这种情况换成
+ * 带名字与原因的 ReferenceError；setter 里的 `void name` 先读一次，避免非严格
+ * 模式下 `K = v` 直接静默创建一个全局属性。
  */
-function buildHostBridge(globalsVar: string, names: readonly string[]): string {
+function buildHostBridge(
+  globalsVar: string,
+  names: readonly string[],
+  errorVar: string,
+): string {
   if (names.length === 0) return "";
   const lines = names.map((name) => {
     const key = JSON.stringify(name);
     return (
       `Object.defineProperty(${globalsVar}, ${key}, ` +
-      `{ get: function () { return ${name}; }, ` +
-      `set: function (v) { ${name} = v; }, configurable: true });`
+      `{ get: function () { try { return ${name}; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
+      `set: function (v) { try { void ${name}; ${name} = v; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
+      `configurable: true });`
     );
   });
-  return `var ${globalsVar} = Object.create(globalThis);\n${lines.join("\n")}\n`;
+  const helper =
+    `function ${errorVar}(name, cause) {\n` +
+    `  if (cause && cause.name === "ReferenceError") {\n` +
+    `    return new ReferenceError('byteveil: host binding "' + name + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + cause.message);\n` +
+    `  }\n` +
+    `  return cause;\n` +
+    `}\n`;
+  return `var ${globalsVar} = Object.create(globalThis);\n${helper}${lines.join("\n")}\n`;
 }
 
 /** 剔除运行时源码中的 `export` 语句，使其可作为普通脚本前置到产物中。 */
@@ -913,7 +930,7 @@ export function obfuscate(
     diagnostics.push(
       info(
         "BYV106",
-        `已桥接宿主绑定: ${bridgeNames.map((n) => JSON.stringify(n)).join(", ")}（产物需与这些声明处在同一模块作用域）`,
+        `已桥接宿主绑定: ${bridgeNames.map((n) => JSON.stringify(n)).join(", ")}（产物需与这些声明处在同一模块作用域，移出后运行期抛 ReferenceError）`,
       ),
     );
   }
@@ -980,7 +997,11 @@ export function obfuscate(
     globalsVar === ""
       ? ""
       : hostBindingMode === "bridge"
-        ? buildHostBridge(globalsVar, globalsNames)
+        ? buildHostBridge(
+            globalsVar,
+            globalsNames,
+            reserveName("__bv_bridge_error", usedNames),
+          )
         : buildLegacyGlobalsInit(globalsVar, globalsNames);
   const runtimeOptions: string[] = [];
   if (globalsInit) runtimeOptions.push(`globals:${globalsVar}`);

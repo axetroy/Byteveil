@@ -33,7 +33,7 @@ describe("宿主绑定桥接", () => {
     const { code, diagnostics } = obfuscate(src, { format: "module" });
 
     expect(code).toContain('Object.defineProperty(__bv_globals, "FACTOR"');
-    expect(code).toContain("get: function () { return FACTOR; }");
+    expect(code).toContain("try { return FACTOR; }");
     expect(diagnostics.some((d) => d.code === "BYV106")).toBe(true);
 
     const { mul } = load<{ mul: (x: number) => number }>(code, "{ mul }");
@@ -86,7 +86,7 @@ describe("宿主绑定桥接", () => {
     `;
     const { code } = obfuscate(src, { format: "module" });
 
-    expect(code).toContain("get: function () { return helper; }");
+    expect(code).toContain("try { return helper; }");
     expect(code).not.toContain('__bv_globals["helper"] = helper');
   });
 
@@ -224,10 +224,11 @@ describe("宿主绑定桥接", () => {
     expect(code).not.toContain("__bv_globals");
   });
 
-  it("用户声明 __bv_globals / __bv_opts 时自动改名", () => {
+  it("用户声明 __bv_globals / __bv_opts / __bv_bridge_error 时自动改名", () => {
     const src = `
       const __bv_globals = "user-globals";
       const __bv_opts = "user-opts";
+      const __bv_bridge_error = "user-error";
       const K = 3;
       /* @virtualize */
       function f() { return K; }
@@ -236,6 +237,7 @@ describe("宿主绑定桥接", () => {
 
     expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
     expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
+    expect(code).toContain("function __bv_bridge_error1(name, cause)");
 
     const api = load<{
       f: () => number;
@@ -265,6 +267,37 @@ describe("宿主绑定桥接", () => {
 
     expect(api.del()).toBe(false);
     expect(api.read()).toBe(3);
+  });
+
+  it("产物离开声明所在的作用域：读取给出明确的 ReferenceError", () => {
+    const src = `
+      const __bvMovedK = 3;
+      /* @virtualize */
+      function mul(x) { return x * __bvMovedK; }
+    `;
+    const { code } = obfuscate(src, {});
+    // 模拟打包器拆 chunk：声明留在原模块，产物只带走桥接与包装器。
+    const moved = code.replace("const __bvMovedK = 3;", "");
+    const { mul } = load<{ mul: (x: number) => number }>(moved, "{ mul }");
+
+    expect(() => mul(4)).toThrow(/host binding "__bvMovedK" is unreachable/);
+    expect(() => mul(4)).toThrow(/module scope/);
+  });
+
+  it("产物离开声明所在的作用域：写入不会静默创建全局属性", () => {
+    const src = `
+      let __bvMovedCounter = 0;
+      /* @virtualize */
+      function bump() { __bvMovedCounter = __bvMovedCounter + 1; return __bvMovedCounter; }
+    `;
+    const { code } = obfuscate(src, {});
+    const moved = code.replace("let __bvMovedCounter = 0;", "");
+    const { bump } = load<{ bump: () => number }>(moved, "{ bump }");
+
+    expect(() => bump()).toThrow(
+      /host binding "__bvMovedCounter" is unreachable/,
+    );
+    expect("__bvMovedCounter" in globalThis).toBe(false);
   });
 
   it("delete 未声明的名字返回 true", () => {
