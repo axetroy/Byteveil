@@ -1,5 +1,98 @@
 # byteveil
 
+## 0.3.0
+
+### Minor Changes
+
+- e540ca5: 新增 `aggregate: "module"`：同一文件的多个虚拟化目标合并成一个模块与一份运行时
+
+  - 新增 `ir/relocate.ts`：把各目标（含嵌套闭包）的函数 id、用户绑定 id、临时绑定 id 与私有名 id 搬到互不重叠的编号空间，函数 id 连续且与函数表下标一致
+  - 新增 `compileFunctionNodes()`：多目标一次编译，共享常量池与函数表；返回每个目标在函数表中的下标，包装器据此调用
+  - `obfuscate` 新增 `aggregate` 选项（默认 `"function"`，行为不变）。设为 `"module"` 时 `createRuntime()` 只调用一次，产物里不再出现 N 份运行时实例与 N 次载荷解码
+  - 聚合失败自动退回逐个编译，保证 `fallback: "native"` 仍按函数粒度回退，失败者的 `BYV101` 诊断也不会丢
+
+- f5ae983: 编译器自有 AST：语法支持范围有了唯一真源，不支持的语法在解析边界就报错
+
+  - `frontend/ast/nodes.ts` 新增 CompilerAst 判别联合：字段名与 ESTree 一致，`type` 收窄为字面量，语句 / 表达式分派因此获得真类型收窄与 `default: assertNever` 穷尽检查（新增语法若忘了处理会先编译失败，而不是运行时抛 `unsupported expression`）
+  - `frontend/ast/check.ts` 新增支持集合校验：`SUPPORTED_NODE_TYPES` 由联合类型穷尽推导，编译入口在解析器边界校验目标函数子树，命中不受支持的节点类型时抛出携带 `BYV105` 诊断的 `ByteveilError`，区间指向该节点，可用 `formatDiagnostics` 渲染出插入符
+  - 行为变化：原先只在 IR builder 深处抛出的 `unsupported statement/expression`，现在提前到编译入口并带准确位置；`fallback: "native"` 下仍按 `BYV101` 回退原生
+  - 新增对外导出：`SUPPORTED_NODE_TYPES`、`assertSupportedAst`、`findUnsupportedNode`、`asStatement` / `asExpression` / `asPattern` / `asFunction` 与主要节点类型
+  - 不重建节点对象，按解析结果的引用校验，因此以节点为键的作用域分析查找不受影响
+
+### Patch Changes
+
+- 3adcbe5: 中端常量传播：编译期已知取值直接折进指令，并清掉没人读的临时存储
+
+  - IR 定型后做一次前向数据流分析，跨基本块把「编译期可确定」的绑定折成常量；被闭包捕获、可被 `store-up` 改写的绑定不参与，`mark-const` 与函数名绑定也排除在外
+  - 顺带删除从未被读取的临时 `store-local` / `copy-local`，减少无用压栈
+  - 例：`function f(a){ const A=7,B=11; return a*A+B*B+A*B; }` 指令 13 → 12，代码 28 → 25 字节，并融合出 `binary-const`
+  - 只影响 IR 与生成的字节码，容器格式与运行时无变化；Test262 全量 17006/17006 保持通过
+
+- 4edf49a: 新增可重复调用的执行器入口，并补齐候选处理的诊断
+
+  - `createExecutor(module, options)`：模块只序列化、只解码一次，之后复用同一个运行时实例，适合基准测试与批量求值；`executeFunction` 行为不变（每次调用都是干净状态，避免 VM 全局词法绑定在调用间残留）
+  - 基准脚本改用执行器，测的是 VM 执行成本而不是「序列化 + 建运行时」
+  - 候选函数嵌套在另一个已虚拟化的函数体内时不再静默跳过，改为给出 `BYV104` 诊断，说明它已随外层一并受保护
+  - `info()` 诊断支持可选的位置范围，与前两个级别保持一致
+
+- 040227d: 修复 `if` 分支体内再开基本块时后续语句被截断的问题
+
+  - `if (cond) { const { x } = obj; ... }`、分支体内嵌套 `if`、循环或 `try` 之后，分支体末尾的块现在会正常接回汇合块，不再悬空在 `unreachable` 上
+  - 此前分支体内部一旦开新块（解构声明、嵌套条件、循环），分支体剩余语句与 `if` 之后的代码都不会执行，函数直接返回 `undefined`
+
+- 024ba37: 指令表成为「某个 opcode 的实现在哪」的唯一真源，分发一致性改由脚本守护
+
+  - `OpcodeInfo` 新增 `owner` 标注（`core` / `resources` / `delegation` / `classes` / `iterators` / `methods`），`features.ts` 的特性 opcode 清单改由 `featureOpcodes()` 派生，删掉三处并列维护的硬编码列表
+  - `using` / `yield*` 的处理器虽在独立特性模块里，但属于语言控制流、任何运行时都必须带上，现在显式标注为 `resources` / `delegation`，不再混在「可选特性」里
+  - `scripts/check-dispatch.mjs` 从「内联与表驱动不相交」扩展为四项不变量：两者互斥、并集覆盖全部指令、内联编号必须是合法 opcode、处理器实际所在位置必须与归属标注一致（含特性目录）
+  - 新增 `isa-format` 快照测试，把「编号 → 名称 / 操作数种类 / 归属」钉成字节码格式契约，改号会在评审里显式暴露
+
+- 0f3e737: 修复循环体块内 let/const 被闭包捕获时的语义错误
+
+  - `for` / `while` / `do-while` 循环体内用 `let` / `const` 声明并被闭包捕获的变量，此前所有迭代共享同一个 Cell，闭包拿到的都是最后一轮的值
+  - 现在每次进入循环体块时为这些绑定换一枚新 Cell，闭包按 ECMAScript 块作用域语义捕获各自那一轮的值
+  - 未被闭包捕获的绑定不受影响，不增加额外的运行时开销
+
+- 77db231: 新增 DIV_LOCALS 与 MOD_LOCALS 局部融合指令，减少除法与取模热路径的解释开销。
+
+  - IR 优化器可把 `load-local a; load-local b; binary /` 与 `%` 融合为单条指令
+  - 解释器与编译器同步支持新指令
+  - 保持所有差分测试与 Test262 基线通过
+
+- 946ec34: 临时槽位复用：大函数不再因槽位膨胀触发字节码位宽升级
+
+  - IR 定型后做一次活跃变量分析，把不会同时活跃的临时绑定折叠到同一个本地槽位；用户绑定（含闭包可访问的外层绑定）槽位保持不变
+  - 实测 63 条 `const t = [...a, b]` 语句：本地槽位 258 → 72，操作数宽度保持 1 字节，容器体积 4724 → 3397 字节（约 -28%）；语句更多时收益同比例保持
+  - 仅收缩 `locals` 数组并改写槽位操作数，字节码格式与运行时均无变化
+
+- Updated dependencies [bf385ab]
+- Updated dependencies [8387f7c]
+- Updated dependencies [48e2154]
+- Updated dependencies [e540ca5]
+- Updated dependencies [40ca7ac]
+- Updated dependencies [23200c9]
+- Updated dependencies [8f4efb9]
+- Updated dependencies [8db9ef4]
+- Updated dependencies [33b6513]
+- Updated dependencies [f5ae983]
+- Updated dependencies [083ee29]
+- Updated dependencies [3adcbe5]
+- Updated dependencies [4edf49a]
+- Updated dependencies [040227d]
+- Updated dependencies [bf12805]
+- Updated dependencies [f3f5a03]
+- Updated dependencies [2f9b333]
+- Updated dependencies [11b8c2b]
+- Updated dependencies [4e6daeb]
+- Updated dependencies [024ba37]
+- Updated dependencies [762b2a4]
+- Updated dependencies [0f3e737]
+- Updated dependencies [77db231]
+- Updated dependencies [946ec34]
+- Updated dependencies [6bf604f]
+- Updated dependencies [a38f59b]
+  - @byteveil/core@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

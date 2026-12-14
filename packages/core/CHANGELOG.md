@@ -1,5 +1,423 @@
 # @byteveil/core
 
+## 0.3.0
+
+### Minor Changes
+
+- bf385ab: 新增 `ADD/SUB/MUL/DIV/MOD_CONST_ACCUM_LOCAL`（ISA 161–165）：把右操作数为编译期
+  常量的算术赋值 `s += "x"` 的 `LOAD_LOCAL; *_CONST; STORE_LOCAL`（9 字节、三次
+  分发）融合成一条 5 字节读改写指令。
+
+  - 优化器把块内 `load-local a; binary-const op k; store-local a` 融合为
+    `accum-const-local`；右值是另一个槽位时仍走 `accum-local`。
+  - 运行时逐项照搬展开形态的顺序：读槽（TDZ）→ 计算（可能触发 `valueOf`）→
+    constant / fnNameBinding / tdz 检查 → 写回。
+  - IR 各 pass 与字节码后端同步登记；新增 `accum-const-local-fusion.test.ts`
+    覆盖五种运算符、不融合形态、const/TDZ/valueOf 顺序。
+
+  基准（Node 26、新口径）：`string-concat` vmMs 54.3→40.5ms、输出 221→217 B；
+  其余场景无回退。
+
+- 8387f7c: 新增 `ADD/SUB/MUL/DIV/MOD_ACCUM_LOCAL`（ISA 156–160）：把算术赋值 `s += i` 的
+  `*_LOCALS a b; STORE_LOCAL a`（8 字节、两次分发）融合成一条 5 字节读改写指令，
+  结果不再经过操作数栈。
+
+  - 优化器把块内 `*-locals a b` + `store-local a`（同槽）融合为 `accum-local`；
+    右操作数是编译期常量时走 `binary-const`，不产生该指令。
+  - 运行时逐项照搬展开形态的顺序：读两个槽（TDZ 检查）→ 计算（可能调用用户
+    `valueOf`）→ 检查目标槽的 constant / fnNameBinding / tdz → 写回。`const c; c += b`
+    的 TypeError 必须在 `valueOf` 之后抛，因此不在优化器里按 protected 绑定排除。
+  - IR 各 pass（verifier / slots / relocate / constant-prop）与 builder / compiler /
+    disassembler / decoder 同步登记；新增 `accum-local-fusion.test.ts` 覆盖五种
+    运算符、不融合形态、const/TDZ/valueOf 顺序与闭包捕获。
+
+  基准（Node 26、`bench-suite` 5000 轮）：`arithmetic-sum` 减速比 155.97× →
+  115–125×，`sum` 载荷 206 B → 202 B；其余 11 个场景无回退。Test262 17006/17006。
+
+- 48e2154: 新增 `ADD/SUB/MUL/DIV/MOD_ACCUM_LOCAL_INDEX`（ISA 167–171）：把索引元素累加
+  `s += arr[i]` 的 `LOAD_LOCAL2; LOAD_LOCAL; GET_PROP; BINARY; STORE_LOCAL`
+  （5 条、13 字节）融合成一条 7 字节指令，中间值不再入操作数栈。
+
+  - 新增 `slots3` 操作数形态（目标 / 接收者 / 索引三个 u16 槽位），反汇编与
+    解码同步支持。
+  - 运行时逐项照搬展开形态的顺序：读三槽（TDZ）→ 属性读取（含 null 检查、
+    私有 mangled 成员校验、getter）→ 算术（可能触发 valueOf）→ 目标槽的
+    constant / fnNameBinding / tdz 检查 → 写回。
+  - IR 各 pass 同步登记；新增 `accum-local-index-local.test.ts` 覆盖五种
+    运算符、不融合形态、getter、ToString、异常顺序与 const/TDZ。
+
+  基准（Node 26、新口径）：`array-sum` vmMs 97.7→64.0ms、输出 235→223 B；
+  其余场景无回退。
+
+- e540ca5: 新增 `aggregate: "module"`：同一文件的多个虚拟化目标合并成一个模块与一份运行时
+
+  - 新增 `ir/relocate.ts`：把各目标（含嵌套闭包）的函数 id、用户绑定 id、临时绑定 id 与私有名 id 搬到互不重叠的编号空间，函数 id 连续且与函数表下标一致
+  - 新增 `compileFunctionNodes()`：多目标一次编译，共享常量池与函数表；返回每个目标在函数表中的下标，包装器据此调用
+  - `obfuscate` 新增 `aggregate` 选项（默认 `"function"`，行为不变）。设为 `"module"` 时 `createRuntime()` 只调用一次，产物里不再出现 N 份运行时实例与 N 次载荷解码
+  - 聚合失败自动退回逐个编译，保证 `fallback: "native"` 仍按函数粒度回退，失败者的 `BYV101` 诊断也不会丢
+
+- 8db9ef4: 新增 `CMP_*_LOCALS(_SHORT)`：把「两个槽位比较 + 为假跳转」融合成一条指令
+
+  `for (…; i < n; …)` 与 `if (a === b)` 的条件原本编成三条指令、三次分发：
+
+  ```
+  LOAD_LOCAL2 a b      3 字节
+  LT                   1 字节
+  JUMP_IF_FALSE_SHORT  2 字节
+  ```
+
+  优化器现在把「块尾 `load-local2` + `binary <比较>` + `branch` 终结符」融合成一条
+  `CMP_LT_LOCALS a b target`（4 字节、一次分发）。比较结果不再经过操作数栈，终结符
+  退化为「比较为真」那一半的 `jump`；`then` 块紧随其后时连这条 `jump` 也省掉。
+
+  - 8 个比较运算符（`< > <= >= === !== == !=`）各配短偏移与绝对跳转两种形态；
+    短偏移越界时由 `build()` 的松弛逻辑升格，`Fixup` 因此新增 `opcodePos`——带前置
+    操作数的指令不能再假设「opcode 就在操作数前一个字节」
+  - 求值顺序逐项照搬：两侧槽位的 TDZ 检查在前，比较可能调用用户 `valueOf`，最后
+    才按布尔结果跳转；`NaN` / 字符串比较 / 抛错时机与三段展开完全一致
+  - `cmp-branch` 是一条**带出边**的指令，基本块后继不再只由终结符决定。后继统一由
+    `ir/successors.ts` 给出，活跃性分析、不可达块消除、栈深度传播、未初始化读分析
+    共用一份，避免某处漏掉这条出边而误删仍可达的块
+  - 基准：`vmMs` 220 → ~185（相比本轮起点 489 累计 2.64×），`sum` 的循环体
+    10 条指令 / 15 字节 → 5 条 / 13 字节；test262 全量与本机此前逐条一致
+
+- 33b6513: 新增 `CMP_*_LOCAL_PROP_CONST(_SHORT)`（ISA 172–187）：把
+  `for (let i = 0; i < arr.length; i++)` 的条件
+  `LOAD_LOCAL2; GET_PROP_CONST; BINARY; branch`（4 次分发）融合成一条带出边的
+  比较跳转指令，八个关系运算符各含短 / 长跳转形态。
+
+  - 新增 `slots2-const-target-short` / `slots2-const-target` 操作数形态，反汇编与
+    解码同步支持短跳升格。
+  - 指令级出边统一登记到 `ir/successors.ts`，活跃性、不可达块消除、验证器共用
+    同一定义，避免漏边导致仍可达的块被删。
+  - 运行时照搬展开顺序：读两槽（TDZ）→ 属性读取（含 getter / 私有校验）→
+    原生比较 → 为假跳转。新增 `cmp-local-prop-const.test.ts` 覆盖八运算符、
+    不融合形态、getter / 字符串 / NaN / TDZ / 抛错时机。
+
+  四条融合合计基准（Node 26、新口径 `createExecutor`、5000 轮）：
+  `array-sum` 97.7→61.1ms、`string-concat` 54.3→40.3ms、
+  `object-property-access` 17.5→16.3ms、`array-iteration` 230.6→223.7ms；
+  其余场景无回退。Test262 17006/17006。
+
+- f5ae983: 编译器自有 AST：语法支持范围有了唯一真源，不支持的语法在解析边界就报错
+
+  - `frontend/ast/nodes.ts` 新增 CompilerAst 判别联合：字段名与 ESTree 一致，`type` 收窄为字面量，语句 / 表达式分派因此获得真类型收窄与 `default: assertNever` 穷尽检查（新增语法若忘了处理会先编译失败，而不是运行时抛 `unsupported expression`）
+  - `frontend/ast/check.ts` 新增支持集合校验：`SUPPORTED_NODE_TYPES` 由联合类型穷尽推导，编译入口在解析器边界校验目标函数子树，命中不受支持的节点类型时抛出携带 `BYV105` 诊断的 `ByteveilError`，区间指向该节点，可用 `formatDiagnostics` 渲染出插入符
+  - 行为变化：原先只在 IR builder 深处抛出的 `unsupported statement/expression`，现在提前到编译入口并带准确位置；`fallback: "native"` 下仍按 `BYV101` 回退原生
+  - 新增对外导出：`SUPPORTED_NODE_TYPES`、`assertSupportedAst`、`findUnsupportedNode`、`asStatement` / `asExpression` / `asPattern` / `asFunction` 与主要节点类型
+  - 不重建节点对象，按解析结果的引用校验，因此以节点为键的作用域分析查找不受影响
+
+- bf12805: 新增 `for…of` 专用指令 `ITERATOR_OPEN` / `ITERATOR_NEXT`（ISA 188 / 189）：把
+  循环头从「CALL next + IteratorResult 对象检查 + 读 done + 分支 + 读 value」
+  十余条指令压到一条读两槽的 `ITERATOR_NEXT`。
+
+  - `ITERATOR_OPEN`：完整实现 GetIterator 的三个抛错点（迭代器方法缺失 / 不可
+    调用 / 返回值非对象），内建数组且 `Symbol.iterator` 未被篡改时压入内部快速
+    迭代器，跳过迭代器对象分配与逐元素 `Reflect.apply`。
+  - `ITERATOR_NEXT`：直接读循环前置块缓存的迭代器与 `next`（`next` 仍只读取一次，
+    不会每轮触发 getter），按「先 value、后 done」压栈；`done` 为真时不读 `value`，
+    与规范的求值顺序一致。
+  - `IteratorClose` 语义不变：`break` / 异常仍走原有的 close 处理器；`next()`
+    自身抛错与「结果非对象」不关闭迭代器。
+  - 新增 `slots2` 操作数形态（两条 u16 槽位），反汇编与解码同步支持。
+  - 新增 `for-of-iterator.test.ts`：数组 / 字符串 / Map / Set、迭代中改变长度、
+    `next` getter 只触发一次、`done` 与 `value` 求值顺序、非对象结果、不可迭代值、
+    `break` 触发 `return()`、篡改 `Array.prototype[Symbol.iterator]` 回退、
+    稀疏数组、嵌套循环与闭包捕获。
+
+  基准（Node 26、`createExecutor` 复用执行器、5000 轮）：`array-iteration`
+  227.4 → 68.1ms（**3.3×**），产物 449 → 265 B；其余十一个场景无回退
+  （最大波动 1.03×，均在容差内）。Test262 17006/17006，mismatch=0。
+
+- 2f9b333: 新增 `PAUSE` 指令（逻辑编号 190）：生成器 body 起点改为显式指令，去掉帧上的 `pauseAt` 偏移。
+
+  原实现靠帧上的 `pauseAt` 字段实现「创建生成器对象时只执行 prologue」：`pushFrame`
+  之后由外部赋 `frames[0].pauseAt = codeOffset + bodyOffset`，主循环**每一轮**都要
+  比较 `frame.pauseAt !== undefined && r.pos === frame.pauseAt`。它有两个问题：同步
+  函数每步都白付一次字段加载 + 比较；帧对象出现两种 shape（普通帧没有该字段，生成器
+  首帧由外部追加）。
+
+  现在编译器在 `prologue-end`（生成器 body 起点）发射一条 `PAUSE`，运行时在该 case
+  直接挂起，`bodyOffset` 改为指向 `PAUSE` 之后；`VMFrame.pauseAt`、两处外部赋值、
+  主循环的比较全部删除。
+
+  性能：**未测出稳定差异**（独立进程、新旧 dist 交替各 3 轮：`nested-loop` 759.9 →
+  709.0 ms、`recursive-fib` 700.8 → 684.0 ms、`closure-capture` 262.0 → 260.5 ms，
+  均在抖动内）。保留理由是结构：暂停语义由指令表达，帧少一个可选字段，生成器创建
+  路径少两次外部赋值。
+
+  同时记录三条证伪（DESIGN §11.2.9）：
+
+  - `stPush` / `stPop` / `readU8` 早已被 Maglev 内联（`--trace-turbo-inlining` 可见），
+    它们的占比是写入与边界检查本身，手工展开调用点没有收益。
+  - 给帧加 `cells` 字段（`frame.cells[slot]` 取代 `frame.environment.cells[slot]`，
+    113 处）在噪声内：省一次属性加载 ≈ 多一个帧字段。
+  - Cell 单态化（`pushFrame` 与 `REFRESH_BINDING` 用同一套 5 字段字面量）是负收益：
+    每槽多 3 次字段写的代价高于多态访问，调用密集场景一致偏慢 1–3%。
+
+  以及一条测量教训：同进程 import 两份 dist 交替跑会互相干扰 IC 与优化预算（`matMul`
+  上给出过 −18% 的假象，独立进程复测只剩 −7%）；小幅改动只能用「独立进程 + 每轮多
+  采样 + min + 多轮看方向」判断。
+
+- 11b8c2b: 新增 `GET_PROP_LOCAL_CONST`（ISA 166）：把 `obj.a` 的 `LOAD_LOCAL obj;
+GET_PROP_CONST a`（6 字节、两次分发）融合成一条 5 字节指令，接收者不再绕
+  操作数栈。
+
+  - 优化器把块内 `load-local a; get-property-const key` 融合为
+    `get-property-local-const`。
+  - 运行时逐项照搬展开形态的顺序：读槽（TDZ）→ null/undefined 检查 → 私有
+    mangled 成员校验 → `Reflect.get(obj, key, obj)`（receiver 保留原始值）。
+  - IR 各 pass 与字节码后端同步登记；新增 `get-prop-local-const.test.ts` 覆盖
+    不融合形态、getter、原始值、原型链、私有字段与 TDZ。
+
+  基准（Node 26、新口径）：`object-property-access` 输出 212→208 B，
+  vmMs 17.5→16.3ms；其余场景无回退。
+
+- 4e6daeb: feat(core)：新增 INC_LOCAL / DEC_LOCAL，融合结果被丢弃的 `x++` / `x--`
+
+  `for (let i = 0; i < n; i++)` 的更新表达式原先编成四条指令
+  （`LOAD_LOCAL; TO_NUMERIC; INC_NUMERIC; STORE_LOCAL`，8 字节、四次分发），
+  而这条链的值本来就被语句丢掉了。优化器现在把
+  `load-local b; to-numeric; update-numeric d; store-local b`（同槽）融合成一条
+  `INC_LOCAL` / `DEC_LOCAL`（2 字节、一次分发）。
+
+  - 语义逐项照搬原四条指令：读时 TDZ 检查在前，`ToNumeric` 可能抛错，落槽时的
+    常量 / NFE 检查在后。检查顺序换了就会改变抛错时机，例如常量被赋值的
+    `TypeError` 必须在 `ToNumeric` 之后才抛。
+  - 只融合**值被丢弃**的形态：`const y = x++`、`return [x++, x]` 里 `dup` 还在栈上，
+    不匹配该模式，因此不会融合。
+  - 因 `CSE` 结论一致，`inc-local` 也进入了 `slots.ts` 的读写集合（读改写同槽），
+    避免槽位复用把仍被读取的临时槽回收。
+
+  实测（`benchmarks/bench.mjs`，`sum(1000)` × 2000 次）：`vmMs` 298 → 220，
+  `sum` 的载荷 214 B → 206 B。连同上一版的循环绑定刷新优化，本轮的累计效果是
+  `vmMs` 489 → 220（**2.22×**）、载荷 218 B → 206 B。
+
+  - 新增 `update-local-fusion.test.ts`：IR 层验证「语句位置融合、值被使用时不合」，
+    并用差分测试覆盖 ToNumeric（字符串 / NaN / BigInt / 用户 `valueOf`）、
+    常量赋值抛 `TypeError`、TDZ、闭包捕获与自增混用、`while (n--)`
+  - ISA 编号在末尾追加（136 / 137），`isa-format` 快照随之更新；分发不变量、
+    Test262 `statements/for` 2188、`for-of` 659、`for-in` 62、`block-scope` 45、
+    `postfix-/prefix-increment/decrement` 全部 mismatch=0
+
+### Patch Changes
+
+- 40ca7ac: 内部数组不再用 `setPrototypeOf([], null)` 切断原型链，改用截断原型链的 `Array` 子类。
+
+  操作数栈、槽位数组（cells）、帧数组原先都是零原型数组，目的是让下标写入不沿原型链
+  撞上用户装在 `Array.prototype` 上的只读数字属性（Test262 有这类用例）。但 V8 在把数组
+  原型改成非 `Array.prototype` 时会**把元素规范化成字典模式**，此后每次下标读写都走哈希
+  表（实测 2 ns → 17 ns）——而这些数组恰好是每帧新建、每次压栈/填参都写的对象，
+  代价直接落在每次函数调用上。
+
+  现在用 `class BareArray extends Array` 并把 `BareArray.prototype` 的原型设为 `null`：
+  实例元素保持快速模式，原型链上同样没有任何数字属性，也不继承数组方法（调用点只用
+  下标与 `length`）。另外给它一个指向 `Array` 的 `Symbol.species`，避免 `slice` 之类的
+  派生数组操作产出没有数组方法的裸数组。
+
+  - 覆盖操作数栈、`pushFrame` 的 cells、`REFRESH_BINDING` / `arguments` 映射的复制、
+    `stTakeTop` 的大参数分支、以及三处帧数组创建。
+
+  基准（Node 26、`createExecutor` 复用执行器、5000 轮）：`recursive-fib`
+  1687 → 673 ms（**2.5×**）、`deep-recursion` 300 → 128 ms（2.3×）、`closure-capture`
+  496 → 343 ms、`conditional-branch` 7.7 → 4.2 ms、`logical-ops` 10.3 → 5.2 ms；
+  基准总计 `slowdown` 10.87× → **6.77×**。Test262 17006/17006，mismatch=0。
+
+- 23200c9: 调用路径微优化：实参数组改用数组字面量取值，闭包环境记录只在入口函数上写入。
+
+  `stTakeTop` 原先对每次 `CALL` 的 `argv` 都做 `new Array(n)` + `setPrototypeOf(null)`
+
+  - 逐槽写入（HOLEY 元素 + 改原型）。参数个数 ≤ 4 时改为按个数写数组字面量：字面量的
+    索引由引擎按 `CreateDataProperty` 安装，不经过 `[[Set]]`，因此既不需要零原型来躲开
+    `Array.prototype` 上的数字 setter（Test262 有这类用例），又能保持 PACKED 元素。
+
+  > 4 个参数维持原路径。
+
+  `MAKE_CLOSURE` 里的 `funcEnvByFid[fid] = frame.environment` 原先每个闭包创建都写一次
+  数字键，而这张表只服务模块入口函数（`fid 0`）按名字的全局解析（`nameToFunc` 只注册
+  入口函数），改为只对 `fid === 0` 写。
+
+  - 已证伪：`CALL` 惰性拷贝实参（`栈 + 起始下标` 交给帧，真读 `arguments` 时才落成
+    数组）。给 dist 打补丁跳过整个 `argv` 构造只再快约 1%（噪声内），说明小数组分配
+    已接近免费，不值得为此增加两个帧字段与取值辅助函数，见 DESIGN §11.2.3。
+  - 新增 `arguments` 测试覆盖 4 / 5 个实参的两条取值路径与 rest 参数。
+
+  基准（Node 26、`createExecutor` 复用执行器、5000 轮）：`closure-capture`
+  622 → 503 ms（**−19%**，其中字面量取值 −15%、环境写入收敛 −5%）；
+  `recursive-fib` 2021 → 1670 ms，其余场景在噪声内。Test262 17006/17006，mismatch=0。
+
+- 8f4efb9: `CALL` / `RETURN` 内联进主循环，属性读取改用键控读取（去掉 `Reflect.get` 包装）。
+
+  `OP_HANDLERS` 的兜底分支是 `handler(vm)`——一个调用点服务一百来个处理器，对 V8 是
+  完全多态的间接调用，无法内联，且每次都要写回 `vm.frame` / `vm.r` / `vm.frames` /
+  `vm.returnValue`。`CALL` 与 `RETURN` 在递归场景里占指令数的一半以上，把这两个 case
+  搬进主 switch 并从处理器表删除（`scripts/check-dispatch.mjs` 守护不重复登记）：
+
+  - `recursive-fib` fib(12)×3000：318–334 → 298–316 ms
+  - `deep-recursion` countdown(80)×8000：164–184 → 149–168 ms
+  - 其余场景在噪声内（`matMul` 219–224 → 220–223 ms）
+
+  `GET_PROP` / `GET_PROP_CONST` / `GET_PROP_LOCAL_CONST` 原先用
+  `Reflect.get(Object(base), key, base)` 取属性。语义上没错（非对象基对象先 ToObject、
+  以原始值为 receiver），但 `Reflect.get` 是通用内建调用，V8 优化不出单态键控读取；
+  而 `base[key]` 的语义与之逐位等价：
+
+  - `array-sum`（`s += arr[i]`）20000 轮：209–215 → **125–137 ms（−38%）**
+  - `object-property-access` 30 万轮：428–430 → 386–416 ms
+  - `closure-capture` 8000 轮：479–538 → 434–452 ms
+
+  `SET_PROP` 不改：`Reflect.set` 的布尔返回用于严格模式判定，赋值表达式在不可写属性上
+  直接抛 TypeError，两者语义不同。
+
+  顺带记录三个证伪结论（DESIGN §11.2.7）：把操作数解码摊进主循环（两百多个 call site
+  的局部 `pos` + 边界写回，只换整体 ~3%）、`readOperand` 直读（变慢）、操作数栈预分配
+  容量（变慢 ~8%）。
+
+- 083ee29: fix(core)：常量传播在前向不动点里把「未算出」当成空集，循环体内的常量永远传不进去
+
+  循环头的输入是预头块与回边输出的交集。首轮里回边还没算过，把它的输出当空集
+  参与交集，循环头就永远收敛到「什么都不知道」——`for (…) { s += K * K }` 里的
+  `K` 折不掉。
+
+  - 未算出的前驱输出改为不参与合并（`undefined`），不动点因此能跨过回边
+  - 折叠下沉到数据流内部：`A * B + A + B` 这类折叠链的中间结果必须在本 pass 内
+    变成「已知常量」，否则后续读取不会被替换，链子只能停在第一层
+  - 替换改成「能省字节才换」：`load-local` 与 `push-const` 同为 2 字节，
+    单边常量替换会让 `add-locals`（3 字节）退化成 `load-local` + `add-const`（4 字节）
+  - 折叠实现独立到 `ir/fold.ts`，窥孔融合与数据流共用一份，避免语义漂移
+
+- 3adcbe5: 中端常量传播：编译期已知取值直接折进指令，并清掉没人读的临时存储
+
+  - IR 定型后做一次前向数据流分析，跨基本块把「编译期可确定」的绑定折成常量；被闭包捕获、可被 `store-up` 改写的绑定不参与，`mark-const` 与函数名绑定也排除在外
+  - 顺带删除从未被读取的临时 `store-local` / `copy-local`，减少无用压栈
+  - 例：`function f(a){ const A=7,B=11; return a*A+B*B+A*B; }` 指令 13 → 12，代码 28 → 25 字节，并融合出 `binary-const`
+  - 只影响 IR 与生成的字节码，容器格式与运行时无变化；Test262 全量 17006/17006 保持通过
+
+- 4edf49a: 新增可重复调用的执行器入口，并补齐候选处理的诊断
+
+  - `createExecutor(module, options)`：模块只序列化、只解码一次，之后复用同一个运行时实例，适合基准测试与批量求值；`executeFunction` 行为不变（每次调用都是干净状态，避免 VM 全局词法绑定在调用间残留）
+  - 基准脚本改用执行器，测的是 VM 执行成本而不是「序列化 + 建运行时」
+  - 候选函数嵌套在另一个已虚拟化的函数体内时不再静默跳过，改为给出 `BYV104` 诊断，说明它已随外层一并受保护
+  - `info()` 诊断支持可选的位置范围，与前两个级别保持一致
+
+- 040227d: 修复 `if` 分支体内再开基本块时后续语句被截断的问题
+
+  - `if (cond) { const { x } = obj; ... }`、分支体内嵌套 `if`、循环或 `try` 之后，分支体末尾的块现在会正常接回汇合块，不再悬空在 `unreachable` 上
+  - 此前分支体内部一旦开新块（解构声明、嵌套条件、循环），分支体剩余语句与 `if` 之后的代码都不会执行，函数直接返回 `undefined`
+
+- f3f5a03: 函数句柄构造改为「创建即正确」：不再用 `Object.defineProperty` 写 `name` / `length`。
+
+  `length` 与 `name` 都是**不可写**的自有属性，重定义会走 V8 的慢路径，并把函数对象
+  的 map 推成字典模式——之后每个字段写入与读取都变贵。现在包装器用「计算键」定义属性，
+  由引擎在属性定义时按属性名做 `SetFunctionName`、按形参个数写 `length`；方法简写还
+  天然没有 `[[Construct]]` 与自有 `prototype`。形参个数 0–4 直接查工厂表，>4 时只补
+  一次 `length`。
+
+  - 包装器的形参表只为 `length` 服务：实参始终整包 `arguments` 转发，多传的参数不丢。
+  - 描述符与原生逐位一致（`writable: false`、`enumerable: false`、`configurable: true`），
+    新增 `function-handle-shape.test.ts` 对十种形态做严格/原生差分（6 参回落、计算键名、
+    空名、生成器自有 `prototype`、`bind` 后 `length` 递减、`caller` / `arguments` 无自有属性）。
+  - 顺带把四个 flags 标记改为一次读取后按位判断（原来每个分支都重新查 `module.functions`
+    并调用 `isGenerator` / `isAsync`），并删除两个从未被读取的重复字段
+    （`__functionId` / `__environment`）。
+
+  基准（Node 26、`createExecutor` 复用执行器、5000 轮）：`closure-capture`
+  770 → 614 ms（**−20%**）；`object-property-access` 14.9 → 9.0 ms、
+  `conditional-branch` 10.9 → 8.0 ms、`recursive-fib` 2179 → 2021 ms，
+  其余场景无回退。Test262 17006/17006，mismatch=0。
+
+- 024ba37: 指令表成为「某个 opcode 的实现在哪」的唯一真源，分发一致性改由脚本守护
+
+  - `OpcodeInfo` 新增 `owner` 标注（`core` / `resources` / `delegation` / `classes` / `iterators` / `methods`），`features.ts` 的特性 opcode 清单改由 `featureOpcodes()` 派生，删掉三处并列维护的硬编码列表
+  - `using` / `yield*` 的处理器虽在独立特性模块里，但属于语言控制流、任何运行时都必须带上，现在显式标注为 `resources` / `delegation`，不再混在「可选特性」里
+  - `scripts/check-dispatch.mjs` 从「内联与表驱动不相交」扩展为四项不变量：两者互斥、并集覆盖全部指令、内联编号必须是合法 opcode、处理器实际所在位置必须与归属标注一致（含特性目录）
+  - 新增 `isa-format` 快照测试，把「编号 → 名称 / 操作数种类 / 归属」钉成字节码格式契约，改号会在评审里显式暴露
+
+- 762b2a4: perf(core)：不为未被闭包捕获的循环变量发射 REFRESH_BINDING
+
+  `for (let i …)` / `for (const x of …)` 每轮迭代都会换一枚新 Cell，唯一的目的是让
+  **此前创建的闭包**各自捕获本轮的值。没有嵌套函数引用该绑定时，槽位身份不可观察，
+  这次刷新纯属浪费——而它的运行时实现要复制整张 cells 数组再新建一枚 Cell，是循环
+  热路径上最贵的一条指令。
+
+  实测（`benchmarks/bench.mjs`，`sum(1000)` × 2000 次）：该指令占执行时间的约 25%，
+  删掉后 VM 相对原生的耗时比从 **376× 降到 186×**（约 2×），`sum` 的字节码同时
+  从 218 B 减到 214 B。
+
+  - 编译器按 `binding.captured` 过滤：被捕获的绑定仍然逐轮刷新，语义不变
+  - 新增 `loop-binding-refresh.test.ts`：同时守住「该省的要省」（未捕获时不发射）
+    与「该留的必须留」（捕获时按迭代取值，含解构目标、循环体内改写、嵌套循环）
+  - Test262 `statements/for` 2188 例、`statements/for-of` 659 例、`statements/for-in`
+    62 例全部通过
+
+  顺带记录两条**否定结论**（DESIGN §8.5 / §11.4、ROADMAP §8.3）：
+
+  - 把 27 个热门表驱动 opcode 搬进主循环 `switch` 实测**慢 5–8%**，`switch` 变大后
+    指令缓存与跳转表密度反而变差；「内联越多越快」不成立。
+  - 局部值编号（CSE/GVN）在本 ISA 上恒为负收益：栈式编码下暂存一个值要付
+    `dup` + `store-local`（3 字节），而重算一条 `mul-locals` 只有 3 字节，
+    少于 4 次复用不可能省字节。SSA 化之后也一样，所以不以 CSE 为理由做 SSA。
+
+- 0f3e737: 修复循环体块内 let/const 被闭包捕获时的语义错误
+
+  - `for` / `while` / `do-while` 循环体内用 `let` / `const` 声明并被闭包捕获的变量，此前所有迭代共享同一个 Cell，闭包拿到的都是最后一轮的值
+  - 现在每次进入循环体块时为这些绑定换一枚新 Cell，闭包按 ECMAScript 块作用域语义捕获各自那一轮的值
+  - 未被闭包捕获的绑定不受影响，不增加额外的运行时开销
+
+- 77db231: 新增 DIV_LOCALS 与 MOD_LOCALS 局部融合指令，减少除法与取模热路径的解释开销。
+
+  - IR 优化器可把 `load-local a; load-local b; binary /` 与 `%` 融合为单条指令
+  - 解释器与编译器同步支持新指令
+  - 保持所有差分测试与 Test262 基线通过
+
+- 946ec34: 临时槽位复用：大函数不再因槽位膨胀触发字节码位宽升级
+
+  - IR 定型后做一次活跃变量分析，把不会同时活跃的临时绑定折叠到同一个本地槽位；用户绑定（含闭包可访问的外层绑定）槽位保持不变
+  - 实测 63 条 `const t = [...a, b]` 语句：本地槽位 258 → 72，操作数宽度保持 1 字节，容器体积 4724 → 3397 字节（约 -28%）；语句更多时收益同比例保持
+  - 仅收缩 `locals` 数组并改写槽位操作数，字节码格式与运行时均无变化
+
+- 6bf604f: refactor(core)：按 AST 类别拆分 IR builder 与作用域分析
+
+  两个单体文件（`ir/builder.ts` 4973 行、`analysis/scope.ts` 2230 行）按职责切分到
+  子目录，入口文件只保留构造函数 / 入口方法与对外类型视图。
+
+  - 各层用继承链串起来，跨层的「向上调用」在基类末尾声明成 `abstract`
+  - 契约清单只收录真正被上层调用的方法（builder 9 个、scope 5 个），
+    实现层漏写或签名漂移在编译期报错
+  - 纯机械搬运，行为不变：test262 与拆分前逐条一致
+
+- a38f59b: 降低每次顶层调用的固定开销：实参复制走数组字面量、顶层 callee 句柄复用、特性上下文惰性创建。
+
+  按场景单独剖析（而不是看全场景聚合）后，一条只有 3 条指令的函数每次 `call` 要花
+  1.7 µs，其中 `step` 只占 6.8%：GC 26.4%、`createExecState` 16.6%、
+  `CTOR_WRAPPERS` 11.2%、`pushFrame` 6.1%。三处改动：
+
+  - `copyArgs` 对 ≤4 个实参改用数组字面量。原先一律 `Object.defineProperty` 逐槽
+    建索引（为了不被 `Object.prototype` 上的数字 setter 拦截），单次复制约 150 ns；
+    数组字面量的索引由引擎按 CreateDataProperty 安装，同样不经 `[[Set]]`。
+  - 顶层 callee 句柄按 fid 缓存（`Runtime.getTopHandle`），不再每次 `makeFunction`
+    建一个带闭包 + 6 次属性写的函数对象。顶层句柄没有环境 / home / brand，缓存也让
+    `arguments.callee` 的对象身份跨调用稳定（与原生一致）。
+  - `ExecState.featureCtx`（含 `suspend` 闭包与一对访问器）改为首次分发到特性 Opcode
+    或恢复钩子时才创建；热路径写成 `vm.featureCtx ?? createFeatureCtx(vm)`——把
+    「是否已建」判断关进函数里调用会让 `for-of` 场景稳定慢 15%。
+
+  顺带删掉 `Runtime.funcEnvByFid`：上一轮把写入限制成只对 fid 0 写，而唯一读取点只对
+  非 0 fid 读，它已是纯死状态（`fid 0` 本来就取 `undefined`），行为不变。
+
+  微基准（复用执行器、20 万轮、ns/次）：`object-property-access` 1607 → 527、
+  `conditional-branch` 1827 → 552、`logical-ops` 1813 → 385、`closure-capture`
+  3391 → 1309、`deep-recursion` 7065 → 4821、`recursive-fib` 143206 → 106303。
+
+  `bench-suite`（min-of-5、新旧 dist 交替）：`string-concat` 238–243 → 170–198 ms、
+  `recursive-fib` 724–799 → 584–587 ms、`closure-capture` 154–155 → 115–117 ms、
+  `array-sum` 28.7–30.6 → 24.7–24.8 ms、`countdown(80)` 27.6–28.2 → 24.9–25.0 ms；
+  `nested-loop` / `array-iteration` 在噪声内。详见 DESIGN §11.2.8。
+
+  新增 `test/top-level-call.test.ts`：实参复制不触发 `Object.prototype` 上的数字
+  setter（这条用例当场抓到缓存容器必须用裸数组），以及 `arguments.callee` 上的用户
+  标记跨调用可见。
+
 ## 0.2.0
 
 ### Minor Changes
