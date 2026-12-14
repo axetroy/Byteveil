@@ -47,26 +47,30 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   // GET_ITERATOR：取 [Symbol.iterator] 并调用，得到迭代器对象。
   // 原生数组且 Symbol.iterator 未被篡改时走内部快速路径，跳过迭代器对象分配
   // 与逐元素的 Reflect.apply(next)（for-of 数组场景的最大热点）。
-  81: (ctx) => {
+  120: (ctx) => {
     const { frame } = ctx;
-    const v81 = stPop(frame);
-    const m81 = Reflect.get(Object(v81), Symbol.iterator);
-    if (Array.isArray(v81) && m81 === ARRAY_ITERATOR) {
-      stPush(frame, { [FAST_ITER]: true, arr: v81, idx: 0 } satisfies FastIter);
+    const v120 = stPop(frame);
+    const m120 = Reflect.get(Object(v120), Symbol.iterator);
+    if (Array.isArray(v120) && m120 === ARRAY_ITERATOR) {
+      stPush(frame, {
+        [FAST_ITER]: true,
+        arr: v120,
+        idx: 0,
+      } satisfies FastIter);
       return;
     }
-    stPush(frame, Reflect.apply(m81, v81, []));
+    stPush(frame, Reflect.apply(m120, v120, []));
   },
   // ITERATOR_STEP：调用迭代器的 next()。
   // 快速路径直接按下标取值，语义与内建数组迭代器一致（稀疏数组的空洞为
   // undefined，与 next() 相同）；跳过用户代码与结果对象之外的反射调用。
   // next() 抛错属于“迭代产生 abrupt completion”，此时不能触发 IteratorClose；
   // 用帧标记告知关闭处理器跳过（成功后立即清除，避免影响后续完成）。
-  82: (ctx) => {
+  121: (ctx) => {
     const { frame } = ctx;
-    const it82 = stPop(frame);
-    if (it82 !== null && typeof it82 === "object" && FAST_ITER in it82) {
-      const fast = it82 as FastIter;
+    const it121 = stPop(frame);
+    if (it121 !== null && typeof it121 === "object" && FAST_ITER in it121) {
+      const fast = it121 as FastIter;
       const idx = fast.idx++;
       stPush(
         frame,
@@ -76,29 +80,29 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       );
       return;
     }
-    const nm82 = Reflect.get(Object(it82), "next");
+    const nm121 = Reflect.get(Object(it121), "next");
     frame.skipIteratorClose = true;
-    const result82 = Reflect.apply(nm82, it82, []);
+    const result121 = Reflect.apply(nm121, it121, []);
     frame.skipIteratorClose = false;
-    stPush(frame, result82);
+    stPush(frame, result121);
   },
   // ITERATOR_CLOSE：调用迭代器的 return() 关闭（无 return 时无操作）。
-  83: (ctx) => {
+  122: (ctx) => {
     const { frame } = ctx;
-    const it83 = stPop(frame);
-    const rm83 = Reflect.get(Object(it83), "return");
-    if (rm83 === undefined || rm83 === null) {
+    const it122 = stPop(frame);
+    const rm122 = Reflect.get(Object(it122), "return");
+    if (rm122 === undefined || rm122 === null) {
       return;
     }
-    if (typeof rm83 !== "function") {
+    if (typeof rm122 !== "function") {
       throw new TypeError(
         "Byteveil VM: iterator return method is not callable",
       );
     }
-    const rr83 = Reflect.apply(rm83, it83, []);
+    const rr122 = Reflect.apply(rm122, it122, []);
     if (
-      rr83 === null ||
-      (typeof rr83 !== "object" && typeof rr83 !== "function")
+      rr122 === null ||
+      (typeof rr122 !== "object" && typeof rr122 !== "function")
     ) {
       throw new TypeError(
         "Byteveil VM: iterator return method did not return an object",
@@ -107,28 +111,28 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   },
   // ITERATOR_CLOSE_THROW：abrupt 完成时关闭迭代器。
   // throw 完成：关闭错误被吞掉，保留原始异常；return 完成：关闭错误必须传播。
-  87: (ctx) => {
+  123: (ctx) => {
     const { frame } = ctx;
     // 栈序为 [completion, iterator]，完成信号在迭代器下方。
     const isReturnCompletion =
       frame.sp > 1 && frame.stack[frame.sp - 2] instanceof ReturnSignal;
-    const it87 = stPop(frame);
+    const it123 = stPop(frame);
     if (frame.skipIteratorClose === true) {
       frame.skipIteratorClose = false;
       return; // next() 自身抛错：不关闭迭代器，交回原异常
     }
     try {
-      const rm87 = Reflect.get(Object(it87), "return");
-      if (rm87 === undefined || rm87 === null) return;
-      if (typeof rm87 !== "function") {
+      const rm123 = Reflect.get(Object(it123), "return");
+      if (rm123 === undefined || rm123 === null) return;
+      if (typeof rm123 !== "function") {
         throw new TypeError(
           "Byteveil VM: iterator return method is not callable",
         );
       }
-      const inner87 = Reflect.apply(rm87, it87, []);
+      const inner123 = Reflect.apply(rm123, it123, []);
       if (
-        inner87 === null ||
-        (typeof inner87 !== "object" && typeof inner87 !== "function")
+        inner123 === null ||
+        (typeof inner123 !== "object" && typeof inner123 !== "function")
       ) {
         throw new TypeError(
           "Byteveil VM: iterator return method did not return an object",
@@ -140,12 +144,12 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
   },
   // ASYNC_FROM_SYNC：for-await 回退路径，把同步迭代器包成 AsyncFromSyncIterator。
-  131: (ctx) => {
+  124: (ctx) => {
     stPush(ctx.frame, makeAsyncFromSyncIterator(stPop(ctx.frame)));
   },
   // ITERATOR_OPEN：for-of 的 GetIterator，弹出可迭代对象、压入迭代器。
   // 与 GET_ITERATOR 的差别是完整实现三个抛错点；内建数组走快速路径。
-  188: (ctx) => {
+  125: (ctx) => {
     const { frame } = ctx;
     const iterable = stPop(frame);
     const method = Reflect.get(Object(iterable), Symbol.iterator);
@@ -176,7 +180,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   // 读两个槽位（迭代器与只读一次的 next），压入 value 与 done；done 为真时
   // 不读 value，与规范的求值顺序一致（多读一次 value 会触发额外的 getter）。
   // 栈序为 [..., value, done]：done 在栈顶，直接作为 branch 的条件。
-  189: (ctx) => {
+  126: (ctx) => {
     const { frame, reader } = ctx;
     const iterator = readCellValue(frame, reader.readOperand());
     const next = readCellValue(frame, reader.readOperand());

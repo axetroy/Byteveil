@@ -37,7 +37,7 @@ describe("逻辑指令集格式契约", () => {
   it("编号与名称一一对应且无重复", () => {
     const ids = Object.values(OP);
     expect(new Set(ids).size).toBe(ids.length);
-    // OPCODE_COUNT 是编号空间大小（最大编号 + 1），指令集允许留空闲编号。
+    // 编号按 isa.ts 的语义分组连续分配，OPCODE_COUNT 即指令条数，无空闲槽。
     expect(ids.length).toBeLessThanOrEqual(OPCODE_COUNT);
     expect(Math.max(...ids)).toBe(OPCODE_COUNT - 1);
     for (const [name, id] of Object.entries(OP)) {

@@ -645,8 +645,8 @@ IR 定型后跑两遍：`propagateConstants`（数据流）→ `optimizeFunction
 `branch` 终结符，是 `for (…; i < n; …)` / `if (a === b)` 的固定形状。三段展开是
 
 ```
-LOAD_LOCAL2 a b     3 字节
-LT                  1 字节
+LOAD_LOCAL_PAIR a b     3 字节
+LESS_THAN                  1 字节
 JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
 ```
 
@@ -720,16 +720,16 @@ JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
 | `LOAD_LOCAL` | slot | 读取局部槽位 |
 | `STORE_LOCAL` | slot | 写入局部槽位 |
 | `LOAD_GLOBAL` | nameIndex | 读取宿主全局标识符 |
-| `GET_PROP` | 无 | 对栈顶对象取属性 |
-| `SET_PROP` | 无 | 设置对象属性 |
+| `GET_PROPERTY` | 无 | 对栈顶对象取属性 |
+| `SET_PROPERTY` | 无 | 设置对象属性 |
 | `DUP` | 无 | 复制栈顶 |
 | `POP` | 无 | 弹出栈顶 |
 | `ADD` | 无 | 执行 JavaScript 加法语义 |
 | `SUB` | 无 | 减法 |
 | `MUL` | 无 | 乘法 |
 | `DIV` | 无 | 除法 |
-| `STRICT_EQ` | 无 | 严格相等 |
-| `LT` | 无 | 小于比较 |
+| `EQUAL_STRICT` | 无 | 严格相等 |
+| `LESS_THAN` | 无 | 小于比较 |
 | `NOT` | 无 | 逻辑非 |
 | `JUMP` | target | 无条件跳转 |
 | `JUMP_IF_FALSE` | target | 条件为假时跳转 |
@@ -748,10 +748,10 @@ JUMP_IF_FALSE_SHORT 2 字节            → 共 6 字节、三次分发
 
 | 族 | 展开形态 | 融合后 |
 |---|---|---|
-| `ADD/SUB/MUL_LOCALS` | `LOAD_LOCAL2 a b; ADD/SUB/MUL` | 1 条 3 字节 |
-| `INC_LOCAL` / `DEC_LOCAL` | `LOAD_LOCAL s; TO_NUMERIC; INC/DEC_NUMERIC; STORE_LOCAL s` | 1 条 2 字节 |
-| `ADD/SUB/MUL/DIV/MOD_ACCUM_LOCAL` | `ADD/SUB/MUL/DIV/MOD_LOCALS a b; STORE_LOCAL a` | 1 条 5 字节 |
-| `CMP_*_LOCALS(_SHORT)` | `LOAD_LOCAL2 a b; LT/GT/…; JUMP_IF_FALSE_SHORT` | 1 条 4 字节（含条件跳转） |
+| `ADD/SUB/MUL_LOCALS` | `LOAD_LOCAL_PAIR a b; ADD/SUB/MUL` | 1 条 3 字节 |
+| `INCREMENT_LOCAL` / `DECREMENT_LOCAL` | `LOAD_LOCAL s; TO_NUMERIC; INC/DECREMENT_NUMERIC; STORE_LOCAL s` | 1 条 2 字节 |
+| `ADD/SUB/MUL/DIV/MOD_ACCUMULATE_LOCAL` | `ADD/SUB/MUL/DIV/MOD_LOCALS a b; STORE_LOCAL a` | 1 条 5 字节 |
+| `CMP_*_LOCALS(_SHORT)` | `LOAD_LOCAL_PAIR a b; LESS_THAN/GREATER_THAN/…; JUMP_IF_FALSE_SHORT` | 1 条 4 字节（含条件跳转） |
 
 **读改写融合的语义顺序**：`INC_*` 与 `*_ACCUM_LOCAL` 都是把「读槽 → 计算 → 写回
 同一槽」压成一条指令，运行时必须逐项保留展开形态的检查顺序：读两个槽（TDZ 检查）
@@ -812,10 +812,10 @@ function abs(n) {
 ```text
 LOAD_LOCAL      0
 PUSH_CONST      0        ; 0
-LT
+LESS_THAN
 JUMP_IF_FALSE   L1
 LOAD_LOCAL      0
-NEG
+NEGATE
 RETURN
 L1:
 LOAD_LOCAL      0
@@ -850,7 +850,7 @@ RETURN
   旧的表里每条指令都把名字重写一遍（`[OP.LOAD_LOCAL]: { name: "LOAD_LOCAL" }`），
   既容易改漏，也是运行时包里最大的一块字符串。
 - **形状用数字不用字符串**：`operand: "slots2-const-target-short"` 这类标签既难读，
-  又让解码器每解释一条指令都要做两三次字符串比较。现在是一张 199 字节的布局表，
+  又让解码器每解释一条指令都要做两三次字符串比较。现在是一张 197 字节的布局表，
   判定全走数字；人读的标签只在反汇编 / 快照里用 `layoutLabel()` 现算。
 - **归属表只写可选特性**：`FEATURE_OWNERS` 里 33 行就是全部「能被裁掉」的指令，
   未登记即核心运行时——比在 197 条里逐条标 `owner: "core"` 直观得多。
@@ -970,7 +970,7 @@ Symbol 检查），运行时按 SetFunctionName 语义仅在 name 缺失或 writ
 arr/value，以 `arr.length` 为键写入）追加，省掉每次读取 `length` 属性
 与 `set-property` 往返；展开元素仍走迭代器协议。
 
-对象解构的非计算键属性由 `GET_PROP_CONST` 直接读取：对象已在栈上，
+对象解构的非计算键属性由 `GET_PROPERTY_CONST` 直接读取：对象已在栈上，
 操作数为常量池索引，省掉每个属性的键临时槽与 `PUSH_CONST /
 STORE_LOCAL / LOAD_LOCAL` 往返；计算键保留原路径。
 
@@ -1224,7 +1224,7 @@ Array`，再把 `BareArray.prototype` 的原型设为 `null`。实例的元素�
 
 #### 11.2.6 属性读取用键控读取，不要绕 `Reflect.get`
 
-`GET_PROP` / `GET_PROP_CONST` / 融合读取原本都写成
+`GET_PROPERTY` / `GET_PROPERTY_CONST` / 融合读取原本都写成
 `Reflect.get(Object(base), key, base)`——语义上刻意保留「receiver 是原始值」这一点，
 写法没错，但 `Reflect.get` 是通用内建调用，V8 优化不出单态键控读取。
 
@@ -1237,7 +1237,7 @@ Array`，再把 `BareArray.prototype` 的原型设为 `null`。实例的元素�
 | `object-property-access` 30 万轮 | 428–430 ms | **386–416 ms** |
 | `closure-capture` 8000 轮 | 479–538 ms | **434–452 ms** |
 
-`SET_PROP` 不能这样改：`Reflect.set` 返回布尔值用于严格模式判定，而赋值表达式在
+`SET_PROPERTY` 不能这样改：`Reflect.set` 返回布尔值用于严格模式判定，而赋值表达式在
 不可写属性上直接抛 TypeError，两者语义不同。
 
 #### 11.2.7 已证伪：把操作数解码摊进主循环
@@ -1345,7 +1345,7 @@ frame.pauseAt`。两个问题：
 1. 主循环每步多一次字段加载 + 比较（同步函数永远为 `undefined`）。
 2. 帧对象出现**两种 shape**：普通帧没有 `pauseAt`，生成器首帧有一个外部追加的字段。
 
-改为编译器在 `prologue-end` 处发射一条 `PAUSE`（逻辑编号 190，形状 `none`），
+改为编译器在 `prologue-end` 处发射一条 `PAUSE`（逻辑编号 80，形状 `none`），
 运行时在 case 里直接 `return false` 挂起。`bodyOffset` 同时改为「PAUSE 之后」的偏移；
 `pauseAt` 字段、两处外部赋值、主循环的比较一并删除。
 
@@ -1397,7 +1397,7 @@ B3: inc-local i; jump B1                            (回边)
 ```
 
 自增与比较之间没有任何可观察点（自增不做栈操作、比较只读），可以合并成一条
-`inc-cmp-*`：先自增（TDZ / 常量 / NFE 名称绑定检查与 `INC_LOCAL` 逐字一致），
+`inc-cmp-*`：先自增（TDZ / 常量 / NFE 名称绑定检查与 `INCREMENT_LOCAL` 逐字一致），
 再读属性比较。新增 8 条 opcode：属性版 `<` / `<=` 与本地版 `<` / `<=`，各分
 短跳 / 长跳。融合后回边每轮少一次分发，比较次数、属性读取次数完全不变——这是
 **指令数削减，不是提升**，所以没有 LICM 那类语义风险（`arr.length` 可能被
@@ -1405,7 +1405,7 @@ getter / Proxy 拦截、循环体内可能改上界，提升就会改变可观�
 
 **第一版是负收益，原因在 case 的位置。** 最初把新 case 追加在 switch 末尾
 （`PAUSE` 旁边），`array-sum` 从 24–25 ms 变成 28.5 / 31.2 ms。这不是指令本身
-的问题：把 4 个 case 移到 `INC_LOCAL`(136) 附近后，同一个 dist 6 轮独立测量
+的问题：把 4 个 case 移到 `INCREMENT_LOCAL`(137) 附近后，同一个 dist 6 轮独立测量
 一致更快（24.17 → 22.38 ms，−7.4%）。V8 对大型 switch 的布局敏感，新增分支
 落在热指令区的哪一侧会改变生成的跳转链与代码局部性——上一轮 `PAUSE` 也踩过一次。
 **结论：新增 opcode 的 case 必须贴着同类热指令放，且必须用「独立进程 + min-of-N
@@ -1581,14 +1581,14 @@ function execute(code: Uint8Array, constants: unknown[]): unknown {
 - 每条指令的解释成本约 16 ns（`sum(1000)` × 8000 次调用，约 8080 万条指令）。
   `step()` 自身占 63%，字节读取器（`readU8` / `readOperand`）合计约 16%，
   `resolveCell` 约 3%。
-- 把「已经登记在 `OP_HANDLERS` 表里」的热门 opcode（`LOAD_LOCAL2`、`GET_PROP_CONST`、
+- 把「已经登记在 `OP_HANDLERS` 表里」的热门 opcode（`LOAD_LOCAL_PAIR`、`GET_PROPERTY_CONST`、
   常量算术、比较、`TO_NUMERIC` 等 27 个）搬进主循环 `switch` —— **实测慢了 5–8%**。
   表驱动的间接调用并不像预想的那样昂贵，而 `switch` 变大后指令缓存与跳转表密度
   反而变差。因此「内联越多越快」不成立，热 opcode 的归属由基准决定，不由直觉决定。
 - 真正贵的是**语义上不必要的指令**，而不是分发方式。删掉一条本不该发射的
   `REFRESH_BINDING`，等于同时省掉一次分发、一次 cells 数组复制和一次 Cell 分配，
   收益是 25% 的执行时间——这类改动优先级永远高于调度器微调。
-- 顺着同一思路做的几条融合：`INC_LOCAL` / `DEC_LOCAL`（`for` 的更新表达式，
+- 顺着同一思路做的几条融合：`INCREMENT_LOCAL` / `DECREMENT_LOCAL`（`for` 的更新表达式，
   4 条指令 8 字节 → 1 条 2 字节）、`CMP_*_LOCALS`（循环条件，3 条指令 6 字节 →
   1 条 4 字节）与 `*_ACCUM_LOCAL`（`s += i`，2 条指令 8 字节 → 1 条 5 字节）。
   `sum(1000)` × 5000 次的 `arithmetic-sum` 场景，累计融合后减速比从 155× 降到
@@ -1616,7 +1616,7 @@ console.log("hello");
 ```text
 LOAD_GLOBAL   "console"
 DUP
-GET_PROP      "log"
+GET_PROPERTY      "log"
 PUSH_CONST    "hello"
 CALL_METHOD   argc=1
 ```
@@ -1683,12 +1683,12 @@ Build B:
 
 | 特性 | Opcode | 触发语法 |
 | --- | --- | --- |
-| `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIV*` / `INIT_PRIV` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
+| `classes` | `MAKE_CLASS` / `MAKE_DERIVED_CLASS` / `GET|SET_PRIVATE*` / `INIT_PRIVATE` / `SET_HANDLE_BRAND` / `INIT_BRAND` / `BRAND_CHECK` | 定义 `class`、私有成员 |
 | `iterators` | `GET_ITERATOR` / `ITERATOR_STEP` / `ITERATOR_OPEN` / `ITERATOR_NEXT` / `ITERATOR_CLOSE` / `ITERATOR_CLOSE_THROW` | 展开、解构、`for-of` 的异常路径与循环头 |
-| `methods` | `LOAD_HOME` / `MAKE_METHOD` / `GET_PROTO` / `SUPER_GET` / `SUPER_SET` / `MAKE_ACCESSOR` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super`（含 `super.x = v`） |
+| `methods` | `LOAD_HOME_OBJECT` / `MAKE_METHOD` / `GET_PROTOTYPE` / `SUPER_GET` / `SUPER_SET` / `MAKE_ACCESSOR` | class 方法 / 访问器 / 字段，对象字面量方法中的 `super`（含 `super.x = v`） |
 
-（`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME` 只是压入标记，亦留在核心。
-`DEFINE_FIELD`（CreateDataProperty）与 `SET_PROTO_LITERAL`（字面量 `__proto__:`）由普通
+（`SUPER_CALL` 需要创建帧，仍留在核心；`LOAD_DYNAMIC_HOME_OBJECT` 只是压入标记，亦留在核心。
+`DEFINE_FIELD`（CreateDataProperty）与 `SET_PROTOTYPE_LITERAL`（字面量 `__proto__:`）由普通
 数组 / 对象字面量发射，也在核心。普通对象字面量方法 / 访问器由闭包 + 属性写入实现，不需要
 `methods` 特性。）
 

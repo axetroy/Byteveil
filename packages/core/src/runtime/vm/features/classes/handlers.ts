@@ -49,7 +49,7 @@ function isConstructor(v: Value): boolean {
 /** Opcode → 处理器（对应核心解释器 switch 中移除的类相关分支）。 */
 export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // MAKE_CLASS：弹出原型，构造类句柄。
-  40: (ctx) => {
+  104: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const mc = r.readU32();
     const proto = stPop(frame);
@@ -59,33 +59,33 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     );
   },
   // MAKE_DERIVED_CLASS：弹出父类与原型，构造派生类句柄。
-  65: (ctx) => {
+  106: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const c65 = r.readU32();
-    const sc65 = stPop(frame);
-    const pr65 = stPop(frame);
+    const c106 = r.readU32();
+    const sc106 = stPop(frame);
+    const pr106 = stPop(frame);
     stPush(
       frame,
-      buildClass(rt, pr65, c65, sc65, frame.environment, frame.brand),
+      buildClass(rt, pr106, c106, sc106, frame.environment, frame.brand),
     );
   },
   // CHECK_CONSTRUCTOR：类继承值必须是构造器或 null，否则抛 TypeError。
-  106: (ctx) => {
+  118: (ctx) => {
     const { frame } = ctx;
-    const v106 = stPop(frame);
-    if (v106 !== null && !isConstructor(v106)) {
+    const v124 = stPop(frame);
+    if (v124 !== null && !isConstructor(v124)) {
       throw new TypeError("Class extends value is not a constructor or null");
     }
   },
   // GET_PRIVATE：读取实例私有字段。
-  66: (ctx) => {
+  107: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
     const receiver = stPop(frame);
     stPush(frame, readPrivateField(rt, frame.brand, pid, receiver));
   },
   // SET_PRIVATE：写入实例私有字段。
-  67: (ctx) => {
+  108: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
     const value = stPop(frame);
@@ -93,9 +93,9 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     writePrivateField(rt, frame.brand, pid, receiver, value);
   },
   // GET_PRIVATE_STATIC
-  68: (ctx) => {
+  109: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p68 = r.readOperand();
+    const p109 = r.readOperand();
     // 静态私有字段属于声明类：接收者必须是声明类本身。子类（经原型链继承静态
     // 方法）与 Proxy（外部 handler 下 CLASS_META 查不到）都必须抛 TypeError。
     // 静态块 / 类字段初始化不是具名静态方法，允许 C.#x 形式，故按 callee 名放行。
@@ -109,12 +109,12 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: cannot read private static field without the declaring class",
       );
     }
-    stPush(frame, rt.privStatic[p68]);
+    stPush(frame, rt.privStatic[p109]);
   },
   // INIT_PRIVATE_STATIC：类定义时安装静态私有字段。栈上为 [类对象, 值]，
   // 类对象在类定义的局部绑定里（初始化器里可先 preventExtensions(类)），
   // 无法从运行帧品牌反推，所以由生成代码显式压栈。
-  133: (ctx) => {
+  119: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
     const value = stPop(frame);
@@ -132,9 +132,9 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     rt.privStatic[pid] = value;
   },
   // SET_PRIVATE_STATIC
-  69: (ctx) => {
+  110: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const p69 = r.readOperand();
+    const p110 = r.readOperand();
     const value = stPop(frame);
     // 静态私有字段同样受 PrivateFieldAdd 的不可扩展检查约束：
     // 初始化表达式里先 preventExtensions(类) 时，写入必须抛 TypeError。
@@ -156,10 +156,10 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: cannot add private field to a non-extensible object",
       );
     }
-    rt.privStatic[p69] = value;
+    rt.privStatic[p110] = value;
   },
   // INIT_PRIVATE：初始化实例私有字段槽。
-  86: (ctx) => {
+  113: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
     const value = stPop(frame);
@@ -167,26 +167,26 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     initPrivateField(rt, frame.brand, pid, receiver, value);
   },
   // SET_HANDLE_BRAND：把品牌装到类句柄 / 实例上。
-  90: (ctx) => {
+  114: (ctx) => {
     const { frame } = ctx;
-    const b90 = stPop(frame);
-    const h90 = stPeek(frame);
-    h90.brand = b90;
+    const b114 = stPop(frame);
+    const h114 = stPeek(frame);
+    h114.brand = b114;
   },
   // INIT_BRAND：把当前帧品牌打到 this 上。
-  91: (ctx) => {
+  115: (ctx) => {
     const { frame } = ctx;
     addBrand(frame.thisValue, frame.brand);
   },
   // BRAND_CHECK：校验接收者品牌（st 通过 u16 读取）。
-  92: (ctx) => {
+  116: (ctx) => {
     const { frame, reader: r } = ctx;
     const isStatic = r.readOperand() === 1;
     const receiver = stPop(frame);
     checkPrivateBrand(frame.brand, receiver, isStatic);
   },
   // HAS_PRIVATE：`#x in obj` —— 对象不是对象时抛 TypeError，否则返回存在性布尔。
-  100: (ctx) => {
+  117: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
     const obj = stPop(frame);

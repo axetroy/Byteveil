@@ -93,7 +93,7 @@ function superOwnerOf(frame: VMFrame): Value {
 
 /**
  * `GET_PROPERTY` 的属性读取语义，供索引累加融合指令复用。
- * 顺序与 OP_HANDLERS[6] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
+ * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
  * [[Get]]（receiver 保留原始值）。
  */
 function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
@@ -282,59 +282,59 @@ const OP_HANDLERS: (OpDispatchHandler | undefined)[] = [];
 
 OP_HANDLERS[0] = (_ctx) => {};
 
-OP_HANDLERS[118] = (ctx) => {
+OP_HANDLERS[20] = (ctx) => {
   {
     // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
-    const n118 = ctx.module.constants[ctx.r.readOperand()];
-    if (typeof n118 !== "string") {
+    const n166 = ctx.module.constants[ctx.r.readOperand()];
+    if (typeof n166 !== "string") {
       throw new Error("invalid global name index");
     }
-    Reflect.set(ctx.rt.globals, n118, stPop(ctx.frame));
+    Reflect.set(ctx.rt.globals, n166, stPop(ctx.frame));
   }
 };
 
 // RESOLVE_GLOBAL：判断名字是否可解析为全局绑定。
 // 除全局属性外，还要看 realm 的全局词法环境（宿主脚本声明的顶层 let / const
 // 不在全局对象上），否则严格模式赋值会把这类绑定误判为未声明。
-OP_HANDLERS[134] = (ctx) => {
-  const name134 = ctx.module.constants[ctx.r.readOperand()];
-  if (typeof name134 !== "string") {
+OP_HANDLERS[22] = (ctx) => {
+  const name144 = ctx.module.constants[ctx.r.readOperand()];
+  if (typeof name144 !== "string") {
     throw new Error("invalid global name index");
   }
-  const found134 =
-    name134 in ctx.rt.globals ||
+  const found144 =
+    name144 in ctx.rt.globals ||
     (ctx.rt.nameToFunc !== undefined &&
-      Object.hasOwn(ctx.rt.nameToFunc, name134)) ||
-    isHostLexical(name134);
-  stPush(ctx.frame, found134);
+      Object.hasOwn(ctx.rt.nameToFunc, name144)) ||
+    isHostLexical(name144);
+  stPush(ctx.frame, found144);
 };
 
 // SET_GLOBAL_REFERENCE：写入全局名并压回值。
 // 名字在全局对象上时走属性写入（保留 setter / 只读语义）；否则若 realm 的全局
 // 词法环境里有同名绑定，就写入那个绑定。宿主脚本（如 Test262 harness）的顶层
 // let / const 只存在于全局词法环境，按规范赋值必须更新它而不是新建全局属性。
-OP_HANDLERS[135] = (ctx) => {
-  const name135 = ctx.module.constants[ctx.r.readOperand()];
-  if (typeof name135 !== "string") {
+OP_HANDLERS[23] = (ctx) => {
+  const name145 = ctx.module.constants[ctx.r.readOperand()];
+  if (typeof name145 !== "string") {
     throw new Error("invalid global name index");
   }
-  const value135 = stPop(ctx.frame);
-  const globals135 = ctx.rt.globals;
+  const value145 = stPop(ctx.frame);
+  const globals145 = ctx.rt.globals;
   // 全局对象上有同名属性时按属性写入（保留 setter / 只读语义）。
-  if (name135 in globals135) {
-    if (!Reflect.set(globals135, name135, value135) && ctx.frame.strict) {
+  if (name145 in globals145) {
+    if (!Reflect.set(globals145, name145, value145) && ctx.frame.strict) {
       throw new TypeError(
-        "Cannot assign to read only property " + name135 + " of global object",
+        "Cannot assign to read only property " + name145 + " of global object",
       );
     }
-  } else if (isHostLexical(name135)) {
-    writeHostLexical(name135, value135);
-  } else if (!Reflect.set(globals135, name135, value135) && ctx.frame.strict) {
+  } else if (isHostLexical(name145)) {
+    writeHostLexical(name145, value145);
+  } else if (!Reflect.set(globals145, name145, value145) && ctx.frame.strict) {
     throw new TypeError(
-      "Cannot assign to read only property " + name135 + " of global object",
+      "Cannot assign to read only property " + name145 + " of global object",
     );
   }
-  stPush(ctx.frame, value135);
+  stPush(ctx.frame, value145);
 };
 
 /**
@@ -436,30 +436,30 @@ function declareGlobalVar(rt: Runtime, name: string): void {
 }
 
 // DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明（不可配置绑定）。
-OP_HANDLERS[117] = (ctx) => {
+OP_HANDLERS[19] = (ctx) => {
   {
-    const n117 = ctx.module.constants[ctx.r.readOperand()];
-    if (typeof n117 !== "string") {
+    const n142 = ctx.module.constants[ctx.r.readOperand()];
+    if (typeof n142 !== "string") {
       throw new Error("invalid global name index");
     }
-    declareGlobalVar(ctx.rt, n117);
+    declareGlobalVar(ctx.rt, n142);
   }
 };
 
-OP_HANDLERS[77] = (ctx) => {
+OP_HANDLERS[18] = (ctx) => {
   {
     const tn = stPop(ctx.frame);
     // 全局词法绑定优先；未初始化（TDZ）时 `typeof` 同样抛 ReferenceError。
-    const lex77 = lookupGlobalLex(ctx.rt);
-    if (lex77 !== undefined) {
-      const cell77 = lex77.get(String(tn));
-      if (cell77 !== undefined) {
-        if (!cell77.initialized) {
+    const lex18 = lookupGlobalLex(ctx.rt);
+    if (lex18 !== undefined) {
+      const cell18 = lex18.get(String(tn));
+      if (cell18 !== undefined) {
+        if (!cell18.initialized) {
           throw new ReferenceError(
             "Byteveil VM: cannot access binding before initialization",
           );
         }
-        stPush(ctx.frame, typeof cell77.value);
+        stPush(ctx.frame, typeof cell18.value);
         return;
       }
     }
@@ -468,8 +468,8 @@ OP_HANDLERS[77] = (ctx) => {
     } else if (tn in ctx.rt.globals) {
       stPush(ctx.frame, typeof Reflect.get(ctx.rt.globals, tn));
     } else {
-      const lx77 = readHostLexical(String(tn));
-      stPush(ctx.frame, lx77 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx77);
+      const lx18 = readHostLexical(String(tn));
+      stPush(ctx.frame, lx18 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx18);
     }
   }
 };
@@ -482,39 +482,39 @@ OP_HANDLERS[77] = (ctx) => {
  * 声明语句的初始化写入；同名重声明、或与不可配置的全局属性（var / 内建）冲突
  * 时在入口抛 SyntaxError —— 规范要求在任何语句执行之前完成这些检查。
  */
-OP_HANDLERS[130] = (ctx) => {
+OP_HANDLERS[21] = (ctx) => {
   {
-    const n130 = ctx.module.constants[ctx.r.readOperand()];
-    const slot130 = ctx.r.readOperand();
-    if (typeof n130 !== "string") {
+    const n173 = ctx.module.constants[ctx.r.readOperand()];
+    const slot173 = ctx.r.readOperand();
+    if (typeof n173 !== "string") {
       throw new Error("invalid global name index");
     }
-    const lex130 = ensureGlobalLex(ctx.rt);
-    if (lex130.has(n130)) {
-      throw new SyntaxError(`Identifier '${n130}' has already been declared`);
+    const lex173 = ensureGlobalLex(ctx.rt);
+    if (lex173.has(n173)) {
+      throw new SyntaxError(`Identifier '${n173}' has already been declared`);
     }
-    const desc130 = Object.getOwnPropertyDescriptor(ctx.rt.globals, n130);
-    if (desc130 !== undefined && desc130.configurable === false) {
-      throw new SyntaxError(`Identifier '${n130}' has already been declared`);
+    const desc173 = Object.getOwnPropertyDescriptor(ctx.rt.globals, n173);
+    if (desc173 !== undefined && desc173.configurable === false) {
+      throw new SyntaxError(`Identifier '${n173}' has already been declared`);
     }
-    const cell130 = resolveCell(ctx.frame, 0, slot130);
-    cell130.tdz = true;
-    cell130.initialized = false;
-    lex130.set(n130, cell130);
+    const cell173 = resolveCell(ctx.frame, 0, slot173);
+    cell173.tdz = true;
+    cell173.initialized = false;
+    lex173.set(n173, cell173);
   }
 };
 
-OP_HANDLERS[80] = (ctx) => {
+OP_HANDLERS[101] = (ctx) => {
   {
     stPush(ctx.frame, ctx.rt.__byteveilDynamicHome);
   }
 };
 
-OP_HANDLERS[88] = (ctx) => {
+OP_HANDLERS[29] = (ctx) => {
   stPush(ctx.frame, toPropertyKey(stPop(ctx.frame)));
 };
 
-OP_HANDLERS[132] = (ctx) => {
+OP_HANDLERS[136] = (ctx) => {
   // 先按 GetValue 顺序检查 base，再转换键：base 为 null/undefined 时抛
   // TypeError 的优先级高于 key 的 ToPropertyKey 副作用。
   const key = stPop(ctx.frame);
@@ -525,7 +525,7 @@ OP_HANDLERS[132] = (ctx) => {
   stPush(ctx.frame, toPropertyKey(key));
 };
 
-OP_HANDLERS[93] = (ctx) => {
+OP_HANDLERS[7] = (ctx) => {
   {
     // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
     // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时
@@ -558,60 +558,60 @@ OP_HANDLERS[93] = (ctx) => {
   }
 };
 
-OP_HANDLERS[94] = (ctx) => {
+OP_HANDLERS[31] = (ctx) => {
   {
     // GET_PROPERTY_CONST：以常量键取属性。
-    const idx94 = ctx.r.readOperand();
-    const key94 = ctx.module.constants[idx94] as PropertyKey;
-    const obj94 = stPop(ctx.frame);
-    if (obj94 === null || obj94 === undefined) {
-      throw new TypeError("cannot read property of " + obj94);
+    const idx31 = ctx.r.readOperand();
+    const key31 = ctx.module.constants[idx31] as PropertyKey;
+    const obj31 = stPop(ctx.frame);
+    if (obj31 === null || obj31 === undefined) {
+      throw new TypeError("cannot read property of " + obj31);
     }
     // 私有 mangled 成员（__bvP*）：品牌校验。
-    if (typeof key94 === "string" && key94.startsWith("__bvP")) {
-      const o94 = Object(obj94);
-      let owns94 = Object.prototype.hasOwnProperty.call(o94, key94);
-      let p94 = Object.getPrototypeOf(o94);
-      while (!owns94 && p94 !== null) {
-        owns94 = Object.prototype.hasOwnProperty.call(p94, key94);
-        p94 = Object.getPrototypeOf(p94);
+    if (typeof key31 === "string" && key31.startsWith("__bvP")) {
+      const o31 = Object(obj31);
+      let owns31 = Object.prototype.hasOwnProperty.call(o31, key31);
+      let p31 = Object.getPrototypeOf(o31);
+      while (!owns31 && p31 !== null) {
+        owns31 = Object.prototype.hasOwnProperty.call(p31, key31);
+        p31 = Object.getPrototypeOf(p31);
       }
-      if (!owns94) {
+      if (!owns31) {
         // return override 等情况下实例不在原型链上：按帧品牌定位声明位置。
-        const viaBrand94 = readPrivateElementFromBrand(
+        const viaBrand31 = readPrivateElementFromBrand(
           ctx.frame.brand,
-          obj94,
-          key94,
+          obj31,
+          key31,
         );
-        if (!viaBrand94.found) {
+        if (!viaBrand31.found) {
           throw new TypeError(
             "Byteveil VM: cannot access private member on non-instance",
           );
         }
-        stPush(ctx.frame, viaBrand94.value);
+        stPush(ctx.frame, viaBrand31.value);
         return;
       }
-      stPush(ctx.frame, getPrivateMember(obj94, key94));
+      stPush(ctx.frame, getPrivateMember(obj31, key31));
       return;
     }
     // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
     // `base[key]` 与 Reflect.get(Object(base), key, base) 等价，但可被优化成
     // 单态键控读取（见 readIndexValue 的说明）。
-    stPush(ctx.frame, obj94[key94]);
+    stPush(ctx.frame, obj31[key31]);
   }
 };
 
-OP_HANDLERS[84] = (ctx) => {
+OP_HANDLERS[111] = (ctx) => {
   {
-    const cr84 = stPop(ctx.frame);
-    ctx.frame.constructResult = cr84;
+    const cr111 = stPop(ctx.frame);
+    ctx.frame.constructResult = cr111;
     if (ctx.frame.derived && ctx.frame.brand !== undefined) {
-      addBrand(cr84, ctx.frame.brand);
+      addBrand(cr111, ctx.frame.brand);
     }
   }
 };
 
-OP_HANDLERS[85] = (ctx) => {
+OP_HANDLERS[112] = (ctx) => {
   {
     const csargs = stPop(ctx.frame);
     const csfn = stPop(ctx.frame);
@@ -622,7 +622,7 @@ OP_HANDLERS[85] = (ctx) => {
   }
 };
 
-OP_HANDLERS[6] = (ctx) => {
+OP_HANDLERS[24] = (ctx) => {
   {
     const k6 = stPop(ctx.frame);
     const o6 = stPop(ctx.frame);
@@ -656,7 +656,7 @@ OP_HANDLERS[6] = (ctx) => {
   }
 };
 
-OP_HANDLERS[7] = (ctx) => {
+OP_HANDLERS[25] = (ctx) => {
   {
     const v7 = stPop(ctx.frame);
     const k7 = stPop(ctx.frame);
@@ -690,14 +690,14 @@ OP_HANDLERS[7] = (ctx) => {
   }
 };
 
-OP_HANDLERS[99] = (ctx) => {
+OP_HANDLERS[12] = (ctx) => {
   {
     // MARK_CONSTANT_BINDING：把局部槽标记为不可变绑定。
     resolveCell(ctx.frame, 0, ctx.r.readOperand()).constant = true;
   }
 };
 
-OP_HANDLERS[103] = (ctx) => {
+OP_HANDLERS[13] = (ctx) => {
   {
     // REFRESH_BINDING：为 let/const 循环变量换一个新 Cell，并让当前帧
     // 指向一张新的环境记录；此前创建的闭包仍持有旧记录，从而各自捕获
@@ -721,35 +721,35 @@ OP_HANDLERS[103] = (ctx) => {
   }
 };
 
-OP_HANDLERS[104] = (ctx) => {
+OP_HANDLERS[14] = (ctx) => {
   {
     // MARK_TEMPORAL_DEAD_ZONE：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
     resolveCell(ctx.frame, 0, ctx.r.readOperand()).tdz = true;
   }
 };
 
-OP_HANDLERS[105] = (ctx) => {
+OP_HANDLERS[15] = (ctx) => {
   {
     // INIT_BINDING：声明初始化，写入并清除 TDZ。
-    const c105 = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-    c105.value = stPop(ctx.frame);
-    c105.initialized = true;
+    const c117 = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+    c117.value = stPop(ctx.frame);
+    c117.initialized = true;
   }
 };
 
-OP_HANDLERS[22] = (ctx) => {
+OP_HANDLERS[78] = (ctx) => {
   throw stPop(ctx.frame);
 };
 
-OP_HANDLERS[23] = (_ctx) => {
+OP_HANDLERS[79] = (_ctx) => {
   return "return";
 };
 
-OP_HANDLERS[24] = (ctx) => {
+OP_HANDLERS[43] = (ctx) => {
   {
-    const r24 = stPop(ctx.frame);
-    const l24 = stPop(ctx.frame);
-    stPush(ctx.frame, l24 % r24);
+    const r43 = stPop(ctx.frame);
+    const l43 = stPop(ctx.frame);
+    stPush(ctx.frame, l43 % r43);
   }
 };
 
@@ -761,63 +761,63 @@ OP_HANDLERS[59] = (ctx) => {
   }
 };
 
-OP_HANDLERS[25] = (ctx) => {
+OP_HANDLERS[68] = (ctx) => {
   {
-    const r25 = stPop(ctx.frame);
-    const l25 = stPop(ctx.frame);
-    stPush(ctx.frame, l25 !== r25);
+    const r68 = stPop(ctx.frame);
+    const l68 = stPop(ctx.frame);
+    stPush(ctx.frame, l68 !== r68);
   }
 };
 
-OP_HANDLERS[26] = (ctx) => {
+OP_HANDLERS[69] = (ctx) => {
   {
-    const r26 = stPop(ctx.frame);
-    const l26 = stPop(ctx.frame);
-    stPush(ctx.frame, l26 == r26);
+    const r69 = stPop(ctx.frame);
+    const l69 = stPop(ctx.frame);
+    stPush(ctx.frame, l69 == r69);
   }
 };
 
-OP_HANDLERS[27] = (ctx) => {
+OP_HANDLERS[70] = (ctx) => {
   {
-    const r27 = stPop(ctx.frame);
-    const l27 = stPop(ctx.frame);
-    stPush(ctx.frame, l27 != r27);
+    const r70 = stPop(ctx.frame);
+    const l70 = stPop(ctx.frame);
+    stPush(ctx.frame, l70 != r70);
   }
 };
 
-OP_HANDLERS[28] = (ctx) => {
+OP_HANDLERS[71] = (ctx) => {
   {
-    const r28 = stPop(ctx.frame);
-    const l28 = stPop(ctx.frame);
-    stPush(ctx.frame, l28 > r28);
+    const r71 = stPop(ctx.frame);
+    const l71 = stPop(ctx.frame);
+    stPush(ctx.frame, l71 > r71);
   }
 };
 
-OP_HANDLERS[29] = (ctx) => {
+OP_HANDLERS[72] = (ctx) => {
   {
-    const r29 = stPop(ctx.frame);
-    const l29 = stPop(ctx.frame);
-    stPush(ctx.frame, l29 <= r29);
+    const r72 = stPop(ctx.frame);
+    const l72 = stPop(ctx.frame);
+    stPush(ctx.frame, l72 <= r72);
   }
 };
 
-OP_HANDLERS[30] = (ctx) => {
+OP_HANDLERS[73] = (ctx) => {
   {
-    const r30 = stPop(ctx.frame);
-    const l30 = stPop(ctx.frame);
-    stPush(ctx.frame, l30 >= r30);
+    const r73 = stPop(ctx.frame);
+    const l73 = stPop(ctx.frame);
+    stPush(ctx.frame, l73 >= r73);
   }
 };
 
-OP_HANDLERS[31] = (ctx) => {
+OP_HANDLERS[91] = (ctx) => {
   stPush(ctx.frame, ctx.frame.thisValue);
 };
 
-OP_HANDLERS[32] = (ctx) => {
+OP_HANDLERS[81] = (ctx) => {
   stPush(ctx.frame, {});
 };
 
-OP_HANDLERS[33] = (ctx) => {
+OP_HANDLERS[82] = (ctx) => {
   {
     const alen = ctx.r.readOperand();
     stPush(ctx.frame, new Array(alen));
@@ -828,14 +828,14 @@ OP_HANDLERS[33] = (ctx) => {
 // stTakeTopArray 用裸数组（或字面量）逐槽写入再恢复 Array.prototype：元素都是
 // 自有属性，不会被 Array.prototype 上的只读数字属性 / setter 拦截，且用户拿到
 // 的是真数组（带数组方法）。
-OP_HANDLERS[122] = (ctx) => {
+OP_HANDLERS[88] = (ctx) => {
   const count = ctx.r.readOperand();
   stPush(ctx.frame, stTakeTopArray(ctx.frame, count));
 };
 
 // MAKE_OBJECT：栈顶是成对的 key/value。逐对 defineProperty 创建自有属性，
 // 与对象字面量数据属性的 CreateDataProperty 语义一致，也不会触发原型 setter。
-OP_HANDLERS[123] = (ctx) => {
+OP_HANDLERS[89] = (ctx) => {
   const pairs = ctx.r.readOperand();
   const items = stTakeTop(ctx.frame, pairs * 2);
   const obj: Record<PropertyKey, Value> = {};
@@ -852,7 +852,7 @@ OP_HANDLERS[123] = (ctx) => {
 
 // DEFINE_DATA_PROPERTY：计算键 / 同键访问器覆盖等场景的数据属性写入。
 // 直接走内部 defineProperty，避免逐字段拼装描述符对象与被改写的全局 Object。
-OP_HANDLERS[124] = (ctx) => {
+OP_HANDLERS[34] = (ctx) => {
   const value = stPop(ctx.frame);
   const key = stPop(ctx.frame);
   const obj = stPop(ctx.frame);
@@ -866,7 +866,7 @@ OP_HANDLERS[124] = (ctx) => {
 
 // ARRAY_PUSH：以 arr.length 为键将栈顶值追加到数组：[arr, value] → []。
 // [[Set]] 会调用 length 的 setter，保证与原生 push / 索引赋值一致。
-OP_HANDLERS[125] = (ctx) => {
+OP_HANDLERS[35] = (ctx) => {
   const value = stPop(ctx.frame);
   const arr = stPop(ctx.frame);
   Object.defineProperty(Object(arr), arr.length, {
@@ -881,7 +881,7 @@ OP_HANDLERS[125] = (ctx) => {
 // 与 emitApplyFunctionName 语义一致：仅当 fn 没有自有 name，或 name 的
 // writable 为 false（自动生成的匿名名）时才会覆盖；用户显式定义的
 // writable 为 true 的 name 保留不变。不设置 writable，使其默认为 false。
-OP_HANDLERS[126] = (ctx) => {
+OP_HANDLERS[90] = (ctx) => {
   const name = ctx.module.constants[ctx.r.readOperand()] as string;
   const fn = stPop(ctx.frame);
   if (typeof fn === "function") {
@@ -897,90 +897,90 @@ OP_HANDLERS[126] = (ctx) => {
   stPush(ctx.frame, fn);
 };
 
-OP_HANDLERS[34] = (ctx) => {
+OP_HANDLERS[44] = (ctx) => {
   stPush(ctx.frame, typeof stPop(ctx.frame));
 };
 
-OP_HANDLERS[35] = (ctx) => {
+OP_HANDLERS[45] = (ctx) => {
   stPop(ctx.frame);
   stPush(ctx.frame, undefined);
 };
 
-OP_HANDLERS[36] = (ctx) => {
+OP_HANDLERS[10] = (ctx) => {
   {
-    const d36 = ctx.r.readOperand();
-    const s36 = ctx.r.readOperand();
-    const c36 = resolveCell(ctx.frame, d36, s36);
-    if (!c36.initialized) {
+    const d10 = ctx.r.readOperand();
+    const s10 = ctx.r.readOperand();
+    const c10 = resolveCell(ctx.frame, d10, s10);
+    if (!c10.initialized) {
       throw new ReferenceError(
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    stPush(ctx.frame, c36.value);
+    stPush(ctx.frame, c10.value);
   }
 };
 
-OP_HANDLERS[37] = (ctx) => {
+OP_HANDLERS[11] = (ctx) => {
   {
-    const d37 = ctx.r.readOperand();
-    const s37 = ctx.r.readOperand();
-    const c37 = resolveCell(ctx.frame, d37, s37);
-    if (c37.constant === true) {
+    const d11 = ctx.r.readOperand();
+    const s11 = ctx.r.readOperand();
+    const c11 = resolveCell(ctx.frame, d11, s11);
+    if (c11.constant === true) {
       throw new TypeError("Assignment to constant variable");
     }
     // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
-    if (c37.fnNameBinding === true) {
-      const v37 = stPop(ctx.frame);
+    if (c11.fnNameBinding === true) {
+      const v11 = stPop(ctx.frame);
       if (ctx.frame.strict) {
         throw new TypeError("Assignment to constant variable");
       }
-      void v37;
+      void v11;
       return;
     }
-    if (c37.tdz === true && !c37.initialized) {
+    if (c11.tdz === true && !c11.initialized) {
       throw new ReferenceError(
         "Byteveil VM: cannot access binding before initialization",
       );
     }
-    c37.value = stPop(ctx.frame);
-    c37.initialized = true;
+    c11.value = stPop(ctx.frame);
+    c11.initialized = true;
   }
 };
 
-OP_HANDLERS[38] = (ctx) => {
+OP_HANDLERS[83] = (ctx) => {
   {
-    const f38 = ctx.r.readOperand();
-    const isArrow38 = (ctx.module.functions[f38]!.flags & 8) !== 0;
-    const handle38 = ctx.rt.makeFunction(
-      f38,
+    const f83 = ctx.r.readOperand();
+    const isArrow83 = (ctx.module.functions[f83]!.flags & 8) !== 0;
+    const handle83 = ctx.rt.makeFunction(
+      f83,
       ctx.frame.environment,
-      isArrow38 ? ctx.frame.homeObject : undefined,
+      isArrow83 ? ctx.frame.homeObject : undefined,
       ctx.frame.brand,
     );
     // 箭头函数的 super() 属于创建它的方法/构造器：把所属函数句柄随闭包带走，
     // 否则逃逸后调用时拿不到 GetSuperConstructor() 需要的那条原型链。
-    if (isArrow38) {
-      const owner38 =
+    if (isArrow83) {
+      const owner83 =
         ctx.frame.isConstruct === true
           ? ctx.frame.callee
           : ((ctx.frame.callee as { __bvSuperOwner?: Value } | undefined)
               ?.__bvSuperOwner ?? ctx.frame.callee);
-      if (owner38 !== undefined) {
-        (handle38 as { __bvSuperOwner?: Value }).__bvSuperOwner = owner38;
+      if (owner83 !== undefined) {
+        (handle83 as { __bvSuperOwner?: Value }).__bvSuperOwner = owner83;
       }
-      const box38 =
+      const box83 =
         ctx.frame.superThisBox ??
         (
           ctx.frame.callee as
             { __bvSuperThisBox?: { initialized: boolean } } | undefined
         )?.__bvSuperThisBox;
-      if (box38 !== undefined) {
+      if (box83 !== undefined) {
         (
-          handle38 as { __bvSuperThisBox?: { initialized: boolean } }
-        ).__bvSuperThisBox = box38;
+          handle83 as { __bvSuperThisBox?: { initialized: boolean } }
+        ).__bvSuperThisBox = box83;
       }
     }
-    stPush(ctx.frame, handle38);
+    stPush(ctx.frame, handle83);
   }
 };
 
@@ -988,41 +988,41 @@ OP_HANDLERS[38] = (ctx) => {
 // 规范顺序是「先 [[OwnPropertyKeys]]，再按列表顺序只对未被排除的键取
 // [[GetOwnProperty]]」。被排除的键不触发 gopd / Get，所以不能用
 // Object.assign 再 delete 的方式实现（Proxy 上陷阱次数与顺序都会错）。
-OP_HANDLERS[128] = (ctx) => {
+OP_HANDLERS[36] = (ctx) => {
   {
-    const count128 = ctx.r.readOperand();
-    const excluded128 = stTakeTop(ctx.frame, count128);
-    const source128 = stPop(ctx.frame);
-    const target128: Record<PropertyKey, Value> = {};
-    if (source128 !== null && source128 !== undefined) {
-      const from128 = Object(source128);
-      const keys128 = Reflect.ownKeys(from128);
-      for (let i = 0; i < keys128.length; i++) {
-        const key128 = keys128[i]!;
+    const count171 = ctx.r.readOperand();
+    const excluded171 = stTakeTop(ctx.frame, count171);
+    const source171 = stPop(ctx.frame);
+    const target171: Record<PropertyKey, Value> = {};
+    if (source171 !== null && source171 !== undefined) {
+      const from171 = Object(source171);
+      const keys171 = Reflect.ownKeys(from171);
+      for (let i = 0; i < keys171.length; i++) {
+        const key171 = keys171[i]!;
         let excluded128Flag = false;
-        for (let j = 0; j < excluded128.length; j++) {
-          if (excluded128[j] === key128) {
+        for (let j = 0; j < excluded171.length; j++) {
+          if (excluded171[j] === key171) {
             excluded128Flag = true;
             break;
           }
         }
         if (excluded128Flag) continue;
-        const desc128 = Reflect.getOwnPropertyDescriptor(from128, key128);
-        if (desc128 === undefined || desc128.enumerable !== true) continue;
+        const desc171 = Reflect.getOwnPropertyDescriptor(from171, key171);
+        if (desc171 === undefined || desc171.enumerable !== true) continue;
         // Get + CreateDataProperty：绕过 target 原型上的 setter，按数据属性写入。
-        Object.defineProperty(target128, key128, {
-          value: Reflect.get(from128, key128),
+        Object.defineProperty(target171, key171, {
+          value: Reflect.get(from171, key171),
           writable: true,
           enumerable: true,
           configurable: true,
         });
       }
     }
-    stPush(ctx.frame, target128);
+    stPush(ctx.frame, target171);
   }
 };
 
-OP_HANDLERS[39] = (ctx) => {
+OP_HANDLERS[84] = (ctx) => {
   {
     const rs = ctx.r.readOperand();
     // args 可能不是真数组（≤4 个是字面量数组，更多是裸数组，见 stTakeTop），
@@ -1032,7 +1032,7 @@ OP_HANDLERS[39] = (ctx) => {
   }
 };
 
-OP_HANDLERS[41] = (ctx) => {
+OP_HANDLERS[105] = (ctx) => {
   {
     const cc = ctx.r.readOperand();
     const cargs = stTakeTop(ctx.frame, cc);
@@ -1128,23 +1128,23 @@ OP_HANDLERS[41] = (ctx) => {
   }
 };
 
-OP_HANDLERS[72] = (ctx) => {
+OP_HANDLERS[95] = (ctx) => {
   stPush(ctx.frame, ctx.frame.newTarget);
 };
 
-OP_HANDLERS[75] = (ctx) => {
+OP_HANDLERS[97] = (ctx) => {
   stPush(ctx.frame, ctx.rt.importMeta);
 };
 
-OP_HANDLERS[76] = (ctx) => {
+OP_HANDLERS[98] = (ctx) => {
   {
-    const a76 = ctx.r.readOperand();
-    const v76 = stTakeTop(ctx.frame, a76);
-    stPush(ctx.frame, ctx.rt.importFn(v76[0], v76[1]));
+    const a98 = ctx.r.readOperand();
+    const v98 = stTakeTop(ctx.frame, a98);
+    stPush(ctx.frame, ctx.rt.importFn(v98[0], v98[1]));
   }
 };
 
-OP_HANDLERS[73] = (ctx) => {
+OP_HANDLERS[96] = (ctx) => {
   {
     const scargc = ctx.r.readOperand();
     const scargv = stTakeTop(ctx.frame, scargc);
@@ -1237,26 +1237,26 @@ OP_HANDLERS[60] = (ctx) => {
   stPush(ctx.frame, +stPop(ctx.frame));
 };
 
-OP_HANDLERS[109] = (ctx) => {
+OP_HANDLERS[61] = (ctx) => {
   stPush(ctx.frame, toNumeric(stPop(ctx.frame)));
 };
 
-OP_HANDLERS[110] = (ctx) => {
+OP_HANDLERS[62] = (ctx) => {
   {
-    const v110 = stPop(ctx.frame);
+    const v137 = stPop(ctx.frame);
     stPush(
       ctx.frame,
-      typeof v110 === "bigint" ? v110 + 1n : (v110 as number) + 1,
+      typeof v137 === "bigint" ? v137 + 1n : (v137 as number) + 1,
     );
   }
 };
 
-OP_HANDLERS[111] = (ctx) => {
+OP_HANDLERS[63] = (ctx) => {
   {
-    const v111 = stPop(ctx.frame);
+    const v138 = stPop(ctx.frame);
     stPush(
       ctx.frame,
-      typeof v111 === "bigint" ? v111 - 1n : (v111 as number) - 1,
+      typeof v138 === "bigint" ? v138 - 1n : (v138 as number) - 1,
     );
   }
 };
@@ -1266,70 +1266,46 @@ function templateStore(rt: Runtime): Map<number, Value> {
   return rt.templateCache;
 }
 
-OP_HANDLERS[112] = (ctx) => {
+OP_HANDLERS[85] = (ctx) => {
   {
-    const site112 = ctx.r.readOperand();
-    stPush(ctx.frame, templateStore(ctx.rt).get(site112));
+    const site139 = ctx.r.readOperand();
+    stPush(ctx.frame, templateStore(ctx.rt).get(site139));
   }
 };
 
-OP_HANDLERS[113] = (ctx) => {
+OP_HANDLERS[86] = (ctx) => {
   {
-    const site113 = ctx.r.readOperand();
-    const tmpl113 = stPop(ctx.frame);
-    templateStore(ctx.rt).set(site113, tmpl113);
-    stPush(ctx.frame, tmpl113);
+    const site140 = ctx.r.readOperand();
+    const tmpl140 = stPop(ctx.frame);
+    templateStore(ctx.rt).set(site140, tmpl140);
+    stPush(ctx.frame, tmpl140);
   }
 };
 
-OP_HANDLERS[116] = (ctx) => {
+OP_HANDLERS[9] = (ctx) => {
   {
-    const slot116 = ctx.r.readOperand();
-    const cell116 = ctx.frame.environment[slot116];
+    const slot141 = ctx.r.readOperand();
+    const cell141 = ctx.frame.environment[slot141];
     stPush(
       ctx.frame,
-      cell116 !== undefined && cell116.initialized ? cell116.value : undefined,
+      cell141 !== undefined && cell141.initialized ? cell141.value : undefined,
     );
   }
 };
 
-OP_HANDLERS[114] = (ctx) => {
+OP_HANDLERS[87] = (ctx) => {
   {
-    const raw114 = stPop(ctx.frame) as unknown[];
-    const cooked114 = stPop(ctx.frame) as unknown[];
-    Object.freeze(raw114);
-    Object.defineProperty(cooked114, "raw", {
-      value: raw114,
+    const raw164 = stPop(ctx.frame) as unknown[];
+    const cooked164 = stPop(ctx.frame) as unknown[];
+    Object.freeze(raw164);
+    Object.defineProperty(cooked164, "raw", {
+      value: raw164,
       writable: false,
       enumerable: false,
       configurable: false,
     });
-    Object.freeze(cooked114);
-    stPush(ctx.frame, cooked114);
-  }
-};
-
-OP_HANDLERS[43] = (ctx) => {
-  {
-    const i43 = ctx.r.readOperand();
-    const l43 = stPop(ctx.frame);
-    stPush(ctx.frame, l43 + (ctx.module.constants[i43] as number));
-  }
-};
-
-OP_HANDLERS[44] = (ctx) => {
-  {
-    const i44 = ctx.r.readOperand();
-    const l44 = stPop(ctx.frame);
-    stPush(ctx.frame, l44 - (ctx.module.constants[i44] as number));
-  }
-};
-
-OP_HANDLERS[45] = (ctx) => {
-  {
-    const i45 = ctx.r.readOperand();
-    const l45 = stPop(ctx.frame);
-    stPush(ctx.frame, l45 * (ctx.module.constants[i45] as number));
+    Object.freeze(cooked164);
+    stPush(ctx.frame, cooked164);
   }
 };
 
@@ -1337,7 +1313,7 @@ OP_HANDLERS[46] = (ctx) => {
   {
     const i46 = ctx.r.readOperand();
     const l46 = stPop(ctx.frame);
-    stPush(ctx.frame, l46 / (ctx.module.constants[i46] as number));
+    stPush(ctx.frame, l46 + (ctx.module.constants[i46] as number));
   }
 };
 
@@ -1345,31 +1321,31 @@ OP_HANDLERS[47] = (ctx) => {
   {
     const i47 = ctx.r.readOperand();
     const l47 = stPop(ctx.frame);
-    stPush(ctx.frame, l47 % (ctx.module.constants[i47] as number));
+    stPush(ctx.frame, l47 - (ctx.module.constants[i47] as number));
   }
 };
 
 OP_HANDLERS[48] = (ctx) => {
   {
-    const r48 = stPop(ctx.frame);
+    const i48 = ctx.r.readOperand();
     const l48 = stPop(ctx.frame);
-    stPush(ctx.frame, l48 & r48);
+    stPush(ctx.frame, l48 * (ctx.module.constants[i48] as number));
   }
 };
 
 OP_HANDLERS[49] = (ctx) => {
   {
-    const r49 = stPop(ctx.frame);
+    const i49 = ctx.r.readOperand();
     const l49 = stPop(ctx.frame);
-    stPush(ctx.frame, l49 | r49);
+    stPush(ctx.frame, l49 / (ctx.module.constants[i49] as number));
   }
 };
 
 OP_HANDLERS[50] = (ctx) => {
   {
-    const r50 = stPop(ctx.frame);
+    const i50 = ctx.r.readOperand();
     const l50 = stPop(ctx.frame);
-    stPush(ctx.frame, l50 ^ r50);
+    stPush(ctx.frame, l50 % (ctx.module.constants[i50] as number));
   }
 };
 
@@ -1377,7 +1353,7 @@ OP_HANDLERS[51] = (ctx) => {
   {
     const r51 = stPop(ctx.frame);
     const l51 = stPop(ctx.frame);
-    stPush(ctx.frame, l51 << r51);
+    stPush(ctx.frame, l51 & r51);
   }
 };
 
@@ -1385,7 +1361,7 @@ OP_HANDLERS[52] = (ctx) => {
   {
     const r52 = stPop(ctx.frame);
     const l52 = stPop(ctx.frame);
-    stPush(ctx.frame, l52 >> r52);
+    stPush(ctx.frame, l52 | r52);
   }
 };
 
@@ -1393,19 +1369,23 @@ OP_HANDLERS[53] = (ctx) => {
   {
     const r53 = stPop(ctx.frame);
     const l53 = stPop(ctx.frame);
-    stPush(ctx.frame, l53 >>> r53);
+    stPush(ctx.frame, l53 ^ r53);
   }
 };
 
 OP_HANDLERS[54] = (ctx) => {
-  stPush(ctx.frame, ~stPop(ctx.frame));
+  {
+    const r54 = stPop(ctx.frame);
+    const l54 = stPop(ctx.frame);
+    stPush(ctx.frame, l54 << r54);
+  }
 };
 
 OP_HANDLERS[55] = (ctx) => {
   {
     const r55 = stPop(ctx.frame);
     const l55 = stPop(ctx.frame);
-    stPush(ctx.frame, l55 instanceof r55);
+    stPush(ctx.frame, l55 >> r55);
   }
 };
 
@@ -1413,30 +1393,50 @@ OP_HANDLERS[56] = (ctx) => {
   {
     const r56 = stPop(ctx.frame);
     const l56 = stPop(ctx.frame);
-    stPush(ctx.frame, l56 in r56);
+    stPush(ctx.frame, l56 >>> r56);
   }
 };
 
 OP_HANDLERS[57] = (ctx) => {
-  {
-    const k57 = stPop(ctx.frame);
-    const o57 = stPop(ctx.frame);
-    // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
-    if (o57 === null || o57 === undefined) {
-      throw new TypeError("Cannot convert undefined or null to object");
-    }
-    const target57 = Object(o57);
-    const deleted57 = Reflect.deleteProperty(target57, k57);
-    if (ctx.frame.strict && !deleted57) {
-      throw new TypeError(
-        `Cannot delete property '${String(k57)}' of ${String(o57)}`,
-      );
-    }
-    stPush(ctx.frame, deleted57);
-  }
+  stPush(ctx.frame, ~stPop(ctx.frame));
 };
 
 OP_HANDLERS[58] = (ctx) => {
+  {
+    const r58 = stPop(ctx.frame);
+    const l58 = stPop(ctx.frame);
+    stPush(ctx.frame, l58 instanceof r58);
+  }
+};
+
+OP_HANDLERS[26] = (ctx) => {
+  {
+    const r26 = stPop(ctx.frame);
+    const l26 = stPop(ctx.frame);
+    stPush(ctx.frame, l26 in r26);
+  }
+};
+
+OP_HANDLERS[27] = (ctx) => {
+  {
+    const k27 = stPop(ctx.frame);
+    const o27 = stPop(ctx.frame);
+    // 原始值作为基对象时先装箱；null/undefined 在属性访问阶段就抛 TypeError。
+    if (o27 === null || o27 === undefined) {
+      throw new TypeError("Cannot convert undefined or null to object");
+    }
+    const target27 = Object(o27);
+    const deleted27 = Reflect.deleteProperty(target27, k27);
+    if (ctx.frame.strict && !deleted27) {
+      throw new TypeError(
+        `Cannot delete property '${String(k27)}' of ${String(o27)}`,
+      );
+    }
+    stPush(ctx.frame, deleted27);
+  }
+};
+
+OP_HANDLERS[92] = (ctx) => {
   {
     let ai = ctx.frames.length - 1;
     while (ai > 0 && ctx.frames[ai]!.isArrow) {
@@ -1444,23 +1444,23 @@ OP_HANDLERS[58] = (ctx) => {
     }
     const af = ctx.frames[ai]!;
     if (!af.argumentsObject) {
-      const fn58 = ctx.module.functions[af.functionId];
-      const mapped58 = !!fn58 && (fn58.flags & 64) !== 0;
-      let cells58: Cell[] | undefined;
-      if (mapped58) {
+      const fn92 = ctx.module.functions[af.functionId];
+      const mapped92 = !!fn92 && (fn92.flags & 64) !== 0;
+      let cells92: Cell[] | undefined;
+      if (mapped92) {
         // 环境记录是裸数组（见 createBareArray），没有 slice 可用，手动复制前 n 个
         // Cell 引用；这里只是把映射关系交给 makeArgumentsObject，不需要原型。
-        const count58 = Math.min(fn58.paramCount, af.args.length);
-        const copy58: Cell[] = createBareArray<Cell>(count58);
-        for (let i58 = 0; i58 < count58; i58++) {
-          copy58[i58] = af.environment[i58]!;
+        const count92 = Math.min(fn92.paramCount, af.args.length);
+        const copy92: Cell[] = createBareArray<Cell>(count92);
+        for (let i92 = 0; i92 < count92; i92++) {
+          copy92[i92] = af.environment[i92]!;
         }
-        cells58 = copy58;
+        cells92 = copy92;
       }
       af.argumentsObject = makeArgumentsObject(
         af.args,
         af.strict,
-        cells58,
+        cells92,
         af.callee,
       );
     }
@@ -1468,21 +1468,21 @@ OP_HANDLERS[58] = (ctx) => {
   }
 };
 
-OP_HANDLERS[107] = (ctx) => {
+OP_HANDLERS[32] = (ctx) => {
   {
     // for-in 键快照：自身 + 原型链的可枚举字符串键，null/undefined 为空。
     stPush(ctx.frame, forInKeys(stPop(ctx.frame)));
   }
 };
 
-OP_HANDLERS[108] = (ctx) => {
+OP_HANDLERS[16] = (ctx) => {
   {
     // INIT_FUNCTION_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
-    const slot108 = ctx.r.readOperand();
-    const c108 = resolveCell(ctx.frame, 0, slot108);
-    c108.value = ctx.frame.callee;
-    c108.initialized = true;
-    c108.fnNameBinding = true;
+    const slot13 = ctx.r.readOperand();
+    const c13 = resolveCell(ctx.frame, 0, slot13);
+    c13.value = ctx.frame.callee;
+    c13.initialized = true;
+    c13.fnNameBinding = true;
   }
 };
 
@@ -2224,7 +2224,7 @@ function step(vm: ExecState): boolean {
           stPush(frame, undefined);
           break;
         }
-        case 3: {
+        case 5: {
           const c3 = frame.environment[r.readOperand()]!;
           if (!c3.initialized) {
             throw new ReferenceError(
@@ -2234,7 +2234,7 @@ function step(vm: ExecState): boolean {
           stPush(frame, c3.value);
           break;
         }
-        case 4: {
+        case 6: {
           const c4 = frame.environment[r.readOperand()]!;
           if (c4.constant === true) {
             throw new TypeError("Assignment to constant variable");
@@ -2257,580 +2257,545 @@ function step(vm: ExecState): boolean {
           c4.initialized = true;
           break;
         }
-        case 8: {
+        case 3: {
           stPush(frame, stPeek(frame));
           break;
         }
-        case 9: {
+        case 4: {
           stPop(frame);
           break;
         }
-        case 10: {
+        case 37: {
           const rhs = stPop(frame);
           stPush(frame, stPop(frame) + rhs);
           break;
         }
-        case 11: {
+        case 38: {
           const rhs = stPop(frame);
           stPush(frame, (stPop(frame) as number) - (rhs as number));
           break;
         }
-        case 12: {
+        case 39: {
           const rhs = stPop(frame);
           stPush(frame, (stPop(frame) as number) * (rhs as number));
           break;
         }
-        case 13: {
+        case 40: {
           const rhs = stPop(frame);
           stPush(frame, (stPop(frame) as number) / (rhs as number));
           break;
         }
-        case 14: {
+        case 64: {
           const rhs = stPop(frame);
           stPush(frame, stPop(frame) === rhs);
           break;
         }
-        case 15: {
+        case 65: {
           const rhs = stPop(frame);
           stPush(frame, (stPop(frame) as number) < (rhs as number));
           break;
         }
-        case 16: {
+        case 41: {
           stPush(frame, !stPop(frame));
           break;
         }
-        case 17: {
+        case 42: {
           stPush(frame, -(stPop(frame) as number));
           break;
         }
-        case 18: {
+        case 66: {
           const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
           r.pos = target;
           break;
         }
-        case 19: {
+        case 67: {
           const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!stPop(frame)) r.pos = target;
           break;
         }
-        case 96: {
+        case 74: {
           // 注意求值顺序：偏移是相对「操作数结束位置」的，必须先读操作数
           // （readU8 内部已推进 pos）再取 r.pos；写成 r.pos + readU8() 会让
           // 左操作数在推进前求值，导致目标少 1 字节。
-          const rel96 = (r.readU8() << 24) >> 24;
-          r.pos = r.pos + rel96;
+          const rel74 = (r.readU8() << 24) >> 24;
+          r.pos = r.pos + rel74;
           break;
         }
-        case 97: {
-          const rel97 = (r.readU8() << 24) >> 24;
-          if (!stPop(frame)) r.pos = r.pos + rel97;
+        case 75: {
+          const rel75 = (r.readU8() << 24) >> 24;
+          if (!stPop(frame)) r.pos = r.pos + rel75;
           break;
         }
-        case 115: {
-          const ca115 = frame.environment[r.readOperand()]!;
-          const cb115 = frame.environment[r.readOperand()]!;
-          if (!ca115.initialized || !cb115.initialized) {
+        case 133: {
+          const ca165 = frame.environment[r.readOperand()]!;
+          const cb165 = frame.environment[r.readOperand()]!;
+          if (!ca165.initialized || !cb165.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca115.value as number) + (cb115.value as number));
+          stPush(frame, (ca165.value as number) + (cb165.value as number));
           break;
         }
-        case 120: {
-          const ca120 = frame.environment[r.readOperand()]!;
-          const cb120 = frame.environment[r.readOperand()]!;
-          if (!ca120.initialized || !cb120.initialized) {
+        case 134: {
+          const ca176 = frame.environment[r.readOperand()]!;
+          const cb176 = frame.environment[r.readOperand()]!;
+          if (!ca176.initialized || !cb176.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca120.value as number) - (cb120.value as number));
+          stPush(frame, (ca176.value as number) - (cb176.value as number));
           break;
         }
-        case 121: {
-          const ca121 = frame.environment[r.readOperand()]!;
-          const cb121 = frame.environment[r.readOperand()]!;
-          if (!ca121.initialized || !cb121.initialized) {
+        case 135: {
+          const ca177 = frame.environment[r.readOperand()]!;
+          const cb177 = frame.environment[r.readOperand()]!;
+          if (!ca177.initialized || !cb177.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca121.value as number) * (cb121.value as number));
-          break;
-        }
-        case 136: {
-          const slot136 = r.readOperand();
-          const cell136 = frame.environment[slot136]!;
-          if (!cell136.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const value136 = toNumeric(cell136.value);
-          const next136: Value =
-            typeof value136 === "bigint" ? value136 + 1n : value136 + 1;
-          if (cell136.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell136.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            break;
-          }
-          if (cell136.tdz === true && !cell136.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          cell136.value = next136;
-          cell136.initialized = true;
+          stPush(frame, (ca177.value as number) * (cb177.value as number));
           break;
         }
         case 137: {
-          const slot137 = r.readOperand();
-          const cell137 = frame.environment[slot137]!;
-          if (!cell137.initialized) {
+          const slot110 = r.readOperand();
+          const cell110 = frame.environment[slot110]!;
+          if (!cell110.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const value137 = toNumeric(cell137.value);
-          const next137: Value =
-            typeof value137 === "bigint" ? value137 - 1n : value137 - 1;
-          if (cell137.constant === true) {
+          const value110 = toNumeric(cell110.value);
+          const next110: Value =
+            typeof value110 === "bigint" ? value110 + 1n : value110 + 1;
+          if (cell110.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell137.fnNameBinding === true) {
+          if (cell110.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
             break;
           }
-          if (cell137.tdz === true && !cell137.initialized) {
+          if (cell110.tdz === true && !cell110.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          cell137.value = next137;
-          cell137.initialized = true;
+          cell110.value = next110;
+          cell110.initialized = true;
           break;
         }
-        case 195: {
-          // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
-          const slot195 = r.readOperand();
-          const cell195 = frame.environment[slot195]!;
-          if (!cell195.initialized) {
+        case 138: {
+          const slot111 = r.readOperand();
+          const cell111 = frame.environment[slot111]!;
+          if (!cell111.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const numeric195 = toNumeric(cell195.value);
-          if (cell195.constant === true) {
+          const value111 = toNumeric(cell111.value);
+          const next111: Value =
+            typeof value111 === "bigint" ? value111 - 1n : value111 - 1;
+          if (cell111.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell195.fnNameBinding === true) {
+          if (cell111.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
-          } else if (cell195.tdz === true && !cell195.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          } else {
-            cell195.value =
-              typeof numeric195 === "bigint" ? numeric195 + 1n : numeric195 + 1;
-            cell195.initialized = true;
+            break;
           }
-          const second195 = frame.environment[r.readOperand()]!;
-          if (!second195.initialized) {
+          if (cell111.tdz === true && !cell111.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel195 = (r.readU8() << 24) >> 24;
-          if (!((cell195.value as number) < (second195.value as number))) {
-            r.pos = r.pos + rel195;
-          }
-          break;
-        }
-        case 196: {
-          // INC_CMP_LESS_THAN_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
-          const slot196 = r.readOperand();
-          const cell196 = frame.environment[slot196]!;
-          if (!cell196.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const numeric196 = toNumeric(cell196.value);
-          if (cell196.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell196.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-          } else if (cell196.tdz === true && !cell196.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          } else {
-            cell196.value =
-              typeof numeric196 === "bigint" ? numeric196 + 1n : numeric196 + 1;
-            cell196.initialized = true;
-          }
-          const second196 = frame.environment[r.readOperand()]!;
-          if (!second196.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const target196 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((cell196.value as number) < (second196.value as number))) {
-            r.pos = target196;
-          }
-          break;
-        }
-        case 197: {
-          // INC_CMP_LESS_EQUAL_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
-          const slot197 = r.readOperand();
-          const cell197 = frame.environment[slot197]!;
-          if (!cell197.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const numeric197 = toNumeric(cell197.value);
-          if (cell197.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell197.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-          } else if (cell197.tdz === true && !cell197.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          } else {
-            cell197.value =
-              typeof numeric197 === "bigint" ? numeric197 + 1n : numeric197 + 1;
-            cell197.initialized = true;
-          }
-          const second197 = frame.environment[r.readOperand()]!;
-          if (!second197.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const rel197 = (r.readU8() << 24) >> 24;
-          if (!((cell197.value as number) <= (second197.value as number))) {
-            r.pos = r.pos + rel197;
-          }
-          break;
-        }
-        case 198: {
-          // INC_CMP_LESS_EQUAL_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
-          const slot198 = r.readOperand();
-          const cell198 = frame.environment[slot198]!;
-          if (!cell198.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const numeric198 = toNumeric(cell198.value);
-          if (cell198.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell198.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-          } else if (cell198.tdz === true && !cell198.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          } else {
-            cell198.value =
-              typeof numeric198 === "bigint" ? numeric198 + 1n : numeric198 + 1;
-            cell198.initialized = true;
-          }
-          const second198 = frame.environment[r.readOperand()]!;
-          if (!second198.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const target198 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((cell198.value as number) <= (second198.value as number))) {
-            r.pos = target198;
-          }
-          break;
-        }
-        case 191: {
-          // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
-          // 自增部分与
-          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
-          const slot191 = r.readOperand();
-          const cell191 = frame.environment[slot191]!;
-          if (!cell191.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const numeric191 = toNumeric(cell191.value);
-          if (cell191.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell191.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-          } else if (cell191.tdz === true && !cell191.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          } else {
-            cell191.value =
-              typeof numeric191 === "bigint" ? numeric191 + 1n : numeric191 + 1;
-            cell191.initialized = true;
-          }
-          const second191 = frame.environment[r.readOperand()]!;
-          const key191 = module.constants[r.readOperand()] as PropertyKey;
-          const rel191 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, cell191, second191, key191, "<")) {
-            r.pos = r.pos + rel191;
-          }
-          break;
-        }
-        case 192: {
-          // INC_CMP_LESS_THAN_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
-          const slot192 = r.readOperand();
-          const cell192 = frame.environment[slot192]!;
-          if (!cell192.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const numeric192 = toNumeric(cell192.value);
-          if (cell192.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell192.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-          } else if (cell192.tdz === true && !cell192.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          } else {
-            cell192.value =
-              typeof numeric192 === "bigint" ? numeric192 + 1n : numeric192 + 1;
-            cell192.initialized = true;
-          }
-          const second192 = frame.environment[r.readOperand()]!;
-          const key192 = module.constants[r.readOperand()] as PropertyKey;
-          const target192 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, cell192, second192, key192, "<")) {
-            r.pos = target192;
-          }
+          cell111.value = next111;
+          cell111.initialized = true;
           break;
         }
         case 193: {
-          // INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
-          const slot193 = r.readOperand();
-          const cell193 = frame.environment[slot193]!;
-          if (!cell193.initialized) {
+          // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot18 = r.readOperand();
+          const cell18 = frame.environment[slot18]!;
+          if (!cell18.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const numeric193 = toNumeric(cell193.value);
-          if (cell193.constant === true) {
+          const numeric18 = toNumeric(cell18.value);
+          if (cell18.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell193.fnNameBinding === true) {
+          if (cell18.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
-          } else if (cell193.tdz === true && !cell193.initialized) {
+          } else if (cell18.tdz === true && !cell18.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           } else {
-            cell193.value =
-              typeof numeric193 === "bigint" ? numeric193 + 1n : numeric193 + 1;
-            cell193.initialized = true;
+            cell18.value =
+              typeof numeric18 === "bigint" ? numeric18 + 1n : numeric18 + 1;
+            cell18.initialized = true;
           }
-          const second193 = frame.environment[r.readOperand()]!;
-          const key193 = module.constants[r.readOperand()] as PropertyKey;
-          const rel193 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, cell193, second193, key193, "<=")) {
-            r.pos = r.pos + rel193;
+          const second18 = frame.environment[r.readOperand()]!;
+          if (!second18.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel18 = (r.readU8() << 24) >> 24;
+          if (!((cell18.value as number) < (second18.value as number))) {
+            r.pos = r.pos + rel18;
           }
           break;
         }
         case 194: {
-          // INC_CMP_LESS_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
-          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
-          // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
-          const slot194 = r.readOperand();
-          const cell194 = frame.environment[slot194]!;
-          if (!cell194.initialized) {
+          // INC_CMP_LESS_THAN_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot174 = r.readOperand();
+          const cell174 = frame.environment[slot174]!;
+          if (!cell174.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const numeric194 = toNumeric(cell194.value);
-          if (cell194.constant === true) {
+          const numeric174 = toNumeric(cell174.value);
+          if (cell174.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell194.fnNameBinding === true) {
+          if (cell174.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
-          } else if (cell194.tdz === true && !cell194.initialized) {
+          } else if (cell174.tdz === true && !cell174.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           } else {
-            cell194.value =
-              typeof numeric194 === "bigint" ? numeric194 + 1n : numeric194 + 1;
-            cell194.initialized = true;
+            cell174.value =
+              typeof numeric174 === "bigint" ? numeric174 + 1n : numeric174 + 1;
+            cell174.initialized = true;
           }
-          const second194 = frame.environment[r.readOperand()]!;
-          const key194 = module.constants[r.readOperand()] as PropertyKey;
-          const target194 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, cell194, second194, key194, "<=")) {
-            r.pos = target194;
-          }
-          break;
-        }
-        case 138: {
-          const first138 = frame.environment[r.readOperand()]!;
-          const second138 = frame.environment[r.readOperand()]!;
-          if (!first138.initialized || !second138.initialized) {
+          const second174 = frame.environment[r.readOperand()]!;
+          if (!second174.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel138 = (r.readU8() << 24) >> 24;
-          if (!((first138.value as number) < (second138.value as number)))
-            r.pos = r.pos + rel138;
+          const target174 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((cell174.value as number) < (second174.value as number))) {
+            r.pos = target174;
+          }
+          break;
+        }
+        case 195: {
+          // INC_CMP_LESS_EQUAL_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot175 = r.readOperand();
+          const cell175 = frame.environment[slot175]!;
+          if (!cell175.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric175 = toNumeric(cell175.value);
+          if (cell175.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell175.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell175.tdz === true && !cell175.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell175.value =
+              typeof numeric175 === "bigint" ? numeric175 + 1n : numeric175 + 1;
+            cell175.initialized = true;
+          }
+          const second175 = frame.environment[r.readOperand()]!;
+          if (!second175.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel175 = (r.readU8() << 24) >> 24;
+          if (!((cell175.value as number) <= (second175.value as number))) {
+            r.pos = r.pos + rel175;
+          }
+          break;
+        }
+        case 196: {
+          // INC_CMP_LESS_EQUAL_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
+          const slot1102 = r.readOperand();
+          const cell1102 = frame.environment[slot1102]!;
+          if (!cell1102.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric1102 = toNumeric(cell1102.value);
+          if (cell1102.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell1102.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell1102.tdz === true && !cell1102.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell1102.value =
+              typeof numeric1102 === "bigint"
+                ? numeric1102 + 1n
+                : numeric1102 + 1;
+            cell1102.initialized = true;
+          }
+          const second1102 = frame.environment[r.readOperand()]!;
+          if (!second1102.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target1102 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((cell1102.value as number) <= (second1102.value as number))) {
+            r.pos = target1102;
+          }
+          break;
+        }
+        case 189: {
+          // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
+          // 自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot1115 = r.readOperand();
+          const cell1115 = frame.environment[slot1115]!;
+          if (!cell1115.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric1115 = toNumeric(cell1115.value);
+          if (cell1115.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell1115.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell1115.tdz === true && !cell1115.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell1115.value =
+              typeof numeric1115 === "bigint"
+                ? numeric1115 + 1n
+                : numeric1115 + 1;
+            cell1115.initialized = true;
+          }
+          const second1115 = frame.environment[r.readOperand()]!;
+          const key1115 = module.constants[r.readOperand()] as PropertyKey;
+          const rel1115 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, cell1115, second1115, key1115, "<")) {
+            r.pos = r.pos + rel1115;
+          }
+          break;
+        }
+        case 190: {
+          // INC_CMP_LESS_THAN_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot1116 = r.readOperand();
+          const cell1116 = frame.environment[slot1116]!;
+          if (!cell1116.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric1116 = toNumeric(cell1116.value);
+          if (cell1116.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell1116.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell1116.tdz === true && !cell1116.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell1116.value =
+              typeof numeric1116 === "bigint"
+                ? numeric1116 + 1n
+                : numeric1116 + 1;
+            cell1116.initialized = true;
+          }
+          const second1116 = frame.environment[r.readOperand()]!;
+          const key1116 = module.constants[r.readOperand()] as PropertyKey;
+          const target1116 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, cell1116, second1116, key1116, "<")) {
+            r.pos = target1116;
+          }
+          break;
+        }
+        case 191: {
+          // INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot17 = r.readOperand();
+          const cell17 = frame.environment[slot17]!;
+          if (!cell17.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric17 = toNumeric(cell17.value);
+          if (cell17.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell17.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell17.tdz === true && !cell17.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell17.value =
+              typeof numeric17 === "bigint" ? numeric17 + 1n : numeric17 + 1;
+            cell17.initialized = true;
+          }
+          const second17 = frame.environment[r.readOperand()]!;
+          const key17 = module.constants[r.readOperand()] as PropertyKey;
+          const rel17 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, cell17, second17, key17, "<=")) {
+            r.pos = r.pos + rel17;
+          }
+          break;
+        }
+        case 192: {
+          // INC_CMP_LESS_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
+          // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
+          const slot131 = r.readOperand();
+          const cell131 = frame.environment[slot131]!;
+          if (!cell131.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const numeric131 = toNumeric(cell131.value);
+          if (cell131.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell131.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+          } else if (cell131.tdz === true && !cell131.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          } else {
+            cell131.value =
+              typeof numeric131 === "bigint" ? numeric131 + 1n : numeric131 + 1;
+            cell131.initialized = true;
+          }
+          const second131 = frame.environment[r.readOperand()]!;
+          const key131 = module.constants[r.readOperand()] as PropertyKey;
+          const target131 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, cell131, second131, key131, "<=")) {
+            r.pos = target131;
+          }
           break;
         }
         case 139: {
-          const first139 = frame.environment[r.readOperand()]!;
-          const second139 = frame.environment[r.readOperand()]!;
-          if (!first139.initialized || !second139.initialized) {
+          const first183 = frame.environment[r.readOperand()]!;
+          const second183 = frame.environment[r.readOperand()]!;
+          if (!first183.initialized || !second183.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target139 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first139.value as number) < (second139.value as number)))
-            r.pos = target139;
+          const rel183 = (r.readU8() << 24) >> 24;
+          if (!((first183.value as number) < (second183.value as number)))
+            r.pos = r.pos + rel183;
           break;
         }
         case 140: {
-          const first140 = frame.environment[r.readOperand()]!;
-          const second140 = frame.environment[r.readOperand()]!;
-          if (!first140.initialized || !second140.initialized) {
+          const first184 = frame.environment[r.readOperand()]!;
+          const second184 = frame.environment[r.readOperand()]!;
+          if (!first184.initialized || !second184.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel140 = (r.readU8() << 24) >> 24;
-          if (!((first140.value as number) > (second140.value as number)))
-            r.pos = r.pos + rel140;
+          const target184 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first184.value as number) < (second184.value as number)))
+            r.pos = target184;
           break;
         }
         case 141: {
-          const first141 = frame.environment[r.readOperand()]!;
-          const second141 = frame.environment[r.readOperand()]!;
-          if (!first141.initialized || !second141.initialized) {
+          const first1104 = frame.environment[r.readOperand()]!;
+          const second1104 = frame.environment[r.readOperand()]!;
+          if (!first1104.initialized || !second1104.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target141 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first141.value as number) > (second141.value as number)))
-            r.pos = target141;
+          const rel1104 = (r.readU8() << 24) >> 24;
+          if (!((first1104.value as number) > (second1104.value as number)))
+            r.pos = r.pos + rel1104;
           break;
         }
         case 142: {
-          const first142 = frame.environment[r.readOperand()]!;
-          const second142 = frame.environment[r.readOperand()]!;
-          if (!first142.initialized || !second142.initialized) {
+          const first1105 = frame.environment[r.readOperand()]!;
+          const second1105 = frame.environment[r.readOperand()]!;
+          if (!first1105.initialized || !second1105.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel142 = (r.readU8() << 24) >> 24;
-          if (!((first142.value as number) <= (second142.value as number)))
-            r.pos = r.pos + rel142;
+          const target1105 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first1105.value as number) > (second1105.value as number)))
+            r.pos = target1105;
           break;
         }
         case 143: {
-          const first143 = frame.environment[r.readOperand()]!;
-          const second143 = frame.environment[r.readOperand()]!;
-          if (!first143.initialized || !second143.initialized) {
+          const first1127 = frame.environment[r.readOperand()]!;
+          const second1127 = frame.environment[r.readOperand()]!;
+          if (!first1127.initialized || !second1127.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target143 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first143.value as number) <= (second143.value as number)))
-            r.pos = target143;
+          const rel1127 = (r.readU8() << 24) >> 24;
+          if (!((first1127.value as number) <= (second1127.value as number)))
+            r.pos = r.pos + rel1127;
           break;
         }
         case 144: {
-          const first144 = frame.environment[r.readOperand()]!;
-          const second144 = frame.environment[r.readOperand()]!;
-          if (!first144.initialized || !second144.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const rel144 = (r.readU8() << 24) >> 24;
-          if (!((first144.value as number) >= (second144.value as number)))
-            r.pos = r.pos + rel144;
-          break;
-        }
-        case 145: {
-          const first145 = frame.environment[r.readOperand()]!;
-          const second145 = frame.environment[r.readOperand()]!;
-          if (!first145.initialized || !second145.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const target145 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first145.value as number) >= (second145.value as number)))
-            r.pos = target145;
-          break;
-        }
-        case 146: {
           const first146 = frame.environment[r.readOperand()]!;
           const second146 = frame.environment[r.readOperand()]!;
           if (!first146.initialized || !second146.initialized) {
@@ -2838,12 +2803,13 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel146 = (r.readU8() << 24) >> 24;
-          if (!((first146.value as Value) === (second146.value as Value)))
-            r.pos = r.pos + rel146;
+          const target146 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first146.value as number) <= (second146.value as number)))
+            r.pos = target146;
           break;
         }
-        case 147: {
+        case 145: {
           const first147 = frame.environment[r.readOperand()]!;
           const second147 = frame.environment[r.readOperand()]!;
           if (!first147.initialized || !second147.initialized) {
@@ -2851,13 +2817,12 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target147 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first147.value as Value) === (second147.value as Value)))
-            r.pos = target147;
+          const rel147 = (r.readU8() << 24) >> 24;
+          if (!((first147.value as number) >= (second147.value as number)))
+            r.pos = r.pos + rel147;
           break;
         }
-        case 148: {
+        case 146: {
           const first148 = frame.environment[r.readOperand()]!;
           const second148 = frame.environment[r.readOperand()]!;
           if (!first148.initialized || !second148.initialized) {
@@ -2865,12 +2830,13 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel148 = (r.readU8() << 24) >> 24;
-          if (!((first148.value as Value) !== (second148.value as Value)))
-            r.pos = r.pos + rel148;
+          const target148 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first148.value as number) >= (second148.value as number)))
+            r.pos = target148;
           break;
         }
-        case 149: {
+        case 147: {
           const first149 = frame.environment[r.readOperand()]!;
           const second149 = frame.environment[r.readOperand()]!;
           if (!first149.initialized || !second149.initialized) {
@@ -2878,13 +2844,12 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target149 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first149.value as Value) !== (second149.value as Value)))
-            r.pos = target149;
+          const rel149 = (r.readU8() << 24) >> 24;
+          if (!((first149.value as Value) === (second149.value as Value)))
+            r.pos = r.pos + rel149;
           break;
         }
-        case 150: {
+        case 148: {
           const first150 = frame.environment[r.readOperand()]!;
           const second150 = frame.environment[r.readOperand()]!;
           if (!first150.initialized || !second150.initialized) {
@@ -2892,12 +2857,13 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel150 = (r.readU8() << 24) >> 24;
-          if (!((first150.value as Value) == (second150.value as Value)))
-            r.pos = r.pos + rel150;
+          const target150 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first150.value as Value) === (second150.value as Value)))
+            r.pos = target150;
           break;
         }
-        case 151: {
+        case 149: {
           const first151 = frame.environment[r.readOperand()]!;
           const second151 = frame.environment[r.readOperand()]!;
           if (!first151.initialized || !second151.initialized) {
@@ -2905,13 +2871,12 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target151 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first151.value as Value) == (second151.value as Value)))
-            r.pos = target151;
+          const rel151 = (r.readU8() << 24) >> 24;
+          if (!((first151.value as Value) !== (second151.value as Value)))
+            r.pos = r.pos + rel151;
           break;
         }
-        case 152: {
+        case 150: {
           const first152 = frame.environment[r.readOperand()]!;
           const second152 = frame.environment[r.readOperand()]!;
           if (!first152.initialized || !second152.initialized) {
@@ -2919,12 +2884,13 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const rel152 = (r.readU8() << 24) >> 24;
-          if (!((first152.value as Value) != (second152.value as Value)))
-            r.pos = r.pos + rel152;
+          const target152 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first152.value as Value) !== (second152.value as Value)))
+            r.pos = target152;
           break;
         }
-        case 153: {
+        case 151: {
           const first153 = frame.environment[r.readOperand()]!;
           const second153 = frame.environment[r.readOperand()]!;
           if (!first153.initialized || !second153.initialized) {
@@ -2932,69 +2898,53 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const target153 =
+          const rel153 = (r.readU8() << 24) >> 24;
+          if (!((first153.value as Value) == (second153.value as Value)))
+            r.pos = r.pos + rel153;
+          break;
+        }
+        case 152: {
+          const first154 = frame.environment[r.readOperand()]!;
+          const second154 = frame.environment[r.readOperand()]!;
+          if (!first154.initialized || !second154.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const target154 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((first153.value as Value) != (second153.value as Value)))
-            r.pos = target153;
+          if (!((first154.value as Value) == (second154.value as Value)))
+            r.pos = target154;
+          break;
+        }
+        case 153: {
+          const first155 = frame.environment[r.readOperand()]!;
+          const second155 = frame.environment[r.readOperand()]!;
+          if (!first155.initialized || !second155.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rel155 = (r.readU8() << 24) >> 24;
+          if (!((first155.value as Value) != (second155.value as Value)))
+            r.pos = r.pos + rel155;
           break;
         }
         case 154: {
-          const ca154 = frame.environment[r.readOperand()]!;
-          const cb154 = frame.environment[r.readOperand()]!;
-          if (!ca154.initialized || !cb154.initialized) {
+          const first156 = frame.environment[r.readOperand()]!;
+          const second156 = frame.environment[r.readOperand()]!;
+          if (!first156.initialized || !second156.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush(frame, (ca154.value as number) / (cb154.value as number));
+          const target156 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((first156.value as Value) != (second156.value as Value)))
+            r.pos = target156;
           break;
         }
         case 155: {
-          const ca155 = frame.environment[r.readOperand()]!;
-          const cb155 = frame.environment[r.readOperand()]!;
-          if (!ca155.initialized || !cb155.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          stPush(frame, (ca155.value as number) % (cb155.value as number));
-          break;
-        }
-        case 156: {
-          // ADD_ACCUMULATE_LOCAL：`first = first + second`，由 `*-locals; store-local` 融合而来。
-          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
-          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
-          const ca156 = frame.environment[r.readOperand()]!;
-          const cb156 = frame.environment[r.readOperand()]!;
-          if (!ca156.initialized || !cb156.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const next156 = (ca156.value as number) + (cb156.value as number);
-          if (ca156.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (ca156.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            break;
-          }
-          if (ca156.tdz === true && !ca156.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          ca156.value = next156;
-          ca156.initialized = true;
-          break;
-        }
-
-        case 157: {
-          // SUB_ACCUMULATE_LOCAL：`first = first - second`，由 `*-locals; store-local` 融合而来。
-          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
-          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
           const ca157 = frame.environment[r.readOperand()]!;
           const cb157 = frame.environment[r.readOperand()]!;
           if (!ca157.initialized || !cb157.initialized) {
@@ -3002,30 +2952,10 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next157 = (ca157.value as number) - (cb157.value as number);
-          if (ca157.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (ca157.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            break;
-          }
-          if (ca157.tdz === true && !ca157.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          ca157.value = next157;
-          ca157.initialized = true;
+          stPush(frame, (ca157.value as number) / (cb157.value as number));
           break;
         }
-
-        case 158: {
-          // MUL_ACCUMULATE_LOCAL：`first = first * second`，由 `*-locals; store-local` 融合而来。
-          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
-          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+        case 156: {
           const ca158 = frame.environment[r.readOperand()]!;
           const cb158 = frame.environment[r.readOperand()]!;
           if (!ca158.initialized || !cb158.initialized) {
@@ -3033,27 +2963,103 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next158 = (ca158.value as number) * (cb158.value as number);
-          if (ca158.constant === true) {
+          stPush(frame, (ca158.value as number) % (cb158.value as number));
+          break;
+        }
+        case 157: {
+          // ADD_ACCUMULATE_LOCAL：`first = first + second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca126 = frame.environment[r.readOperand()]!;
+          const cb126 = frame.environment[r.readOperand()]!;
+          if (!ca126.initialized || !cb126.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next126 = (ca126.value as number) + (cb126.value as number);
+          if (ca126.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (ca158.fnNameBinding === true) {
+          if (ca126.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
             break;
           }
-          if (ca158.tdz === true && !ca158.initialized) {
+          if (ca126.tdz === true && !ca126.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          ca158.value = next158;
-          ca158.initialized = true;
+          ca126.value = next126;
+          ca126.initialized = true;
+          break;
+        }
+
+        case 158: {
+          // SUB_ACCUMULATE_LOCAL：`first = first - second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca127 = frame.environment[r.readOperand()]!;
+          const cb127 = frame.environment[r.readOperand()]!;
+          if (!ca127.initialized || !cb127.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next127 = (ca127.value as number) - (cb127.value as number);
+          if (ca127.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca127.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca127.tdz === true && !ca127.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca127.value = next127;
+          ca127.initialized = true;
           break;
         }
 
         case 159: {
+          // MUL_ACCUMULATE_LOCAL：`first = first * second`，由 `*-locals; store-local` 融合而来。
+          // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
+          // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
+          const ca192 = frame.environment[r.readOperand()]!;
+          const cb192 = frame.environment[r.readOperand()]!;
+          if (!ca192.initialized || !cb192.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next192 = (ca192.value as number) * (cb192.value as number);
+          if (ca192.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (ca192.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (ca192.tdz === true && !ca192.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          ca192.value = next192;
+          ca192.initialized = true;
+          break;
+        }
+
+        case 160: {
           // DIV_ACCUMULATE_LOCAL：`first = first / second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
@@ -3084,7 +3090,7 @@ function step(vm: ExecState): boolean {
           break;
         }
 
-        case 160: {
+        case 161: {
           // MOD_ACCUMULATE_LOCAL：`first = first % second`，由 `*-locals; store-local` 融合而来。
           // 顺序必须与展开形态逐项一致：读两个槽（TDZ 检查）→ 计算（可能触发
           // 用户 valueOf）→ 检查 first 的 constant / fnNameBinding / tdz → 写回。
@@ -3114,535 +3120,538 @@ function step(vm: ExecState): boolean {
           ca160.initialized = true;
           break;
         }
-        case 161: {
+        case 162: {
           // ADD_CONST_ACCUMULATE_LOCAL：`slot = slot + constant`。顺序照搬
           // `load-local; ADD_CONST; store-local`：读槽（TDZ）→ 计算（可能触发
           // valueOf）→ constant / fnNameBinding / tdz → 写回。
-          const ci161 = r.readOperand();
-          const cell161 = frame.environment[ci161]!;
-          if (!cell161.initialized) {
+          const ci1128 = r.readOperand();
+          const cell1128 = frame.environment[ci1128]!;
+          if (!cell1128.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next161 =
-            (cell161.value as number) +
+          const next1128 =
+            (cell1128.value as number) +
             (module.constants[r.readOperand()] as number);
-          if (cell161.constant === true) {
+          if (cell1128.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell161.fnNameBinding === true) {
+          if (cell1128.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
             break;
           }
-          if (cell161.tdz === true && !cell161.initialized) {
+          if (cell1128.tdz === true && !cell1128.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          cell161.value = next161;
-          cell161.initialized = true;
-          break;
-        }
-        case 162: {
-          const ci162 = r.readOperand();
-          const cell162 = frame.environment[ci162]!;
-          if (!cell162.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const next162 =
-            (cell162.value as number) -
-            (module.constants[r.readOperand()] as number);
-          if (cell162.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (cell162.fnNameBinding === true) {
-            if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
-            }
-            break;
-          }
-          if (cell162.tdz === true && !cell162.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          cell162.value = next162;
-          cell162.initialized = true;
+          cell1128.value = next1128;
+          cell1128.initialized = true;
           break;
         }
         case 163: {
-          const ci163 = r.readOperand();
-          const cell163 = frame.environment[ci163]!;
-          if (!cell163.initialized) {
+          const ci193 = r.readOperand();
+          const cell193 = frame.environment[ci193]!;
+          if (!cell193.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next163 =
-            (cell163.value as number) *
+          const next193 =
+            (cell193.value as number) -
             (module.constants[r.readOperand()] as number);
-          if (cell163.constant === true) {
+          if (cell193.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell163.fnNameBinding === true) {
+          if (cell193.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
             break;
           }
-          if (cell163.tdz === true && !cell163.initialized) {
+          if (cell193.tdz === true && !cell193.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          cell163.value = next163;
-          cell163.initialized = true;
+          cell193.value = next193;
+          cell193.initialized = true;
           break;
         }
         case 164: {
-          const ci164 = r.readOperand();
-          const cell164 = frame.environment[ci164]!;
-          if (!cell164.initialized) {
+          const ci194 = r.readOperand();
+          const cell194 = frame.environment[ci194]!;
+          if (!cell194.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next164 =
-            (cell164.value as number) /
+          const next194 =
+            (cell194.value as number) *
             (module.constants[r.readOperand()] as number);
-          if (cell164.constant === true) {
+          if (cell194.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell164.fnNameBinding === true) {
+          if (cell194.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
             break;
           }
-          if (cell164.tdz === true && !cell164.initialized) {
+          if (cell194.tdz === true && !cell194.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          cell164.value = next164;
-          cell164.initialized = true;
+          cell194.value = next194;
+          cell194.initialized = true;
           break;
         }
         case 165: {
-          const ci165 = r.readOperand();
-          const cell165 = frame.environment[ci165]!;
-          if (!cell165.initialized) {
+          const ci128 = r.readOperand();
+          const cell128 = frame.environment[ci128]!;
+          if (!cell128.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next165 =
-            (cell165.value as number) %
+          const next128 =
+            (cell128.value as number) /
             (module.constants[r.readOperand()] as number);
-          if (cell165.constant === true) {
+          if (cell128.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (cell165.fnNameBinding === true) {
+          if (cell128.fnNameBinding === true) {
             if (frame.strict) {
               throw new TypeError("Assignment to constant variable");
             }
             break;
           }
-          if (cell165.tdz === true && !cell165.initialized) {
+          if (cell128.tdz === true && !cell128.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          cell165.value = next165;
-          cell165.initialized = true;
+          cell128.value = next128;
+          cell128.initialized = true;
           break;
         }
         case 166: {
+          const ci1106 = r.readOperand();
+          const cell1106 = frame.environment[ci1106]!;
+          if (!cell1106.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next1106 =
+            (cell1106.value as number) %
+            (module.constants[r.readOperand()] as number);
+          if (cell1106.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell1106.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell1106.tdz === true && !cell1106.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell1106.value = next1106;
+          cell1106.initialized = true;
+          break;
+        }
+        case 167: {
           // GET_PROPERTY_LOCAL_CONST：从槽位读常量键属性。顺序照搬
           // `load-local; get-property-const`：读槽（TDZ）→ null/undefined →
           // 私有 mangled 成员校验 → Reflect.get（receiver 保留原始值）。
-          const gpSlot166 = r.readOperand();
-          const gpCell166 = frame.environment[gpSlot166]!;
-          if (!gpCell166.initialized) {
+          const gpSlot1107 = r.readOperand();
+          const gpCell1107 = frame.environment[gpSlot1107]!;
+          if (!gpCell1107.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
           // 显式标注为 Value：否则 null/undefined 检查会把类型收窄成 `{}`，
           // 后面的键控读取过不了类型检查。
-          const gpObj166: Value = gpCell166.value;
-          const gpKey166 = module.constants[r.readOperand()] as PropertyKey;
-          if (gpObj166 === null || gpObj166 === undefined) {
-            throw new TypeError("cannot read property of " + gpObj166);
+          const gpObj1107: Value = gpCell1107.value;
+          const gpKey1107 = module.constants[r.readOperand()] as PropertyKey;
+          if (gpObj1107 === null || gpObj1107 === undefined) {
+            throw new TypeError("cannot read property of " + gpObj1107);
           }
-          if (typeof gpKey166 === "string" && gpKey166.startsWith("__bvP")) {
-            const o166 = Object(gpObj166);
-            let owns166 = Object.prototype.hasOwnProperty.call(o166, gpKey166);
-            let p166 = Object.getPrototypeOf(o166);
-            while (!owns166 && p166 !== null) {
-              owns166 = Object.prototype.hasOwnProperty.call(p166, gpKey166);
-              p166 = Object.getPrototypeOf(p166);
+          if (typeof gpKey1107 === "string" && gpKey1107.startsWith("__bvP")) {
+            const o1107 = Object(gpObj1107);
+            let owns1107 = Object.prototype.hasOwnProperty.call(
+              o1107,
+              gpKey1107,
+            );
+            let p1107 = Object.getPrototypeOf(o1107);
+            while (!owns1107 && p1107 !== null) {
+              owns1107 = Object.prototype.hasOwnProperty.call(p1107, gpKey1107);
+              p1107 = Object.getPrototypeOf(p1107);
             }
-            if (!owns166) {
-              const via166 = readPrivateElementFromBrand(
+            if (!owns1107) {
+              const via1107 = readPrivateElementFromBrand(
                 frame.brand,
-                gpObj166,
-                gpKey166,
+                gpObj1107,
+                gpKey1107,
               );
-              if (!via166.found) {
+              if (!via1107.found) {
                 throw new TypeError(
                   "Byteveil VM: cannot access private member on non-instance",
                 );
               }
-              stPush(frame, via166.value);
+              stPush(frame, via1107.value);
               break;
             }
-            stPush(frame, getPrivateMember(gpObj166, gpKey166));
+            stPush(frame, getPrivateMember(gpObj1107, gpKey1107));
             break;
           }
-          stPush(frame, gpObj166[gpKey166]);
-          break;
-        }
-        case 167: {
-          // ADD_ACCUMULATE_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
-          // 读三槽（TDZ）→ 属性读取（含 getter）→ 算术 → target 检查 → 写回。
-          const t167 = frame.environment[r.readOperand()]!;
-          const b167 = frame.environment[r.readOperand()]!;
-          const i167 = frame.environment[r.readOperand()]!;
-          if (!t167.initialized || !b167.initialized || !i167.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          const next167 =
-            (t167.value as number) +
-            (readIndexValue(frame, b167.value, i167.value) as number);
-          if (t167.constant === true) {
-            throw new TypeError("Assignment to constant variable");
-          }
-          if (t167.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
-            break;
-          }
-          if (t167.tdz === true && !t167.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
-          }
-          t167.value = next167;
-          t167.initialized = true;
+          stPush(frame, gpObj1107[gpKey1107]);
           break;
         }
         case 168: {
-          const t168 = frame.environment[r.readOperand()]!;
-          const b168 = frame.environment[r.readOperand()]!;
-          const i168 = frame.environment[r.readOperand()]!;
-          if (!t168.initialized || !b168.initialized || !i168.initialized) {
+          // ADD_ACCUMULATE_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
+          // 读三槽（TDZ）→ 属性读取（含 getter）→ 算术 → target 检查 → 写回。
+          const t1108 = frame.environment[r.readOperand()]!;
+          const b1108 = frame.environment[r.readOperand()]!;
+          const i1108 = frame.environment[r.readOperand()]!;
+          if (!t1108.initialized || !b1108.initialized || !i1108.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next168 =
-            (t168.value as number) -
-            (readIndexValue(frame, b168.value, i168.value) as number);
-          if (t168.constant === true) {
+          const next1108 =
+            (t1108.value as number) +
+            (readIndexValue(frame, b1108.value, i1108.value) as number);
+          if (t1108.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (t168.fnNameBinding === true) {
+          if (t1108.fnNameBinding === true) {
             if (frame.strict)
               throw new TypeError("Assignment to constant variable");
             break;
           }
-          if (t168.tdz === true && !t168.initialized) {
+          if (t1108.tdz === true && !t1108.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          t168.value = next168;
-          t168.initialized = true;
+          t1108.value = next1108;
+          t1108.initialized = true;
           break;
         }
         case 169: {
-          const t169 = frame.environment[r.readOperand()]!;
-          const b169 = frame.environment[r.readOperand()]!;
-          const i169 = frame.environment[r.readOperand()]!;
-          if (!t169.initialized || !b169.initialized || !i169.initialized) {
+          const t1109 = frame.environment[r.readOperand()]!;
+          const b1109 = frame.environment[r.readOperand()]!;
+          const i1109 = frame.environment[r.readOperand()]!;
+          if (!t1109.initialized || !b1109.initialized || !i1109.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next169 =
-            (t169.value as number) *
-            (readIndexValue(frame, b169.value, i169.value) as number);
-          if (t169.constant === true) {
+          const next1109 =
+            (t1109.value as number) -
+            (readIndexValue(frame, b1109.value, i1109.value) as number);
+          if (t1109.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (t169.fnNameBinding === true) {
+          if (t1109.fnNameBinding === true) {
             if (frame.strict)
               throw new TypeError("Assignment to constant variable");
             break;
           }
-          if (t169.tdz === true && !t169.initialized) {
+          if (t1109.tdz === true && !t1109.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          t169.value = next169;
-          t169.initialized = true;
+          t1109.value = next1109;
+          t1109.initialized = true;
           break;
         }
         case 170: {
-          const t170 = frame.environment[r.readOperand()]!;
-          const b170 = frame.environment[r.readOperand()]!;
-          const i170 = frame.environment[r.readOperand()]!;
-          if (!t170.initialized || !b170.initialized || !i170.initialized) {
+          const t1110 = frame.environment[r.readOperand()]!;
+          const b1110 = frame.environment[r.readOperand()]!;
+          const i1110 = frame.environment[r.readOperand()]!;
+          if (!t1110.initialized || !b1110.initialized || !i1110.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next170 =
-            (t170.value as number) /
-            (readIndexValue(frame, b170.value, i170.value) as number);
-          if (t170.constant === true) {
+          const next1110 =
+            (t1110.value as number) *
+            (readIndexValue(frame, b1110.value, i1110.value) as number);
+          if (t1110.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (t170.fnNameBinding === true) {
+          if (t1110.fnNameBinding === true) {
             if (frame.strict)
               throw new TypeError("Assignment to constant variable");
             break;
           }
-          if (t170.tdz === true && !t170.initialized) {
+          if (t1110.tdz === true && !t1110.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          t170.value = next170;
-          t170.initialized = true;
+          t1110.value = next1110;
+          t1110.initialized = true;
           break;
         }
         case 171: {
-          const t171 = frame.environment[r.readOperand()]!;
-          const b171 = frame.environment[r.readOperand()]!;
-          const i171 = frame.environment[r.readOperand()]!;
-          if (!t171.initialized || !b171.initialized || !i171.initialized) {
+          const t1130 = frame.environment[r.readOperand()]!;
+          const b1130 = frame.environment[r.readOperand()]!;
+          const i1130 = frame.environment[r.readOperand()]!;
+          if (!t1130.initialized || !b1130.initialized || !i1130.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const next171 =
-            (t171.value as number) %
-            (readIndexValue(frame, b171.value, i171.value) as number);
-          if (t171.constant === true) {
+          const next1130 =
+            (t1130.value as number) /
+            (readIndexValue(frame, b1130.value, i1130.value) as number);
+          if (t1130.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
-          if (t171.fnNameBinding === true) {
+          if (t1130.fnNameBinding === true) {
             if (frame.strict)
               throw new TypeError("Assignment to constant variable");
             break;
           }
-          if (t171.tdz === true && !t171.initialized) {
+          if (t1130.tdz === true && !t1130.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          t171.value = next171;
-          t171.initialized = true;
+          t1130.value = next1130;
+          t1130.initialized = true;
           break;
         }
         case 172: {
-          // CMP_LESS_THAN_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
-          const f172 = frame.environment[r.readOperand()]!;
-          const s172 = frame.environment[r.readOperand()]!;
-          const k172 = module.constants[r.readOperand()] as PropertyKey;
-          const rel172 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f172, s172, k172, "<"))
-            r.pos = r.pos + rel172;
+          const t1131 = frame.environment[r.readOperand()]!;
+          const b1131 = frame.environment[r.readOperand()]!;
+          const i1131 = frame.environment[r.readOperand()]!;
+          if (!t1131.initialized || !b1131.initialized || !i1131.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next1131 =
+            (t1131.value as number) %
+            (readIndexValue(frame, b1131.value, i1131.value) as number);
+          if (t1131.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (t1131.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (t1131.tdz === true && !t1131.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          t1131.value = next1131;
+          t1131.initialized = true;
           break;
         }
         case 173: {
-          const f173 = frame.environment[r.readOperand()]!;
-          const s173 = frame.environment[r.readOperand()]!;
-          const k173 = module.constants[r.readOperand()] as PropertyKey;
-          const target173 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f173, s173, k173, "<"))
-            r.pos = target173;
+          // CMP_LESS_THAN_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
+          const f195 = frame.environment[r.readOperand()]!;
+          const s195 = frame.environment[r.readOperand()]!;
+          const k195 = module.constants[r.readOperand()] as PropertyKey;
+          const rel195 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f195, s195, k195, "<"))
+            r.pos = r.pos + rel195;
           break;
         }
         case 174: {
-          // CMP_GREATER_THAN_LOCAL_PROP_SHORT：first > second[key] 为假时短跳转。
-          const f174 = frame.environment[r.readOperand()]!;
-          const s174 = frame.environment[r.readOperand()]!;
-          const k174 = module.constants[r.readOperand()] as PropertyKey;
-          const rel174 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f174, s174, k174, ">"))
-            r.pos = r.pos + rel174;
+          const f196 = frame.environment[r.readOperand()]!;
+          const s196 = frame.environment[r.readOperand()]!;
+          const k196 = module.constants[r.readOperand()] as PropertyKey;
+          const target196 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f196, s196, k196, "<"))
+            r.pos = target196;
           break;
         }
         case 175: {
-          const f175 = frame.environment[r.readOperand()]!;
-          const s175 = frame.environment[r.readOperand()]!;
-          const k175 = module.constants[r.readOperand()] as PropertyKey;
-          const target175 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f175, s175, k175, ">"))
-            r.pos = target175;
+          // CMP_GREATER_THAN_LOCAL_PROP_SHORT：first > second[key] 为假时短跳转。
+          const f1129 = frame.environment[r.readOperand()]!;
+          const s1129 = frame.environment[r.readOperand()]!;
+          const k1129 = module.constants[r.readOperand()] as PropertyKey;
+          const rel1129 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f1129, s1129, k1129, ">"))
+            r.pos = r.pos + rel1129;
           break;
         }
         case 176: {
-          // CMP_LESS_EQUAL_LOCAL_PROP_SHORT：first <= second[key] 为假时短跳转。
-          const f176 = frame.environment[r.readOperand()]!;
-          const s176 = frame.environment[r.readOperand()]!;
-          const k176 = module.constants[r.readOperand()] as PropertyKey;
-          const rel176 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f176, s176, k176, "<="))
-            r.pos = r.pos + rel176;
+          const f197 = frame.environment[r.readOperand()]!;
+          const s197 = frame.environment[r.readOperand()]!;
+          const k197 = module.constants[r.readOperand()] as PropertyKey;
+          const target197 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f197, s197, k197, ">"))
+            r.pos = target197;
           break;
         }
         case 177: {
-          const f177 = frame.environment[r.readOperand()]!;
-          const s177 = frame.environment[r.readOperand()]!;
-          const k177 = module.constants[r.readOperand()] as PropertyKey;
-          const target177 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f177, s177, k177, "<="))
-            r.pos = target177;
+          // CMP_LESS_EQUAL_LOCAL_PROP_SHORT：first <= second[key] 为假时短跳转。
+          const f198 = frame.environment[r.readOperand()]!;
+          const s198 = frame.environment[r.readOperand()]!;
+          const k198 = module.constants[r.readOperand()] as PropertyKey;
+          const rel198 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f198, s198, k198, "<="))
+            r.pos = r.pos + rel198;
           break;
         }
         case 178: {
-          // CMP_GREATER_EQUAL_LOCAL_PROP_SHORT：first >= second[key] 为假时短跳转。
-          const f178 = frame.environment[r.readOperand()]!;
-          const s178 = frame.environment[r.readOperand()]!;
-          const k178 = module.constants[r.readOperand()] as PropertyKey;
-          const rel178 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f178, s178, k178, ">="))
-            r.pos = r.pos + rel178;
+          const f118 = frame.environment[r.readOperand()]!;
+          const s118 = frame.environment[r.readOperand()]!;
+          const k118 = module.constants[r.readOperand()] as PropertyKey;
+          const target118 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f118, s118, k118, "<="))
+            r.pos = target118;
           break;
         }
         case 179: {
-          const f179 = frame.environment[r.readOperand()]!;
-          const s179 = frame.environment[r.readOperand()]!;
-          const k179 = module.constants[r.readOperand()] as PropertyKey;
-          const target179 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f179, s179, k179, ">="))
-            r.pos = target179;
+          // CMP_GREATER_EQUAL_LOCAL_PROP_SHORT：first >= second[key] 为假时短跳转。
+          const f199 = frame.environment[r.readOperand()]!;
+          const s199 = frame.environment[r.readOperand()]!;
+          const k199 = module.constants[r.readOperand()] as PropertyKey;
+          const rel199 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f199, s199, k199, ">="))
+            r.pos = r.pos + rel199;
           break;
         }
         case 180: {
-          // CMP_STRICT_EQUAL_LOCAL_PROP_SHORT：first === second[key] 为假时短跳转。
-          const f180 = frame.environment[r.readOperand()]!;
-          const s180 = frame.environment[r.readOperand()]!;
-          const k180 = module.constants[r.readOperand()] as PropertyKey;
-          const rel180 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f180, s180, k180, "==="))
-            r.pos = r.pos + rel180;
+          const f1100 = frame.environment[r.readOperand()]!;
+          const s1100 = frame.environment[r.readOperand()]!;
+          const k1100 = module.constants[r.readOperand()] as PropertyKey;
+          const target1100 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f1100, s1100, k1100, ">="))
+            r.pos = target1100;
           break;
         }
         case 181: {
-          const f181 = frame.environment[r.readOperand()]!;
-          const s181 = frame.environment[r.readOperand()]!;
-          const k181 = module.constants[r.readOperand()] as PropertyKey;
-          const target181 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f181, s181, k181, "==="))
-            r.pos = target181;
+          // CMP_STRICT_EQUAL_LOCAL_PROP_SHORT：first === second[key] 为假时短跳转。
+          const f1101 = frame.environment[r.readOperand()]!;
+          const s1101 = frame.environment[r.readOperand()]!;
+          const k1101 = module.constants[r.readOperand()] as PropertyKey;
+          const rel1101 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f1101, s1101, k1101, "==="))
+            r.pos = r.pos + rel1101;
           break;
         }
         case 182: {
-          // CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT：first !== second[key] 为假时短跳转。
-          const f182 = frame.environment[r.readOperand()]!;
-          const s182 = frame.environment[r.readOperand()]!;
-          const k182 = module.constants[r.readOperand()] as PropertyKey;
-          const rel182 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f182, s182, k182, "!=="))
-            r.pos = r.pos + rel182;
+          const f1120 = frame.environment[r.readOperand()]!;
+          const s1120 = frame.environment[r.readOperand()]!;
+          const k1120 = module.constants[r.readOperand()] as PropertyKey;
+          const target1120 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f1120, s1120, k1120, "==="))
+            r.pos = target1120;
           break;
         }
         case 183: {
-          const f183 = frame.environment[r.readOperand()]!;
-          const s183 = frame.environment[r.readOperand()]!;
-          const k183 = module.constants[r.readOperand()] as PropertyKey;
-          const target183 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f183, s183, k183, "!=="))
-            r.pos = target183;
+          // CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT：first !== second[key] 为假时短跳转。
+          const f1121 = frame.environment[r.readOperand()]!;
+          const s1121 = frame.environment[r.readOperand()]!;
+          const k1121 = module.constants[r.readOperand()] as PropertyKey;
+          const rel1121 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f1121, s1121, k1121, "!=="))
+            r.pos = r.pos + rel1121;
           break;
         }
         case 184: {
-          // CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT：first == second[key] 为假时短跳转。
-          const f184 = frame.environment[r.readOperand()]!;
-          const s184 = frame.environment[r.readOperand()]!;
-          const k184 = module.constants[r.readOperand()] as PropertyKey;
-          const rel184 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f184, s184, k184, "=="))
-            r.pos = r.pos + rel184;
+          const f1122 = frame.environment[r.readOperand()]!;
+          const s1122 = frame.environment[r.readOperand()]!;
+          const k1122 = module.constants[r.readOperand()] as PropertyKey;
+          const target1122 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f1122, s1122, k1122, "!=="))
+            r.pos = target1122;
           break;
         }
         case 185: {
-          const f185 = frame.environment[r.readOperand()]!;
-          const s185 = frame.environment[r.readOperand()]!;
-          const k185 = module.constants[r.readOperand()] as PropertyKey;
-          const target185 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f185, s185, k185, "=="))
-            r.pos = target185;
+          // CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT：first == second[key] 为假时短跳转。
+          const f1111 = frame.environment[r.readOperand()]!;
+          const s1111 = frame.environment[r.readOperand()]!;
+          const k1111 = module.constants[r.readOperand()] as PropertyKey;
+          const rel1111 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f1111, s1111, k1111, "=="))
+            r.pos = r.pos + rel1111;
           break;
         }
         case 186: {
-          // CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT：first != second[key] 为假时短跳转。
-          const f186 = frame.environment[r.readOperand()]!;
-          const s186 = frame.environment[r.readOperand()]!;
-          const k186 = module.constants[r.readOperand()] as PropertyKey;
-          const rel186 = (r.readU8() << 24) >> 24;
-          if (!compareLocalProp(frame, f186, s186, k186, "!="))
-            r.pos = r.pos + rel186;
+          const f1112 = frame.environment[r.readOperand()]!;
+          const s1112 = frame.environment[r.readOperand()]!;
+          const k1112 = module.constants[r.readOperand()] as PropertyKey;
+          const target1112 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f1112, s1112, k1112, "=="))
+            r.pos = target1112;
           break;
         }
         case 187: {
-          const f187 = frame.environment[r.readOperand()]!;
-          const s187 = frame.environment[r.readOperand()]!;
-          const k187 = module.constants[r.readOperand()] as PropertyKey;
-          const target187 =
-            module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f187, s187, k187, "!="))
-            r.pos = target187;
+          // CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT：first != second[key] 为假时短跳转。
+          const f1113 = frame.environment[r.readOperand()]!;
+          const s1113 = frame.environment[r.readOperand()]!;
+          const k1113 = module.constants[r.readOperand()] as PropertyKey;
+          const rel1113 = (r.readU8() << 24) >> 24;
+          if (!compareLocalProp(frame, f1113, s1113, k1113, "!="))
+            r.pos = r.pos + rel1113;
           break;
         }
-        case 42: {
+        case 188: {
+          const f1123 = frame.environment[r.readOperand()]!;
+          const s1123 = frame.environment[r.readOperand()]!;
+          const k1123 = module.constants[r.readOperand()] as PropertyKey;
+          const target1123 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!compareLocalProp(frame, f1123, s1123, k1123, "!="))
+            r.pos = target1123;
+          break;
+        }
+        case 127: {
           // await：交付待等待的值，恢复后把结果压栈。
           const av = stPop(frame);
           vm.site = RESUME_VALUE;
           vm.suspValue = av;
           return false;
         }
-        case 61: {
+        case 128: {
           // yield：交付 {type:"yield"} 标记，恢复后把 sent 值压栈。
           const yv = stPop(frame);
           vm.site = RESUME_VALUE;
           vm.suspValue = { type: "yield", value: yv };
           return false;
         }
-        case 95: {
-          const a95 = r.readOperand();
-          const b95 = r.readOperand();
-          const ca95 = frame.environment[a95]!;
-          const cb95 = frame.environment[b95]!;
-          if (!ca95.initialized || !cb95.initialized) {
+        case 8: {
+          const a8 = r.readOperand();
+          const b8 = r.readOperand();
+          const ca8 = frame.environment[a8]!;
+          const cb8 = frame.environment[b8]!;
+          if (!ca8.initialized || !cb8.initialized) {
             throw new ReferenceError(
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          stPush2(frame, ca95.value, cb95.value);
+          stPush2(frame, ca8.value, cb8.value);
           break;
         }
-        case 5: {
+        case 17: {
           const ni5 = r.readOperand();
           const gname5 = module.constants[ni5];
           if (typeof gname5 !== "string") {
@@ -3683,108 +3692,108 @@ function step(vm: ExecState): boolean {
           }
           break;
         }
-        case 20: {
+        case 76: {
           // CALL：调用句柄 / 宿主函数。原先走 OP_HANDLERS 表，而那张表的调用点
           // 是极端多态的（一百来个处理器共用一个 `handler(vm)` 调用点），V8 无
           // 法内联，每次调用还要写回 vm.frame / vm.r / vm.frames 三个字段。
           // CALL 与 RETURN 递归场景里占指令数的一半以上，内联后 fib 快约 10%。
-          const argc20 = r.readOperand();
-          const argv20 = stTakeTop(frame, argc20);
-          const callee20 = stPop(frame);
-          const thisArg20 = stPop(frame);
-          if (isHandle(callee20)) {
+          const argc76 = r.readOperand();
+          const argv76 = stTakeTop(frame, argc76);
+          const callee76 = stPop(frame);
+          const thisArg76 = stPop(frame);
+          if (isHandle(callee76)) {
             // 同上：一次读出 metadata 与 flags，按位判定生成器 / 异步 / 严格。
-            const fnMeta20 = module.functions[callee20.functionId];
-            const flags20 = fnMeta20 !== undefined ? fnMeta20.flags : 0;
-            if ((flags20 & 4) !== 0) {
+            const fnMeta76 = module.functions[callee76.functionId];
+            const flags76 = fnMeta76 !== undefined ? fnMeta76.flags : 0;
+            if ((flags76 & 4) !== 0) {
               stPush(
                 frame,
                 makeGeneratorObject(
                   vm.rt,
-                  callee20.functionId,
-                  callee20.environment,
-                  thisArg20,
-                  argv20,
-                  callee20.brand,
-                  callee20,
-                  callee20.home,
+                  callee76.functionId,
+                  callee76.environment,
+                  thisArg76,
+                  argv76,
+                  callee76.brand,
+                  callee76,
+                  callee76.home,
                 ),
               );
-            } else if ((flags20 & 1) !== 0) {
+            } else if ((flags76 & 1) !== 0) {
               stPush(
                 frame,
                 vm.rt.spawn(
-                  callee20.functionId,
-                  argv20,
-                  thisArg20,
-                  callee20.environment,
-                  callee20.home,
+                  callee76.functionId,
+                  argv76,
+                  thisArg76,
+                  callee76.environment,
+                  callee76.home,
                   undefined,
-                  callee20.brand,
-                  callee20,
+                  callee76.brand,
+                  callee76,
                 ),
               );
             } else {
-              const isStrict20 = (flags20 & 2) !== 0;
-              const t20 =
-                isStrict20 &&
-                (thisArg20 === globalThis || thisArg20 === vm.rt.globals)
+              const isStrict76 = (flags76 & 2) !== 0;
+              const t76 =
+                isStrict76 &&
+                (thisArg76 === globalThis || thisArg76 === vm.rt.globals)
                   ? undefined
-                  : !isStrict20 && thisArg20 === undefined
+                  : !isStrict76 && thisArg76 === undefined
                     ? vm.rt.globals
-                    : thisArg20;
+                    : thisArg76;
               pushFrame(
                 frames,
                 module,
-                callee20.functionId,
-                t20,
-                argv20,
-                callee20.environment,
-                callee20.home,
+                callee76.functionId,
+                t76,
+                argv76,
+                callee76.environment,
+                callee76.home,
                 undefined,
                 undefined,
                 undefined,
-                callee20.brand,
-                callee20,
+                callee76.brand,
+                callee76,
               );
             }
           } else {
-            assertNoDynamicCode(callee20);
-            stPush(frame, callHost(callee20, thisArg20, argv20));
+            assertNoDynamicCode(callee76);
+            stPush(frame, callHost(callee76, thisArg76, argv76));
           }
           break;
         }
-        case 21: {
+        case 77: {
           // RETURN：弹出返回值、退帧、把结果压回调用方；没有调用方时结束 VM。
-          let rv21;
+          let rv77;
           if (frame.derived) {
-            const exp21 = frame.sp > 0 ? stPop(frame) : undefined;
-            if (exp21 === undefined) {
+            const exp77 = frame.sp > 0 ? stPop(frame) : undefined;
+            if (exp77 === undefined) {
               if (frame.constructResult === undefined) {
                 throw new ReferenceError(
                   "Byteveil VM: must call super() before returning from a derived constructor",
                 );
               }
-              rv21 = frame.constructResult;
+              rv77 = frame.constructResult;
             } else if (
-              exp21 === null ||
-              (typeof exp21 !== "object" && typeof exp21 !== "function")
+              exp77 === null ||
+              (typeof exp77 !== "object" && typeof exp77 !== "function")
             ) {
               // 不在此处抛错（会被构造器体内的 try/catch 误捕获），交由构造边界处理。
-              rv21 = makeDerivedReturn();
+              rv77 = makeDerivedReturn();
             } else {
-              rv21 = exp21;
+              rv77 = exp77;
             }
           } else {
-            const exp21 = frame.sp > 0 ? stPop(frame) : undefined;
+            const exp77 = frame.sp > 0 ? stPop(frame) : undefined;
             // 基构造器显式返回对象时用它覆盖新实例；返回原始值则仍用实例。
-            rv21 =
-              exp21 !== null &&
-              (typeof exp21 === "object" || typeof exp21 === "function")
-                ? exp21
+            rv77 =
+              exp77 !== null &&
+              (typeof exp77 === "object" || typeof exp77 === "function")
+                ? exp77
                 : frame.constructResult !== undefined
                   ? frame.constructResult
-                  : exp21;
+                  : exp77;
           }
           const finishedFrame = frame;
           frames.length--;
@@ -3796,24 +3805,24 @@ function step(vm: ExecState): boolean {
           // 调用方栈必须是干净的，异常处理只会压入错误对象本身。
           if (resuming !== undefined) throwPendingSuperErrorIfAny(resuming);
           throwPendingSuperErrorIfAny(finishedFrame);
-          if (resuming !== undefined) stPush(resuming, rv21);
+          if (resuming !== undefined) stPush(resuming, rv77);
           // 派生构造器以非 undefined 原始值完成：在构造边界抛 TypeError。
           // 此处已退出构造器帧，故不会被构造器体内的 try/catch 捕获。
-          if (finishedFrame.isConstruct === true && isDerivedReturn(rv21)) {
+          if (finishedFrame.isConstruct === true && isDerivedReturn(rv77)) {
             throw new TypeError(
               "Byteveil VM: derived constructor may only return an object or undefined",
             );
           }
           if (resuming !== undefined) {
             // 超类构造器帧返回时把实例回写到派生构造器帧：这才是 BindThisValue。
-            applySuperCallBind(finishedFrame, resuming, rv21);
+            applySuperCallBind(finishedFrame, resuming, rv77);
           } else {
-            vm.returnValue = rv21;
+            vm.returnValue = rv77;
             return true;
           }
           break;
         }
-        case 190: {
+        case 80: {
           // PAUSE：生成器 body 起点。创建生成器对象时驱动只执行参数初始化
           // （prologue），到这里挂起；首次 next() 由新驱动从下一条指令继续。
           vm.site = RESUME_NONE;

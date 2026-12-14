@@ -13,7 +13,7 @@ import type { OpcodeHandler, Value } from "../../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
 export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
-  101: (ctx) => {
+  103: (ctx) => {
     const { frame } = ctx;
     // 派生构造器中 super() 调用前 this 未初始化：抛 ReferenceError。
     if (frame.derived && frame.constructResult === undefined) {
@@ -22,7 +22,7 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       );
     }
   },
-  98: (ctx) => {
+  102: (ctx) => {
     const { frame } = ctx;
     const value = stPop(frame);
     const key = stPop(frame);
@@ -39,12 +39,12 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     // PutValue 顺序：先 ToObject(base)，再 ToPropertyKey(key)。简单赋值的键在
     // LHS 阶段只求值、不转换，转换点落在这里；复合赋值的键已转换，重复调用无副作用。
-    const propKey98 = toPropertyKey(key);
-    const ok98 = Reflect.set(Object(home), propKey98, value, frame.thisValue);
-    if (!ok98 && frame.strict) {
+    const propKey102 = toPropertyKey(key);
+    const ok102 = Reflect.set(Object(home), propKey102, value, frame.thisValue);
+    if (!ok102 && frame.strict) {
       throw new TypeError(
         "Cannot assign to read only property " +
-          String(propKey98) +
+          String(propKey102) +
           " of " +
           typeof home,
       );
@@ -55,16 +55,16 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
   // 之后 super 的目标要立刻跟着变（为 null 时由 SUPER_GET / SUPER_SET 抛 TypeError）。
   // 对象字面量的方法用「动态 home」（按接收者取原型），品牌不是所属对象，仍用
   // 帧上的 homeObject。
-  62: (ctx) => {
+  93: (ctx) => {
     const { frame } = ctx;
-    const brand62 = frame.brand;
+    const brand93 = frame.brand;
     if (
-      brand62 !== undefined &&
-      brand62 !== null &&
-      (typeof brand62 === "object" || typeof brand62 === "function")
+      brand93 !== undefined &&
+      brand93 !== null &&
+      (typeof brand93 === "object" || typeof brand93 === "function")
     ) {
-      const dynamicBase = Reflect.getPrototypeOf(brand62);
-      if (isClassHandle(brand62) || dynamicBase === frame.homeObject) {
+      const dynamicBase = Reflect.getPrototypeOf(brand93);
+      if (isClassHandle(brand93) || dynamicBase === frame.homeObject) {
         stPush(frame, dynamicBase);
         return;
       }
@@ -72,30 +72,30 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     stPush(frame, frame.homeObject);
   },
   // MAKE_METHOD：以 home 创建方法句柄。
-  63: (ctx) => {
+  94: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const f63 = r.readOperand();
-    let home63 = stPop(frame);
-    if (home63 === rt.__byteveilDynamicHome) {
-      home63 = function (thisArg: Value) {
+    const f94 = r.readOperand();
+    let home94 = stPop(frame);
+    if (home94 === rt.__byteveilDynamicHome) {
+      home94 = function (thisArg: Value) {
         return Object.getPrototypeOf(thisArg);
       };
-      home63.__byteveilDynamicHome = true;
+      home94.__byteveilDynamicHome = true;
     }
-    stPush(frame, rt.makeMethod(f63, frame.environment, home63));
+    stPush(frame, rt.makeMethod(f94, frame.environment, home94));
   },
   // GET_PROTOTYPE：取对象的原型。
-  64: (ctx) => {
+  28: (ctx) => {
     const { frame } = ctx;
-    const o64 = stPop(frame);
-    stPush(frame, Object.getPrototypeOf(Object(o64)));
+    const o28 = stPop(frame);
+    stPush(frame, Object.getPrototypeOf(Object(o28)));
   },
   // SUPER_GET：以 this 为接收者读 super 属性。
-  78: (ctx) => {
+  99: (ctx) => {
     const { frame } = ctx;
-    const k78 = stPop(frame);
-    const h78 = stPop(frame);
-    if (h78 === null || h78 === undefined) {
+    const k99 = stPop(frame);
+    const h99 = stPop(frame);
+    if (h99 === null || h99 === undefined) {
       throw new TypeError("Byteveil VM: cannot read super property of null");
     }
     // 派生构造器中 super() 调用前 this 未初始化：constructResult 为 undefined
@@ -105,30 +105,30 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: super property access before super() in derived constructor",
       );
     }
-    stPush(frame, Reflect.get(Object(h78), k78, frame.thisValue));
+    stPush(frame, Reflect.get(Object(h99), k99, frame.thisValue));
   },
   // MAKE_ACCESSOR：以 home 创建访问器函数句柄。
-  79: (ctx) => {
+  100: (ctx) => {
     const { rt, frame, reader: r } = ctx;
-    const fn79 = r.readOperand();
-    let h79 = stPop(frame);
-    if (h79 === rt.__byteveilDynamicHome) {
-      h79 = function (thisArg: Value) {
+    const fn100 = r.readOperand();
+    let h100 = stPop(frame);
+    if (h100 === rt.__byteveilDynamicHome) {
+      h100 = function (thisArg: Value) {
         return Object.getPrototypeOf(thisArg);
       };
-      h79.__byteveilDynamicHome = true;
+      h100.__byteveilDynamicHome = true;
     }
     // 访问器同样是非构造器（无 prototype），与方法一致创建。
-    stPush(frame, rt.makeMethod(fn79, frame.environment, h79));
+    stPush(frame, rt.makeMethod(fn100, frame.environment, h100));
   },
   // DEFINE_FIELD：以 defineProperty 写入字段（类字段 / 静态字段）。
-  89: (ctx) => {
+  30: (ctx) => {
     const { frame } = ctx;
-    const v89 = stPop(frame);
-    const k89 = stPop(frame);
-    const o89 = stPop(frame);
-    Object.defineProperty(Object(o89), k89, {
-      value: v89,
+    const v30 = stPop(frame);
+    const k30 = stPop(frame);
+    const o30 = stPop(frame);
+    Object.defineProperty(Object(o30), k30, {
+      value: v30,
       writable: true,
       enumerable: true,
       configurable: true,
@@ -136,7 +136,7 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
   },
   // SET_PROTOTYPE_LITERAL：对象字面量 `__proto__: v`。只有对象或 null 才设置原型，
   // 其他原始值被忽略（也不会创建同名自有属性）。
-  119: (ctx) => {
+  33: (ctx) => {
     const { frame } = ctx;
     const pv = stPop(frame);
     const po = stPop(frame);

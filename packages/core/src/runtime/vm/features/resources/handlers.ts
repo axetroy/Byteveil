@@ -18,7 +18,7 @@ export const RESUME_DISPOSE = 3;
 
 export const resourceHandlers: Record<number, OpcodeHandler> = {
   // USING：解析并压入 dispose 方法。
-  70: (ctx) => {
+  130: (ctx) => {
     const isAsync = ctx.reader.readOperand() === 1;
     const res = stPop(ctx.frame);
     if (res === null || res === undefined) {
@@ -51,7 +51,7 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
   },
 
   // DISPOSE：调用 dispose 方法；异步释放时挂起等待结果。
-  71: (ctx) => {
+  131: (ctx) => {
     const isAsync = ctx.reader.readOperand() === 1;
     const dispose = stPop(ctx.frame);
     const receiver = stPop(ctx.frame);
@@ -98,7 +98,7 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
   // CHECK_DISPOSE_ERROR：正常完成路径释放阶段若捕获到异常，按规范
   // 折叠成 SuppressedError 链后抛出；body 正常完成（completion=undefined）
   // 时首个异常直接成为最终异常，不会自抑制。
-  102: (ctx) => {
+  132: (ctx) => {
     const pending = ctx.frame.disposeErrors;
     if (pending !== undefined && pending.length > 0) {
       ctx.frame.disposeErrors = undefined;

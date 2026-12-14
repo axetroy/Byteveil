@@ -6,8 +6,8 @@ describe("逻辑指令集", () => {
   it("保持稳定的逻辑编号", () => {
     expect(OP.NOP).toBe(0);
     expect(OP.PUSH_CONST).toBe(1);
-    expect(OP.RETURN).toBe(21);
-    expect(OP.HALT).toBe(23);
+    expect(OP.RETURN).toBe(77);
+    expect(OP.HALT).toBe(79);
   });
 
   it("能识别合法 / 非法 Opcode", () => {

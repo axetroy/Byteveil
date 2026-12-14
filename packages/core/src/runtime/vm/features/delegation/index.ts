@@ -56,7 +56,7 @@ export const delegationFeature: RuntimeFeature = {
   key: "delegation",
   handlers: {
     // YIELD_DELEGATE：解析迭代器后要么直接压栈，要么发起挂起。
-    74: (ctx) => {
+    129: (ctx) => {
       const host = makeDelegHost(ctx);
       const iterable = stPop(ctx.frame);
       const asyncGen = isAsync(ctx.module, ctx.frame.functionId);

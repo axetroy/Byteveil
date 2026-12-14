@@ -18,8 +18,8 @@
  * 每条指令再用中文注释讲清栈效应与容易踩坑的边界。名字只在编译 / 工具侧出现，
  * 长度不进产物，所以不必为体积牺牲可读性。
  *
- * 表按语义分组排列，组内按编号升序；编号是格式契约，**始终分配末尾的空闲编号**，
- * 新增指令按语义放进对应分组，不要插队改号。
+ * 表按语义分组排列，组内按编号升序；编号是格式契约：**编号按本表顺序连续分配**（0 起，无空洞）。
+ * 新增指令先决定语义分组位置，其后的编号顺延；全部使用方（分发表、布局表）同步更新。
  */
 
 import {
@@ -54,173 +54,173 @@ export const OP = {
   /** 压入 undefined。 */
   PUSH_UNDEFINED: 2,
   /** 复制栈顶：栈 [v] → [v, v]。 */
-  DUP: 8,
+  DUP: 3,
   /** 丢弃栈顶值。 */
-  POP: 9,
+  POP: 4,
 
   // ── 局部变量与槽位 ──
   /** 读当前帧局部槽；绑定处于 TDZ 时抛 ReferenceError。 */
-  LOAD_LOCAL: 3,
+  LOAD_LOCAL: 5,
   /** 写当前帧局部槽；const / 命名函数表达式绑定再赋值会抛错。 */
-  STORE_LOCAL: 4,
+  STORE_LOCAL: 6,
   /** 局部拷贝：栈不变，target = source（两个 u16 槽位）。 */
-  COPY_LOCAL: 93,
+  COPY_LOCAL: 7,
   /** 连续读取两个局部槽位（两个 u16），一次分发压入两值。 */
-  LOAD_LOCAL_PAIR: 95,
+  LOAD_LOCAL_PAIR: 8,
   /** 读取局部槽；未初始化 / 越界时压入 undefined（using 清理用）。 */
-  LOAD_LOCAL_OPTIONAL: 116,
+  LOAD_LOCAL_OPTIONAL: 9,
 
   // ── 绑定与词法环境（TDZ / 捕获变量） ──
   /** 读上层函数的捕获变量，操作数为「深度 + 槽位」。 */
-  LOAD_UPVALUE: 36,
+  LOAD_UPVALUE: 10,
   /** 写上层函数的捕获变量。 */
-  STORE_UPVALUE: 37,
+  STORE_UPVALUE: 11,
   /** 把局部槽标记为不可变绑定（类名内部绑定）。 */
-  MARK_CONSTANT_BINDING: 99,
+  MARK_CONSTANT_BINDING: 12,
   /** 为循环变量的绑定换一个新 Cell：实现 let/const 每轮迭代的独立绑定。 */
-  REFRESH_BINDING: 103,
+  REFRESH_BINDING: 13,
   /** 把绑定标记为 let/const/class（TDZ）：初始化前读写抛 ReferenceError。 */
-  MARK_TEMPORAL_DEAD_ZONE: 104,
+  MARK_TEMPORAL_DEAD_ZONE: 14,
   /** 声明初始化：写入绑定并清除 TDZ；不触发“赋值到未初始化绑定”检查。 */
-  INIT_BINDING: 105,
+  INIT_BINDING: 15,
   /** 初始化命名函数表达式名称绑定：将当前函数句柄写入指定槽并标记 fnNameBinding。 */
-  INIT_FUNCTION_NAME: 108,
+  INIT_FUNCTION_NAME: 16,
 
   // ── 全局对象与全局词法声明 ──
   /** 读全局名：先查全局对象属性，再查 realm 的全局词法绑定。 */
-  LOAD_GLOBAL: 5,
+  LOAD_GLOBAL: 17,
   /** typeof 全局名：未声明也不抛错。 */
-  TYPEOF_GLOBAL: 77,
+  TYPEOF_GLOBAL: 18,
   /** 全局代码模式：把顶层 var / 函数名声明为全局对象属性（不可配置）。 */
-  DECLARE_GLOBAL_VAR: 117,
+  DECLARE_GLOBAL_VAR: 19,
   /** 全局代码模式：弹出值并写入同名全局属性（用 Reflect.set 保留普通写入语义）。 */
-  SET_GLOBAL_VAR: 118,
+  SET_GLOBAL_VAR: 20,
   /** 全局代码顶层词法声明：把槽位绑定登记到 realm 的全局词法环境（操作数：名字索引 + 槽位）。 */
-  DECLARE_GLOBAL_LEXICAL: 130,
+  DECLARE_GLOBAL_LEXICAL: 21,
   /** 解析全局名：栈 [] → [boolean]。全局属性或 realm 的全局词法绑定存在时为 true。 */
-  RESOLVE_GLOBAL: 134,
+  RESOLVE_GLOBAL: 22,
   /** 弹出值写入全局名并压回：优先写全局属性，找不到属性但存在 realm 的全局词法绑定时写该绑定。 */
-  SET_GLOBAL_REFERENCE: 135,
+  SET_GLOBAL_REFERENCE: 23,
 
   // ── 属性、原型与对象键 ──
   /** 通用属性读取：栈 [base, key] → [value]，保留 getter 与 receiver 语义。 */
-  GET_PROPERTY: 6,
+  GET_PROPERTY: 24,
   /** 通用属性写入：栈 [base, key, value] → []，严格模式写入失败抛错。 */
-  SET_PROPERTY: 7,
+  SET_PROPERTY: 25,
   /** in：检查属性是否在对象或其原型链上。 */
-  IN: 56,
+  IN: 26,
   /** delete：删除属性，严格模式失败抛错。 */
-  DELETE: 57,
+  DELETE: 27,
   /** 读取对象的原型（[[GetPrototypeOf]]）。 */
-  GET_PROTOTYPE: 64,
+  GET_PROTOTYPE: 28,
   /** 弹出值，按 ToPropertyKey 转成字符串 / Symbol 后压回。 */
-  TO_PROPERTY_KEY: 88,
+  TO_PROPERTY_KEY: 29,
   /** 定义数据属性：栈 [recv, key, value] → []，失败（如 prototype / 冻结对象）抛 TypeError。 */
-  DEFINE_FIELD: 89,
+  DEFINE_FIELD: 30,
   /** 以常量键取属性：弹出对象，压入 o[key]（u16 常量索引）。 */
-  GET_PROPERTY_CONST: 94,
+  GET_PROPERTY_CONST: 31,
   /** for-in 键快照：按规范枚举自身与原型链的可枚举字符串键（null/undefined 视为空）。 */
-  FOR_IN_KEYS: 107,
+  FOR_IN_KEYS: 32,
   /** 对象字面量 `__proto__: v`：v 是对象或 null 时设置原型，否则忽略。 */
-  SET_PROTOTYPE_LITERAL: 119,
+  SET_PROTOTYPE_LITERAL: 33,
   /** 弹出 [obj, key, value]，以固定数据属性描述符写入 obj。 */
-  DEFINE_DATA_PROPERTY: 124,
+  DEFINE_DATA_PROPERTY: 34,
   /** 弹出 [arr, value]，以 arr.length 为键追加元素（保留 [[Set]] 语义）。 */
-  ARRAY_PUSH: 125,
+  ARRAY_PUSH: 35,
   /** 对象展开：`CopyDataProperties(target={}, source, excluded)`，跳过已排除的键。 */
-  COPY_DATA_PROPERTIES_EXCLUDED: 128,
+  COPY_DATA_PROPERTIES_EXCLUDED: 36,
 
   // ── 算术、位运算与类型转换 ──
   /** 加法；对字符串做拼接，其余按 ToPrimitive + 数值加法。 */
-  ADD: 10,
+  ADD: 37,
   /** 减法（两操作数各自 ToNumeric）。 */
-  SUB: 11,
+  SUB: 38,
   /** 乘法。 */
-  MUL: 12,
+  MUL: 39,
   /** 除法。 */
-  DIV: 13,
+  DIV: 40,
   /** 逻辑非：ToBoolean 后取反。 */
-  NOT: 16,
+  NOT: 41,
   /** 一元负号：ToNumeric 后取负（BigInt 保留为 BigInt）。 */
-  NEGATE: 17,
+  NEGATE: 42,
   /** 取模 %。 */
-  MOD: 24,
+  MOD: 43,
   /** typeof：对未声明标识符返回 "undefined" 而不抛错。 */
-  TYPEOF: 34,
+  TYPEOF: 44,
   /** void：求值操作数后压入 undefined。 */
-  VOID: 35,
+  VOID: 45,
   /** 栈顶值加常量池项（避免为常量单独压栈）。 */
-  ADD_CONST: 43,
+  ADD_CONST: 46,
   /** 栈顶值减常量池项。 */
-  SUB_CONST: 44,
+  SUB_CONST: 47,
   /** 栈顶值乘常量池项。 */
-  MUL_CONST: 45,
+  MUL_CONST: 48,
   /** 栈顶值除常量池项。 */
-  DIV_CONST: 46,
+  DIV_CONST: 49,
   /** 栈顶值对常量池项取模。 */
-  MOD_CONST: 47,
+  MOD_CONST: 50,
   /** 按位与 &。 */
-  BITWISE_AND: 48,
+  BITWISE_AND: 51,
   /** 按位或 |。 */
-  BITWISE_OR: 49,
+  BITWISE_OR: 52,
   /** 按位异或 ^。 */
-  BITWISE_XOR: 50,
+  BITWISE_XOR: 53,
   /** 左移 <<。 */
-  SHIFT_LEFT: 51,
+  SHIFT_LEFT: 54,
   /** 有符号右移 >>。 */
-  SHIFT_RIGHT: 52,
+  SHIFT_RIGHT: 55,
   /** 无符号右移 >>>（结果按 uint32 解释）。 */
-  SHIFT_RIGHT_UNSIGNED: 53,
+  SHIFT_RIGHT_UNSIGNED: 56,
   /** 按位取反 ~。 */
-  BITWISE_NOT: 54,
+  BITWISE_NOT: 57,
   /** instanceof：检查原型链。 */
-  INSTANCEOF: 55,
+  INSTANCEOF: 58,
   /** 幂运算 **。 */
   EXP: 59,
   /** ToNumber 转换：弹出值，压入数值。 */
   TO_NUMBER: 60,
   /** ToNumeric：弹出值，BigInt 原样保留，其余按 ToNumber 转换后压回。 */
-  TO_NUMERIC: 109,
+  TO_NUMERIC: 61,
   /** 数值自增：弹出 number/bigint，压回 +1（BigInt 用 1n）。 */
-  INCREMENT_NUMERIC: 110,
+  INCREMENT_NUMERIC: 62,
   /** 数值自减：弹出 number/bigint，压回 -1（BigInt 用 -1n）。 */
-  DECREMENT_NUMERIC: 111,
+  DECREMENT_NUMERIC: 63,
 
   // ── 比较与跳转 ──
   /** 严格相等 ===，不做类型转换。 */
-  EQUAL_STRICT: 14,
+  EQUAL_STRICT: 64,
   /** 小于 <。 */
-  LESS_THAN: 15,
+  LESS_THAN: 65,
   /** 无条件绝对跳转。 */
-  JUMP: 18,
+  JUMP: 66,
   /** 弹出条件，为假时绝对跳转。 */
-  JUMP_IF_FALSE: 19,
+  JUMP_IF_FALSE: 67,
   /** 严格不等 !==。 */
-  NOT_EQUAL_STRICT: 25,
+  NOT_EQUAL_STRICT: 68,
   /** 宽松相等 ==，含类型转换。 */
-  EQUAL_LOOSE: 26,
+  EQUAL_LOOSE: 69,
   /** 宽松不等 !=。 */
-  NOT_EQUAL_LOOSE: 27,
+  NOT_EQUAL_LOOSE: 70,
   /** 大于 >。 */
-  GREATER_THAN: 28,
+  GREATER_THAN: 71,
   /** 小于等于 <=。 */
-  LESS_EQUAL: 29,
+  LESS_EQUAL: 72,
   /** 大于等于 >=。 */
-  GREATER_EQUAL: 30,
+  GREATER_EQUAL: 73,
   /** 短跳转：操作数为 i8 相对偏移（相对操作数结束位置）。 */
-  JUMP_SHORT: 96,
+  JUMP_SHORT: 74,
   /** 短条件跳转：弹出条件为假时按 i8 相对偏移跳转。 */
-  JUMP_IF_FALSE_SHORT: 97,
+  JUMP_IF_FALSE_SHORT: 75,
 
   // ── 调用与函数返回 ──
   /** 函数调用：栈 [fn, thisArg, args…]，操作数为实参个数。 */
-  CALL: 20,
+  CALL: 76,
   /** 返回：弹出栈顶作为函数结果。 */
-  RETURN: 21,
+  RETURN: 77,
   /** 抛出异常：弹出栈顶并中断当前执行。 */
-  THROW: 22,
+  THROW: 78,
   /** 停止执行（整个程序结束）。 */
-  HALT: 23,
+  HALT: 79,
   /**
    * 生成器 body 起点：执行到此挂起。
    *
@@ -229,103 +229,103 @@ export const OP = {
    * 但那是主循环每一轮都要付的字段加载 + 比较；改成编译器在 prologue 末尾
    * 发射一条显式指令后，只有生成器会执行它。
    */
-  PAUSE: 190,
+  PAUSE: 80,
 
   // ── 对象、数组与字面量构造 ──
   /** 新建普通空对象（供对象字面量填充）。 */
-  NEW_OBJECT: 32,
+  NEW_OBJECT: 81,
   /** 用栈顶连续若干个值构造稠密数组。 */
-  NEW_ARRAY: 33,
+  NEW_ARRAY: 82,
   /** 用捕获表与常量池中的函数体构造闭包。 */
-  MAKE_CLOSURE: 38,
+  MAKE_CLOSURE: 83,
   /** 把剩余实参收集成数组写入局部槽。 */
-  REST: 39,
+  REST: 84,
   /** 读取按源码位置缓存的模板对象；未命中时压入 undefined。 */
-  LOAD_TEMPLATE_CACHE: 112,
+  LOAD_TEMPLATE_CACHE: 85,
   /** 写入模板对象缓存（弹出对象后压回，便于继续使用）。 */
-  STORE_TEMPLATE_CACHE: 113,
+  STORE_TEMPLATE_CACHE: 86,
   /** 用 cooked/raw 数组构造冻结的模板对象（raw 为不可枚举/不可写/不可配置）。 */
-  MAKE_TEMPLATE_OBJECT: 114,
+  MAKE_TEMPLATE_OBJECT: 87,
   /** 由栈顶连续 count 个值构造稠密数组（保持原顺序）。 */
-  MAKE_ARRAY: 122,
+  MAKE_ARRAY: 88,
   /** 由栈顶连续 count 对 key/value 构造对象（键按 ToPropertyKey 转换）。 */
-  MAKE_OBJECT: 123,
+  MAKE_OBJECT: 89,
   /** 栈顶函数句柄的 name 按固定描述符设置：[fn] → [fn]。操作数为常量池索引。 */
-  SET_FUNCTION_NAME: 126,
+  SET_FUNCTION_NAME: 90,
 
   // ── this、super 与函数元信息 ──
   /** 压入当前函数的 this。 */
-  LOAD_THIS: 31,
+  LOAD_THIS: 91,
   /** 压入当前函数的 arguments 对象。 */
-  LOAD_ARGUMENTS: 58,
+  LOAD_ARGUMENTS: 92,
   /** 读取当前方法的 [[HomeObject]]，供 super 属性访问定位原型。 */
-  LOAD_HOME_OBJECT: 62,
+  LOAD_HOME_OBJECT: 93,
   /** 把函数句柄包装成类方法（绑定 home object 与品牌）。 */
-  MAKE_METHOD: 63,
+  MAKE_METHOD: 94,
   /** 压入 new.target（构造函数调用时的实际构造器）。 */
-  LOAD_NEW_TARGET: 72,
+  LOAD_NEW_TARGET: 95,
   /** super(...args)：调用父类构造器并接管返回的 this。 */
-  SUPER_CALL: 73,
+  SUPER_CALL: 96,
   /** 压入 import.meta 对象。 */
-  LOAD_IMPORT_META: 75,
+  LOAD_IMPORT_META: 97,
   /** 动态 import()：按参数加载模块并返回 Promise。 */
-  DYNAMIC_IMPORT: 76,
+  DYNAMIC_IMPORT: 98,
   /** super.prop 读取：以 home object 的原型为起点，receiver 为当前 this。 */
-  SUPER_GET: 78,
+  SUPER_GET: 99,
   /** 创建 getter / setter 访问器属性。 */
-  MAKE_ACCESSOR: 79,
+  MAKE_ACCESSOR: 100,
   /** 动态查找 [[HomeObject]]（eval / 间接调用等无法静态确定时）。 */
-  LOAD_DYNAMIC_HOME_OBJECT: 80,
+  LOAD_DYNAMIC_HOME_OBJECT: 101,
   /** super 属性写入：栈 [home, key, value] → []，receiver 为当前 this。 */
-  SUPER_SET: 98,
+  SUPER_SET: 102,
   /** 派生构造器 this 未初始化检查：未初始化时抛 ReferenceError，无栈效应。 */
-  SUPER_CHECK_THIS: 101,
+  SUPER_CHECK_THIS: 103,
 
   // ── 类、构造器与私有字段 ──
   /** 构造类：消费类名 / 父类 / 方法表等，返回构造器。 */
-  MAKE_CLASS: 40,
+  MAKE_CLASS: 104,
   /** new 调用：栈 [ctor, args…]，操作数为实参个数。 */
-  CONSTRUCT: 41,
+  CONSTRUCT: 105,
   /** 构造派生类：super() 语义与基类不同，需要单独的构造入口。 */
-  MAKE_DERIVED_CLASS: 65,
+  MAKE_DERIVED_CLASS: 106,
   /** 读私有字段：栈 [recv] → [value]，含品牌校验。 */
-  GET_PRIVATE: 66,
+  GET_PRIVATE: 107,
   /** 写私有字段：栈 [recv, value] → []，含品牌校验。 */
-  SET_PRIVATE: 67,
+  SET_PRIVATE: 108,
   /** 读静态私有字段（品牌在构造器本身）。 */
-  GET_PRIVATE_STATIC: 68,
+  GET_PRIVATE_STATIC: 109,
   /** 写静态私有字段。 */
-  SET_PRIVATE_STATIC: 69,
+  SET_PRIVATE_STATIC: 110,
   /** 派生构造器 super() 后写入构造结果（栈顶值），供 RETURN 返回新 this。 */
-  SET_CONSTRUCT_RESULT: 84,
+  SET_CONSTRUCT_RESULT: 111,
   /** 以数组展开实参构造父类：栈 [fn, argsArray] → [result]。 */
-  CONSTRUCT_SPREAD: 85,
+  CONSTRUCT_SPREAD: 112,
   /** 私有字段声明初始化：安装品牌并写入初值（栈 [recv, value] → []）。 */
-  INIT_PRIVATE: 86,
+  INIT_PRIVATE: 113,
   /** 弹出品牌值，附加到栈顶函数句柄的 brand 字段（类方法 / 访问器）。 */
-  SET_HANDLE_BRAND: 90,
+  SET_HANDLE_BRAND: 114,
   /** 为当前 this 添加帧品牌（基类构造器入口；实例品牌初始化）。 */
-  INIT_BRAND: 91,
+  INIT_BRAND: 115,
   /** 弹出接收者并做 PrivateBrandCheck：帧品牌必须隶属于该对象，否则 TypeError。 */
-  BRAND_CHECK: 92,
+  BRAND_CHECK: 116,
   /** 私有字段存在性检查（`#x in obj`）：弹出对象，压入布尔。 */
-  HAS_PRIVATE: 100,
+  HAS_PRIVATE: 117,
   /** 类继承检查：弹出父类值，非构造器（且非 null）抛 TypeError。 */
-  CHECK_CONSTRUCTOR: 106,
+  CHECK_CONSTRUCTOR: 118,
   /** 静态私有字段声明初始化：给构造器安装品牌并写入静态字段初值。 */
-  INIT_PRIVATE_STATIC: 133,
+  INIT_PRIVATE_STATIC: 119,
 
   // ── 迭代器与异步迭代 ──
   /** GetIterator：取 [Symbol.iterator] 并调用，压入迭代器。 */
-  GET_ITERATOR: 81,
+  GET_ITERATOR: 120,
   /** IteratorStep：调用迭代器的 next()，压入结果对象。 */
-  ITERATOR_STEP: 82,
+  ITERATOR_STEP: 121,
   /** IteratorClose：正常完成路径上关闭未耗尽的迭代器。 */
-  ITERATOR_CLOSE: 83,
+  ITERATOR_CLOSE: 122,
   /** 因 throw 完成而关闭迭代器：忽略 return 取值/调用过程中的所有错误。 */
-  ITERATOR_CLOSE_THROW: 87,
+  ITERATOR_CLOSE_THROW: 123,
   /** 弹出同步迭代器，压入 AsyncFromSyncIterator 包装（for-await 回退路径）。 */
-  ASYNC_FROM_SYNC: 131,
+  ASYNC_FROM_SYNC: 124,
   /**
    * `for…of` 专用的 GetIterator：弹出可迭代对象，压入迭代器。
    *
@@ -333,7 +333,7 @@ export const OP = {
    * 与 `GET_ITERATOR` 的差别就在这份完整性；内建数组且 `Symbol.iterator` 未被
    * 篡改时压入内部快速迭代器，后续 `ITERATOR_NEXT` 直接按下标取值。
    */
-  ITERATOR_OPEN: 188,
+  ITERATOR_OPEN: 125,
   /**
    * `for…of` 专用的 IteratorStep + IteratorValue：`[op][iterator][next]`。
    *
@@ -341,35 +341,35 @@ export const OP = {
    * 压入两个值（done 在栈顶，供 branch 直接消费）。展开形态是 CALL + 对象检查 + done 读取 + 分支 + value 读取
    * 共十余条指令，融合后一条。done 为真时不读 `value`，与规范的求值顺序一致。
    */
-  ITERATOR_NEXT: 189,
+  ITERATOR_NEXT: 126,
 
   // ── 生成器与 async ──
   /** await：挂起当前帧，Promise 兑现后带结果恢复。 */
-  AWAIT: 42,
+  AWAIT: 127,
   /** yield：产出值并挂起生成器，恢复时压入下一次 next 的入参。 */
-  YIELD: 61,
+  YIELD: 128,
   /** yield*：委托给另一个迭代器。 */
-  YIELD_DELEGATE: 74,
+  YIELD_DELEGATE: 129,
 
   // ── using 资源清理 ──
   /** using 声明：取得资源并登记到帧的释放列表。 */
-  USING: 70,
+  USING: 130,
   /** 释放 using 资源（调用 [Symbol.dispose]）。 */
-  DISPOSE: 71,
+  DISPOSE: 131,
   /** 检查 using 释放阶段捕获的异常：若 frame.disposeError 有值则抛出，用于 SuppressedError 合并。 */
-  CHECK_DISPOSE_ERROR: 102,
+  CHECK_DISPOSE_ERROR: 132,
 
   // ── 融合指令（编译器优化发射） ──
   /** 读取两个局部槽并相加压栈：栈 [] → [a + b]。 */
-  ADD_LOCALS: 115,
+  ADD_LOCALS: 133,
   /** 读取两个局部槽并相减压栈：栈 [] → [a - b]。 */
-  SUB_LOCALS: 120,
+  SUB_LOCALS: 134,
   /** 读取两个局部槽并相乘压栈：栈 [] → [a * b]。 */
-  MUL_LOCALS: 121,
+  MUL_LOCALS: 135,
   /** 引用键规范化：栈 [base, key] → [propertyKey]。
    * 先做 base 的 null/undefined 检查（规范 GetValue 顺序），再把 key 转成 property key。
    * 供复合赋值 / 逻辑赋值 / ++ 复用同一个已转换的键，避免读写各做一次 ToPropertyKey。 */
-  PREPARE_REFERENCE_KEY: 132,
+  PREPARE_REFERENCE_KEY: 136,
   /**
    * 局部槽自增：把「读取 → ToNumeric → +1 → 写回」合成一条指令，无栈效应。
    *
@@ -378,9 +378,9 @@ export const OP = {
    * （`LOAD_LOCAL` / `TO_NUMERIC` / `INCREMENT_NUMERIC` / `STORE_LOCAL`，8 字节），
    * 合成后 1 条指令 2 字节。
    */
-  INCREMENT_LOCAL: 136,
+  INCREMENT_LOCAL: 137,
   /** 局部槽自减，语义与 INCREMENT_LOCAL 对称。 */
-  DECREMENT_LOCAL: 137,
+  DECREMENT_LOCAL: 138,
   /**
    * 两个槽位比较 + 「为假则短跳转」。
    *
@@ -393,26 +393,26 @@ export const OP = {
    * `_SHORT` 与 `JUMP_IF_FALSE_SHORT` 同义：越界时由 build() 升格为不带后缀的
    * 绝对跳转形态。其余比较运算符的同族指令见下方的 `CMP_*_LOCALS`。
    */
-  CMP_LESS_THAN_LOCALS_SHORT: 138,
-  CMP_LESS_THAN_LOCALS: 139,
-  CMP_GREATER_THAN_LOCALS_SHORT: 140,
-  CMP_GREATER_THAN_LOCALS: 141,
-  CMP_LESS_EQUAL_LOCALS_SHORT: 142,
-  CMP_LESS_EQUAL_LOCALS: 143,
-  CMP_GREATER_EQUAL_LOCALS_SHORT: 144,
-  CMP_GREATER_EQUAL_LOCALS: 145,
-  CMP_STRICT_EQUAL_LOCALS_SHORT: 146,
-  CMP_STRICT_EQUAL_LOCALS: 147,
-  CMP_STRICT_NOT_EQUAL_LOCALS_SHORT: 148,
-  CMP_STRICT_NOT_EQUAL_LOCALS: 149,
-  CMP_LOOSE_EQUAL_LOCALS_SHORT: 150,
-  CMP_LOOSE_EQUAL_LOCALS: 151,
-  CMP_LOOSE_NOT_EQUAL_LOCALS_SHORT: 152,
-  CMP_LOOSE_NOT_EQUAL_LOCALS: 153,
+  CMP_LESS_THAN_LOCALS_SHORT: 139,
+  CMP_LESS_THAN_LOCALS: 140,
+  CMP_GREATER_THAN_LOCALS_SHORT: 141,
+  CMP_GREATER_THAN_LOCALS: 142,
+  CMP_LESS_EQUAL_LOCALS_SHORT: 143,
+  CMP_LESS_EQUAL_LOCALS: 144,
+  CMP_GREATER_EQUAL_LOCALS_SHORT: 145,
+  CMP_GREATER_EQUAL_LOCALS: 146,
+  CMP_STRICT_EQUAL_LOCALS_SHORT: 147,
+  CMP_STRICT_EQUAL_LOCALS: 148,
+  CMP_STRICT_NOT_EQUAL_LOCALS_SHORT: 149,
+  CMP_STRICT_NOT_EQUAL_LOCALS: 150,
+  CMP_LOOSE_EQUAL_LOCALS_SHORT: 151,
+  CMP_LOOSE_EQUAL_LOCALS: 152,
+  CMP_LOOSE_NOT_EQUAL_LOCALS_SHORT: 153,
+  CMP_LOOSE_NOT_EQUAL_LOCALS: 154,
   /** 读取两个局部槽并相除压栈：栈 [] → [a / b]。 */
-  DIV_LOCALS: 154,
+  DIV_LOCALS: 155,
   /** 读取两个局部槽并取模压栈：栈 [] → [a % b]。 */
-  MOD_LOCALS: 155,
+  MOD_LOCALS: 156,
   /**
    * 累加：`[op][first][second]`，把 `first = first op second` 合成一条指令。
    *
@@ -423,11 +423,11 @@ export const OP = {
    * → 检查 first 的 constant / fnNameBinding / tdz → 写回。顺序换了会改变
    * 抛错时机，例如 const 赋值必须在 valueOf 之后抛 TypeError。
    */
-  ADD_ACCUMULATE_LOCAL: 156,
-  SUB_ACCUMULATE_LOCAL: 157,
-  MUL_ACCUMULATE_LOCAL: 158,
-  DIV_ACCUMULATE_LOCAL: 159,
-  MOD_ACCUMULATE_LOCAL: 160,
+  ADD_ACCUMULATE_LOCAL: 157,
+  SUB_ACCUMULATE_LOCAL: 158,
+  MUL_ACCUMULATE_LOCAL: 159,
+  DIV_ACCUMULATE_LOCAL: 160,
+  MOD_ACCUMULATE_LOCAL: 161,
   /**
    * 常量累加：`[op][slot][constIndex]`，把
    * `load-local slot; <op>_CONST constIndex; store-local slot` 合成一条。
@@ -436,11 +436,11 @@ export const OP = {
    * 读槽（TDZ）→ `slot op constant`（可能触发用户 valueOf）→ constant /
    * fnNameBinding / tdz 检查 → 写回。
    */
-  ADD_CONST_ACCUMULATE_LOCAL: 161,
-  SUB_CONST_ACCUMULATE_LOCAL: 162,
-  MUL_CONST_ACCUMULATE_LOCAL: 163,
-  DIV_CONST_ACCUMULATE_LOCAL: 164,
-  MOD_CONST_ACCUMULATE_LOCAL: 165,
+  ADD_CONST_ACCUMULATE_LOCAL: 162,
+  SUB_CONST_ACCUMULATE_LOCAL: 163,
+  MUL_CONST_ACCUMULATE_LOCAL: 164,
+  DIV_CONST_ACCUMULATE_LOCAL: 165,
+  MOD_CONST_ACCUMULATE_LOCAL: 166,
   /**
    * 从局部槽位读常量键属性：`[op][slot][constIndex]`，压入属性值。
    *
@@ -448,39 +448,39 @@ export const OP = {
    * 操作数与 `*_ACCUMULATE_LOCAL` 同为 slot + u16 常量索引；运行时顺序照搬展开：
    * 读槽（TDZ）→ null/undefined 检查 → 私有 mangled 成员校验 → Reflect.get。
    */
-  GET_PROPERTY_LOCAL_CONST: 166,
+  GET_PROPERTY_LOCAL_CONST: 167,
   /**
    * 索引元素累加：`[op][target][base][index]`，把
    * `LOAD_LOCAL_PAIR s arr; LOAD_LOCAL i; GET_PROPERTY; BINARY op; STORE_LOCAL s`
    * 合成一条。运行时顺序照搬展开形态：读三槽（TDZ）→ 属性读取（含 getter /
    * 私有校验）→ 计算 → target 检查 → 写回。
    */
-  ADD_ACCUMULATE_LOCAL_INDEX: 167,
-  SUB_ACCUMULATE_LOCAL_INDEX: 168,
-  MUL_ACCUMULATE_LOCAL_INDEX: 169,
-  DIV_ACCUMULATE_LOCAL_INDEX: 170,
-  MOD_ACCUMULATE_LOCAL_INDEX: 171,
+  ADD_ACCUMULATE_LOCAL_INDEX: 168,
+  SUB_ACCUMULATE_LOCAL_INDEX: 169,
+  MUL_ACCUMULATE_LOCAL_INDEX: 170,
+  DIV_ACCUMULATE_LOCAL_INDEX: 171,
+  MOD_ACCUMULATE_LOCAL_INDEX: 172,
   /**
    * 槽位与槽位常量键属性比较 + 为假短跳转：
    * `[op][first][second][keyIndex][rel i8]`。
    * 由 `LOAD_LOCAL_PAIR; GET_PROPERTY_CONST; BINARY; JUMP_IF_FALSE` 融合而来。
    */
-  CMP_LESS_THAN_LOCAL_PROP_SHORT: 172,
-  CMP_LESS_THAN_LOCAL_PROP: 173,
-  CMP_GREATER_THAN_LOCAL_PROP_SHORT: 174,
-  CMP_GREATER_THAN_LOCAL_PROP: 175,
-  CMP_LESS_EQUAL_LOCAL_PROP_SHORT: 176,
-  CMP_LESS_EQUAL_LOCAL_PROP: 177,
-  CMP_GREATER_EQUAL_LOCAL_PROP_SHORT: 178,
-  CMP_GREATER_EQUAL_LOCAL_PROP: 179,
-  CMP_STRICT_EQUAL_LOCAL_PROP_SHORT: 180,
-  CMP_STRICT_EQUAL_LOCAL_PROP: 181,
-  CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT: 182,
-  CMP_STRICT_NOT_EQUAL_LOCAL_PROP: 183,
-  CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT: 184,
-  CMP_LOOSE_EQUAL_LOCAL_PROP: 185,
-  CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT: 186,
-  CMP_LOOSE_NOT_EQUAL_LOCAL_PROP: 187,
+  CMP_LESS_THAN_LOCAL_PROP_SHORT: 173,
+  CMP_LESS_THAN_LOCAL_PROP: 174,
+  CMP_GREATER_THAN_LOCAL_PROP_SHORT: 175,
+  CMP_GREATER_THAN_LOCAL_PROP: 176,
+  CMP_LESS_EQUAL_LOCAL_PROP_SHORT: 177,
+  CMP_LESS_EQUAL_LOCAL_PROP: 178,
+  CMP_GREATER_EQUAL_LOCAL_PROP_SHORT: 179,
+  CMP_GREATER_EQUAL_LOCAL_PROP: 180,
+  CMP_STRICT_EQUAL_LOCAL_PROP_SHORT: 181,
+  CMP_STRICT_EQUAL_LOCAL_PROP: 182,
+  CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT: 183,
+  CMP_STRICT_NOT_EQUAL_LOCAL_PROP: 184,
+  CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT: 185,
+  CMP_LOOSE_EQUAL_LOCAL_PROP: 186,
+  CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT: 187,
+  CMP_LOOSE_NOT_EQUAL_LOCAL_PROP: 188,
   /**
    * 回边融合：`slot += 1` 后与 `second[key]` 比较，为假则跳转。
    *
@@ -488,15 +488,15 @@ export const OP = {
    * cmp-local-prop-const 两次分发，合并后每轮少一次分发。语义与展开形态一致
    * （先自增并做 TDZ / 常量检查，再读属性比较），操作数形状与 cmp-*-local-prop 相同。
    */
-  INC_CMP_LESS_THAN_LOCAL_PROP_SHORT: 191,
-  INC_CMP_LESS_THAN_LOCAL_PROP: 192,
-  INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT: 193,
-  INC_CMP_LESS_EQUAL_LOCAL_PROP: 194,
+  INC_CMP_LESS_THAN_LOCAL_PROP_SHORT: 189,
+  INC_CMP_LESS_THAN_LOCAL_PROP: 190,
+  INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT: 191,
+  INC_CMP_LESS_EQUAL_LOCAL_PROP: 192,
   /** 回边融合的本地比较版（循环上界是槽位而不是属性）。 */
-  INC_CMP_LESS_THAN_LOCALS_SHORT: 195,
-  INC_CMP_LESS_THAN_LOCALS: 196,
-  INC_CMP_LESS_EQUAL_LOCALS_SHORT: 197,
-  INC_CMP_LESS_EQUAL_LOCALS: 198,
+  INC_CMP_LESS_THAN_LOCALS_SHORT: 193,
+  INC_CMP_LESS_THAN_LOCALS: 194,
+  INC_CMP_LESS_EQUAL_LOCALS_SHORT: 195,
+  INC_CMP_LESS_EQUAL_LOCALS: 196,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

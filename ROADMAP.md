@@ -217,22 +217,22 @@ pnpm run test:262 -- --filter <相关目录>
   - **不为未被闭包捕获的循环变量发射 `REFRESH_BINDING`**。`for (let i …)` 换新
     Cell 只为让闭包各自捕获本轮值；没有嵌套函数引用时槽位身份不可观察，而运行时
     这条指令要复制整张 `cells` 数组 + 新建 Cell。实测占 `sum` 循环 25% 的执行时间。
-  - **`INC_LOCAL` / `DEC_LOCAL`（编号 136 / 137）**：把结果被丢弃的
-    `x++` / `x--` 从 `LOAD_LOCAL; TO_NUMERIC; INC_NUMERIC; STORE_LOCAL`
+  - **`INCREMENT_LOCAL` / `DECREMENT_LOCAL`（编号 137 / 138）**：把结果被丢弃的
+    `x++` / `x--` 从 `LOAD_LOCAL; TO_NUMERIC; INCREMENT_NUMERIC; STORE_LOCAL`
     （4 条 8 字节）融合成一条 2 字节指令，在优化器里做（`load-local; to-numeric;
 update-numeric; store-local` → `inc-local`）。
   - 两条合计：基准 `vmMs` 489 → 220（**2.22×**），`sum` 的载荷 218 B → 206 B。
-  - **`CMP_*_LOCALS(_SHORT)`（编号 138–153）**：把循环条件
-    `LOAD_LOCAL2 a b; LT; JUMP_IF_FALSE_SHORT`（3 条 6 字节、三次分发）融合成一条
+  - **`CMP_*_LOCALS(_SHORT)`（编号 139–154）**：把循环条件
+    `LOAD_LOCAL_PAIR a b; LESS_THAN; JUMP_IF_FALSE_SHORT`（3 条 6 字节、三次分发）融合成一条
     带条件跳转的指令（4 字节、一次分发）。融合跨越了终结符：比较结果不再上栈，
     `branch` 退化成「比较为真」那一半的 `jump`。8 个比较运算符各配短/长两种偏移形态。
   - 三条合计：`vmMs` 489 → ~185（**2.64×**），`sum` 的循环体（条件 → 回跳）
     从 10 条指令降到 5 条、13 字节。
-  - **`ADD/SUB/MUL/DIV/MOD_ACCUM_LOCAL`（编号 156–160）**：把算术赋值
+  - **`ADD/SUB/MUL/DIV/MOD_ACCUMULATE_LOCAL`（编号 157–161）**：把算术赋值
     `s += i` 的 `*_LOCALS a b; STORE_LOCAL a`（8 字节、两次分发）融合成一条
     5 字节读改写指令。运行时保留 STORE_LOCAL 的 constant / fnNameBinding / tdz
     检查及顺序，右操作数是编译期常量时走 `BINARY_CONST`、不融合。
-  - **`ITERATOR_OPEN` / `ITERATOR_NEXT`（编号 188 / 189）**：`for…of` 的循环头由
+  - **`ITERATOR_OPEN` / `ITERATOR_NEXT`（编号 125 / 126）**：`for…of` 的循环头由
     「`CALL next` + 结果对象检查（8 条）+ 读 `done` + 分支 + 读 `value`」十余条指令
     压成一条读两个槽位的指令；内建数组走内部快速迭代器（跳过迭代器对象分配与逐元素
     `Reflect.apply`），`done` 为真时不读 `value`。基准 `array-iteration` 227.4 → 66.6 ms
@@ -267,7 +267,7 @@ update-numeric; store-local` → `inc-local`）。
     `vm.frames`；这两条指令在递归场景里占指令数一半以上。搬进 switch 后
     `recursive-fib` 318–334 → 298–316 ms、`deep-recursion` 164–184 → 149–168 ms，
     其余场景在噪声内，见 DESIGN §11.2.5。
-  - **属性读取改键控读取**：`GET_PROP` / `GET_PROP_CONST` / 融合读取原先走
+  - **属性读取改键控读取**：`GET_PROPERTY` / `GET_PROPERTY_CONST` / 融合读取原先走
     `Reflect.get(Object(base), key, base)`（通用内建，无法优化成单态键控读取），
     改为 `base[key]`——两者逐位等价（ToObject 后以原始值为 receiver）。
     `array-sum` 209–215 → 125–137 ms（**−38%**）、`object-property-access`
@@ -278,7 +278,7 @@ update-numeric; store-local` → `inc-local`）。
     同时证伪：`readOperand` 直读（变慢）、操作数栈预分配容量（变慢 ~8%），
     见 DESIGN §11.2.7。
   - 执行循环的结构性改写也已完成：热路径局部槽位直接寻址（去掉 `resolveCell`）、
-    主循环缓存当前帧与 reader、`INC_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL2` /
+    主循环缓存当前帧与 reader、`INCREMENT_LOCAL` / `CMP_*_LOCALS` / `LOAD_LOCAL_PAIR` /
     `LOAD_GLOBAL` 内联，以及 `GET_ITERATOR` 的数组迭代快速路径。
   - **顶层调用的固定开销**（`RuntimeHandle.call` 每次都要付）：`copyArgs` 对 ≤4 个
     实参改用数组字面量（原先一律逐槽 `Object.defineProperty`，约 150 ns/次）；顶层
@@ -288,17 +288,17 @@ update-numeric; store-local` → `inc-local`）。
     `string-concat` 238–243 → 170–198 ms、`recursive-fib` 724–799 → 584–587 ms、
     `closure-capture` 154–155 → 115–117 ms、`array-sum` 28.7–30.6 → 24.7–24.8 ms，
     见 DESIGN §11.2.8。顺带删掉死状态 `funcEnvByFid`（写 fid 0、只读非 0 fid）。
-  - **生成器暂停改为 `PAUSE` 指令（编号 190）**：原先靠帧上的 `pauseAt` 偏移，主循环
+  - **生成器暂停改为 `PAUSE` 指令（编号 80）**：原先靠帧上的 `pauseAt` 偏移，主循环
     每轮都要比较，且帧对象出现两种 shape（普通帧没有该字段，生成器首帧由外部追加）。
     现在编译器在 `prologue-end` 发射一条指令，`bodyOffset` 指向其后，`pauseAt` 字段与
     两处外部赋值删除。性能**未测出稳定差异**（独立进程、新旧 dist 交替 3 轮全在抖动内），
     保留理由是结构：暂停语义由指令表达，帧少一个可选字段。见 DESIGN §11.2.9。
-  - **循环回边融合（`inc-cmp-*`，编号 191–198）**：`for (let i = 0; i < n; i++)` 的
+  - **循环回边融合（`inc-cmp-*`，编号 189–196）**：`for (let i = 0; i < n; i++)` 的
     回边原本是 `inc-local` + `jump` + `cmp-*` 两次分发，融合成一条指令（自增部分与
-    `INC_LOCAL` 逐字一致，比较部分不变）。这是指令数削减而非提升，`arr.length` 仍
+    `INCREMENT_LOCAL` 逐字一致，比较部分不变）。这是指令数削减而非提升，`arr.length` 仍
     每轮重读。独立进程、7 轮取 min、新旧 dist 交替：`arithmetic-sum` −11%、
     `nested-loop` −5%、`array-sum` −7%。第一版把 case 追加在 switch 末尾是负收益
-    （`array-sum` 反而 +15%），移到 `INC_LOCAL` 附近后消失——V8 对大型 switch 的
+    （`array-sum` 反而 +15%），移到 `INCREMENT_LOCAL` 附近后消失——V8 对大型 switch 的
     分支布局敏感，新增 opcode 必须贴着同类热指令放，见 DESIGN §11.2.11。
   - **已证伪：用 flags 128 做「惰性环境」**（帧入栈不建 EnvironmentRecord，只在
     合成捕获点 `ensureEnvironment` 补建）。需要帧上多一个 `captured` 字段做 up-scope
