@@ -1,5 +1,38 @@
 # @byteveil/plugin
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [bf385ab]
+- Updated dependencies [8387f7c]
+- Updated dependencies [48e2154]
+- Updated dependencies [e540ca5]
+- Updated dependencies [40ca7ac]
+- Updated dependencies [23200c9]
+- Updated dependencies [8f4efb9]
+- Updated dependencies [8db9ef4]
+- Updated dependencies [33b6513]
+- Updated dependencies [f5ae983]
+- Updated dependencies [083ee29]
+- Updated dependencies [3adcbe5]
+- Updated dependencies [4edf49a]
+- Updated dependencies [040227d]
+- Updated dependencies [bf12805]
+- Updated dependencies [f3f5a03]
+- Updated dependencies [2f9b333]
+- Updated dependencies [11b8c2b]
+- Updated dependencies [4e6daeb]
+- Updated dependencies [024ba37]
+- Updated dependencies [762b2a4]
+- Updated dependencies [0f3e737]
+- Updated dependencies [77db231]
+- Updated dependencies [946ec34]
+- Updated dependencies [6bf604f]
+- Updated dependencies [a38f59b]
+  - @byteveil/core@0.3.0
+  - byteveil@0.3.0
+
 ## 0.1.2
 
 ### Patch Changes
