@@ -4,9 +4,9 @@ import {
   AcornParserAdapter,
   collectFunctions,
   compileFunctionNodes,
-  createExecutor,
   obfuscate,
 } from "@byteveil/core";
+import { createExecutor } from "@byteveil/core/advanced";
 
 function parse(source: string) {
   return new AcornParserAdapter().parse(source, {

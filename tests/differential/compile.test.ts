@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction, makeVMFunction } from "@byteveil/core";
+import { compile } from "@byteveil/core";
+import { executeFunction, makeVMFunction } from "@byteveil/core/advanced";
 
 /**
  * 跨包差分：编译受限 JS 函数并用 VM 执行，与原生结果对比。

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction, type ImportFn } from "@byteveil/core";
+import { compile } from "@byteveil/core";
+import { executeFunction, type ImportFn } from "@byteveil/core/advanced";
 
 // 动态 import() 由宿主 importFn 实现（VM 不加载模块），返回模块命名空间的 Promise。
 async function runModule(

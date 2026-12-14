@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BytecodeBuilder, execute } from "@byteveil/core";
+import { BytecodeBuilder, execute } from "@byteveil/core/advanced";
 
 /**
  * 差分测试：同一组输入分别用原生 JS 与 VM 执行，比较返回值。

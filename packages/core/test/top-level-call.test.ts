@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, createExecutor } from "@byteveil/core";
+import { compile } from "@byteveil/core";
+import { createExecutor } from "@byteveil/core/advanced";
 
 /**
  * 顶层调用（RuntimeHandle.call）的固定开销优化回归测试。

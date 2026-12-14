@@ -14,6 +14,7 @@
     "paths": {
       "byteveil": ["./packages/cli/src/index.ts"],
       "byteveil/runtime": ["./packages/core/src/runtime-entry.ts"],
+      "@byteveil/core/advanced": ["./packages/core/src/advanced.ts"],
       "@byteveil/core": ["./packages/core/src/index.ts"],
       "@byteveil/core/runtime": ["./packages/core/src/runtime-entry.ts"]
     }

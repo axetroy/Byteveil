@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  OP,
-  collectUsedOpcodes,
-  compile,
-  createRuntime,
-  decode,
-  serialize,
-} from "@byteveil/core";
+import { OP, compile, createRuntime, decode, serialize } from "@byteveil/core";
+import { collectUsedOpcodes } from "@byteveil/core/advanced";
 
 describe("P0：短跳转（i8 相对）与松弛", () => {
   it("小范围跳转编码为短跳转，语义正确", () => {

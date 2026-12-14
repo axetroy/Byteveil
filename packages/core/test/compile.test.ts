@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { native, runVM } from "./helpers.js";
 import { compile } from "@byteveil/core";
 
-import { makeVMFunction } from "@byteveil/core";
+import { makeVMFunction } from "@byteveil/core/advanced";
 
 // 通过 new Function 提取原生函数，用于差分对比。
 

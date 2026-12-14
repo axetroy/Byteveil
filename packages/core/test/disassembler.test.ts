@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { BytecodeBuilder, FORMAT_VERSION, disassemble } from "@byteveil/core";
+import { FORMAT_VERSION, disassemble } from "@byteveil/core";
+import { BytecodeBuilder } from "@byteveil/core/advanced";
 
 function sample() {
   const b = new BytecodeBuilder();

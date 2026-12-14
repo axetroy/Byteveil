@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  BytecodeBuilder,
   BytecodeFormatError,
   decode,
-  execute,
   serialize,
   validateModule,
 } from "@byteveil/core";
+import { BytecodeBuilder, execute } from "@byteveil/core/advanced";
 
 // 构造一个示例模块：add(a, b) { const s = a + b; return s; }
 function sample() {

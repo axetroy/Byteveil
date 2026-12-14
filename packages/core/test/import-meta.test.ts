@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, executeFunction } from "@byteveil/core";
+import { compile } from "@byteveil/core";
+import { executeFunction } from "@byteveil/core/advanced";
 
 // import.meta 由宿主提供（VM 单函数模块 → 一份对象），这里验证透传语义。
 // 注意：import.meta 仅在模块（sourceType: module）中合法。

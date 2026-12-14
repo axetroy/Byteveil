@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  OP,
-  collectUsedOpcodes,
-  compile,
-  createRuntime,
-  serialize,
-} from "@byteveil/core";
+import { OP, compile, createRuntime, serialize } from "@byteveil/core";
+import { collectUsedOpcodes } from "@byteveil/core/advanced";
 
 describe("IR peephole：丢弃的更新表达式", () => {
   it("语句位置的 a-- 不再保留 dup / pop", () => {

@@ -8,6 +8,7 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
+      "@byteveil/core/advanced": ["./packages/core/src/advanced.ts"],
       "@byteveil/core": ["./packages/core/src/index.ts"],
       "@byteveil/plugin": ["./packages/plugin/src/index.ts"],
       "byteveil": ["./packages/cli/src/index.ts"]

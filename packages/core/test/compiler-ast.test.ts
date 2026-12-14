@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { collectFunctions, formatDiagnostics, obfuscate } from "@byteveil/core";
 import {
   SUPPORTED_NODE_TYPES,
   assertSupportedAst,
-  collectFunctions,
   findUnsupportedNode,
-  formatDiagnostics,
-  obfuscate,
-} from "@byteveil/core";
+} from "@byteveil/core/advanced";
 import type { Diagnostic } from "@byteveil/core";
 import { AcornParserAdapter } from "@byteveil/core";
 

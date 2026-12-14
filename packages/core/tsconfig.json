@@ -6,6 +6,7 @@
     "declarationMap": false,
     "baseUrl": ".",
     "paths": {
+      "@byteveil/core/advanced": ["./src/advanced.ts"],
       "@byteveil/core": ["./src/index.ts"]
     }
   },

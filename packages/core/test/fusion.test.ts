@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { OP, collectUsedOpcodes, compile, execute } from "@byteveil/core";
+import { OP, compile } from "@byteveil/core";
+import { collectUsedOpcodes, execute } from "@byteveil/core/advanced";
 
 describe("M5：指令融合", () => {
   it("push-const + 算术 融合为 *-CONST", () => {

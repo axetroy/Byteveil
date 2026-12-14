@@ -1,8 +1,9 @@
 /**
- * Byteveil core — public API surface.
+ * Byteveil core — 稳定公共 API。
  *
- * The compiler pipeline (parser → analysis → IR → bytecode → runtime) is built
- * up over milestones M0–M5. This barrel exposes the stable public entry points.
+ * 只放普通使用方需要的入口：解析适配器、诊断、编译、运行时、字节码容器与
+ * 反汇编、产物拼装、`obfuscate()`。IR、字节码构建器、执行桥接等实现构件在
+ * `@byteveil/core/advanced`，不承诺兼容。
  */
 
 export const version = "0.1.0";
@@ -18,44 +19,9 @@ export type {
   ProgramNode,
   SourceType,
 } from "./frontend/parser/ast-types.js";
-export { isFunctionNode, isNode } from "./frontend/parser/ast-types.js";
 
 export { collectFunctions, walk } from "./frontend/ast/visitor.js";
 export type { VisitCallback } from "./frontend/ast/visitor.js";
-export {
-  SUPPORTED_NODE_TYPES,
-  assertSupportedAst,
-  findUnsupportedNode,
-  unsupportedSyntaxDiagnostic,
-} from "./frontend/ast/check.js";
-export type { UnsupportedNode } from "./frontend/ast/check.js";
-export {
-  asExpression,
-  asFunction,
-  asPattern,
-  asStatement,
-} from "./frontend/ast/nodes.js";
-export type {
-  AnyAstNode,
-  AstNode,
-  AstNodeType,
-  BlockStatementNode,
-  ClassDeclarationNode,
-  ClassElementNode,
-  ExpressionNode,
-  FunctionNode,
-  IdentifierNode,
-  LiteralNode,
-  PatternNode,
-  StatementNode,
-  VariableDeclarationNode,
-} from "./frontend/ast/nodes.js";
-export { resolveDirective } from "./frontend/ast/directives.js";
-export type { DirectiveKind } from "./frontend/ast/directives.js";
-
-export { checkEligibility } from "./analysis/eligibility.js";
-export type { EligibilityResult } from "./analysis/eligibility.js";
-export { DynamicCodeError } from "./analysis/dynamic-code.js";
 
 export {
   ByteveilError,
@@ -77,7 +43,7 @@ export type {
   FunctionCandidate,
 } from "./pipeline.js";
 
-// —— M1：字节码与 VM 运行时 ——
+// —— 字节码：指令集、容器、序列化与反汇编 ——
 export {
   OP,
   OPCODE_COUNT,
@@ -107,56 +73,9 @@ export {
 } from "./backend/bytecode/reader.js";
 export { serialize } from "./backend/bytecode/serializer.js";
 export { decode, validateModule } from "./backend/bytecode/decoder.js";
-export { BytecodeBuilder } from "./backend/bytecode/builder.js";
-export type { BeginFunctionOptions } from "./backend/bytecode/builder.js";
 export { disassemble } from "./backend/bytecode/disassembler.js";
-export { createOpcodeMap } from "./backend/bytecode/opcode-map.js";
-export type { OpcodeMap } from "./backend/bytecode/opcode-map.js";
-export {
-  permuteConstantPool,
-  collectUsedOpcodes,
-} from "./backend/bytecode/transform.js";
 
-export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
-export {
-  createExecutor,
-  execute,
-  executeFunction,
-  isVMFunctionHandle,
-  makeVMFunction,
-} from "./backend/execute.js";
-export type {
-  ExecuteOptions,
-  Executor,
-  ImportFn,
-  VMFunctionHandle,
-} from "./backend/execute.js";
-
-// —— M2：作用域分析、IR 与编译器 ——
-export { ScopeAnalyzer } from "./analysis/scope.js";
-export type { AnalyzedFunction, Scope, ScopeKind } from "./analysis/scope.js";
-export type {
-  Binding,
-  BindingId,
-  BindingKind,
-  ScopeId,
-} from "./analysis/binding.js";
-
-export { IRBuilder } from "./ir/builder.js";
-export { fuseConstantBinary } from "./ir/optimizer.js";
-export { verifyFunctionIR, collectUninitializedReads } from "./ir/verifier.js";
-export type { UninitializedRead } from "./ir/verifier.js";
-export type {
-  BasicBlock,
-  BinaryOperator,
-  BlockId,
-  FunctionIR,
-  IRInstruction,
-  Terminator,
-  UnaryOperator,
-} from "./ir/nodes.js";
-
-export { compileIR, compileFunctionIRs } from "./backend/bytecode/compiler.js";
+// —— 编译入口 ——
 export {
   compile,
   compileFunctionNode,
@@ -169,12 +88,8 @@ export type {
   CompiledTarget,
   CompileResult,
 } from "./compile.js";
-export { relocateFunctionGroups } from "./ir/relocate.js";
-export type { RelocationResult } from "./ir/relocate.js";
 
-// —— M3：源码替换与自包含输出 ——
-export { applyEdits } from "./backend/output/source-patcher.js";
-export type { SourceEdit } from "./backend/output/source-patcher.js";
+// —— 产物拼装与运行时 ——
 export {
   assembleOutput,
   inlineRuntimeRange,

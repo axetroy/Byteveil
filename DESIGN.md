@@ -1810,6 +1810,10 @@ byteveil src.js -o dist.js --seed 123456
 
 对外 API 优先从主包 `byteveil` 导出。`@byteveil/core` 和 `@byteveil/cli` 仅在确有独立发布与复用需求时再拆分，MVP 不必为了 monorepo 形式增加额外复杂度。
 
+主入口只放稳定 API：`obfuscate`、`compile`、`createRuntime`、诊断、字节码容器与反汇编、产物拼装。
+IR、字节码构建器、执行桥接等实现构件在 `@byteveil/core/advanced`，不承诺兼容；
+`0.x` 期间每多一个主入口导出，就多一份兼容负担。
+
 ## 14. 项目目录结构
 
 ```text

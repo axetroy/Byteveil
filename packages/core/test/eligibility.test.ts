@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { checkEligibility, type FunctionLikeNode } from "@byteveil/core";
+import { type FunctionLikeNode } from "@byteveil/core";
+import { checkEligibility } from "@byteveil/core/advanced";
 
 function makeFunction(partial: Partial<FunctionLikeNode>): FunctionLikeNode {
   return {

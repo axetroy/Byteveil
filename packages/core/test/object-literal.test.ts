@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  compile,
-  decode,
-  disassemble,
-  execute,
-  serialize,
-} from "@byteveil/core";
+import { compile, decode, disassemble, serialize } from "@byteveil/core";
+import { execute } from "@byteveil/core/advanced";
 
 import { expectVM, expectVMThrows, native, runVM } from "./helpers.js";
 

@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  collectUninitializedReads,
-  compile,
-  createRuntime,
-  serialize,
-} from "@byteveil/core";
+import { compile, createRuntime, serialize } from "@byteveil/core";
+import { collectUninitializedReads } from "@byteveil/core/advanced";
 
 import { expectVM } from "./helpers.js";
 

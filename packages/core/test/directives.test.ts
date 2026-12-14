@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  AcornParserAdapter,
-  collectFunctions,
-  resolveDirective,
-} from "@byteveil/core";
+import { AcornParserAdapter, collectFunctions } from "@byteveil/core";
+import { resolveDirective } from "@byteveil/core/advanced";
 
 const adapter = new AcornParserAdapter();
 

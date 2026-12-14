@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  AcornParserAdapter,
-  ScopeAnalyzer,
-  collectFunctions,
-} from "@byteveil/core";
+import { AcornParserAdapter, collectFunctions } from "@byteveil/core";
+import { ScopeAnalyzer } from "@byteveil/core/advanced";
 
 function analyze(source: string) {
   const { ast } = new AcornParserAdapter().parse(source, {

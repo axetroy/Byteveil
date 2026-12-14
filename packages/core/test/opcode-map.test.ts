@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  BytecodeBuilder,
   OP,
   OPCODE_COUNT,
   compile,
-  createOpcodeMap,
   decode,
-  execute,
   obfuscate,
   serialize,
 } from "@byteveil/core";
+import {
+  BytecodeBuilder,
+  createOpcodeMap,
+  execute,
+} from "@byteveil/core/advanced";
 
 function sample() {
   const b = new BytecodeBuilder();

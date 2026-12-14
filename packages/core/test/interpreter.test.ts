@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { type BytecodeModule } from "@byteveil/core";
 import {
   BytecodeBuilder,
   execute,
   makeVMFunction,
-  type BytecodeModule,
-} from "@byteveil/core";
+} from "@byteveil/core/advanced";
 
 // 便捷执行：构建模块并以给定实参运行入口函数。
 function run(build: (b: BytecodeBuilder) => void, args: unknown[] = []) {

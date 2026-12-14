@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { OP, decode, serialize } from "@byteveil/core";
 import {
   BytecodeBuilder,
-  OP,
   collectUsedOpcodes,
-  decode,
   execute,
   permuteConstantPool,
-  serialize,
-} from "@byteveil/core";
+} from "@byteveil/core/advanced";
 
 function sample() {
   const b = new BytecodeBuilder();

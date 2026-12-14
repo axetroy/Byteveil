@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyEdits } from "@byteveil/core";
+import { applyEdits } from "@byteveil/core/advanced";
 
 describe("applyEdits", () => {
   it("应用单处替换", () => {

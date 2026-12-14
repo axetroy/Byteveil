@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  AcornParserAdapter,
-  compileFunctionNode,
-  executeFunction,
-} from "@byteveil/core";
+import { AcornParserAdapter, compileFunctionNode } from "@byteveil/core";
+import { executeFunction } from "@byteveil/core/advanced";
 
 import { native, runVM } from "./helpers.js";
 

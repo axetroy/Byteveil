@@ -4,8 +4,8 @@ import {
   AcornParserAdapter,
   collectFunctions,
   compileFunctionNodes,
-  createExecutor,
 } from "@byteveil/core";
+import { createExecutor } from "@byteveil/core/advanced";
 
 import { native, runVM } from "./helpers.js";
 

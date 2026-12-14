@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { AcornParserAdapter, collectFunctions } from "@byteveil/core";
 import {
-  AcornParserAdapter,
   IRBuilder,
   ScopeAnalyzer,
-  collectFunctions,
   verifyFunctionIR,
   type FunctionIR,
-} from "@byteveil/core";
+} from "@byteveil/core/advanced";
 
 function buildIR(source: string) {
   const { ast } = new AcornParserAdapter().parse(source, {

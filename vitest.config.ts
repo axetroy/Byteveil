@@ -6,6 +6,7 @@ const r = (path) => fileURLToPath(new URL(path, import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
+      "@byteveil/core/advanced": r("./packages/core/src/advanced.ts"),
       "@byteveil/core": r("./packages/core/src/index.ts"),
       byteveil: r("./packages/cli/src/index.ts"),
     },
