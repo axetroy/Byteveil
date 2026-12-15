@@ -1626,7 +1626,18 @@ export function makeGeneratorObject(
     else if (typeof thisArg !== "object" && typeof thisArg !== "function")
       thisArg = Object(thisArg);
   }
-  let gen: Generator<unknown, unknown, unknown>;
+  // 生成器对象完成（done）后必须释放对 VM 驱动器 gen 的引用：
+  // gen 由 run() 创建并闭包持有 rt 与整条帧栈，若让返回的迭代器继续通过
+  // step/drive 闭包捕获 gen，用户只要保留已完成的生成器对象，整条帧栈、
+  // environment 与 Runtime 就无法回收（原生生成器完成后会释放执行上下文）。
+  let gen: Generator<unknown, unknown, unknown> | null;
+  let done = false;
+  let started = false;
+  /** 标记完成并断开对 VM 驱动器的强引用。done 为真后 gen 不会再被访问。 */
+  function release(): void {
+    done = true;
+    gen = null;
+  }
   if (bodyOffset > 0) {
     const frames = createBareArray<VMFrame>();
     const actualCallee = callee ?? rt.makeFunction(fid, env, undefined, brand);
@@ -1704,37 +1715,35 @@ export function makeGeneratorObject(
       proto = candidate as object;
     }
   }
-  let done = false;
-  let started = false;
   function step(type: "next" | "return" | "throw", value: Value) {
     if (done) {
       return { value: undefined, done: true };
     }
     // 首次 next 之前生成器停在 prologue，此时 return 不应执行函数体。
     if (!started && type === "return") {
-      done = true;
+      release();
       return { value, done: true };
     }
     started = true;
     let res;
     try {
       if (type === "throw") {
-        res = gen.throw(value);
+        res = gen!.throw(value);
       } else if (type === "return") {
         // 用普通 resume 送入完成信号，让 VM 的挂起点自己发起 finally 展开。
-        res = gen.next(new ReturnSignal(value));
+        res = gen!.next(new ReturnSignal(value));
       } else {
-        res = gen.next(value);
+        res = gen!.next(value);
       }
     } catch (err) {
       if (err instanceof ReturnSignal) {
-        done = true;
+        release();
         return { value: err.value, done: true };
       }
       throw err;
     }
     if (res.done) {
-      done = true;
+      release();
       return { value: res.value, done: true };
     }
     const marker = res.value as { type?: string; value?: Value } | undefined;
@@ -1794,7 +1803,7 @@ export function makeGeneratorObject(
       // 首次 next 之前生成器停在 prologue：return 直接完成，throw 直接拒绝，
       // 两者都不执行函数体。
       if (!started && type !== "next") {
-        done = true;
+        release();
         if (type === "throw") {
           settle(() => req.reject(value));
           return;
@@ -1815,7 +1824,7 @@ export function makeGeneratorObject(
         try {
           value = await value;
         } catch (err) {
-          done = true;
+          release();
           settle(() => req.reject(err));
           return;
         }
@@ -1823,15 +1832,15 @@ export function makeGeneratorObject(
       let res: IteratorResult<unknown, unknown>;
       try {
         if (type === "throw") {
-          res = gen.throw(value);
+          res = gen!.throw(value);
         } else if (type === "return") {
           // 用普通 resume 送入完成信号，让 VM 的挂起点自己发起 finally 展开。
-          res = gen.next(new ReturnSignal(value));
+          res = gen!.next(new ReturnSignal(value));
         } else {
-          res = gen.next(value);
+          res = gen!.next(value);
         }
       } catch (err) {
-        done = true;
+        release();
         if (err instanceof ReturnSignal) {
           settle(() => req.resolve({ value: err.value, done: true }));
         } else {
@@ -1840,7 +1849,7 @@ export function makeGeneratorObject(
         return;
       }
       const settleThrow = (err: Value): void => {
-        done = true;
+        release();
         if (err instanceof ReturnSignal) {
           settle(() => req.resolve({ value: err.value, done: true }));
         } else {
@@ -1854,7 +1863,7 @@ export function makeGeneratorObject(
       //  - yield-raw / yield-star = 值已按规范处理完毕，原样交付。
       for (;;) {
         if (res.done) {
-          done = true;
+          release();
           settle(() => req.resolve({ value: res.value, done: true }));
           return;
         }
@@ -1873,7 +1882,7 @@ export function makeGeneratorObject(
             yielded = await marker.value;
           } catch (err) {
             try {
-              res = gen.throw(err);
+              res = gen!.throw(err);
             } catch (thrown) {
               settleThrow(thrown);
               return;
@@ -1892,7 +1901,7 @@ export function makeGeneratorObject(
           settled = err;
         }
         try {
-          res = rejected ? gen.throw(settled) : gen.next(settled);
+          res = rejected ? gen!.throw(settled) : gen!.next(settled);
         } catch (err) {
           settleThrow(err);
           return;
