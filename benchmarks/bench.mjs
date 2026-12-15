@@ -4,11 +4,8 @@
  * 测量：编译耗时、输出体积、VM 与原生执行耗时比。运行前需先 `pnpm run build`。
  */
 
-import {
-  compile,
-  createExecutor,
-  obfuscate,
-} from "../packages/core/dist/index.js";
+import { compile, obfuscate } from "../packages/core/dist/index.js";
+import { createExecutor } from "../packages/core/dist/advanced.js";
 
 const src = `function sum(n) { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }`;
 const COMPILE_ITERS = 200;

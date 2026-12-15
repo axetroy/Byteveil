@@ -19,11 +19,8 @@
  * 使用 `--save-baseline` 参数写入基线；使用 `--check-baseline` 对比基线。
  */
 
-import {
-  compile,
-  createExecutor,
-  obfuscate,
-} from "../packages/core/dist/index.js";
+import { compile, obfuscate } from "../packages/core/dist/index.js";
+import { createExecutor } from "../packages/core/dist/advanced.js";
 
 const COMPILE_ITERS = 100;
 const RUN_ITERS = 5000;
