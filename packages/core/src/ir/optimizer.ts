@@ -115,6 +115,7 @@ function simplifyBlock(
       }
 
       // `push-const k` + 算术 → `binary-const`（指令融合）
+      // 位运算的常量形态没有对应 BINARY_CONST opcode，留给 accum-const 规则直接融合。
       if (
         current.op === "push-const" &&
         next?.op === "binary" &&
@@ -290,6 +291,29 @@ function simplifyBlock(
       // 不在此处按 protectedBindings 排除：accum-local 在运行时完整保留
       // STORE_LOCAL 的 constant / fnNameBinding / tdz 检查，语义与展开一致。
       // 若把 const 排除掉，`const c = 1; c += 2` 的抛错时机反而要另写逻辑。
+      // `load-local a; push-const k; binary <bitop>; store-local a`
+      //   → `accum-const-local a <bitop> k`
+      // 位运算没有 BINARY_CONST 形态，直接从原始三指令融合。语句位置才生效
+      // （值位置的 dup 阻断规则）。
+      if (
+        current.op === "load-local" &&
+        next?.op === "push-const" &&
+        third?.op === "binary" &&
+        BIT_ACCUM.has(third.operator) &&
+        fourth?.op === "store-local" &&
+        fourth.binding === current.binding
+      ) {
+        output.push({
+          op: "accum-const-local",
+          binding: current.binding,
+          operator: third.operator as AccumOperator,
+          value: next.value,
+        });
+        i += 3;
+        changed = true;
+        continue;
+      }
+
       // `load-local a; binary-const op k; store-local a` → `accum-const-local`
       //
       // 右操作数是编译期常量时（`s += "x"`、`s -= 1`），展开形态是
@@ -299,14 +323,14 @@ function simplifyBlock(
       if (
         current.op === "load-local" &&
         next?.op === "binary-const" &&
-        FUSABLE.has(next.operator) &&
+        (FUSABLE.has(next.operator) || BIT_ACCUM.has(next.operator)) &&
         third?.op === "store-local" &&
         third.binding === current.binding
       ) {
         output.push({
           op: "accum-const-local",
           binding: current.binding,
-          operator: next.operator as ArithAccumOperator,
+          operator: next.operator as AccumOperator,
           value: next.value,
         });
         i += 2;

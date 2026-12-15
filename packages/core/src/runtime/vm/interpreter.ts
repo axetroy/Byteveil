@@ -2257,6 +2257,65 @@ function bitAccumLocal(frame: VMFrame, r: BytecodeReader, op: number): void {
 }
 
 /**
+ * 位运算常量累加的公共实现（BIT_*_CONST_ACCUMULATE_LOCAL 共用）。
+ *
+ * 顺序与展开形态 `load-local; BINARY_CONST <bitop> k; store-local` 逐项一致：
+ * 读槽（TDZ）→ 取常量 → 位运算 → 检查 constant / fnNameBinding / tdz → 写回。
+ * op 参数 0..5 对应 & | ^ << >> >>>，常量下标是第二个 u16 操作数。
+ */
+function bitAccumConst(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  op: number,
+): void {
+  const slot = r.readOperand();
+  const cell = frame.environment[slot]!;
+  if (!cell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const a = cell.value as number;
+  const b = module.constants[r.readOperand()!] as number;
+  let next: number;
+  switch (op) {
+    case 0:
+      next = a & b;
+      break;
+    case 1:
+      next = a | b;
+      break;
+    case 2:
+      next = a ^ b;
+      break;
+    case 3:
+      next = a << b;
+      break;
+    case 4:
+      next = a >> b;
+      break;
+    default:
+      next = a >>> b;
+      break;
+  }
+  if (cell.constant === true) {
+    throw new TypeError("Assignment to constant variable");
+  }
+  if (cell.fnNameBinding === true) {
+    if (frame.strict) throw new TypeError("Assignment to constant variable");
+    return;
+  }
+  if (cell.tdz === true && !cell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  cell.value = next;
+  cell.initialized = true;
+}
+
+/**
  * 执行一段字节码，直到结束或挂起。
  *
  * 返回 true 表示整个 VM 已结束（结果在 vm.returnValue）；false 表示挂起，
@@ -3883,6 +3942,16 @@ function step(vm: ExecState): boolean {
           }
           cell1106.value = next1106;
           cell1106.initialized = true;
+          break;
+        }
+        case 207:
+        case 208:
+        case 209:
+        case 210:
+        case 211:
+        case 212: {
+          // BIT_*_CONST_ACCUMULATE_LOCAL：位运算 + 常量，公共实现见 bitAccumConst。
+          bitAccumConst(frame, r, module, op - 207);
           break;
         }
         case 167: {

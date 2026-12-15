@@ -54,7 +54,7 @@ export type BinaryOperator =
 export type AccumOperator =
   "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | ">>>";
 
-/** `accum-const-local` / `accum-local-index-local` 只由算术赋值生成。 */
+/** `accum-local-index-local` 只由算术赋值生成。 */
 export type ArithAccumOperator = "+" | "-" | "*" | "/" | "%";
 
 export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void" | "~";
@@ -308,7 +308,7 @@ export type IRInstruction =
   | {
       readonly op: "accum-const-local";
       readonly binding: BindingId;
-      readonly operator: ArithAccumOperator;
+      readonly operator: AccumOperator;
       readonly value: Constant;
     }
   /**
