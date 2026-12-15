@@ -180,4 +180,23 @@ describe("解构声明 / spread", () => {
     ];
     expect(runVM(src, "f", [list])).toEqual(native(src, "f", [list]));
   });
+
+  it("数组展开不触发 Array.prototype 索引 setter", () => {
+    const src = `
+      function f() {
+        var hits = 0;
+        Object.defineProperty(Array.prototype, "0", {
+          set(v) { hits++; },
+          configurable: true,
+        });
+        var b = [...[2]];
+        var args = [3];
+        function take(x) { return x; }
+        var c = take(...args);
+        delete Array.prototype[0];
+        return [hits, b.length, Object.hasOwn(b, "0"), b[0], c].join("|");
+      }
+    `;
+    expect(runVM(src, "f")).toEqual(native(src, "f"));
+  });
 });

@@ -1405,15 +1405,14 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           else: bodyBlock.id,
         });
         this.start(bodyBlock.id);
-        // arr[arr.length] = result.value
+        // 展开用 CreateDataProperty 追加：不能走 [[Set]]，否则 Array.prototype
+        // 上的索引 setter 会截住元素（原生展开不触发它）。array-push 直接定义
+        // 自有数据属性，并自动推进 length。
         this.emit({ op: "load-local", binding: arr });
-        this.emit({ op: "dup" });
-        this.emit({ op: "push-const", value: "length" });
-        this.emit({ op: "get-property" });
         this.emit({ op: "load-local", binding: resultTemp });
         this.emit({ op: "push-const", value: "value" });
         this.emit({ op: "get-property" });
-        this.emit({ op: "set-property" });
+        this.emit({ op: "array-push" });
         this.terminate({ op: "jump", target: loopBlock.id });
         this.start(endBlock.id);
       } else {

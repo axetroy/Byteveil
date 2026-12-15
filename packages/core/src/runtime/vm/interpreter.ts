@@ -18,6 +18,7 @@ import {
 import {
   NO_NAME,
   addBrand,
+  bindThis,
   callHost,
   findHandler,
   foldDisposeErrors,
@@ -711,12 +712,18 @@ OP_HANDLERS[25] = (ctx) => {
         );
       }
     }
-    if (!Reflect.set(Object(o7), k7, v7) && ctx.frame.strict) {
+    // PutValue：原始值基对象先 ToObject 作目标，但 receiver 仍是原始值本身。
+    // 写入失败（如新建属性落在原始值上）时，严格模式抛 TypeError，非严格静默。
+    // 原型链上的 setter / Proxy set 陷阱仍会被调用，且收到的 receiver 是原始值。
+    if (!Reflect.set(Object(o7), k7, v7, o7) && ctx.frame.strict) {
       throw new TypeError(
-        "Cannot assign to read only property " +
+        "Cannot create property '" +
           String(k7) +
-          " of " +
-          typeof o7,
+          "' on " +
+          typeof o7 +
+          " '" +
+          String(o7) +
+          "'",
       );
     }
   }
@@ -896,8 +903,9 @@ OP_HANDLERS[34] = (ctx) => {
   });
 };
 
-// ARRAY_PUSH：以 arr.length 为键将栈顶值追加到数组：[arr, value] → []。
-// [[Set]] 会调用 length 的 setter，保证与原生 push / 索引赋值一致。
+// ARRAY_PUSH：以 arr.length 为键把栈顶值定义为自有数据属性：[arr, value] → []。
+// 走 CreateDataProperty（数组字面量 / 展开语义）：不触发 Array.prototype
+// 上的索引 setter，数组自身的 length 自动推进。
 OP_HANDLERS[35] = (ctx) => {
   const value = stPop(ctx.frame);
   const arr = stPop(ctx.frame);
@@ -2159,11 +2167,12 @@ function createExecState(
   const module = rt.module;
   const frames = existingFrames ?? createBareArray<VMFrame>();
   if (!existingFrames) {
+    const fn = module.functions[functionId];
     pushFrame(
       frames,
       module,
       functionId,
-      thisValue,
+      bindThis(fn ? fn.flags : 0, thisValue, rt.globals),
       args,
       captured,
       home,
@@ -4781,7 +4790,7 @@ function step(vm: ExecState): boolean {
               frame.stack[sp76a] = vm.rt.spawn(
                 callee76.functionId,
                 argv76,
-                thisArg76,
+                bindThis(flags76, thisArg76, vm.rt.globals),
                 callee76.environment,
                 callee76.home,
                 undefined,
@@ -4790,14 +4799,7 @@ function step(vm: ExecState): boolean {
               );
               frame.sp = sp76a + 1;
             } else {
-              const isStrict76 = (flags76 & 2) !== 0;
-              const t76 =
-                isStrict76 &&
-                (thisArg76 === globalThis || thisArg76 === vm.rt.globals)
-                  ? undefined
-                  : !isStrict76 && thisArg76 === undefined
-                    ? vm.rt.globals
-                    : thisArg76;
+              const t76 = bindThis(flags76, thisArg76, vm.rt.globals);
               pushFrame(
                 frames,
                 module,

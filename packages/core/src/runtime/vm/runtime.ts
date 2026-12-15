@@ -46,7 +46,13 @@ const ALL_FEATURES = [
 
 export type { CreateRuntimeOptions, ImportFn, RuntimeHandle } from "./types.js";
 
-import { NO_NAME, copyArgs, isAsync, isGenerator } from "./helpers.js";
+import {
+  NO_NAME,
+  bindThis,
+  copyArgs,
+  isAsync,
+  isGenerator,
+} from "./helpers.js";
 
 // 内建函数原型在模块加载时解析一次，避免每次创建 Runtime 都构造临时函数。
 const GENERATOR_FUNCTION_PROTO = Object.getPrototypeOf(
@@ -352,11 +358,7 @@ export class Runtime {
     const fnEntry = this.module.functions[fid];
     const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
     // 同上：VM CALL 直接 spawn async 函数时也要应用 sloppy this 绑定。
-    if (fnEntry && (fnEntry.flags & 2) === 0) {
-      if (thisArg === undefined || thisArg === null) thisArg = this.globals;
-      else if (typeof thisArg !== "object" && typeof thisArg !== "function")
-        thisArg = Object(thisArg);
-    }
+    thisArg = bindThis(fnEntry ? fnEntry.flags : 0, thisArg, this.globals);
     let gen: Generator<unknown, unknown, unknown>;
     if (bodyOffset > 0) {
       const frames = createBareArray<VMFrame>();
@@ -524,7 +526,6 @@ export class Runtime {
     // flags 一次读出后按位判断：旧实现每个分支都重新查 module.functions 并调用
     // isGenerator / isAsync，热路径上最多要付 6 次函数调用。
     const flags = meta === undefined ? 0 : meta.flags;
-    const strict = (flags & 2) !== 0;
     const isGeneratorFn = (flags & 4) !== 0;
     const isAsyncFn = (flags & 1) !== 0;
     const nonConstructor = (flags & 8) !== 0 || isAsyncFn || isGeneratorFn;
@@ -536,12 +537,7 @@ export class Runtime {
     // 统一入口：按 metadata 走帧。严格函数保留 this 原样；非严格函数模拟 sloppy
     // this 绑定（null/undefined → 全局对象，原始值 → 装箱对象）。
     const invoke: HandleInvoke = (thisArg, args, newTarget) => {
-      let t = thisArg;
-      if (!strict) {
-        if (t === undefined || t === null) t = rt.globals;
-        else if (typeof t !== "object" && typeof t !== "function")
-          t = Object(t);
-      }
+      const t = bindThis(flags, thisArg, rt.globals);
       return rt.callSync(
         fid,
         env,
@@ -619,10 +615,8 @@ export class Runtime {
     const meta = this.module.functions[fid];
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     // 严格函数保留调用方传入的 this（包括显式传入的全局对象）；
-    // 只有非严格函数才把 undefined 换成全局对象。
-    if (!strict && thisArg === undefined) {
-      thisArg = this.globals;
-    }
+    // 非严格函数按 OrdinaryCallBindThis 绑定。
+    thisArg = bindThis(strict ? 2 : 0, thisArg, this.globals);
     if (isGenerator(this.module, fid)) {
       return makeGeneratorObject(
         this,

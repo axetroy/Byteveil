@@ -169,4 +169,19 @@ describe("显式资源管理 using / await using", () => {
       }`;
     await expectVMAsync(src, "f", ["body", "disposed"]);
   });
+
+  it("dispose 方法能访问私有字段与 super", () => {
+    const src = `
+      function f() {
+        var log = [];
+        class A { [Symbol.dispose]() { log.push("A"); } }
+        class B extends A {
+          #x = 7;
+          [Symbol.dispose]() { super[Symbol.dispose](); log.push("B" + this.#x); }
+        }
+        { using r = new B(); }
+        return log;
+      }`;
+    expectVM(src, "f", ["A", "B7"]);
+  });
 });

@@ -5,7 +5,7 @@
  * CHECK_DISPOSE_ERROR(102) 在正常完成路径抛出折叠后的释放异常。
  */
 
-import { foldDisposeErrors, isHandle, stPop, stPush } from "../../helpers.js";
+import { foldDisposeErrors, stPop, stPush } from "../../helpers.js";
 import type {
   OpcodeContext,
   OpcodeHandler,
@@ -40,7 +40,7 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
     if (isAsync && (dispose === undefined || dispose === null)) {
       dispose = (res as Record<PropertyKey, Value>)[Symbol.dispose];
     }
-    if (!isHandle(dispose) && typeof dispose !== "function") {
+    if (typeof dispose !== "function") {
       throw new TypeError(
         "Byteveil VM: resource has no " +
           (isAsync ? "Symbol.asyncDispose" : "Symbol.dispose") +
@@ -69,18 +69,10 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
     }
     let result: Value;
     try {
-      if (isHandle(dispose)) {
-        result = ctx.rt.callSync(
-          dispose.functionId,
-          dispose.environment,
-          receiver,
-          [],
-        );
-      } else if (typeof dispose === "function") {
-        result = dispose.call(receiver);
-      } else {
-        return;
-      }
+      // 句柄本身就是函数：直接调用走包装入口，品牌 / home / callee 才会正确传递。
+      // 以前对句柄直接 callSync，丢了品牌与 home，dispose 方法里访问私有字段或
+      // super 会失败。
+      result = Reflect.apply(dispose, receiver, []);
       if (isAsync) {
         // 异步释放：等待释放结果，reject 计入 disposeErrors。
         ctx.suspend(RESUME_DISPOSE, result);

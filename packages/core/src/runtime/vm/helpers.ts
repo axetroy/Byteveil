@@ -705,6 +705,21 @@ export function findHandler(
   return undefined;
 }
 
+/** OrdinaryCallBindThis：非严格函数把 null/undefined 换成全局对象，把原始值装箱；
+ * 严格函数原样保留。集中在一处，避免各调用入口（invoke / spawn / callSync /
+ * 字节码 CALL / 入口帧）各写一份而漏掉装箱或错误地改掉严格函数的 this。 */
+export function bindThis(
+  flags: number,
+  thisArg: Value,
+  globals: object,
+): Value {
+  if ((flags & 2) !== 0) return thisArg;
+  if (thisArg === undefined || thisArg === null) return globals;
+  if (typeof thisArg !== "object" && typeof thisArg !== "function")
+    return Object(thisArg);
+  return thisArg;
+}
+
 export function isAsync(module: BytecodeModule, fid: number): boolean {
   const fn = module.functions[fid];
   return !!fn && (fn.flags & 1) !== 0;

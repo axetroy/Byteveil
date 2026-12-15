@@ -84,4 +84,51 @@ describe("for await...of（含同步可迭代回退）", () => {
       }`;
     await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
   });
+
+  it("AsyncFromSyncIterator 的 done 按 ToBoolean 判定", async () => {
+    const src = `
+      async function f() {
+        var n = 0;
+        var it = {
+          [Symbol.iterator]() {
+            return {
+              next() {
+                if (n++ > 5) throw new Error("too many");
+                if (n === 1) return { value: 1, done: 0 };
+                return { value: 2, done: 1 };
+              }
+            };
+          }
+        };
+        var out = [];
+        for await (var v of it) out.push(v);
+        return out.join(",");
+      }`;
+    expect(await runVMAsync(src, "f")).toEqual(await native(src, "f"));
+  });
+
+  it("AsyncFromSyncIterator 先同步读 done 再读 value", async () => {
+    const src = `
+      async function f() {
+        var order = [];
+        var it = {
+          [Symbol.iterator]() {
+            return {
+              next() {
+                return {
+                  get done() { order.push("done"); return true; },
+                  get value() {
+                    order.push("value");
+                    return Promise.resolve().then(function () { order.push("settled"); return 1; });
+                  }
+                };
+              }
+            };
+          }
+        };
+        for await (var v of it) {}
+        return order.join(",");
+      }`;
+    await expect(runVMAsync(src, "f")).resolves.toEqual(await native(src, "f"));
+  });
 });

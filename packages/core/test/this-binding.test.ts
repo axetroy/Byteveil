@@ -38,4 +38,32 @@ describe("this 绑定与方法调用", () => {
     const src = `"use strict"; function f() { return (function () { return this; })() === undefined; }`;
     expectVM(src, "f", true);
   });
+
+  it("sloppy 入口函数 this 为全局对象", () => {
+    const src = `function f() { return this === globalThis; }`;
+    expectVM(src, "f", true);
+  });
+
+  it("严格函数显式收到 globalThis 时保留它", () => {
+    const src = `
+      function f() {
+        function s() { "use strict"; return this === globalThis; }
+        globalThis.__bvS = function () { "use strict"; return this === globalThis; };
+        var r = s.call(this) && globalThis.__bvS();
+        delete globalThis.__bvS;
+        return r;
+      }`;
+    expectVM(src, "f", true);
+  });
+
+  it("sloppy 函数收到原始值 this 时装箱", () => {
+    const src = `
+      function f() {
+        Number.prototype.__bvM = function () { return typeof this; };
+        var r = (5).__bvM();
+        delete Number.prototype.__bvM;
+        return r;
+      }`;
+    expectVM(src, "f", "object");
+  });
 });

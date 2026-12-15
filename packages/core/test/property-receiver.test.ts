@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { expectVMMatchesNative, runVM } from "./helpers.js";
+import { native, expectVMMatchesNative, runVM } from "./helpers.js";
 
 /**
  * 属性读取的 receiver 语义（`base[key]` vs `Reflect.get(Object(base), key, base)`）。
@@ -76,5 +76,20 @@ describe("属性读取的 receiver 语义", () => {
       }
     `;
     expect(runVM(src, "f")).toBe(47);
+  });
+
+  it("严格模式给原始值属性赋值抛 TypeError", () => {
+    const src = `
+      function f() {
+        "use strict";
+        try { (5).x = 1; return "no throw"; } catch (e) { return e.constructor.name; }
+      }
+    `;
+    expect(runVM(src, "f")).toEqual(native(src, "f"));
+  });
+
+  it("非严格模式给原始值属性赋值静默忽略", () => {
+    const src = `function f() { (5).x = 1; return "ok"; }`;
+    expect(runVM(src, "f")).toEqual(native(src, "f"));
   });
 });
