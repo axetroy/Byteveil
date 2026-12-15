@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BytecodeFormatError,
+  OPCODE_COUNT,
   decode,
   serialize,
   validateModule,
@@ -50,7 +51,7 @@ describe("序列化 / 反序列化", () => {
   it("拒绝非法 Opcode", () => {
     const mod = sample();
     const code = Uint8Array.from(mod.code);
-    code[0] = 200; // 未定义的操作码
+    code[0] = OPCODE_COUNT; // 编号空间外的操作码（始终非法）
     const bad = { ...mod, code };
     expect(() => validateModule(bad)).toThrow(/opcode/);
   });

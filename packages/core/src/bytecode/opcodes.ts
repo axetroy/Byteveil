@@ -249,6 +249,8 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 196 INC_CMP_LESS_EQUAL_LOCALS      */ LAYOUT_SLOT2_TARGET,
   /* 197 ADD_ACCUMULATE_MUL_LOCAL       */ LAYOUT_SLOT3,
   /* 198 DELETE_GLOBAL                  */ LAYOUT_NAME,
+  /* 199 ADD_ACCUMULATE_UPVALUE_LOCAL   */ LAYOUT_SLOT3,
+  /* 200 ADD_ACCUMULATE_UPVALUE_UPVALUE */ LAYOUT_SLOT3,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

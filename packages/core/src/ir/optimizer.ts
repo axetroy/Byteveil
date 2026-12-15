@@ -560,6 +560,57 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-up d b; load-local v; binary +; store-up d b`
+      //   → `accum-up-local d b v`
+      //
+      // 闭包内 `local += x`（x 为本函数局部 / 参数）经 DUP 消除后的固定形状。
+      // 4 条指令（LOAD_UPVALUE 3B + LOAD_LOCAL 3B + BINARY 1B + STORE_UPVALUE
+      // 3B = 10B，四次分发）合成一条 7B 指令。运行时顺序照搬展开：读上值 /
+      // 局部槽（TDZ）→ 加法（可能 valueOf）→ 上值写保护检查 → 写回。
+      // 只在语句位置生效（值被 pop）：值位置仍保留 dup 走原路径。
+      if (
+        current.op === "load-up" &&
+        next?.op === "load-local" &&
+        third?.op === "binary" &&
+        third.operator === "+" &&
+        fourth?.op === "store-up" &&
+        fourth.depth === current.depth &&
+        fourth.binding === current.binding
+      ) {
+        output.push({
+          op: "accum-up-local",
+          depth: current.depth,
+          binding: current.binding,
+          source: next.binding,
+        });
+        i += 3;
+        changed = true;
+        continue;
+      }
+
+      // `load-up d b; load-up d s; binary +; store-up d b` → `accum-up-up d b s`
+      // 同上值累加，但右操作数也是上值。只在两者深度相同时融合（三操作数布局）。
+      if (
+        current.op === "load-up" &&
+        next?.op === "load-up" &&
+        next.depth === current.depth &&
+        third?.op === "binary" &&
+        third.operator === "+" &&
+        fourth?.op === "store-up" &&
+        fourth.depth === current.depth &&
+        fourth.binding === current.binding
+      ) {
+        output.push({
+          op: "accum-up-up",
+          depth: current.depth,
+          binding: current.binding,
+          source: next.binding,
+        });
+        i += 3;
+        changed = true;
+        continue;
+      }
+
       // `store-local b; load-local b` → `dup; store-local b`
       if (
         current.op === "store-local" &&

@@ -199,5 +199,7 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 195 INC_CMP_LESS_EQUAL_LOCALS_SHORT slot,slot,target:i8
 196 INC_CMP_LESS_EQUAL_LOCALS slot,slot,target
 197 ADD_ACCUMULATE_MUL_LOCAL slot,slot,slot
-198 DELETE_GLOBAL name"
+198 DELETE_GLOBAL name
+199 ADD_ACCUMULATE_UPVALUE_LOCAL slot,slot,slot
+200 ADD_ACCUMULATE_UPVALUE_UPVALUE slot,slot,slot"
 `;

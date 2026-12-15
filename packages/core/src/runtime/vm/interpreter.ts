@@ -3901,6 +3901,98 @@ function step(vm: ExecState): boolean {
           t1108.initialized = true;
           break;
         }
+        case 199: {
+          // ADD_ACCUMULATE_UPVALUE_LOCAL：捕获变量 `up = up + local`。
+          // 顺序照搬展开（load-up; load-local; binary +; store-up）：
+          // 读上值（按 depth 跨环境）与局部槽（TDZ）→ 加法（可能触发 valueOf）
+          // → 上值的 constant / fnNameBinding / tdz 检查 → 写回。
+          let depth199: number, bindingIdx199: number, sourceIdx199: number;
+          if (r.operandWidth === 2) {
+            const pos199a = r.pos;
+            r.pos = pos199a + 2;
+            depth199 = r.bytes[pos199a]! | (r.bytes[pos199a + 1]! << 8);
+            const pos199b = r.pos;
+            r.pos = pos199b + 2;
+            bindingIdx199 = r.bytes[pos199b]! | (r.bytes[pos199b + 1]! << 8);
+            const pos199c = r.pos;
+            r.pos = pos199c + 2;
+            sourceIdx199 = r.bytes[pos199c]! | (r.bytes[pos199c + 1]! << 8);
+          } else {
+            depth199 = r.readOperand();
+            bindingIdx199 = r.readOperand();
+            sourceIdx199 = r.readOperand();
+          }
+          const upCell = resolveCell(frame, depth199, bindingIdx199);
+          const srcCell = frame.environment[sourceIdx199]!;
+          if (!upCell.initialized || !srcCell.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next199 = (upCell.value as number) + (srcCell.value as number);
+          if (upCell.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (upCell.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (upCell.tdz === true && !upCell.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          upCell.value = next199;
+          upCell.initialized = true;
+          break;
+        }
+        case 200: {
+          // ADD_ACCUMULATE_UPVALUE_UPVALUE：同一深度的两个捕获变量 `up = up + src`。
+          // 顺序照搬展开（load-up; load-up; binary +; store-up）：读两上值（TDZ）
+          // → 加法（可能 valueOf）→ target 写保护检查 → 写回。
+          let depth200: number, bindingIdx200: number, sourceIdx200: number;
+          if (r.operandWidth === 2) {
+            const pos200a = r.pos;
+            r.pos = pos200a + 2;
+            depth200 = r.bytes[pos200a]! | (r.bytes[pos200a + 1]! << 8);
+            const pos200b = r.pos;
+            r.pos = pos200b + 2;
+            bindingIdx200 = r.bytes[pos200b]! | (r.bytes[pos200b + 1]! << 8);
+            const pos200c = r.pos;
+            r.pos = pos200c + 2;
+            sourceIdx200 = r.bytes[pos200c]! | (r.bytes[pos200c + 1]! << 8);
+          } else {
+            depth200 = r.readOperand();
+            bindingIdx200 = r.readOperand();
+            sourceIdx200 = r.readOperand();
+          }
+          const upCell200 = resolveCell(frame, depth200, bindingIdx200);
+          const srcCell200 = resolveCell(frame, depth200, sourceIdx200);
+          if (!upCell200.initialized || !srcCell200.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const next200 =
+            (upCell200.value as number) + (srcCell200.value as number);
+          if (upCell200.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (upCell200.fnNameBinding === true) {
+            if (frame.strict)
+              throw new TypeError("Assignment to constant variable");
+            break;
+          }
+          if (upCell200.tdz === true && !upCell200.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          upCell200.value = next200;
+          upCell200.initialized = true;
+          break;
+        }
         case 169: {
           let t1109Idx: number, b1109Idx: number;
           if (r.operandWidth === 2) {

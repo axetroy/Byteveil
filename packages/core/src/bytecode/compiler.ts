@@ -432,6 +432,20 @@ function emitInstruction(
         requireSlot(slotOf, instruction.second),
       );
       return;
+    case "accum-up-local":
+      builder.accumUpvalueLocal(
+        instruction.depth,
+        requireSlot(slotOf, instruction.binding),
+        requireSlot(slotOf, instruction.source),
+      );
+      return;
+    case "accum-up-up":
+      builder.accumUpvalueUp(
+        instruction.depth,
+        requireSlot(slotOf, instruction.binding),
+        requireSlot(slotOf, instruction.source),
+      );
+      return;
     case "load-template-cache":
       builder.loadTemplateCache(instruction.site);
       return;

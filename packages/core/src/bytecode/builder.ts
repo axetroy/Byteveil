@@ -476,6 +476,22 @@ export class BytecodeBuilder {
     this.emitOperand(second);
     return this;
   }
+  /** 上值累加：`upvalue[depth][binding] += local`（depth + 上值槽 + 局部槽）。 */
+  accumUpvalueLocal(depth: number, binding: number, source: number): this {
+    this.emit(OP.ADD_ACCUMULATE_UPVALUE_LOCAL);
+    this.emitOperand(depth);
+    this.emitOperand(binding);
+    this.emitOperand(source);
+    return this;
+  }
+  /** 上值间累加：`upvalue[depth][binding] += upvalue[depth][source]`。 */
+  accumUpvalueUp(depth: number, binding: number, source: number): this {
+    this.emit(OP.ADD_ACCUMULATE_UPVALUE_UPVALUE);
+    this.emitOperand(depth);
+    this.emitOperand(binding);
+    this.emitOperand(source);
+    return this;
+  }
   loadTemplateCache(site: number): this {
     this.emit(OP.LOAD_TEMPLATE_CACHE);
     this.emitOperand(this.addConstant(site));

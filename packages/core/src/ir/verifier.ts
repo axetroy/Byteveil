@@ -71,6 +71,8 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-const-local":
     case "accum-local-index-local":
     case "accum-local-mul":
+    case "accum-up-local":
+    case "accum-up-up":
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "cmp-branch":
     case "cmp-local-prop-const":
@@ -268,6 +270,12 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.base, `块 ${block.id}`);
         assertBinding(instruction.index, `块 ${block.id}`);
       }
+      if (instruction.op === "accum-up-local") {
+        // binding 是父函数的上值，不在本函数局部绑定集合中，不校验；
+        // source 是本函数的局部绑定，需校验。
+        assertBinding(instruction.source, `块 ${block.id}`);
+      }
+      // accum-up-up 的两个操作数都是父函数上值，无需校验。
       if (instruction.op === "cmp-local-prop-const") {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
@@ -534,6 +542,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.target);
+            break;
+          case "accum-up-local":
+            // 上值绑定在闭包创建时已初始化，只有 source（局部）需要检查已定义。
+            if (!current.has(ins.source)) {
+              issues.push({ block: b.id, binding: ins.source });
+            }
             break;
           case "store-local":
           case "init-binding":

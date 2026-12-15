@@ -515,6 +515,25 @@ export const OP = {
    * false；否则对全局对象做属性删除，返回删除结果。
    */
   DELETE_GLOBAL: 198,
+  /**
+   * 上值累加：`[op][depth][binding][local]`，把
+   * `LOAD_UPVALUE d b; LOAD_LOCAL v; BINARY +; STORE_UPVALUE d b`
+   * 合成一条。即捕获变量 `b = b + v`（闭包内 `local += x` 的固定形状）。
+   *
+   * 运行时顺序照搬展开：读上值与局部槽（TDZ 检查）→ 加法（可能触发
+   * 用户 valueOf）→ 上值的 constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  ADD_ACCUMULATE_UPVALUE_LOCAL: 199,
+  /**
+   * 上值间累加：`[op][depth][binding][source]`，把
+   * `LOAD_UPVALUE d b; LOAD_UPVALUE d s; BINARY +; STORE_UPVALUE d b`
+   * 合成一条。两个上值须在同一深度（常见形态），不同深度不融合。
+   * 即捕获变量 `b = b + s`（闭包内 `total += local` 的固定形状）。
+   *
+   * 运行时顺序照搬展开：读两个上值（TDZ）→ 加法（可能触发 valueOf）
+   * → target 的 constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  ADD_ACCUMULATE_UPVALUE_UPVALUE: 200,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

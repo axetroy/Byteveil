@@ -105,6 +105,9 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target, instruction.base, instruction.index];
     case "accum-local-mul":
       return [instruction.target, instruction.first, instruction.second];
+    case "accum-up-local":
+    case "accum-up-up":
+      return [instruction.binding, instruction.source];
     case "iterator-next":
       return [instruction.iterator, instruction.next];
     default:
@@ -217,6 +220,20 @@ function remapInstruction(
         target: mapBinding(instruction.target),
         first: mapBinding(instruction.first),
         second: mapBinding(instruction.second),
+      };
+    case "accum-up-local":
+      return {
+        op: "accum-up-local",
+        depth: instruction.depth,
+        binding: mapBinding(instruction.binding),
+        source: mapBinding(instruction.source),
+      };
+    case "accum-up-up":
+      return {
+        op: "accum-up-up",
+        depth: instruction.depth,
+        binding: mapBinding(instruction.binding),
+        source: mapBinding(instruction.source),
       };
     case "sub-locals":
       return {

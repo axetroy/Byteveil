@@ -337,6 +337,31 @@ export type IRInstruction =
       readonly first: BindingId;
       readonly second: BindingId;
     }
+  /**
+   * 上值累加 `+=`：`target = target + source`，无栈效应。
+   *
+   * 由 `load-up depth binding; load-local source; binary +; store-up depth
+   * binding` 融合而来（闭包内 `local += x` 的固定形状）。运行时顺序与展开
+   * 一致：读上值与局部槽（TDZ）→ 加法（可能 valueOf）→ 上值写保护检查 → 写回。
+   */
+  | {
+      readonly op: "accum-up-local";
+      readonly depth: number;
+      readonly binding: BindingId;
+      readonly source: BindingId;
+    }
+  /**
+   * 上值间累加 `+=`：两个上值在同一深度，`target = target + source`，无栈效应。
+   *
+   * 由 `load-up d b; load-up d s; binary +; store-up d b` 融合而来
+   * （闭包内 `total += local` 的固定形状）。深度不同时不融合。
+   */
+  | {
+      readonly op: "accum-up-up";
+      readonly depth: number;
+      readonly binding: BindingId;
+      readonly source: BindingId;
+    }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
   | { readonly op: "make-template-object" }
