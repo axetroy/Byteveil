@@ -1616,6 +1616,15 @@ onMounted(() => {
             {{ vmTime.toFixed(2) }} ms</span
           >
         </header>
+        <!-- 明确标注 diff 两列：左侧原生、右侧 VM（与 DiffEditor 的左右面板对齐） -->
+        <div v-if="diffItems.length" class="bv-pg-diff-labels">
+          <span class="bv-pg-diff-label bv-pg-diff-label-native">
+            {{ t.diffNative }}
+          </span>
+          <span class="bv-pg-diff-label bv-pg-diff-label-vm">
+            {{ t.diffVm }}
+          </span>
+        </div>
         <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
         <pre
           v-if="!diffItems.length && error"
@@ -1819,6 +1828,38 @@ textarea.bv-pg-code {
 
 .bv-pg-diff-editor {
   min-height: 260px;
+}
+
+/* diff 两列标注：左原生、右 VM，与 DiffEditor 左右面板等宽对齐 */
+.bv-pg-diff-labels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border: 1px solid var(--vp-c-divider);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.bv-pg-diff-label {
+  padding: 6px 12px;
+  background: var(--vp-c-bg-alt);
+  color: var(--vp-c-text-2);
+}
+.bv-pg-diff-label + .bv-pg-diff-label {
+  border-left: 1px solid var(--vp-c-divider);
+}
+.bv-pg-diff-label-native {
+  color: var(--vp-c-text-1);
+}
+.bv-pg-diff-label-vm {
+  color: var(--vp-c-brand-1);
+}
+/* 标注条与编辑器拼接成一体：编辑器上沿去掉圆角 */
+.bv-pg-diff-labels + .bv-pg-diff-editor {
+  border-radius: 0 0 8px 8px;
 }
 
 .bv-pg-output-editor {
