@@ -342,6 +342,19 @@ export type IRInstruction =
       readonly second: BindingId;
     }
   /**
+   * 属性累加：`target = target + constant`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; BINARY_CONST const_index; STORE_LOCAL obj_slot` 融合而来
+   * （`obj.prop += const` 的固定形状）。运行时顺序与展开一致：读槽与常量键（TDZ）→ 属性读取 → 常量累加
+   * → target 的 constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  | {
+      readonly op: "accum-prop-const-local";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
+    }
+  /**
    * 上值累加 `+=`：`target = target + source`，无栈效应。
    *
    * 由 `load-up depth binding; load-local source; binary +; store-up depth

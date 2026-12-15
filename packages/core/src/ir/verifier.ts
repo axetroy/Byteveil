@@ -73,6 +73,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-local-mul":
     case "accum-up-local":
     case "accum-up-up":
+    case "accum-prop-const-local":
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "cmp-branch":
     case "cmp-local-prop-const":
@@ -540,6 +541,13 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "accum-local-index-local":
             for (const binding of [ins.target, ins.base, ins.index]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            break;
+          case "accum-prop-const-local":
+            // target 是对象槽（读写），key 和 value 是常量不需检查
+            if (!current.has(ins.target)) {
+              issues.push({ block: b.id, binding: ins.target });
             }
             current.add(ins.target);
             break;

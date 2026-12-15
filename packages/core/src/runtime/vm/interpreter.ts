@@ -3963,6 +3963,43 @@ function step(vm: ExecState): boolean {
           bitAccumConst(frame, r, module, op - 207);
           break;
         }
+        case 213: {
+          // GET_PROP_ACCUMULATE_CONST：obj[key] += constant。
+          const slot213 = r.readOperand();
+          const keyIdx213 = r.readOperand();
+          const constIdx213 = r.readOperand();
+          const obj213 = frame.environment[slot213]!;
+          if (!obj213.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const key213 = module.constants[keyIdx213] as PropertyKey;
+          const constVal213 = module.constants[constIdx213] as number;
+          const curVal213 = (obj213.value as Record<string | number, unknown>)[
+            key213 as string | number
+          ] as number;
+          const next213 = curVal213 + constVal213;
+          if (obj213.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (obj213.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (obj213.tdz === true && !obj213.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          (obj213.value as Record<string | number, unknown>)[
+            key213 as string | number
+          ] = next213;
+          obj213.initialized = true;
+          break;
+        }
         case 167: {
           // GET_PROPERTY_LOCAL_CONST：从槽位读常量键属性。顺序照搬
           // `load-local; get-property-const`：读槽（TDZ）→ null/undefined →

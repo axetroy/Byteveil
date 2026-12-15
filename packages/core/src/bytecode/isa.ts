@@ -557,6 +557,16 @@ export const OP = {
   SHIFT_LEFT_CONST_ACCUMULATE_LOCAL: 210,
   SHIFT_RIGHT_CONST_ACCUMULATE_LOCAL: 211,
   SHIFT_RIGHT_UNSIGNED_CONST_ACCUMULATE_LOCAL: 212,
+  /**
+   * 对象属性累加：`[op][obj_slot][key_index][const_index]`，把
+   * `LOAD_LOCAL obj; GET_PROPERTY_CONST key; BINARY_CONST const;
+   * STORE_LOCAL obj_slot` 合成一条，即 `obj[key] += constant`。
+   *
+   * 运行时顺序照搬展开：读两槽（obj, key）（TDZ 检查）→ 属性读取
+   * → 读常量 → 加法 → 对象写保护检查（constant / fnNameBinding / tdz）→
+   * obj[key] = 结果。
+   */
+  GET_PROP_ACCUMULATE_CONST: 213,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
