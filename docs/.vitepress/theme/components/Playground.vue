@@ -110,7 +110,6 @@ const labels = computed(() =>
         diffRate: "一致率",
         emptyOutput: "选择一个示例或输入代码，然后点击“混淆并运行”。",
         emptyConsole: "运行后，这里会显示 console 输出与异常信息。",
-        clearConsole: "清空",
         loading: "正在加载编译器与运行时…",
         loadFailed: "加载编译器或运行时失败。",
         example: "示例",
@@ -194,7 +193,6 @@ const labels = computed(() =>
           "Select an example or type code, then click “Obfuscate & Run”.",
         emptyConsole:
           "Console output and errors from the generated code appear here.",
-        clearConsole: "Clear",
         loading: "Loading compiler and runtime…",
         loadFailed: "Failed to load the compiler or runtime.",
         example: "Example",
@@ -1326,7 +1324,16 @@ function updateDiffEditor(): void {
 watch(
   [diffItems, nativeOutput, vmOutput],
   async () => {
-    if (!diffItems.value.length) return;
+    // 数据清空时也要同步：让 Monaco 显示空白，而不是保留上一次的 diff。
+    // 仅当两根输出模型都为空且编辑器尚未创建时，才无需加载 Monaco。
+    if (
+      !diffItems.value.length &&
+      !nativeOutput.value &&
+      !vmOutput.value &&
+      !diffEditor
+    ) {
+      return;
+    }
     await nextTick();
     const m = await loadMonaco();
     if (!diffEditorEl.value) return;
@@ -1608,9 +1615,6 @@ onMounted(() => {
       <section class="bv-pg-pane bv-pg-pane-console">
         <header>
           {{ t.console }}
-          <button class="bv-pg-btn-clear" @click="logs = []">
-            {{ t.clearConsole }}
-          </button>
           <span class="bv-pg-times"
             >{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }}
             {{ vmTime.toFixed(2) }} ms</span
@@ -1625,7 +1629,11 @@ onMounted(() => {
             {{ t.diffVm }}
           </span>
         </div>
-        <div ref="diffEditorEl" class="bv-pg-monaco bv-pg-diff-editor"></div>
+        <div
+          v-show="diffItems.length"
+          ref="diffEditorEl"
+          class="bv-pg-monaco bv-pg-diff-editor"
+        ></div>
         <pre
           v-if="!diffItems.length && error"
           class="bv-pg-code bv-pg-output bv-pg-error"
@@ -1950,22 +1958,6 @@ textarea.bv-pg-code {
   font-size: 13px;
 }
 
-.bv-pg-btn-clear {
-  background: transparent;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 4px;
-  padding: 2px 8px;
-  font-size: 12px;
-  color: var(--vp-c-text-2);
-  cursor: pointer;
-  margin-left: 12px;
-}
-
-.bv-pg-btn-clear:hover {
-  background: var(--vp-c-bg-soft);
-  border-color: var(--vp-c-text-2);
-}
-
 .bv-pg-hint {
   padding: 0 0 12px;
 }
@@ -1979,9 +1971,19 @@ textarea.bv-pg-code {
 
 .bv-pg-diagnostics li {
   display: flex;
+  align-items: center;
   gap: 8px;
   padding: 6px 0;
   color: var(--vp-c-text-2);
+}
+
+.bv-pg-diagnostics li code {
+  flex: 0 0 auto;
+}
+
+.bv-pg-diagnostics li span {
+  flex: 1;
+  min-width: 0;
 }
 
 .bv-pg-diagnostics li.is-warning code,
