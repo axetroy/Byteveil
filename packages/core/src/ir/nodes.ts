@@ -45,13 +45,17 @@ export type BinaryOperator =
   | "**";
 
 /**
- * 可融合进累加指令的算术运算符。
+ * 可融合进累加指令的运算符。
  *
- * 与 `*-locals` 同族：`first op second`，结果写回 `first`。不含比较 / 位运算，
- * 因为累加的语义是「读改写同一个槽」，只有算术赋值（`+= -=
- *  *= /= %=`）会生成这种形态。
+ * 与 `*-locals` 同族：`first op second`，结果写回 `first`。覆盖算术赋值
+ * （`+= -= *= /= %=`）与位运算赋值（`&= |= ^= <<= >>= >>>=`）——两者都是
+ * 「读改写同一个槽」的形态，位运算的 JS 语义（含 BigInt）与二元运算一致。
  */
-export type AccumOperator = "+" | "-" | "*" | "/" | "%";
+export type AccumOperator =
+  "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | ">>>";
+
+/** `accum-const-local` / `accum-local-index-local` 只由算术赋值生成。 */
+export type ArithAccumOperator = "+" | "-" | "*" | "/" | "%";
 
 export type UnaryOperator = "-" | "+" | "!" | "typeof" | "void" | "~";
 
@@ -304,7 +308,7 @@ export type IRInstruction =
   | {
       readonly op: "accum-const-local";
       readonly binding: BindingId;
-      readonly operator: AccumOperator;
+      readonly operator: ArithAccumOperator;
       readonly value: Constant;
     }
   /**
@@ -321,7 +325,7 @@ export type IRInstruction =
       readonly target: BindingId;
       readonly base: BindingId;
       readonly index: BindingId;
-      readonly operator: AccumOperator;
+      readonly operator: ArithAccumOperator;
     }
   /**
    * 索引元素累加乘法：`target = target + first * second`，无栈效应。

@@ -534,6 +534,18 @@ export const OP = {
    * → target 的 constant / fnNameBinding / tdz 检查 → 写回。
    */
   ADD_ACCUMULATE_UPVALUE_UPVALUE: 200,
+  /**
+   * 位运算复合赋值累加族：`[op][first][second]`，把
+   * `LOAD_LOCAL_PAIR first second; BINARY bitop; STORE_LOCAL first` 合成一条。
+   * 与 `*_ACCUMULATE_LOCAL` 同形状，仅运算符是位运算（JS 原生位运算含 BigInt
+   * 语义，与展开的 BINARY 逐位等价）。
+   */
+  BIT_AND_ACCUMULATE_LOCAL: 201,
+  BIT_OR_ACCUMULATE_LOCAL: 202,
+  BIT_XOR_ACCUMULATE_LOCAL: 203,
+  SHIFT_LEFT_ACCUMULATE_LOCAL: 204,
+  SHIFT_RIGHT_ACCUMULATE_LOCAL: 205,
+  SHIFT_RIGHT_UNSIGNED_ACCUMULATE_LOCAL: 206,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

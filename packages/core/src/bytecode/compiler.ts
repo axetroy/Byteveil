@@ -9,6 +9,7 @@
 import type { BindingId } from "../analysis/binding.js";
 import type {
   AccumOperator,
+  ArithAccumOperator,
   BinaryOperator,
   BlockId,
   CompareOperator,
@@ -82,10 +83,16 @@ const INC_COMPARE_LOCALS_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
   "*": OP.MUL_ACCUMULATE_LOCAL,
   "/": OP.DIV_ACCUMULATE_LOCAL,
   "%": OP.MOD_ACCUMULATE_LOCAL,
+  "&": OP.BIT_AND_ACCUMULATE_LOCAL,
+  "|": OP.BIT_OR_ACCUMULATE_LOCAL,
+  "^": OP.BIT_XOR_ACCUMULATE_LOCAL,
+  "<<": OP.SHIFT_LEFT_ACCUMULATE_LOCAL,
+  ">>": OP.SHIFT_RIGHT_ACCUMULATE_LOCAL,
+  ">>>": OP.SHIFT_RIGHT_UNSIGNED_ACCUMULATE_LOCAL,
 };
 
 /** 算术运算符 → 常量累加（右操作数为常量池项）opcode。 */
-const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
+const ACCUM_CONST_OPCODE: Record<ArithAccumOperator, Opcode> = {
   "+": OP.ADD_CONST_ACCUMULATE_LOCAL,
   "-": OP.SUB_CONST_ACCUMULATE_LOCAL,
   "*": OP.MUL_CONST_ACCUMULATE_LOCAL,
@@ -94,7 +101,7 @@ const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
 };
 
 /** 算术运算符 → 索引元素累加 opcode。 */
-const ACCUM_INDEX_OPCODE: Record<AccumOperator, Opcode> = {
+const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
   "+": OP.ADD_ACCUMULATE_LOCAL_INDEX,
   "-": OP.SUB_ACCUMULATE_LOCAL_INDEX,
   "*": OP.MUL_ACCUMULATE_LOCAL_INDEX,

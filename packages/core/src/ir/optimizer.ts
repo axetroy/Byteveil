@@ -14,6 +14,7 @@
 
 import type {
   AccumOperator,
+  ArithAccumOperator,
   BasicBlock,
   BinaryOperator,
   BlockId,
@@ -28,6 +29,9 @@ import { foldConstantBinary, isTruthyConstant } from "./fold.js";
 import { blockSuccessors } from "./successors.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
+
+/** 可融合进 `accum-local` 的位运算符（无独立 `*-locals` 节点，需单独识别）。 */
+const BIT_ACCUM = new Set<BinaryOperator>(["&", "|", "^", "<<", ">>", ">>>"]);
 
 /** `*-locals` → `accum-local` 的运算符映射。 */
 const ACCUM_OPERATOR: Record<
@@ -302,7 +306,7 @@ function simplifyBlock(
         output.push({
           op: "accum-const-local",
           binding: current.binding,
-          operator: next.operator as AccumOperator,
+          operator: next.operator as ArithAccumOperator,
           value: next.value,
         });
         i += 2;
@@ -332,7 +336,7 @@ function simplifyBlock(
           target: current.first,
           base: current.second,
           index: next.binding,
-          operator: fourth.operator as AccumOperator,
+          operator: fourth.operator as ArithAccumOperator,
         });
         i += 4;
         changed = true;
@@ -364,6 +368,28 @@ function simplifyBlock(
           second: next.binding,
         });
         i += 4;
+        changed = true;
+        continue;
+      }
+
+      // `load-local2 first second; binary <bitop>; store-local first`
+      //   → `accum-local first second <bitop>`
+      // 位运算没有独立的 `*-locals` IR 节点，直接从原始二元形态融合。
+      // 只在语句位置生效（值位置的 dup 阻断规则，与算术 accum 一致）。
+      if (
+        current.op === "load-local2" &&
+        next?.op === "binary" &&
+        BIT_ACCUM.has(next.operator) &&
+        third?.op === "store-local" &&
+        third.binding === current.first
+      ) {
+        output.push({
+          op: "accum-local",
+          first: current.first,
+          second: current.second,
+          operator: next.operator as AccumOperator,
+        });
+        i += 2;
         changed = true;
         continue;
       }

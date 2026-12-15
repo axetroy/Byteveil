@@ -2191,6 +2191,72 @@ function createExecState(
 }
 
 /**
+ * 位运算复合赋值的公共实现（BIT_*_ACCUMULATE_LOCAL 共用）。
+ *
+ * 顺序与展开形态 `load-local2; binary <bitop>; store-local` 逐项一致：
+ * 读两槽（TDZ）→ 位运算（数字 / BigInt 交给 JS 原生语义）→ 检查 first 的
+ * constant / fnNameBinding / tdz → 写回。op 参数 0..5 对应 & | ^ << >> >>>。
+ */
+function bitAccumLocal(frame: VMFrame, r: BytecodeReader, op: number): void {
+  let aIdx: number, bIdx: number;
+  if (r.operandWidth === 2) {
+    const posA = r.pos;
+    r.pos = posA + 2;
+    aIdx = r.bytes[posA]! | (r.bytes[posA + 1]! << 8);
+    const posB = r.pos;
+    r.pos = posB + 2;
+    bIdx = r.bytes[posB]! | (r.bytes[posB + 1]! << 8);
+  } else {
+    aIdx = r.readOperand();
+    bIdx = r.readOperand();
+  }
+  const ca = frame.environment[aIdx]!;
+  const cb = frame.environment[bIdx]!;
+  if (!ca.initialized || !cb.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const a = ca.value as number;
+  const b = cb.value as number;
+  let next: number;
+  switch (op) {
+    case 0:
+      next = a & b;
+      break;
+    case 1:
+      next = a | b;
+      break;
+    case 2:
+      next = a ^ b;
+      break;
+    case 3:
+      next = a << b;
+      break;
+    case 4:
+      next = a >> b;
+      break;
+    default:
+      next = a >>> b;
+      break;
+  }
+  if (ca.constant === true) {
+    throw new TypeError("Assignment to constant variable");
+  }
+  if (ca.fnNameBinding === true) {
+    if (frame.strict) throw new TypeError("Assignment to constant variable");
+    return;
+  }
+  if (ca.tdz === true && !ca.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  ca.value = next;
+  ca.initialized = true;
+}
+
+/**
  * 执行一段字节码，直到结束或挂起。
  *
  * 返回 true 表示整个 VM 已结束（结果在 vm.returnValue）；false 表示挂起，
@@ -3659,6 +3725,16 @@ function step(vm: ExecState): boolean {
           }
           ca160.value = next160;
           ca160.initialized = true;
+          break;
+        }
+        case 201:
+        case 202:
+        case 203:
+        case 204:
+        case 205:
+        case 206: {
+          // BIT_*_ACCUMULATE_LOCAL：位运算复合赋值，公共实现见 bitAccumLocal。
+          bitAccumLocal(frame, r, op - 201);
           break;
         }
         case 162: {
