@@ -32,8 +32,8 @@ describe("宿主绑定桥接", () => {
     `;
     const { code, diagnostics } = obfuscate(src, { format: "module" });
 
-    expect(code).toContain('Object.defineProperty(__bv_globals, "FACTOR"');
-    expect(code).toContain("try { return FACTOR; }");
+    expect(code).toContain('__bv_bridge(__bv_globals, "FACTOR"');
+    expect(code).toContain("function () { return FACTOR; }");
     expect(diagnostics.some((d) => d.code === "BYV106")).toBe(true);
 
     const { mul } = load<{ mul: (x: number) => number }>(code, "{ mul }");
@@ -86,7 +86,7 @@ describe("宿主绑定桥接", () => {
     `;
     const { code } = obfuscate(src, { format: "module" });
 
-    expect(code).toContain("try { return helper; }");
+    expect(code).toContain("function () { return helper; }");
     expect(code).not.toContain('__bv_globals["helper"] = helper');
   });
 
@@ -224,11 +224,11 @@ describe("宿主绑定桥接", () => {
     expect(code).not.toContain("__bv_globals");
   });
 
-  it("用户声明 __bv_globals / __bv_opts / __bv_bridge_error 时自动改名", () => {
+  it("用户声明 __bv_globals / __bv_opts / __bv_bridge 时自动改名", () => {
     const src = `
       const __bv_globals = "user-globals";
       const __bv_opts = "user-opts";
-      const __bv_bridge_error = "user-error";
+      const __bv_bridge = "user-bridge";
       const K = 3;
       /* @virtualize */
       function f() { return K; }
@@ -237,7 +237,7 @@ describe("宿主绑定桥接", () => {
 
     expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
     expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
-    expect(code).toContain("function __bv_bridge_error1(name, cause)");
+    expect(code).toContain("function __bv_bridge1(g, key, read, write)");
 
     const api = load<{
       f: () => number;
@@ -258,7 +258,7 @@ describe("宿主绑定桥接", () => {
     const g = globalThis as Record<string, unknown>;
     g.__bv_globals = "host-globals";
     g.__bv_opts = "host-opts";
-    g.__bv_bridge_error = "host-error";
+    g.__bv_bridge = "host-bridge";
     try {
       const src = `
         const K = 3;
@@ -266,14 +266,14 @@ describe("宿主绑定桥接", () => {
         function f() { return K; }
         /* @virtualize */
         function readGlobals() {
-          return [__bv_globals, __bv_opts, __bv_bridge_error];
+          return [__bv_globals, __bv_opts, __bv_bridge];
         }
       `;
       const { code } = obfuscate(src, {});
 
       expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
       expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
-      expect(code).toContain("function __bv_bridge_error1(name, cause)");
+      expect(code).toContain("function __bv_bridge1(g, key, read, write)");
 
       const api = load<{
         f: () => number;
@@ -285,12 +285,12 @@ describe("宿主绑定桥接", () => {
       expect(api.readGlobals()).toEqual([
         "host-globals",
         "host-opts",
-        "host-error",
+        "host-bridge",
       ]);
     } finally {
       delete g.__bv_globals;
       delete g.__bv_opts;
-      delete g.__bv_bridge_error;
+      delete g.__bv_bridge;
     }
   });
 
@@ -734,8 +734,8 @@ describe("宿主绑定：补充场景", () => {
     `;
     const { code, diagnostics } = obfuscate(src, { format: "module" });
 
-    expect(code).toContain('Object.defineProperty(__bv_globals, "helper"');
-    expect(code).toContain('Object.defineProperty(__bv_globals, "Box"');
+    expect(code).toContain('__bv_bridge(__bv_globals, "helper"');
+    expect(code).toContain('__bv_bridge(__bv_globals, "Box"');
     expect(diagnostics.some((d) => d.code === "BYV106")).toBe(true);
 
     const { run } = load<{ run: (x: number) => number }>(code, "{ run }");
@@ -767,7 +767,7 @@ describe("宿主绑定：补充场景", () => {
     `;
     const { code } = obfuscate(src, { aggregate: "module" });
 
-    const accessors = code.match(/Object\.defineProperty\(__bv_globals, "K"/g);
+    const accessors = code.match(/__bv_bridge\(__bv_globals, "K"/g);
     expect(accessors).toHaveLength(1);
 
     const api = load<{ a: (x: number) => number; b: (x: number) => number }>(
@@ -804,7 +804,7 @@ describe("宿主绑定：补充场景", () => {
     });
 
     expect(code).toContain('__bv_globals["helper"] = helper;');
-    expect(code).not.toContain("Object.defineProperty(__bv_globals");
+    expect(code).not.toContain("__bv_bridge");
   });
 
   it('hostBindings: "error" 且没有宿主引用时正常编译', () => {
@@ -836,7 +836,7 @@ describe("宿主绑定：补充场景", () => {
     expect(
       code.indexOf("var __bv_globals = Object.create(globalThis);"),
     ).toBeGreaterThan(runtimeEnd);
-    expect(code).toContain('Object.defineProperty(__bv_globals, "K"');
+    expect(code).toContain('__bv_bridge(__bv_globals, "K"');
   });
 
   it("BYV107 同一个名字只报一次", () => {

@@ -41,57 +41,49 @@ export interface HostBridgeTdz {
  * 被改写成宿主 `var` 的顶层词法绑定使用哨兵值，通过 {@link HostBridgeTdz} 在读写时
  * 恢复 TDZ 的 ReferenceError。
  *
- * 两边都包一层 try：产物被搬到别的作用域后，绑定名在 accessor 里就变成未解析名，
- * 原生只会抛一句「K is not defined」，看不出是桥接失效。`errorVar` 把这种情况换成
- * 带名字与原因的 ReferenceError；setter 里的 `void name` 先读一次，避免非严格
- * 模式下 `K = v` 直接静默创建一个全局属性。
+ * 重复的错误包装、TDZ 检查和 const 写入检查放进一个 `bridgeVar` 辅助函数，每个绑定
+ * 只保留极短的 getter / setter 回调，避免每个名字展开一大段相同代码。读写都包一层
+ * try：产物被搬到别的作用域后，绑定名在回调里会变成未解析名，`fail` 把它换成带名字
+ * 与原因的 ReferenceError。setter 先经 `read` 读一次，既确认绑定可达，也保留非严格
+ * 模式下不会静默创建全局属性的行为。`write` 传 `null` 表示 TDZ 里的 const 绑定，
+ * 写入直接抛 TypeError。
  */
 export function buildHostBridge(
   globalsVar: string,
   names: readonly string[],
-  errorVar: string,
+  bridgeVar: string,
   tdz?: HostBridgeTdz,
 ): string {
   if (names.length === 0) return "";
   const lines = names.map((name) => {
     const key = JSON.stringify(name);
-    // setter 参数与 accessor 局部变量只需避开当前这一个被桥接的绑定名：
-    // 每个 accessor 只引用自己的 name，同名会遮蔽它。
+    // setter 回调参数只需避开当前这一个被桥接的绑定名：回调只引用自己的 name，
+    // 同名会遮蔽它。
     const valueParam = name === "__bv_value" ? "__bv_value1" : "__bv_value";
-    const localValue =
-      name === "__bv_bridge_value" ? "__bv_bridge_value1" : "__bv_bridge_value";
-    const localCurrent =
-      name === "__bv_bridge_current"
-        ? "__bv_bridge_current1"
-        : "__bv_bridge_current";
+    const read = `function () { return ${name}; }`;
+    const write = `function (${valueParam}) { ${name} = ${valueParam}; }`;
     if (tdz?.names.has(name)) {
-      // 接入转译后的产物时注入代码不会再被降级，局部声明统一用 var。
-      return (
-        `Object.defineProperty(${globalsVar}, ${key}, ` +
-        `{ get: function () { var ${localValue}; try { ${localValue} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
-        `if (${localValue} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + ${key} + "' before initialization"); return ${localValue}; }, ` +
-        `set: function (${valueParam}) { var ${localCurrent}; try { ${localCurrent} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
-        `if (${localCurrent} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + ${key} + "' before initialization"); ` +
-        (tdz.constNames.has(name)
-          ? `throw new TypeError("Assignment to constant variable."); `
-          : `try { ${name} = ${valueParam}; } catch (e) { throw ${errorVar}(${key}, e); } `) +
-        `}, ` +
-        `configurable: true });`
-      );
+      return `${bridgeVar}(${globalsVar}, ${key}, ${read}, ${
+        tdz.constNames.has(name) ? "null" : write
+      });`;
     }
-    return (
-      `Object.defineProperty(${globalsVar}, ${key}, ` +
-      `{ get: function () { try { return ${name}; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
-      `set: function (${valueParam}) { try { void ${name}; ${name} = ${valueParam}; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
-      `configurable: true });`
-    );
+    return `${bridgeVar}(${globalsVar}, ${key}, ${read}, ${write});`;
   });
+  // 接入转译后的产物时注入代码不会再被降级，局部声明统一用 var。
+  // 哨兵变量要在访问器执行时才能读到初始化后的对象，所以直接引用模块作用域名字，
+  // 不能在建桥时按值传入（那时 var 哨兵尚未赋值）。
+  const tdzCheck = (value: string): string =>
+    tdz
+      ? `if (${value} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + key + "' before initialization"); `
+      : "";
   const helper =
-    `function ${errorVar}(name, cause) {\n` +
-    `  if (cause && cause.name === "ReferenceError") {\n` +
-    `    return new ReferenceError('byteveil: host binding "' + name + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + cause.message);\n` +
-    `  }\n` +
-    `  return cause;\n` +
+    `function ${bridgeVar}(g, key, read, write) {\n` +
+    `  function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }\n` +
+    `  Object.defineProperty(g, key, {\n` +
+    `    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } ${tdzCheck("v")}return v; },\n` +
+    `    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } ${tdzCheck("cur")}if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },\n` +
+    `    configurable: true\n` +
+    `  });\n` +
     `}\n`;
   return `var ${globalsVar} = Object.create(globalThis);\n${helper}${lines.join("\n")}\n`;
 }

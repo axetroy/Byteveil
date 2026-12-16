@@ -168,7 +168,7 @@ export interface ObfuscateOptions {
   globalCode?: boolean;
   /**
    * 模块体虚拟化：保留所有顶层 `import` / `export` 声明，把其余顶层语句整体
-   * 包进一个虚拟函数。被导出的绑定由模块顶层的 `let` 持有，虚拟函数通过
+   * 包进一个虚拟函数。被导出的绑定由模块顶层的 `var` 持有，虚拟函数通过
    * {@link ObfuscateOptions.hostBindings} 桥接写入。
    *
    * 与 `functionName` / `bytecode` 互斥；要求 `sourceType: "module"`（默认）。
@@ -732,7 +732,7 @@ export function obfuscate(
         ? buildHostBridge(
             globalsVar,
             globalsNames,
-            reserveName("__bv_bridge_error", usedNames),
+            reserveName("__bv_bridge", usedNames),
             moduleBodyTdz,
           )
         : buildLegacyGlobalsInit(globalsVar, globalsNames);

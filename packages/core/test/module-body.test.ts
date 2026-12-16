@@ -349,10 +349,9 @@ export { VALUE, shadow };
     expect(rewritten).not.toMatch(/(?:^|\n)\s*(?:let|const)\s/);
 
     const { code } = obfuscate(src, { moduleBody: true, format: "module" });
-    expect(code).toContain("get: function () { var __bv_bridge_value;");
-    expect(code).toContain(
-      "set: function (__bv_value) { var __bv_bridge_current;",
-    );
+    expect(code).toContain("function __bv_bridge(g, key, read, write)");
+    expect(code).toContain("get: function () { var v;");
+    expect(code).toContain("set: function (v) { var cur;");
     expect(code).not.toMatch(/\b(?:let|const) __bv_/);
   });
 
@@ -666,14 +665,18 @@ export { typeofBefore, readBare, classBefore, classAfter };
 let __bv_bridge_value1 = 2;
 let __bv_bridge_current = 3;
 let __bv_bridge_current1 = 4;
+let __bv_value = 5;
+let __bv_bridge = 6;
 export function read() {
-  return [__bv_bridge_value, __bv_bridge_value1, __bv_bridge_current, __bv_bridge_current1];
+  return [__bv_bridge_value, __bv_bridge_value1, __bv_bridge_current, __bv_bridge_current1, __bv_value, __bv_bridge];
 }
 export function write(v) {
   __bv_bridge_value = v;
   __bv_bridge_value1 = v + 1;
   __bv_bridge_current = v + 2;
   __bv_bridge_current1 = v + 3;
+  __bv_value = v + 4;
+  __bv_bridge = v + 5;
   return read();
 }
 `;

@@ -482,31 +482,39 @@ export { values };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 桥接内部变量避开相近的绑定名 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var __bv_bridge_value = __bv_tdz, __bv_bridge_value1 = __bv_tdz, __bv_bridge_current = __bv_tdz, __bv_bridge_current1 = __bv_tdz, read, write;
-function __bv_init(__bv_name, __bv_value) {
-  if (__bv_name === "__bv_bridge_value") { __bv_bridge_value = __bv_value; return; }
-  if (__bv_name === "__bv_bridge_value1") { __bv_bridge_value1 = __bv_value; return; }
-  if (__bv_name === "__bv_bridge_current") { __bv_bridge_current = __bv_value; return; }
-  if (__bv_name === "__bv_bridge_current1") { __bv_bridge_current1 = __bv_value; return; }
+var __bv_bridge_value = __bv_tdz, __bv_bridge_value1 = __bv_tdz, __bv_bridge_current = __bv_tdz, __bv_bridge_current1 = __bv_tdz, __bv_value = __bv_tdz, __bv_bridge = __bv_tdz, read, write;
+function __bv_init(__bv_name, __bv_value1) {
+  if (__bv_name === "__bv_bridge_value") { __bv_bridge_value = __bv_value1; return; }
+  if (__bv_name === "__bv_bridge_value1") { __bv_bridge_value1 = __bv_value1; return; }
+  if (__bv_name === "__bv_bridge_current") { __bv_bridge_current = __bv_value1; return; }
+  if (__bv_name === "__bv_bridge_current1") { __bv_bridge_current1 = __bv_value1; return; }
+  if (__bv_name === "__bv_value") { __bv_value = __bv_value1; return; }
+  if (__bv_name === "__bv_bridge") { __bv_bridge = __bv_value1; return; }
 }
 function __bv_module() {
   read = function () {
-    return [__bv_bridge_value, __bv_bridge_value1, __bv_bridge_current, __bv_bridge_current1];
+    return [__bv_bridge_value, __bv_bridge_value1, __bv_bridge_current, __bv_bridge_current1, __bv_value, __bv_bridge];
   };
   write = function (v) {
     __bv_bridge_value = v;
     __bv_bridge_value1 = v + 1;
     __bv_bridge_current = v + 2;
     __bv_bridge_current1 = v + 3;
+    __bv_value = v + 4;
+    __bv_bridge = v + 5;
     return read();
   };
   __bv_init("__bv_bridge_value", 1);
   __bv_init("__bv_bridge_value1", 2);
   __bv_init("__bv_bridge_current", 3);
   __bv_init("__bv_bridge_current1", 4);
+  __bv_init("__bv_value", 5);
+  __bv_init("__bv_bridge", 6);
 }
 __bv_module();
 export { read, write };
+
+
 
 
 
@@ -1015,14 +1023,16 @@ export { a, b };
 exports[`模块体虚拟化 > 最终产物快照 1`] = `
 "/* byteveil:v1 */
 var __bv_globals = Object.create(globalThis);
-function __bv_bridge_error(name, cause) {
-  if (cause && cause.name === "ReferenceError") {
-    return new ReferenceError('byteveil: host binding "' + name + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + cause.message);
-  }
-  return cause;
+function __bv_bridge(g, key, read, write) {
+  function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }
+  Object.defineProperty(g, key, {
+    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } if (v === __bv_tdz) throw new ReferenceError("Cannot access '" + key + "' before initialization"); return v; },
+    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } if (cur === __bv_tdz) throw new ReferenceError("Cannot access '" + key + "' before initialization"); if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },
+    configurable: true
+  });
 }
-Object.defineProperty(__bv_globals, "VALUE", { get: function () { var __bv_bridge_value; try { __bv_bridge_value = VALUE; } catch (e) { throw __bv_bridge_error("VALUE", e); } if (__bv_bridge_value === __bv_tdz) throw new ReferenceError("Cannot access '" + "VALUE" + "' before initialization"); return __bv_bridge_value; }, set: function (__bv_value) { var __bv_bridge_current; try { __bv_bridge_current = VALUE; } catch (e) { throw __bv_bridge_error("VALUE", e); } if (__bv_bridge_current === __bv_tdz) throw new ReferenceError("Cannot access '" + "VALUE" + "' before initialization"); throw new TypeError("Assignment to constant variable."); }, configurable: true });
-Object.defineProperty(__bv_globals, "__bv_init", { get: function () { try { return __bv_init; } catch (e) { throw __bv_bridge_error("__bv_init", e); } }, set: function (__bv_value) { try { void __bv_init; __bv_init = __bv_value; } catch (e) { throw __bv_bridge_error("__bv_init", e); } }, configurable: true });
+__bv_bridge(__bv_globals, "VALUE", function () { return VALUE; }, null);
+__bv_bridge(__bv_globals, "__bv_init", function () { return __bv_init; }, function (__bv_value) { __bv_init = __bv_value; });
 var __bv_opts={globals:__bv_globals};
 var __byteveil=createRuntime("QlZCQwwAAAAAAAAABgkLX19idl9tb2R1bGUJCV9fYnZfaW5pdAkFVkFMVUUICgkFdG90YWwIAgEBAAADABcCAAACEQEBAgEDTAIEAhEBAQQRAi4FTAIETQ==", __bv_opts);
 

@@ -137,7 +137,7 @@ describe("byteveil CLI", () => {
     await runCli(["build", input, "--out", out]);
 
     const code = await readFile(out, "utf8");
-    expect(code).toContain('Object.defineProperty(__bv_globals, "factor"');
+    expect(code).toContain('__bv_bridge(__bv_globals, "factor"');
   });
 
   it("build 默认拒绝引用外层函数作用域绑定的目标", async () => {
