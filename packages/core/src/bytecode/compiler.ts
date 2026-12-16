@@ -547,15 +547,18 @@ function emitInstruction(
         instruction.depth,
         requireSlot(slotOf, instruction.binding),
         requireSlot(slotOf, instruction.source),
+        instruction.operator,
       );
       return;
-    case "accum-up-up":
+    case "accum-up-up": {
       builder.accumUpvalueUp(
         instruction.depth,
         requireSlot(slotOf, instruction.binding),
         requireSlot(slotOf, instruction.source),
+        instruction.operator,
       );
       return;
+    }
     case "load-template-cache":
       builder.loadTemplateCache(instruction.site);
       return;

@@ -285,6 +285,7 @@ function remapInstruction(
         depth: instruction.depth,
         binding: mapBinding(instruction.binding),
         source: mapBinding(instruction.source),
+        operator: instruction.operator,
       };
     case "accum-up-up":
       return {
@@ -292,6 +293,7 @@ function remapInstruction(
         depth: instruction.depth,
         binding: mapBinding(instruction.binding),
         source: mapBinding(instruction.source),
+        operator: instruction.operator,
       };
     case "sub-locals":
       return {

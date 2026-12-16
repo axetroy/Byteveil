@@ -94,6 +94,24 @@ const PROP_ACCUM_LOCAL_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
   "%": OP.MOD_PROP_ACCUMULATE_LOCAL,
 };
 
+/** 上值复合赋值（局部操作数）：操作符 → 对应 opcode 的映射。 */
+const UPVALUE_LOCAL_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
+  "+": OP.ADD_ACCUMULATE_UPVALUE_LOCAL,
+  "-": OP.SUB_ACCUMULATE_UPVALUE_LOCAL,
+  "*": OP.MUL_ACCUMULATE_UPVALUE_LOCAL,
+  "/": OP.DIV_ACCUMULATE_UPVALUE_LOCAL,
+  "%": OP.MOD_ACCUMULATE_UPVALUE_LOCAL,
+};
+
+/** 上值间复合赋值：操作符 → 对应 opcode 的映射。 */
+const UPVALUE_UPVALUE_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
+  "+": OP.ADD_ACCUMULATE_UPVALUE_UPVALUE,
+  "-": OP.SUB_ACCUMULATE_UPVALUE_UPVALUE,
+  "*": OP.MUL_ACCUMULATE_UPVALUE_UPVALUE,
+  "/": OP.DIV_ACCUMULATE_UPVALUE_UPVALUE,
+  "%": OP.MOD_ACCUMULATE_UPVALUE_UPVALUE,
+};
+
 export class BytecodeBuilder {
   private readonly constants: Constant[] = [];
   private readonly constantKeys = new Map<string, number>();
@@ -502,16 +520,28 @@ export class BytecodeBuilder {
     return this;
   }
   /** 上值累加：`upvalue[depth][binding] += local`（depth + 上值槽 + 局部槽）。 */
-  accumUpvalueLocal(depth: number, binding: number, source: number): this {
-    this.emit(OP.ADD_ACCUMULATE_UPVALUE_LOCAL);
+  accumUpvalueLocal(
+    depth: number,
+    binding: number,
+    source: number,
+    op: "+" | "-" | "*" | "/" | "%" = "+",
+  ): this {
+    const opcode = UPVALUE_LOCAL_OPCODE[op];
+    this.emit(opcode);
     this.emitOperand(depth);
     this.emitOperand(binding);
     this.emitOperand(source);
     return this;
   }
-  /** 上值间累加：`upvalue[depth][binding] += upvalue[depth][source]`。 */
-  accumUpvalueUp(depth: number, binding: number, source: number): this {
-    this.emit(OP.ADD_ACCUMULATE_UPVALUE_UPVALUE);
+  /** 上值间复合赋值：`upvalue[depth][binding] op= upvalue[depth][source]`。 */
+  accumUpvalueUp(
+    depth: number,
+    binding: number,
+    source: number,
+    op: "+" | "-" | "*" | "/" | "%" = "+",
+  ): this {
+    const opcode = UPVALUE_UPVALUE_OPCODE[op];
+    this.emit(opcode);
     this.emitOperand(depth);
     this.emitOperand(binding);
     this.emitOperand(source);

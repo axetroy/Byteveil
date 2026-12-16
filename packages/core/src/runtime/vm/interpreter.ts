@@ -2452,6 +2452,108 @@ function incCmpLocalsProp(
 }
 
 /**
+ * 上值复合赋值辅助（局部操作数）：`up = up op local`。
+ */
+function upvalueAccumulateLocal(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  op: (a: number, b: number) => number,
+): void {
+  let depth: number, bindingIdx: number, sourceIdx: number;
+  if (r.operandWidth === 2) {
+    const posa = r.pos;
+    r.pos = posa + 2;
+    depth = r.bytes[posa]! | (r.bytes[posa + 1]! << 8);
+    const posb = r.pos;
+    r.pos = posb + 2;
+    bindingIdx = r.bytes[posb]! | (r.bytes[posb + 1]! << 8);
+    const posc = r.pos;
+    r.pos = posc + 2;
+    sourceIdx = r.bytes[posc]! | (r.bytes[posc + 1]! << 8);
+  } else {
+    depth = r.readOperand();
+    bindingIdx = r.readOperand();
+    sourceIdx = r.readOperand();
+  }
+  const upCell = resolveCell(frame, depth, bindingIdx);
+  const srcCell = frame.environment[sourceIdx]!;
+  if (!upCell.initialized || !srcCell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const next = op(upCell.value as number, srcCell.value as number);
+  if (upCell.constant === true) {
+    throw new TypeError("Assignment to constant variable");
+  }
+  if (upCell.fnNameBinding === true) {
+    if (frame.strict) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    return;
+  }
+  if (upCell.tdz === true && !upCell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  upCell.value = next;
+  upCell.initialized = true;
+}
+
+/**
+ * 上值复合赋值辅助（上值操作数）：`up = up op src`（同一深度）。
+ */
+function upvalueAccumulateUpvalue(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  op: (a: number, b: number) => number,
+): void {
+  let depth: number, bindingIdx: number, sourceIdx: number;
+  if (r.operandWidth === 2) {
+    const posa = r.pos;
+    r.pos = posa + 2;
+    depth = r.bytes[posa]! | (r.bytes[posa + 1]! << 8);
+    const posb = r.pos;
+    r.pos = posb + 2;
+    bindingIdx = r.bytes[posb]! | (r.bytes[posb + 1]! << 8);
+    const posc = r.pos;
+    r.pos = posc + 2;
+    sourceIdx = r.bytes[posc]! | (r.bytes[posc + 1]! << 8);
+  } else {
+    depth = r.readOperand();
+    bindingIdx = r.readOperand();
+    sourceIdx = r.readOperand();
+  }
+  const upCell = resolveCell(frame, depth, bindingIdx);
+  const srcCell = resolveCell(frame, depth, sourceIdx);
+  if (!upCell.initialized || !srcCell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const next = op(upCell.value as number, srcCell.value as number);
+  if (upCell.constant === true) {
+    throw new TypeError("Assignment to constant variable");
+  }
+  if (upCell.fnNameBinding === true) {
+    if (frame.strict) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    return;
+  }
+  if (upCell.tdz === true && !upCell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  upCell.value = next;
+  upCell.initialized = true;
+}
+
+/**
  * 执行一段字节码，直到结束或挂起。
  *
  * 返回 true 表示整个 VM 已结束（结果在 vm.returnValue）；false 表示挂起，
@@ -3230,6 +3332,46 @@ function step(vm: ExecState): boolean {
             keyIdx247,
             false,
           );
+          break;
+        }
+        case 248: {
+          // SUB_ACCUMULATE_UPVALUE_LOCAL：up = up - local。
+          upvalueAccumulateLocal(frame, r, module, (a, b) => a - b);
+          break;
+        }
+        case 249: {
+          // MUL_ACCUMULATE_UPVALUE_LOCAL：up = up * local。
+          upvalueAccumulateLocal(frame, r, module, (a, b) => a * b);
+          break;
+        }
+        case 250: {
+          // DIV_ACCUMULATE_UPVALUE_LOCAL：up = up / local。
+          upvalueAccumulateLocal(frame, r, module, (a, b) => a / b);
+          break;
+        }
+        case 251: {
+          // MOD_ACCUMULATE_UPVALUE_LOCAL：up = up % local。
+          upvalueAccumulateLocal(frame, r, module, (a, b) => a % b);
+          break;
+        }
+        case 252: {
+          // SUB_ACCUMULATE_UPVALUE_UPVALUE：up = up - src。
+          upvalueAccumulateUpvalue(frame, r, module, (a, b) => a - b);
+          break;
+        }
+        case 253: {
+          // MUL_ACCUMULATE_UPVALUE_UPVALUE：up = up * src。
+          upvalueAccumulateUpvalue(frame, r, module, (a, b) => a * b);
+          break;
+        }
+        case 254: {
+          // DIV_ACCUMULATE_UPVALUE_UPVALUE：up = up / src。
+          upvalueAccumulateUpvalue(frame, r, module, (a, b) => a / b);
+          break;
+        }
+        case 255: {
+          // MOD_ACCUMULATE_UPVALUE_UPVALUE：up = up % src。
+          upvalueAccumulateUpvalue(frame, r, module, (a, b) => a % b);
           break;
         }
         case 197: {

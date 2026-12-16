@@ -558,6 +558,39 @@ export const OP = {
   INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT: 246,
   INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP: 247,
   /**
+   * 上值复合赋值（减）：`[op][depth][binding][local]`，把
+   * `LOAD_UPVALUE d b; LOAD_LOCAL v; BINARY -; STORE_UPVALUE d b` 合成一条。
+   */
+  SUB_ACCUMULATE_UPVALUE_LOCAL: 248,
+  /**
+   * 上值复合赋值（乘）：`[op][depth][binding][local]`。
+   */
+  MUL_ACCUMULATE_UPVALUE_LOCAL: 249,
+  /**
+   * 上值复合赋值（除）：`[op][depth][binding][local]`。
+   */
+  DIV_ACCUMULATE_UPVALUE_LOCAL: 250,
+  /**
+   * 上值复合赋值（模）：`[op][depth][binding][local]`。
+   */
+  MOD_ACCUMULATE_UPVALUE_LOCAL: 251,
+  /**
+   * 上值间复合赋值（减）：`[op][depth][binding][source]`，两个上值同一深度。
+   */
+  SUB_ACCUMULATE_UPVALUE_UPVALUE: 252,
+  /**
+   * 上值间复合赋值（乘）：`[op][depth][binding][source]`。
+   */
+  MUL_ACCUMULATE_UPVALUE_UPVALUE: 253,
+  /**
+   * 上值间复合赋值（除）：`[op][depth][binding][source]`。
+   */
+  DIV_ACCUMULATE_UPVALUE_UPVALUE: 254,
+  /**
+   * 上值间复合赋值（模）：`[op][depth][binding][source]`。
+   */
+  MOD_ACCUMULATE_UPVALUE_UPVALUE: 255,
+  /**
    * 索引元素累加乘法：`[op][target][first][second]`，把
    * `LOAD_LOCAL_PAIR t f; LOAD_LOCAL s; BINARY *; BINARY +; STORE_LOCAL t`
    * 合成一条。即 `t = t + f * s`（matMul 等内环的固定形状）。

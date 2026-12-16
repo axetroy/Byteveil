@@ -453,18 +453,20 @@ export type IRInstruction =
       readonly depth: number;
       readonly binding: BindingId;
       readonly source: BindingId;
+      readonly operator: "+" | "-" | "*" | "/" | "%";
     }
   /**
-   * 上值间累加 `+=`：两个上值在同一深度，`target = target + source`，无栈效应。
+   * 上值间复合赋值：两个上值在同一深度，`target = target op source`，无栈效应。
    *
-   * 由 `load-up d b; load-up d s; binary +; store-up d b` 融合而来
-   * （闭包内 `total += local` 的固定形状）。深度不同时不融合。
+   * 由 `load-up d b; load-up d s; binary op; store-up d b` 融合而来
+   * （闭包内 `total op= local` 的固定形状）。深度不同时不融合。
    */
   | {
       readonly op: "accum-up-up";
       readonly depth: number;
       readonly binding: BindingId;
       readonly source: BindingId;
+      readonly operator: "+" | "-" | "*" | "/" | "%";
     }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
