@@ -7,7 +7,9 @@
  * 加载 loader，而包本身是 ESM。
  *
  * loader 选项由 `ByteveilWebpackPlugin` 写入（已收敛为 `ObfuscateOptions`），
- * 默认 `selection: "annotated"`、`format: "module"`；未标注的模块原样透传。
+ * 默认 `format: "module"`；命中 `include` 或带 `@virtualize-file` 时
+ * 整文件虚拟化，只带函数级 `@virtualize` 时只虚拟化那些函数，未标注的模块
+ * 原样透传。
  * 规则以 `enforce: "post"` 注册，因此在 babel / ts-loader 等普通 loader 之后
  * 执行，拿到的是转译完成的 ESM 源码。
  */

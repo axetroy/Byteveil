@@ -26,12 +26,20 @@ export function buildLegacyGlobalsInit(
   return `var ${globalsVar} = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
+/** 需要模拟 TDZ 的顶层词法绑定信息。 */
+export interface HostBridgeTdz {
+  readonly sentinelVar: string;
+  readonly names: ReadonlySet<string>;
+  readonly constNames: ReadonlySet<string>;
+}
+
 /**
  * 生成宿主绑定的活桥接：每个名字一个 accessor，读写直达宿主作用域里的原绑定。
  *
  * 必须是 accessor，不能是取值拷贝：拷贝会让 `let` 的后续写入与 `import` 的活绑定
- * 全部失效。accessor 与绑定同处一个作用域，因此 TDZ、`const` / `import` 的写入报错
- * 都由宿主引擎给出，与原生一致，不需要在 VM 里模拟。
+ * 全部失效。普通绑定的 `const` / `import` 写入报错由宿主引擎给出；模块体虚拟化中
+ * 被提升到 `let` 的顶层词法绑定使用哨兵值，通过 {@link HostBridgeTdz} 在读写时
+ * 恢复 TDZ 的 ReferenceError。
  *
  * 两边都包一层 try：产物被搬到别的作用域后，绑定名在 accessor 里就变成未解析名，
  * 原生只会抛一句「K is not defined」，看不出是桥接失效。`errorVar` 把这种情况换成
@@ -42,14 +50,38 @@ export function buildHostBridge(
   globalsVar: string,
   names: readonly string[],
   errorVar: string,
+  tdz?: HostBridgeTdz,
 ): string {
   if (names.length === 0) return "";
   const lines = names.map((name) => {
     const key = JSON.stringify(name);
+    // setter 参数与 accessor 局部变量只需避开当前这一个被桥接的绑定名：
+    // 每个 accessor 只引用自己的 name，同名会遮蔽它。
+    const valueParam = name === "__bv_value" ? "__bv_value1" : "__bv_value";
+    const localValue =
+      name === "__bv_bridge_value" ? "__bv_bridge_value1" : "__bv_bridge_value";
+    const localCurrent =
+      name === "__bv_bridge_current"
+        ? "__bv_bridge_current1"
+        : "__bv_bridge_current";
+    if (tdz?.names.has(name)) {
+      return (
+        `Object.defineProperty(${globalsVar}, ${key}, ` +
+        `{ get: function () { let ${localValue}; try { ${localValue} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
+        `if (${localValue} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + ${key} + "' before initialization"); return ${localValue}; }, ` +
+        `set: function (${valueParam}) { let ${localCurrent}; try { ${localCurrent} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
+        `if (${localCurrent} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + ${key} + "' before initialization"); ` +
+        (tdz.constNames.has(name)
+          ? `throw new TypeError("Assignment to constant variable."); `
+          : `try { ${name} = ${valueParam}; } catch (e) { throw ${errorVar}(${key}, e); } `) +
+        `}, ` +
+        `configurable: true });`
+      );
+    }
     return (
       `Object.defineProperty(${globalsVar}, ${key}, ` +
       `{ get: function () { try { return ${name}; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
-      `set: function (v) { try { void ${name}; ${name} = v; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
+      `set: function (${valueParam}) { try { void ${name}; ${name} = ${valueParam}; } catch (e) { throw ${errorVar}(${key}, e); } }, ` +
       `configurable: true });`
     );
   });

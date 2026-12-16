@@ -41,6 +41,13 @@ describe("resolveDirective", () => {
     }
   });
 
+  it("ignores the file-level @virtualize-file directive", () => {
+    const { fn, comments, source } = firstFunction(
+      "/* @virtualize-file */\nfunction add(a, b) { return a + b; }",
+    );
+    expect(resolveDirective(fn, comments, source)).toBeNull();
+  });
+
   it("returns null when no directive is present", () => {
     const { fn, comments, source } = firstFunction(
       "function add(a, b) { return a; }",

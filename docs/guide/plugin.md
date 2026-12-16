@@ -56,26 +56,42 @@ export default {
 
 Webpack 插件会自动注册 `@byteveil/plugin/loader`，在模块进入依赖图之前完成虚拟化，因此注入的运行时 import 会被 webpack 正常解析并打包。源模块应为 ES 模块；CommonJS 模块请先转换为 ESM。
 
-## 匹配文件
+## 文件选择
 
-默认包含 `.js` / `.mjs`，并排除 `node_modules`。可以覆盖：
+插件默认**不配置 `include`，没有标注的文件不会被处理**。处理顺序如下：
+
+1. 先看文件是否命中显式配置的 `include`。命中就**整个文件虚拟化**，不需要再写任何注释。
+2. 没有命中文件时，看文件内的标注：
+   - `/* @virtualize-file */`：整个文件虚拟化，默认只对 `.js` / `.mjs` 生效（`node_modules` 仍被排除）。
+   - `/* @virtualize */`：只虚拟化紧邻该注释的函数，其余函数保持原生。
+   - 没有任何标注：文件原样透传。
 
 ```ts
 byteveilPlugin({
   include: [/\.js$/],
   exclude: [/node_modules/, /vendor/],
-  // 或完全自定义
-  test: (id) => id.endsWith(".protected.js"),
 });
 ```
 
-匹配前会剥离查询串，因此 Vite 的 `?v=` / `?t=` / `?import` 仍能正常处理；`?raw` / `?url` / `?worker` / `?inline` 以及 commonjs 代理（`?commonjs-proxy`）不是可编译的 JS，直接跳过。自定义 `test` 同样不会拿到 Rollup 的 `\0` 虚拟模块与资源查询模块。运行时自身带 `/* byteveil:runtime */` 标记，插件在 `transform` 里按标记跳过，不靠安装路径推断。
+匹配前会剥离查询串，因此 Vite 的 `?v=` / `?t=` / `?import` 仍能正常处理；`?raw` / `?url` / `?worker` / `?inline` 以及 commonjs 代理（`?commonjs-proxy`）不是可编译的 JS，直接跳过。Rollup 的 `\0` 虚拟模块与资源查询模块始终不处理。运行时自身带 `/* byteveil:runtime */` 标记，插件在 `transform` 里按标记跳过，不靠安装路径推断。
 
 ## 虚拟化范围
 
-插件默认 `selection: "annotated"`：**只虚拟化被 `@virtualize` 标注的函数**。没有标注的模块原样透传，不会进入编译流程；同一模块里未被标注的函数也保持原生实现。
+插件不再提供 `selection` 选项。选中方式决定虚拟化范围：
 
 ```js
+// 文件级标注：整个文件进入虚拟化（moduleBody 模式）
+/* @virtualize-file */
+export function verify(token) {
+  return token.length === 32;
+}
+export function helper(value) {
+  return value * 2; // 也会被虚拟化
+}
+```
+
+```js
+// 函数级标注：只虚拟化被标注的函数
 /* @virtualize */ // ← 只有这个函数会被虚拟化
 export function verify(token) {
   return token.length === 32;
@@ -86,11 +102,7 @@ export function helper(value) {
 }
 ```
 
-需要恢复编译器的「无标注时全量候选」行为时，显式设置 `selection: "auto"`：
-
-```ts
-byteveilPlugin({ selection: "auto" });
-```
+文件级指令和函数级指令含义不同：`@virtualize-file` 虚拟化整个文件，`@virtualize` 只选择函数，不会让没有文件级指令的普通文件进入整文件模式。
 
 ## 运行时注入
 
@@ -98,21 +110,20 @@ byteveilPlugin({ selection: "auto" });
 
 ## 选项与默认值
 
-| 选项                              | 默认值                    | 说明                                                                 |
-| --------------------------------- | ------------------------- | -------------------------------------------------------------------- |
-| `selection`                       | `"annotated"`             | 只虚拟化 `@virtualize` 标注的函数；`"auto"` 恢复「无标注即全量候选」 |
-| `format`                          | `"module"`                | 只支持 `"module"`，传其它值直接报错                                  |
-| `sourceType`                      | `"module"`                | 源模块按 ES 模块解析                                                 |
-| `ecmaVersion`                     | `"latest"`                | 跟随内置 acorn 支持的最高版本                                        |
-| `fallback`                        | `"error"`                 | 标注了但编译失败会中断构建；`"native"` 保留原生实现                  |
-| `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定                       |
-| `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                               |
-| `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                        |
-| `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                                   |
-| `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                             |
-| `include`                         | `[/\.(m?js)$/]`           | 参与虚拟化的模块 id                                                  |
-| `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                        |
-| `test`                            | `undefined`               | 自定义匹配函数，设置后忽略 `include` / `exclude`                     |
+| 选项                              | 默认值                    | 说明                                                         |
+| --------------------------------- | ------------------------- | ------------------------------------------------------------ |
+| `format`                          | `"module"`                | 只支持 `"module"`，传其它值直接报错                          |
+| `sourceType`                      | `"module"`                | 源模块按 ES 模块解析                                         |
+| `ecmaVersion`                     | `"latest"`                | 跟随内置 acorn 支持的最高版本                                |
+| `fallback`                        | `"error"`                 | 标注了但编译失败会中断构建；`"native"` 保留原生实现          |
+| `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定               |
+| `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                       |
+| `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                |
+| `moduleBody`                      | `false`                   | 显式整模块虚拟化；命中文件或文件级指令本来就按整模块处理     |
+| `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                           |
+| `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                     |
+| `include`                         | `undefined`               | 显式参与虚拟化的模块 id 正则；命中即整文件虚拟化，不依赖注释 |
+| `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                |
 
 `runtime`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：插件固定把运行时写成 `import`，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
 
@@ -127,10 +138,11 @@ byteveilPlugin({ selection: "auto" });
 
 ## 注意
 
-- 插件默认 `selection: "annotated"`：只虚拟化被 `@virtualize` 标注的函数，未标注的模块不会被改写。若确需在无标注时全量候选，显式设置 `selection: "auto"`。
+- 插件默认不处理没有标注的文件：命中 `include` 或带文件级 `/* @virtualize-file */` 时整文件虚拟化；只有函数级 `/* @virtualize */` 时只虚拟化被标注的函数。`selection` 和 `test` 选项已移除。
 - 只支持 `format: "module"`（默认），传入 `"iife"` 会直接报错：打包器需要保留顶层 `import` / `export`。
 - 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
 - 编译诊断会转成打包器 warning（`BYV101` 回退原生、`BYV102` 无候选），不会被静默丢弃；编译失败的错误信息包含模块路径。
+- 插件在转译之后运行。如果前置转译器（如 babel、ts-loader 或 esbuild 配置）剥离了注释，`@virtualize-file` 和 `@virtualize` 都会丢失，文件会被跳过。请让前置转译保留注释，或改用显式 `include`（必要时配合 `functionName` / `moduleBody`）。
 - 被标注函数引用模块顶层绑定时，插件生成 getter / setter 桥接（`hostBindings`，默认 `"bridge"`）。因此产物必须与这些声明留在同一模块作用域，拆 chunk 或提升声明会让桥接失效。引用外层函数里的局部变量时无法桥接，构建直接失败（`BYV108`；`fallback: "native"` 时保留原生）。
 - 已由插件改写过的模块会被识别并跳过，重复注册插件也不会二次虚拟化。
 - 模块若自带 `createRuntime` 绑定，插件无法注入运行时并会直接报错，请改名后再接入。

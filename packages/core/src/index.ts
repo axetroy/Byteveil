@@ -102,3 +102,8 @@ export type {
   ObfuscateResult,
   RuntimeOutput,
 } from "./obfuscate.js";
+export { rewriteModuleBody } from "./obfuscate/module-body.js";
+export type {
+  ModuleBodyRewriteOptions,
+  ModuleBodyRewriteResult,
+} from "./obfuscate/module-body.js";

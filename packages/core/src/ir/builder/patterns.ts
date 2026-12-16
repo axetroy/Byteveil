@@ -130,9 +130,9 @@ export abstract class PatternBuilder extends BuilderBase {
           const assignBlock = this.newBlock();
           const endBlock = this.newBlock();
           this.emit({ op: "store-local", binding: value });
-          this.emit({ op: "push-const", value: pattern.name });
-          this.emit({ op: "load-global", name: "globalThis" });
-          this.emit({ op: "binary", operator: "in" });
+          // 与普通赋值一致，用 resolve-global 同时识别全局属性、入口函数与
+          // 宿主桥接（runtime globals / 宿主词法绑定）。
+          this.emit({ op: "resolve-global", name: pattern.name });
           this.terminate({
             op: "branch",
             then: assignBlock.id,

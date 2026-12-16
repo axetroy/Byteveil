@@ -59,3 +59,16 @@ it("Playground 示例都是可编译的纯 JavaScript", () => {
 
   expect(failures).toEqual([]);
 });
+
+it("整模块虚拟化示例可用 moduleBody 编译", () => {
+  const example = extractExamples().find((item) => item.name === "moduleBody");
+  expect(example, "找不到 moduleBody 示例").toBeDefined();
+  const { diagnostics } = obfuscate(example!.code, {
+    fallback: "native",
+    moduleBody: true,
+  });
+  const codes = diagnostics.map((d) => d.code);
+  expect(codes).toContain("BYV100");
+  expect(codes).not.toContain("BYV101");
+  expect(codes).not.toContain("BYV102");
+});

@@ -33,6 +33,7 @@ byteveil build src.js --function checksum
 | `-o, --out <file>`       | `byteveil.js`  | Output file                                                                                    |
 | `--format <format>`      | `module`       | `module` (inserts a runtime import) or `iife` (`createRuntime` is a free variable)             |
 | `--function <name>`      | all candidates | Virtualize only the named function                                                             |
+| `--module-body`          | off            | Keep `import` / `export` and virtualize the rest of the module body as a whole                 |
 | `--seed <n>`             | unset          | Seed for a reproducible physical opcode mapping                                                |
 | `--aggregate <mode>`     | `function`     | `module` shares one runtime and bytecode container across all targets in a file                |
 | `--host-bindings <mode>` | `bridge`       | Outer variables: `bridge` adds live accessors, `off` skips the bridge, `error` stops the build |

@@ -9,6 +9,7 @@ interface Labels {
   hostBindings: string;
   functionName: string;
   functionNamePlaceholder: string;
+  moduleBody: string;
   sourceType: string;
   format: string;
   compression: string;
@@ -27,6 +28,7 @@ interface Labels {
 interface Emits {
   (e: "update:seed", value: number): void;
   (e: "update:functionName", value: string): void;
+  (e: "update:moduleBody", value: boolean): void;
   (e: "update:selectedExample", value: string): void;
   (e: "update:sourceType", value: "module" | "script"): void;
   (e: "update:outputFormat", value: "iife" | "module"): void;
@@ -46,6 +48,7 @@ const props = defineProps<{
   labels: Labels;
   seed: number;
   functionName: string;
+  moduleBody: boolean;
   sourceType: "module" | "script";
   outputFormat: "iife" | "module";
   fallbackNative: boolean;
@@ -108,6 +111,7 @@ const selectedExampleLabel = computed(
         <input
           :value="functionName"
           type="text"
+          :disabled="moduleBody"
           :placeholder="labels.functionNamePlaceholder"
           @input="
             $emit(
@@ -121,6 +125,7 @@ const selectedExampleLabel = computed(
         <span>{{ labels.sourceType }}</span>
         <select
           :value="sourceType"
+          :disabled="moduleBody"
           @change="
             $emit(
               'update:sourceType',
@@ -136,6 +141,7 @@ const selectedExampleLabel = computed(
         <span>{{ labels.format }}</span>
         <select
           :value="outputFormat"
+          :disabled="moduleBody"
           @change="
             $emit(
               'update:outputFormat',
@@ -163,6 +169,19 @@ const selectedExampleLabel = computed(
           <option value="off">off</option>
           <option value="error">error</option>
         </select>
+      </label>
+      <label class="bv-pg-check">
+        <input
+          :checked="moduleBody"
+          type="checkbox"
+          @change="
+            $emit(
+              'update:moduleBody',
+              ($event.target as HTMLInputElement).checked,
+            )
+          "
+        />
+        <span>{{ labels.moduleBody }}</span>
       </label>
       <label class="bv-pg-check">
         <input
@@ -301,6 +320,12 @@ const selectedExampleLabel = computed(
 .bv-pg-field select {
   width: auto;
   cursor: pointer;
+}
+
+.bv-pg-field input:disabled,
+.bv-pg-field select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .bv-pg-check input {

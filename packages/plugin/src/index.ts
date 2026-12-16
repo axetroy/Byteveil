@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   createMatcher,
-  toObfuscateOptions,
+  toLoaderOptions,
   transformSource,
   type ByteveilPluginOptions,
 } from "./transform.js";
@@ -23,8 +23,8 @@ export type { ByteveilPluginOptions } from "./transform.js";
 /**
  * 创建 Vite / Rollup 插件，在 `transform` 阶段虚拟化模块。
  *
- * 只处理命中 {@link ByteveilPluginOptions.include} 且包含 `@virtualize` 的模块；
- * 默认 `selection: "annotated"`，未标注的函数保持原生实现。
+ * 默认不处理没有标注的文件：命中 `include` 或带文件级
+ * `@virtualize-file` 时整文件虚拟化；否则只虚拟化带 `@virtualize` 标注的函数。
  * 产物中的运行时 `import` 由插件让 core 写入，入口固定为完整运行时。
  *
  * 插件以 `enforce: "post"` 注册，`transform` 排在其他插件之后，确保拿到的是
@@ -43,8 +43,6 @@ export type { ByteveilPluginOptions } from "./transform.js";
  * ```
  */
 export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
-  const matches = createMatcher(options);
-
   return {
     name: "byteveil",
     /**
@@ -65,8 +63,6 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
      * 运行时上下文由 Rollup / Vite 提供，只会用到 `warn`。
      */
     transform(code: string, id: string): { code: string; map: null } | null {
-      if (!matches(id)) return null;
-
       const result = transformSource(code, options, id);
       if (!result) return null;
 
@@ -96,8 +92,8 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
  * Webpack 插件：自动注册 `@byteveil/plugin/loader`，在模块编译阶段完成虚拟化，
  * 使插件注入的运行时 `import` 能被 webpack 正常解析并打包。
  *
- * 匹配规则与 {@link byteveilPlugin} 相同（默认只处理 `.js` / `.mjs`、
- * 排除 `node_modules`，且只虚拟化 `@virtualize` 标注的函数）。
+ * 匹配规则与 {@link byteveilPlugin} 相同：命中 `include` 或带文件级
+ * `@virtualize-file` 时整文件虚拟化，否则只虚拟化 `@virtualize` 标注的函数。
  *
  * 注册的 module rule 带 `enforce: "post"`，在任何普通 loader（babel、
  * ts-loader 等）之后执行；前置 loader 需保持 ESM 输出，否则注入的运行时
@@ -138,7 +134,7 @@ export class ByteveilWebpackPlugin {
       // `modules: false`），否则注入的 import 会变成非法语法。
       enforce: "post",
       test: (resource: string) => matches(resource),
-      use: [{ loader, options: toObfuscateOptions(this.options) }],
+      use: [{ loader, options: toLoaderOptions(this.options) }],
     });
   }
 }

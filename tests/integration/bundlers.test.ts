@@ -19,7 +19,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ByteveilWebpackPlugin, byteveilPlugin } from "@byteveil/plugin";
 
 /** 同时覆盖核心算术与控制流、可选迭代器特性。 */
-const SOURCE = `/* @virtualize */
+const SOURCE = `/* @virtualize-file */
+/* @virtualize */
 function sumTo(n) {
   let total = 0;
   for (let i = 1; i <= n; i++) total += i;
@@ -182,6 +183,53 @@ describe("构建插件：真实打包器集成", () => {
     await expectVirtualized(join(outDir, "bundle.cjs"));
   });
 
+  it("Webpack：include 命中时无需注释也整文件虚拟化", async () => {
+    const dir = join(workDir, "webpack-include");
+    await mkdir(join(dir, "src"), { recursive: true });
+    const entry = join(dir, "src", "main.js");
+    // 没有任何标注：只靠 include 显式选中文件。
+    await writeFile(
+      entry,
+      `function sumTo(n) {
+  let total = 0;
+  for (let i = 1; i <= n; i++) total += i;
+  return total;
+}
+
+console.log(JSON.stringify({ sum: sumTo(100) }));
+`,
+    );
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ type: "module" }),
+    );
+
+    const outDir = join(dir, "dist");
+    await runWebpack({
+      mode: "development",
+      target: "node",
+      devtool: false,
+      resolve: { tsconfig: false },
+      entry,
+      output: { path: outDir, filename: "bundle.cjs", clean: true },
+      optimization: { minimize: false },
+      // webpack rule 只做路径预筛，loader 必须同时收到 include 才能知道
+      // 文件是被显式选中的，而不是仅有函数标注的默认候选。
+      plugins: [
+        new ByteveilWebpackPlugin({
+          seed: SEED,
+          include: [/main\.js$/],
+        }),
+      ],
+    });
+
+    const bundle = join(outDir, "bundle.cjs");
+    const code = await readFile(bundle, "utf8");
+    expect(code).toContain("function __bv_module");
+    expect(code).not.toContain("total += i");
+    expect(runBundle(bundle)).toEqual({ sum: 5050 });
+  });
+
   it("Webpack：Byteveil loader 在其他 loader 之后执行", async () => {
     const dir = join(workDir, "webpack-order");
     await mkdir(join(dir, "src"), { recursive: true });
@@ -189,7 +237,8 @@ describe("构建插件：真实打包器集成", () => {
     // 标注由前置 loader 注入：只有 Byteveil loader 后执行才看得到它。
     await writeFile(
       entry,
-      `/* NEED_ANNOTATION */
+      `/* @virtualize-file */
+/* NEED_ANNOTATION */
 function sumTo(n) {
   let total = 0;
   for (let i = 1; i <= n; i++) total += i;

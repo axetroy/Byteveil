@@ -10,7 +10,7 @@ function __bv_bridge_error(name, cause) {
   }
   return cause;
 }
-Object.defineProperty(__bv_globals, "helper", { get: function () { try { return helper; } catch (e) { throw __bv_bridge_error("helper", e); } }, set: function (v) { try { void helper; helper = v; } catch (e) { throw __bv_bridge_error("helper", e); } }, configurable: true });
+Object.defineProperty(__bv_globals, "helper", { get: function () { try { return helper; } catch (e) { throw __bv_bridge_error("helper", e); } }, set: function (__bv_value) { try { void helper; helper = __bv_value; } catch (e) { throw __bv_bridge_error("helper", e); } }, configurable: true });
 var __bv_opts={globals:__bv_globals};
 var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAwkBZgkGaGVscGVyCAIBAQEBBAAKQAAAAhEBBQBMAS4CTQ==", __bv_opts);
 
@@ -30,7 +30,7 @@ function __bv_bridge_error(name, cause) {
   }
   return cause;
 }
-Object.defineProperty(__bv_globals, "helper", { get: function () { try { return helper; } catch (e) { throw __bv_bridge_error("helper", e); } }, set: function (v) { try { void helper; helper = v; } catch (e) { throw __bv_bridge_error("helper", e); } }, configurable: true });
+Object.defineProperty(__bv_globals, "helper", { get: function () { try { return helper; } catch (e) { throw __bv_bridge_error("helper", e); } }, set: function (__bv_value) { try { void helper; helper = __bv_value; } catch (e) { throw __bv_bridge_error("helper", e); } }, configurable: true });
 var __bv_opts={globals:__bv_globals};
 var __byteveil=createRuntime("QlZCQwwAAAAAAAAAAgkBZgkGaGVscGVyAQEBAQQACEAAAAIRAQUATAFN", __bv_opts);
 

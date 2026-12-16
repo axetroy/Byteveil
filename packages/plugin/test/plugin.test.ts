@@ -11,6 +11,7 @@ import {
   type ByteveilPluginOptions,
 } from "../src/index.js";
 
+const FILE = "/* @virtualize-file */\n";
 const PLAIN = "/* @virtualize */ function f(a){ return a + 1; }";
 const ITER = "/* @virtualize */ function f(a){ return [...a]; }";
 const CLASS =
@@ -19,6 +20,8 @@ const BOTH =
   "/* @virtualize */ function f(a){ class A { #x = 1; } return [...a] && new A(); }";
 const METHODS =
   "/* @virtualize */ function f(){ return { m(){ return super.toString(); } }.m(); }";
+/** 没有任何标注和文件选择的模块。 */
+const NO_FILE = "function f(a){ return a + 1; }";
 
 describe("byteveil 插件：完整的运行时入口", () => {
   it("任何产物都只插入完整运行时", () => {
@@ -103,6 +106,19 @@ describe("byteveil 插件：完整的运行时入口", () => {
     expect(byteveilPlugin().transform(once, "/src/a.js")).toBeNull();
   });
 
+  it("文件级指令整模块虚拟化，moduleBody 选项也整模块处理", () => {
+    const source = `${FILE}export const a = 1;\nexport const b = a + 1;\n`;
+    const result = byteveilPlugin({ moduleBody: true }).transform(
+      source,
+      "/src/body.js",
+    );
+    expect(result?.code).toContain(
+      'import { createRuntime } from "byteveil/runtime"',
+    );
+    expect(result?.code).toContain("function __bv_module");
+    expect(result?.code).toContain("export { a, b }");
+  });
+
   it("显式 runtimeSpecifier 覆盖自动选择", () => {
     const result = byteveilPlugin({
       runtimeSpecifier: "custom/runtime",
@@ -126,26 +142,40 @@ describe("byteveil 插件：完整的运行时入口", () => {
   });
 });
 
-describe("byteveil 插件：默认只虚拟化 @virtualize 标注的函数", () => {
-  it("没有标注时不改写模块", () => {
-    const source = "export function add(a, b) { return a + b; }";
-    expect(byteveilPlugin().transform(source, "/src/plain.js")).toBeNull();
+describe("byteveil 插件：文件选择", () => {
+  it("没有标注也不命中文件时不改写模块", () => {
+    expect(byteveilPlugin().transform(NO_FILE, "/src/a.js")).toBeNull();
   });
 
-  it("未标注的箭头函数不会导致构建失败", () => {
-    const source = "export const mul = (a, b) => a * b;";
-    expect(byteveilPlugin().transform(source, "/src/arrow.js")).toBeNull();
-  });
-
-  it("只替换被标注的函数，其余保持原生", () => {
+  it("只有函数标注时只替换被标注的函数", () => {
     const source =
       "/* @virtualize */ function f(a) { return a + 1; }\n" +
       "function g(b) { return b * 2; }\n";
     const result = byteveilPlugin().transform(source, "/src/mixed.js");
 
-    expect(result?.code).toContain("function g(b) { return b * 2; }");
     expect(result?.code).toContain("createRuntime");
+    expect(result?.code).toContain("function g(b) { return b * 2; }");
     expect(result?.code).not.toContain("return a + 1;");
+    expect(result?.code).not.toContain("function __bv_module");
+  });
+
+  it("文件级指令整文件虚拟化，不管有没有函数标注", () => {
+    const source =
+      `${FILE}function f(a) { return a + 1; }\n` +
+      "function g(b) { return b * 2; }\n";
+    const result = byteveilPlugin().transform(source, "/src/whole.js");
+
+    expect(result?.code).toContain("createRuntime");
+    expect(result?.code).toContain("function __bv_module");
+    expect(result?.code).not.toContain("return a + 1;");
+    expect(result?.code).not.toContain("return b * 2;");
+  });
+});
+
+describe("byteveil 插件：函数级标注", () => {
+  it("未标注的箭头函数不会导致构建失败", () => {
+    const source = "export const mul = (a, b) => a * b;";
+    expect(byteveilPlugin().transform(source, "/src/arrow.js")).toBeNull();
   });
 
   it("未紧邻函数的标记不会触发改写", () => {
@@ -157,15 +187,6 @@ describe("byteveil 插件：默认只虚拟化 @virtualize 标注的函数", () 
   it("只有 @native 标注时保持原生", () => {
     const source = "/* @native */ function f(a) { return a + 1; }";
     expect(byteveilPlugin().transform(source, "/src/native.js")).toBeNull();
-  });
-
-  it("显式 selection: auto 可恢复全量候选", () => {
-    const source = "function f(a) { return a + 1; }";
-    const result = byteveilPlugin({ selection: "auto" }).transform(
-      source,
-      "/src/auto.js",
-    );
-    expect(result?.code).toContain("createRuntime");
   });
 });
 
@@ -265,53 +286,66 @@ describe("byteveil 插件：模块匹配", () => {
 
   it("应用侧另一份运行时同样被排除", () => {
     const id = "/p/node_modules/byteveil/dist/runtime-entry.js";
-    expect(
-      byteveilPlugin({ test: () => true }).transform(PLAIN, id),
-    ).toBeNull();
+    const plugin = byteveilPlugin({ include: [/runtime/], exclude: [] });
+    expect(plugin.transform(`${FILE}${NO_FILE}`, id)).toBeNull();
   });
 
   it("自定义 include / exclude 决定匹配", () => {
+    const included = byteveilPlugin({ include: [/\.ts$/] }).transform(
+      NO_FILE,
+      "/src/a.ts",
+    );
+    expect(included?.code).toContain("function __bv_module");
     expect(
-      byteveilPlugin({ include: [/\.ts$/] }).transform(PLAIN, "/src/a.ts"),
-    ).not.toBeNull();
-    expect(
-      byteveilPlugin({ include: [/\.ts$/] }).transform(PLAIN, "/src/a.js"),
+      byteveilPlugin({ include: [/\.ts$/] }).transform(NO_FILE, "/src/a.js"),
     ).toBeNull();
     expect(
-      byteveilPlugin({ exclude: [/vendor/] }).transform(PLAIN, "/vendor/a.js"),
+      byteveilPlugin({ exclude: [/vendor/] }).transform(
+        NO_FILE,
+        "/vendor/a.js",
+      ),
     ).toBeNull();
   });
 
-  it("自定义 test 仍受硬排除约束（虚拟模块 / 资源查询 / 运行时目录）", () => {
-    const seen: string[] = [];
-    const plugin = byteveilPlugin({
-      test: (id) => {
-        seen.push(id);
-        return true;
-      },
-    });
-    // 这三类必须始终跳过，自定义 test 不会被调用。
+  it("exclude 对文件级指令同样生效", () => {
+    expect(
+      byteveilPlugin({ exclude: [/vendor/] }).transform(
+        `${FILE}${NO_FILE}`,
+        "/vendor/a.js",
+      ),
+    ).toBeNull();
+  });
+
+  it("文件级指令让默认候选整文件虚拟化，不要求显式 include", () => {
+    const source = `${FILE}${NO_FILE}`;
+    const result = byteveilPlugin().transform(source, "/src/a.js");
+    expect(result?.code).toContain("function __bv_module");
+    expect(
+      byteveilPlugin().transform(`${FILE}${NO_FILE}`, "/src/a.mjs"),
+    ).not.toBeNull();
+  });
+
+  it("文件级指令只适用于默认候选扩展名", () => {
+    expect(
+      byteveilPlugin().transform(`${FILE}${NO_FILE}`, "/src/a.ts"),
+    ).toBeNull();
+    expect(
+      byteveilPlugin().transform(`${FILE}${NO_FILE}`, "/src/a.cjs"),
+    ).toBeNull();
+  });
+
+  it("硬排除优先于 include（虚拟模块 / 资源查询 / 运行时目录）", () => {
+    const plugin = byteveilPlugin({ include: [/./], exclude: [] });
     expect(plugin.transform(PLAIN, "\0virtual.js")).toBeNull();
     expect(plugin.transform(PLAIN, "/src/a.js?raw")).toBeNull();
     expect(
       plugin.transform(PLAIN, "/app/node_modules/byteveil/dist/runtime.js"),
     ).toBeNull();
-    expect(seen).toEqual([]);
-    // 其余路径交给自定义 test。
-    expect(plugin.transform(PLAIN, "/src/a.js")).not.toBeNull();
-    expect(seen).toEqual(["/src/a.js"]);
   });
 
-  it("自定义 test 收到剥离查询串后的路径", () => {
-    const seen: string[] = [];
-    const plugin = byteveilPlugin({
-      test: (id) => {
-        seen.push(id);
-        return true;
-      },
-    });
-    plugin.transform(PLAIN, "/src/a.js?v=1712");
-    expect(seen).toEqual(["/src/a.js"]);
+  it("include 匹配前剥离查询串", () => {
+    const plugin = byteveilPlugin({ include: [/\.ts$/] });
+    expect(plugin.transform(NO_FILE, "/src/a.ts?v=1712")).not.toBeNull();
   });
 
   it("更多非源码资源查询同样跳过", () => {
@@ -412,7 +446,7 @@ describe("byteveil 插件：配置类型", () => {
     const bytecode: ByteveilPluginOptions = { bytecode: new Uint8Array() };
 
     // 有效字段仍然可用。
-    const valid: ByteveilPluginOptions = { seed: 1, selection: "annotated" };
+    const valid: ByteveilPluginOptions = { seed: 1, moduleBody: true };
 
     expect([inline, bytecode, valid]).toHaveLength(3);
     expect(valid.seed).toBe(1);
@@ -434,7 +468,8 @@ describe("ByteveilWebpackPlugin", () => {
     const compiler: { options: { module?: { rules: unknown[] } } } = {
       options: {},
     };
-    new ByteveilWebpackPlugin({ seed: 1 }).apply(compiler as never);
+    const include = [/\.ts$/];
+    new ByteveilWebpackPlugin({ seed: 1, include }).apply(compiler as never);
 
     const rules = compiler.options.module?.rules as {
       enforce: string;
@@ -445,14 +480,16 @@ describe("ByteveilWebpackPlugin", () => {
     expect(rules[0]!.enforce).toBe("post");
     expect(typeof rules[0]!.test).toBe("function");
     expect(rules[0]!.test("/src/a.js")).toBe(true);
+    expect(rules[0]!.test("/src/a.ts")).toBe(true);
     expect(rules[0]!.test("/app/node_modules/x/a.js")).toBe(false);
     const use = rules[0]!.use[0]!;
     expect(use.loader).toContain("loader.cjs");
-    // loader 收到的是收敛后的 obfuscate 选项（默认 annotated / module）。
+    // loader 收到的是收敛后的 obfuscate 选项（默认 module）和路径选择配置。
     expect(use.options).toMatchObject({
-      selection: "annotated",
       format: "module",
       seed: 1,
+      include,
     });
+    expect(use.options).not.toHaveProperty("selection");
   });
 });

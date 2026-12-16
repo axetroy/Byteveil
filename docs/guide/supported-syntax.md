@@ -212,6 +212,7 @@
 ## 16. 备注
 
 - **宿主绑定桥接**：虚拟化函数引用到的模块顶层绑定会生成 getter / setter（`hostBindings: "bridge"`，默认），读写直达原绑定，`const` / `import` 的写入仍抛 `TypeError`。代价是产物必须与这些声明留在同一模块作用域，打包器拆 chunk 或提升声明后桥接会失效：运行期抛 `ReferenceError`，消息里带 `host binding "名字" is unreachable from the bridge`，能直接看出是桥接失效（写入路径也不会静默创建全局属性）。引用外层函数局部变量时无法桥接（每次调用都有自己的绑定），构建期报 `BYV108`；`hostBindings: "off"` 退回旧行为，只发 `BYV107` 警告。
+- **模块体虚拟化（`moduleBody`）**：保留 `import` / `export` 子句，其余顶层语句（含导出声明与默认导出）整体进入虚拟函数；顶层 `await` / `arguments` / `yield` 以及声明之后能被静态识别的 `const` 写入会在构建期拒绝。顶层 `let` / `const` / `class` 由模块顶层 `let` 承接，通过哨兵值与宿主桥接保留 TDZ：声明前读取或写入抛 `ReferenceError`，声明后写入 `const` 抛 `TypeError`；初始化器中的闭包捕获的是宿主活绑定。
 - 本矩阵随实现更新；新增语法支持前，需先定义语义、实现编译 + Runtime、补差分测试并更新本文件。
 - 未列出的语法默认视为**不支持**。
 - 完整架构见 [架构概览](/guide/architecture) 与 [DESIGN.md](https://github.com/axetroy/Byteveil/blob/main/DESIGN.md)。

@@ -32,8 +32,10 @@ import {
   analyzeHostScopes,
   buildHostBridge,
   buildLegacyGlobalsInit,
+  type HostBridgeTdz,
 } from "./obfuscate/host-bindings.js";
 import { reserveName } from "./obfuscate/naming.js";
+import { rewriteModuleBody } from "./obfuscate/module-body.js";
 import { serialize } from "./bytecode/serializer.js";
 import { decode } from "./bytecode/decoder.js";
 import type { BytecodeModule } from "./bytecode/container.js";
@@ -164,6 +166,16 @@ export interface ObfuscateOptions {
    * @default false
    */
   globalCode?: boolean;
+  /**
+   * 模块体虚拟化：保留所有顶层 `import` / `export` 声明，把其余顶层语句整体
+   * 包进一个虚拟函数。被导出的绑定由模块顶层的 `let` 持有，虚拟函数通过
+   * {@link ObfuscateOptions.hostBindings} 桥接写入。
+   *
+   * 与 `functionName` / `bytecode` 互斥；要求 `sourceType: "module"`（默认）。
+   * 顶层 `await` / `arguments` / `yield` 会在构建期被拒绝。
+   * @default false
+   */
+  moduleBody?: boolean;
   /**
    * 产物聚合粒度。`"module"` 会把同一文件里的多个目标编进**同一个模块**：
    * 共享一份常量池、一张函数表与一个运行时实例（`createRuntime` 只调用一次）。
@@ -407,6 +419,35 @@ export function obfuscate(
     );
   }
 
+  let targetName = options.functionName;
+  let moduleBodyTdz: HostBridgeTdz | undefined;
+  if (options.moduleBody === true) {
+    if (options.bytecode !== undefined) {
+      throw new Error("byteveil: moduleBody cannot be combined with bytecode");
+    }
+    if (options.functionName !== undefined) {
+      throw new Error(
+        "byteveil: moduleBody cannot be combined with functionName",
+      );
+    }
+    if ((options.sourceType ?? "module") !== "module") {
+      throw new Error('byteveil: moduleBody requires sourceType "module"');
+    }
+    const rewritten = rewriteModuleBody(source, {
+      sourceType: options.sourceType,
+      ecmaVersion: options.ecmaVersion,
+    });
+    source = rewritten.code;
+    targetName = rewritten.functionName;
+    moduleBodyTdz = rewritten.tdz
+      ? {
+          sentinelVar: rewritten.tdz.sentinelName,
+          names: new Set(rewritten.tdz.names),
+          constNames: new Set(rewritten.tdz.constNames),
+        }
+      : undefined;
+  }
+
   const parseOptions: ParseOptions = {
     sourceType: options.sourceType ?? "module",
     ecmaVersion: options.ecmaVersion ?? "latest",
@@ -423,8 +464,8 @@ export function obfuscate(
   );
 
   const selection = options.selection ?? "auto";
-  let candidates = options.functionName
-    ? functions.filter((fn) => functionName(fn) === options.functionName)
+  let candidates = targetName
+    ? functions.filter((fn) => functionName(fn) === targetName)
     : selection === "annotated" || annotated.length > 0
       ? annotated
       : functions;
@@ -692,6 +733,7 @@ export function obfuscate(
             globalsVar,
             globalsNames,
             reserveName("__bv_bridge_error", usedNames),
+            moduleBodyTdz,
           )
         : buildLegacyGlobalsInit(globalsVar, globalsNames);
   const runtimeOptions: string[] = [];

@@ -8,7 +8,7 @@ import {
   watch,
 } from "vue";
 import { useData } from "vitepress";
-import { compile, decode, disassemble } from "byteveil";
+import { compile, decode, disassemble, rewriteModuleBody } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
 import inlineRuntimeSource from "./runtime-inline.js?raw";
@@ -57,6 +57,7 @@ const labels = computed(() =>
         hostBindings: "宿主绑定",
         functionName: "函数名（可选）",
         functionNamePlaceholder: "留空则使用注释",
+        moduleBody: "虚拟化整个模块",
         sourceType: "源类型",
         format: "输出格式",
         compression: "压缩字节码",
@@ -127,6 +128,7 @@ const labels = computed(() =>
           unsupported: "不支持语法（with 语句）",
           class: "类与私有字段",
           host: "宿主绑定桥接（模块顶层 const）",
+          moduleBody: "整模块虚拟化（勾选后启用）",
           esm: "ESM 导入与导出",
         },
         unsavedChanges: "您有未保存的更改，确定要切换示例吗？",
@@ -137,6 +139,7 @@ const labels = computed(() =>
         hostBindings: "Host bindings",
         functionName: "Function name (optional)",
         functionNamePlaceholder: "empty = use directives",
+        moduleBody: "Virtualize entire module",
         sourceType: "Source type",
         format: "Output format",
         compression: "Compress bytecode",
@@ -210,6 +213,7 @@ const labels = computed(() =>
           unsupported: "Unsupported syntax (with statement)",
           class: "Class & private fields",
           host: "Host binding bridge (module-level const)",
+          moduleBody: "Whole module virtualization (enable checkbox)",
           esm: "ESM import & export",
         },
         unsavedChanges:
@@ -431,6 +435,27 @@ console.log("scale(4) =", scale(4));
 console.log("calls =", calls);`,
   },
   {
+    name: "moduleBody",
+    desc: labels.value.examples.moduleBody,
+    code: `// 勾选“虚拟化整个模块”后，模块体的顶层语句会整体进入虚拟函数。
+export const TAX = 0.2;
+let total = 0;
+
+function add(price) {
+  const withTax = price * (1 + TAX);
+  total += withTax;
+  return withTax;
+}
+
+const first = add(100);
+const second = add(50);
+
+export { total };
+console.log("first =", first);
+console.log("second =", second);
+console.log("total =", total);`,
+  },
+  {
     name: "esm",
     desc: labels.value.examples.esm,
     code: `// @virtualize
@@ -500,6 +525,7 @@ const seed = ref(2026);
 const fallbackNative = ref(true);
 const hostBindings = ref<"bridge" | "off" | "error">("bridge");
 const functionName = ref("");
+const moduleBody = ref(false);
 const sourceType = ref<"module" | "script">("module");
 const outputFormat = ref<"module" | "iife">("module");
 const compression = ref(false);
@@ -750,8 +776,20 @@ async function compileIr(): Promise<void> {
   irText.value = "";
   irError.value = "";
   try {
-    const { module } = compile(source.value, {
-      sourceType: sourceType.value,
+    let target = source.value;
+    let targetName: string | undefined;
+    let parseType = sourceType.value;
+    if (moduleBody.value) {
+      const rewritten = rewriteModuleBody(source.value, {
+        sourceType: "module",
+      });
+      target = rewritten.code;
+      targetName = rewritten.functionName;
+      parseType = "module";
+    }
+    const { module } = compile(target, {
+      sourceType: parseType,
+      functionName: targetName,
     });
     const dis = disassemble(module);
     irText.value = dis;
@@ -770,6 +808,8 @@ function loadStateFromHash(): void {
     if (params.has("seed")) seed.value = Number(params.get("seed")) || 2026;
     if (params.has("functionName"))
       functionName.value = params.get("functionName") ?? "";
+    if (params.has("moduleBody"))
+      moduleBody.value = params.get("moduleBody") === "1";
     if (params.has("sourceType"))
       sourceType.value =
         (params.get("sourceType") as "module" | "script") ?? "module";
@@ -792,6 +832,10 @@ function loadStateFromHash(): void {
       inlineRuntime.value = params.get("inlineRuntime") === "1";
     if (params.has("example"))
       selectedExample.value = params.get("example") ?? examples[0]!.name;
+    if (moduleBody.value) {
+      sourceType.value = "module";
+      outputFormat.value = "module";
+    }
   } catch {
     /* 忽略解析错误，保持默认值。 */
   }
@@ -802,6 +846,7 @@ function saveStateToHash(): void {
   const params = new URLSearchParams();
   params.set("seed", String(seed.value));
   params.set("functionName", functionName.value);
+  params.set("moduleBody", moduleBody.value ? "1" : "0");
   params.set("sourceType", sourceType.value);
   params.set("format", outputFormat.value);
   params.set("fallback", fallbackNative.value ? "1" : "0");
@@ -883,12 +928,15 @@ async function run(): Promise<void> {
 async function compileProduct() {
   if (!obfuscateFn) throw new Error(t.value.loadFailed);
   return obfuscateFn(source.value, {
-    format: outputFormat.value,
+    format: moduleBody.value ? "module" : outputFormat.value,
     fallback: fallbackNative.value ? "native" : "error",
     hostBindings: hostBindings.value,
     seed: Number(seed.value) || 0,
-    sourceType: sourceType.value,
-    functionName: functionName.value.trim() || undefined,
+    sourceType: moduleBody.value ? "module" : sourceType.value,
+    functionName: moduleBody.value
+      ? undefined
+      : functionName.value.trim() || undefined,
+    moduleBody: moduleBody.value,
     compression: compression.value,
     obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
     runtime: inlineRuntime.value
@@ -900,7 +948,7 @@ async function compileProduct() {
 /** 执行虚拟化产物，返回执行时间和日志。 */
 async function runVMExecution(code: string) {
   const vmStart = performance.now();
-  await execute(code, outputFormat.value);
+  await execute(code, moduleBody.value ? "module" : outputFormat.value);
   const vmEnd = performance.now();
   vmTime.value = vmEnd - vmStart;
   return { time: vmTime.value, logs: [...logs.value] };
@@ -912,10 +960,6 @@ async function runNativeExecution() {
   const nativeStart = performance.now();
   try {
     const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
-    const runNative = new Function(
-      "console",
-      "return (async () => { " + nativeSource + " })();",
-    );
     const nativeConsole = {
       log: (...args: unknown[]) =>
         nativeLogs.value.push(args.map(formatValue).join(" ")),
@@ -928,7 +972,39 @@ async function runNativeExecution() {
       error: (...args: unknown[]) =>
         nativeLogs.value.push("[error] " + args.map(formatValue).join(" ")),
     };
-    await runNative(nativeConsole);
+    if (/^\s*(?:import|export)\b/m.test(nativeSource)) {
+      // 含 import/export 的模块不能交给 new Function，改用 Blob 模块执行。
+      const scope = globalThis as typeof globalThis & PlaygroundRuntimeGlobals;
+      const previousConsole = scope.__byteveilPlaygroundConsole;
+      const previousGlobalConsole = globalThis.console;
+      scope.__byteveilPlaygroundConsole = nativeConsole;
+      (globalThis as any).console = nativeConsole;
+      const blob = new Blob(
+        [
+          "const console = globalThis.__byteveilPlaygroundConsole;\n",
+          nativeSource,
+        ],
+        { type: "text/javascript" },
+      );
+      const url = URL.createObjectURL(blob);
+      try {
+        await import(/* @vite-ignore */ url);
+      } finally {
+        URL.revokeObjectURL(url);
+        globalThis.console = previousGlobalConsole;
+        if (previousConsole === undefined) {
+          delete scope.__byteveilPlaygroundConsole;
+        } else {
+          scope.__byteveilPlaygroundConsole = previousConsole;
+        }
+      }
+    } else {
+      const runNative = new Function(
+        "console",
+        "return (async () => { " + nativeSource + " })();",
+      );
+      await runNative(nativeConsole);
+    }
     const nativeEnd = performance.now();
     nativeTime.value = nativeEnd - nativeStart;
   } catch (err) {
@@ -1403,6 +1479,13 @@ watch(monacoTheme, (theme) => {
   if (monacoModule) monacoModule.editor.setTheme(theme);
 });
 
+// 整模块虚拟化只支持 module 源类型与 module 输出格式。
+watch(moduleBody, (enabled) => {
+  if (!enabled) return;
+  sourceType.value = "module";
+  outputFormat.value = "module";
+});
+
 // 选中示例变化时加载对应代码。
 watch(
   selectedExample,
@@ -1444,6 +1527,7 @@ onMounted(() => {
       :labels="t"
       v-model:seed="seed"
       v-model:functionName="functionName"
+      v-model:moduleBody="moduleBody"
       v-model:sourceType="sourceType"
       v-model:outputFormat="outputFormat"
       v-model:fallbackNative="fallbackNative"

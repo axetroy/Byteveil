@@ -37,6 +37,7 @@ const { code, diagnostics } = obfuscate(source, {
 | `sourceType`                      | `"module"`         | `"script"` 或 `"module"`                                      |
 | `ecmaVersion`                     | `"latest"`         | 传给解析器的 ECMAScript 版本                                  |
 | `functionName`                    | —                  | 只虚拟化指定名称的函数                                        |
+| `moduleBody`                      | `false`            | 保留 `import` / `export`，把其余模块顶层语句整体虚拟化        |
 | `format`                          | `"module"`         | 输出格式：`"module"` 或 `"iife"`                              |
 | `seed`                            | `0`                | Opcode 随机化种子；相同种子得到可复现映射                     |
 | `fallback`                        | `"error"`          | `"native"` 保留无法编译的函数；`"error"` 直接抛错             |

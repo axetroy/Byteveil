@@ -57,6 +57,7 @@ export function createProgram(): Command {
       "module",
     )
     .option("--function <name>", "指定要虚拟化的函数名")
+    .option("--module-body", "虚拟化整个模块体（保留 import/export）")
     .option("--seed <n>", "随机种子（相同种子产生可复现的物理 Opcode 映射）")
     .option(
       "--aggregate <mode>",
@@ -76,6 +77,7 @@ export function createProgram(): Command {
           out: string;
           format: string;
           function?: string;
+          moduleBody?: boolean;
           seed?: string;
           aggregate: string;
           hostBindings: string;
@@ -91,6 +93,7 @@ export function createProgram(): Command {
         const result = obfuscate(source, {
           format,
           functionName: opts.function,
+          moduleBody: opts.moduleBody === true,
           seed: opts.seed !== undefined ? Number(opts.seed) : undefined,
           aggregate,
           hostBindings,

@@ -75,6 +75,22 @@ describe("Webpack loader", () => {
     expect(result.warnings).toHaveLength(0);
   });
 
+  it("显式 include 命中时无需注释也整文件虚拟化", async () => {
+    const result = await runLoader(PLAIN, { include: [/\.js$/] });
+    expect(result.code).toContain("function __bv_module");
+    expect(result.code).not.toContain("return a + b;");
+  });
+
+  it("带文件级指令时整文件虚拟化", async () => {
+    const source =
+      "/* @virtualize-file */\n" +
+      "export function f(a) { return a + 1; }\n" +
+      "export function g(b) { return b * 2; }\n";
+    const result = await runLoader(source);
+    expect(result.code).toContain("function __bv_module");
+    expect(result.code).not.toContain("return a + 1;");
+  });
+
   it("只改写被标注的函数", async () => {
     const result = await runLoader(ANNOTATED);
     expect(result.code).toContain("createRuntime");

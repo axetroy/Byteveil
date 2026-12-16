@@ -37,6 +37,7 @@ const { code, diagnostics } = obfuscate(source, {
 | `sourceType`                      | `"module"`         | `"script"` or `"module"`                                                          |
 | `ecmaVersion`                     | `"latest"`         | ECMAScript version passed to the parser                                           |
 | `functionName`                    | —                  | Virtualize only the named function                                                |
+| `moduleBody`                      | `false`            | Keep `import` / `export` and virtualize the rest of the module body as a whole    |
 | `format`                          | `"module"`         | `"module"` or `"iife"`                                                            |
 | `seed`                            | `0`                | Opcode randomization seed; the same seed reproduces the mapping                   |
 | `fallback`                        | `"error"`          | `"native"` keeps uncompilable functions; `"error"` throws                         |

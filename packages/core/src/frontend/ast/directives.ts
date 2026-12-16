@@ -2,7 +2,9 @@ import type { CommentNode, FunctionLikeNode } from "../parser/ast-types.js";
 
 export type DirectiveKind = "virtualize" | "native";
 
-const DIRECTIVE_PATTERN = /@(virtualize|native)\b/;
+// 后面不能紧跟 `-` 或单词字符：`@virtualize-file` 是文件级标注，
+// 不能被当成函数上的 `@virtualize` 标注。
+const DIRECTIVE_PATTERN = /@(virtualize|native)(?![\w-])/;
 
 /** Guard against attaching a far-away comment to a function. */
 const MAX_GAP = 256;

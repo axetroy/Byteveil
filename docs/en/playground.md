@@ -11,6 +11,7 @@ The playground below runs `byteveil` locally in your browser: edit JavaScript, g
 - **Input**: functions annotated with `// @virtualize` are virtualized. Edit the code and run again.
 - **Seed**: controls opcode randomization; the same seed produces the same output.
 - **Function name**: when empty, `@virtualize` directives select targets; when set, only the named function is virtualized.
+- **Virtualize entire module**: ignores function-name and directive selection, keeps `import` / `export`, and compiles the rest of the module body into the VM as one function; source type and output format are fixed to `module`.
 - **Source type / output format**: `module` / `script` selects the parse mode; `iife` output runs in an isolated function while `module` output runs as a Blob module, so code with `import` / `export` still executes (bare module imports remain subject to browser resolution).
 - **Fallback**: with “Keep native” enabled, candidates that cannot compile keep their original implementation instead of failing.
 - **Compression / constant-pool shuffle**: control bytecode container compression and constant-pool layout, making output size and reproducibility observable.

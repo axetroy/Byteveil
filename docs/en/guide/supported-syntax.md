@@ -181,6 +181,7 @@ These gaps are architectural trade-offs under the "runtime may only grow slightl
 
 ## Notes
 
+- **Module body virtualization (`moduleBody`)**: keeps `import` / `export` clauses and compiles all other top-level statements (including exported declarations and default exports) into one virtual function. Top-level `await` / `arguments` / `yield` and `const` writes statically detectable after the declaration are rejected at build time. Top-level `let` / `const` / `class` bindings are backed by module-level `let` with sentinel values and the host bridge, preserving TDZ: reads and writes before the declaration throw `ReferenceError`, and writes to `const` after initialization throw `TypeError`. Closures created in initializers capture the live host binding.
 - This matrix is updated with the implementation. Adding syntax requires defining semantics, implementing compiler + runtime, adding differential tests, and updating this page.
 - Any syntax not listed is treated as **unsupported**.
 - See [Architecture](/en/guide/architecture) and [DESIGN.md](https://github.com/axetroy/Byteveil/blob/main/DESIGN.md) for internals.

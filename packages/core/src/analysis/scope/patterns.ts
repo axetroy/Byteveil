@@ -124,7 +124,9 @@ export abstract class PatternScope extends ScopeBase {
             ? this.resolveArgumentsRef(ctx)
             : this.resolve(ctx, name);
         if (!ref) {
-          // 未绑定标识符：隐式全局赋值。
+          // 未绑定标识符：隐式全局赋值。登记空引用，产物层才能把它识别为
+          // 未解析名并生成宿主绑定桥接。
+          ctx.analyzed.references.set(node, null);
           return { kind: "global", name };
         }
         // 解构赋值写入 const 是运行时 TypeError（简单赋值才是早期错误）。

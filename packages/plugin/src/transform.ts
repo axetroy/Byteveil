@@ -32,7 +32,6 @@ type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
  *
  * | 选项 | 插件默认值 | 说明 |
  * | --- | --- | --- |
- * | `selection` | `"annotated"` | 只虚拟化带 `@virtualize` 的函数 |
  * | `format` | `"module"` | 打包器只接受 ES 模块产物 |
  * | `sourceType` | `"module"` | 源模块按 ES 模块解析 |
  * | `ecmaVersion` | `"latest"` | 跟随内置 acorn |
@@ -40,6 +39,7 @@ type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
  * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定 |
  * | `compression` | `false` | 载荷不压缩 |
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
+ * | `moduleBody` | `false` | 开启后整个模块体作为一个虚拟函数；命中的文件总是按整模块处理 |
  *
  * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件固定把
  * 运行时写成 `import`，或这些字段只用于编程式调用，传入会得到类型错误而不是静默忽略。
@@ -49,8 +49,10 @@ export interface ByteveilPluginOptions extends Omit<
   PluginManagedOption
 > {
   /**
-   * 参与虚拟化的模块 id 正则，任一条匹配即处理。
-   * @default [/\.(m?js)$/]（只处理 .js / .mjs，不含 .cjs / .ts）
+   * 参与虚拟化的模块 id 正则，任一条匹配即整文件虚拟化。
+   * 不配置时，文件只有在带 `@virtualize-file` 或函数级 `@virtualize` 标注时
+   * 才会进入编译。
+   * @default undefined
    */
   include?: RegExp[];
   /**
@@ -61,17 +63,6 @@ export interface ByteveilPluginOptions extends Omit<
    */
   exclude?: RegExp[];
   /**
-   * 完全自定义的匹配函数，设置后忽略 {@link ByteveilPluginOptions.include}
-   * 与 {@link ByteveilPluginOptions.exclude}（运行时目录与 `\0` 模块仍会被跳过）。
-   * @default undefined
-   */
-  test?: (id: string) => boolean;
-  /**
-   * 候选选择模式，插件默认只处理显式标注的函数。
-   * @default "annotated"
-   */
-  selection?: "auto" | "annotated";
-  /**
    * 运行时模块标识符，插件据此写入 `import { createRuntime } from …`。
    * @default "byteveil/runtime"
    */
@@ -79,10 +70,19 @@ export interface ByteveilPluginOptions extends Omit<
 }
 
 /**
- * 插件只虚拟化被 `@virtualize` 标注的函数（`selection: "annotated"`）。
- * 未出现该标记的模块一律不改写，避免打包器把整个依赖图都送进编译器。
+ * 文件级标注：整文件虚拟化。命中 `include` 的文件也按整文件处理。
+ * 与函数级的 {@link DIRECTIVE} 分开，避免文件标注被误当成第一个函数的标注。
  */
+const FILE_DIRECTIVE = "@virtualize-file";
+
+/** 函数级标注：只虚拟化紧邻该注释的函数。 */
 const DIRECTIVE = "@virtualize";
+
+/** 没有显式配置时，文件级指令只在默认候选扩展名上生效。 */
+const DEFAULT_CANDIDATE = /\.(m?js)$/;
+
+/** 默认排除目录。 */
+const DEFAULT_EXCLUDE = [/node_modules/];
 
 /**
  * node_modules 下的运行时路径：快速跳过，避免多读一次文件。
@@ -113,34 +113,60 @@ function filePathOf(id: string): string {
 }
 
 /**
- * 生成模块匹配函数。
+ * 打包器硬排除：内部虚拟模块、资源查询与 Byteveil 运行时自身。
+ * 这些路径无论怎么配置都不会处理。
+ */
+function isHardExcluded(id: string): boolean {
+  if (id.startsWith("\0")) return true;
+  if (NON_SOURCE_QUERY.test(id)) return true;
+  return isRuntimeModule(filePathOf(id));
+}
+
+/** 路径是否命中用户配置的 `exclude`。 */
+function isExcluded(path: string, options: ByteveilPluginOptions): boolean {
+  const exclude = options.exclude ?? DEFAULT_EXCLUDE;
+  return exclude.some((re) => re.test(path));
+}
+
+/** 文件路径是否被显式配置的 `include` 选中（不依赖文件级指令）。 */
+function isExplicitlySelected(
+  path: string,
+  options: ByteveilPluginOptions,
+): boolean {
+  if (!options.include) return false;
+
+  return (
+    !isExcluded(path, options) && options.include.some((re) => re.test(path))
+  );
+}
+
+/** 默认候选文件：未配置 include 时，文件级指令只在这些路径上生效。 */
+function isDirectiveCandidate(
+  path: string,
+  options: ByteveilPluginOptions,
+): boolean {
+  return !isExcluded(path, options) && DEFAULT_CANDIDATE.test(path);
+}
+
+/**
+ * 生成路径级候选匹配函数。
  *
- * @param options 插件配置，只读取 `test` / `include` / `exclude`。
- *   未提供 `test` 时按 include 与 exclude 求交集，默认 include 为
- *   `[/\.(m?js)$/]`、exclude 为 `[/node_modules/]`。
- * @returns 判定某个模块 id 是否需要虚拟化；Rollup 内部 `\0` 模块、资源查询
- *   （`?raw` / `?url` / `?worker` / commonjs 代理）与 Byteveil 运行时目录
- *   始终返回 `false`，自定义 `test` 也不例外。
+ * 只判断“有可能处理”，不读源码；真正是否处理由 {@link transformSource} 结合
+ * 文件级 / 函数级标注决定。Webpack 没有源码可读，只能用它在 loader 之前
+ * 筛选要交给 loader 的模块。
+ *
+ * @param options 插件配置，读取 `include` / `exclude`。
+ * @returns Rollup 内部 `\0` 模块、资源查询与 Byteveil 运行时目录始终返回
+ *   `false`；其余路径在显式选择命中或属于默认候选时返回 `true`。
  */
 export function createMatcher(
   options: ByteveilPluginOptions,
 ): (id: string) => boolean {
-  const include = options.include ?? [/\.(m?js)$/];
-  const exclude = options.exclude ?? [/node_modules/];
-  const custom = options.test;
-
   return (id) => {
-    // Rollup/Rolldown 内部虚拟模块以 \0 开头，不能当作用户源码处理。
-    if (id.startsWith("\0")) return false;
-    if (NON_SOURCE_QUERY.test(id)) return false;
-
+    if (isHardExcluded(id)) return false;
     const path = filePathOf(id);
-    if (isRuntimeModule(path)) return false;
-    if (custom) return custom(path);
-
     return (
-      !exclude.some((re) => re.test(path)) &&
-      include.some((re) => re.test(path))
+      isExplicitlySelected(path, options) || isDirectiveCandidate(path, options)
     );
   };
 }
@@ -153,14 +179,16 @@ export function createMatcher(
  */
 export type LoaderOptions = ObfuscateOptions & {
   readonly runtimeSpecifier?: string;
+  readonly include?: RegExp[];
+  readonly exclude?: RegExp[];
 };
 
 /**
  * 把插件配置收敛成 `obfuscate()` 的入参。
  *
- * 只挑选插件真正支持的字段，并为打包场景写入更安全的默认值：
- * `selection` → `"annotated"`、`format` → `"module"`。运行时写入方式不在这里
- * 决定，由 {@link transformSource} 统一固定为 `import`。
+ * 只挑选插件真正支持的字段，并为打包场景写入更安全的默认值：`format` →
+ * `"module"`。运行时写入方式不在这里决定，由 {@link transformSource} 统一
+ * 固定为 `import`。
  *
  * @param options 插件配置
  * @returns 传给 `obfuscate()` 的选项对象
@@ -171,17 +199,30 @@ export function toObfuscateOptions(
   return {
     sourceType: options.sourceType ?? "module",
     ecmaVersion: options.ecmaVersion,
-    // 插件默认不越权：只有显式标注的函数才会被虚拟化。
-    selection: options.selection ?? "annotated",
     format: options.format ?? "module",
     seed: options.seed,
     functionName: options.functionName,
     fallback: options.fallback,
     hostBindings: options.hostBindings,
+    moduleBody: options.moduleBody,
     compression: options.compression,
     aggregate: options.aggregate,
     obfuscation: options.obfuscation,
     runtimeSpecifier: options.runtimeSpecifier,
+  };
+}
+
+/**
+ * 生成传给 webpack loader 的配置。
+ *
+ * loader 里的 {@link transformSource} 还要判断文件是否被显式选中；webpack 的
+ * rule `test` 只做路径预筛，所以 `include` / `exclude` 必须一起传下去。
+ */
+export function toLoaderOptions(options: ByteveilPluginOptions): LoaderOptions {
+  return {
+    ...toObfuscateOptions(options),
+    include: options.include,
+    exclude: options.exclude,
   };
 }
 
@@ -198,12 +239,12 @@ export interface TransformResult {
  * 对单个模块执行虚拟化并注入运行时导入，Vite/Rollup 的 `transform` 钩子与
  * Webpack loader 共用。
  *
- * 返回 `null` 表示该模块无需进入编译（未出现 `@virtualize`，或已由本插件
- * 处理过）；标注存在但没有编译出任何函数时，返回与输入一致的 `code` 并附带
- * 诊断，由调用方决定透传与上报。
+ * 返回 `null` 表示该模块无需进入编译（未命中 `include` 且没有文件级或函数级
+ * 标注，或已由本插件处理过）。命中 `include` 或带 `@virtualize-file` 时整文件
+ * 虚拟化；否则只虚拟化带 `@virtualize` 的函数。
  *
  * @param code 模块源码（应为 ES 模块，与 {@link ByteveilPluginOptions.format} 匹配）
- * @param options 插件配置；`selection` 默认 `"annotated"`，`format` 默认 `"module"`，运行时固定写成 `import`
+ * @param options 插件配置；`format` 默认 `"module"`，运行时固定写成 `import`
  * @param id 模块路径，仅用于报错定位
  * @returns 改写后的源码与诊断；无需进入编译时为 `null`
  * @throws 当 `format` 不是 `"module"`、被标注函数编译失败（`fallback: "error"`），
@@ -221,18 +262,22 @@ export function transformSource(
     );
   }
 
-  // 运行时自身的模块不处理：按文件内标记判断，不靠安装路径。
+  // 硬排除与运行时自身先跳过，避免读源码做无用判断。
+  if (isHardExcluded(id)) return null;
   if (code.includes(RUNTIME_MARKER)) return null;
 
   // 已改写过的模块直接放行，避免重复虚拟化（插件被注册两次等）。
   // 按 core 写入的标记判断，不去认生成代码里的名字。
   if (code.includes(PRODUCT_MARKER)) return null;
 
-  // 快速路径：默认的 annotated 模式下，没有指令标记的模块不必进入解析 / 编译。
-  if (
-    (options.selection ?? "annotated") === "annotated" &&
-    !code.includes(DIRECTIVE)
-  ) {
+  // 文件选择：命中 include，或带文件级标注时，整个文件进入虚拟化。
+  // 否则看函数级标注：带 @virtualize 的函数单独成为目标；两者都没有就跳过。
+  const path = filePathOf(id);
+  const candidate = isDirectiveCandidate(path, options);
+  const wholeFile =
+    isExplicitlySelected(path, options) ||
+    (candidate && code.includes(FILE_DIRECTIVE));
+  if (!wholeFile && !(candidate && code.includes(DIRECTIVE))) {
     return null;
   }
 
@@ -242,6 +287,11 @@ export function transformSource(
     // 能在必要时改用别名，插件不必再解析产物文本。
     result = obfuscate(code, {
       ...toObfuscateOptions(options),
+      // 函数级路径固定用 annotated：源码里出现 `@virtualize` 字样但并未真正
+      // 标注函数时，不能让 core 的 auto 退化成全量候选。
+      selection: "annotated",
+      // 命中的文件总是整模块虚拟化；moduleBody 模式会忽略 selection。
+      moduleBody: wholeFile ? true : options.moduleBody,
       runtime: { mode: "import", specifier: options.runtimeSpecifier },
     });
   } catch (cause) {
@@ -258,10 +308,6 @@ export function transformSource(
       `byteveil: ${id} declares its own \`createRuntime\` binding; ` +
         `rename or remove it so the plugin can inject the runtime`,
     );
-  }
-
-  if (result.code === code) {
-    return { code, map: null, diagnostics: result.diagnostics };
   }
 
   return { code: result.code, map: null, diagnostics: result.diagnostics };
