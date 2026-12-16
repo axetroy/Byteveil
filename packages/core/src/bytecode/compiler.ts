@@ -60,18 +60,63 @@ const COMPARE_PROP_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
 };
 
 /** 升序循环回边：`slot += 1` 后属性比较 + 为假跳转的「短 / 长」opcode 对。 */
-const INC_COMPARE_PROP_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
+const INC_COMPARE_PROP_JUMP: Record<
+  CompareOperator,
+  readonly [Opcode, Opcode]
+> = {
   "<": [OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT, OP.INC_CMP_LESS_THAN_LOCAL_PROP],
   "<=": [
     OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT,
     OP.INC_CMP_LESS_EQUAL_LOCAL_PROP,
   ],
+  ">": [
+    OP.INC_CMP_GREATER_THAN_LOCAL_PROP_SHORT,
+    OP.INC_CMP_GREATER_THAN_LOCAL_PROP,
+  ],
+  ">=": [
+    OP.INC_CMP_GREATER_EQUAL_LOCAL_PROP_SHORT,
+    OP.INC_CMP_GREATER_EQUAL_LOCAL_PROP,
+  ],
+  "===": [
+    OP.INC_CMP_STRICT_EQUAL_LOCAL_PROP_SHORT,
+    OP.INC_CMP_STRICT_EQUAL_LOCAL_PROP,
+  ],
+  "!==": [
+    OP.INC_CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT,
+    OP.INC_CMP_STRICT_NOT_EQUAL_LOCAL_PROP,
+  ],
+  "==": [
+    OP.INC_CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT,
+    OP.INC_CMP_LOOSE_EQUAL_LOCAL_PROP,
+  ],
+  "!=": [
+    OP.INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT,
+    OP.INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP,
+  ],
 };
 
 /** 升序循环回边（本地比较）：`slot += 1` 后槽位比较 + 为假跳转的 opcode 对。 */
-const INC_COMPARE_LOCALS_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
+const INC_COMPARE_LOCALS_JUMP: Record<
+  CompareOperator,
+  readonly [Opcode, Opcode]
+> = {
   "<": [OP.INC_CMP_LESS_THAN_LOCALS_SHORT, OP.INC_CMP_LESS_THAN_LOCALS],
   "<=": [OP.INC_CMP_LESS_EQUAL_LOCALS_SHORT, OP.INC_CMP_LESS_EQUAL_LOCALS],
+  ">": [OP.INC_CMP_GREATER_THAN_LOCALS_SHORT, OP.INC_CMP_GREATER_THAN_LOCALS],
+  ">=": [
+    OP.INC_CMP_GREATER_EQUAL_LOCALS_SHORT,
+    OP.INC_CMP_GREATER_EQUAL_LOCALS,
+  ],
+  "===": [OP.INC_CMP_STRICT_EQUAL_LOCALS_SHORT, OP.INC_CMP_STRICT_EQUAL_LOCALS],
+  "!==": [
+    OP.INC_CMP_STRICT_NOT_EQUAL_LOCALS_SHORT,
+    OP.INC_CMP_STRICT_NOT_EQUAL_LOCALS,
+  ],
+  "==": [OP.INC_CMP_LOOSE_EQUAL_LOCALS_SHORT, OP.INC_CMP_LOOSE_EQUAL_LOCALS],
+  "!=": [
+    OP.INC_CMP_LOOSE_NOT_EQUAL_LOCALS_SHORT,
+    OP.INC_CMP_LOOSE_NOT_EQUAL_LOCALS,
+  ],
 };
 
 /** 算术运算符 → 累加（读改写同槽）opcode。 */ const ACCUM_OPCODE: Record<

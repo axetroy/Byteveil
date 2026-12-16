@@ -917,7 +917,17 @@ function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
     if (!cond || cond.instructions.length !== 1) return block;
     const cmp = cond.instructions[0]!;
     if (cmp.op !== "cmp-local-prop-const") return block;
-    if (cmp.operator !== "<" && cmp.operator !== "<=") return block;
+    if (
+      cmp.operator !== "<" &&
+      cmp.operator !== "<=" &&
+      cmp.operator !== ">" &&
+      cmp.operator !== ">=" &&
+      cmp.operator !== "===" &&
+      cmp.operator !== "!==" &&
+      cmp.operator !== "==" &&
+      cmp.operator !== "!="
+    )
+      return block;
     if (cond.terminator.op !== "jump") return block;
     const last = block.instructions[block.instructions.length - 1];
     if (last?.op !== "inc-local" || last.delta !== 1) return block;
@@ -956,7 +966,17 @@ function fuseLoopBackEdgeLocal(blocks: BasicBlock[]): BasicBlock[] {
     if (!cond || cond.instructions.length !== 1) return block;
     const cmp = cond.instructions[0]!;
     if (cmp.op !== "cmp-branch") return block;
-    if (cmp.operator !== "<" && cmp.operator !== "<=") return block;
+    if (
+      cmp.operator !== "<" &&
+      cmp.operator !== "<=" &&
+      cmp.operator !== ">" &&
+      cmp.operator !== ">=" &&
+      cmp.operator !== "===" &&
+      cmp.operator !== "!==" &&
+      cmp.operator !== "==" &&
+      cmp.operator !== "!="
+    )
+      return block;
     if (cond.terminator.op !== "jump") return block;
     const last = block.instructions[block.instructions.length - 1];
     if (last?.op !== "inc-local" || last.delta !== 1) return block;

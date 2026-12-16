@@ -244,14 +244,14 @@ export type IRInstruction =
    */
   | {
       readonly op: "inc-cmp-local";
-      readonly operator: "<" | "<=";
+      readonly operator: "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
       readonly first: BindingId;
       readonly second: BindingId;
       readonly target: BlockId;
     }
   | {
       readonly op: "inc-cmp-local-prop-const";
-      readonly operator: "<" | "<=";
+      readonly operator: "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
       readonly first: BindingId;
       readonly second: BindingId;
       readonly key: Constant;
