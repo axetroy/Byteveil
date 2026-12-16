@@ -38,7 +38,7 @@ export interface HostBridgeTdz {
  *
  * 必须是 accessor，不能是取值拷贝：拷贝会让 `let` 的后续写入与 `import` 的活绑定
  * 全部失效。普通绑定的 `const` / `import` 写入报错由宿主引擎给出；模块体虚拟化中
- * 被提升到 `let` 的顶层词法绑定使用哨兵值，通过 {@link HostBridgeTdz} 在读写时
+ * 被改写成宿主 `var` 的顶层词法绑定使用哨兵值，通过 {@link HostBridgeTdz} 在读写时
  * 恢复 TDZ 的 ReferenceError。
  *
  * 两边都包一层 try：产物被搬到别的作用域后，绑定名在 accessor 里就变成未解析名，
@@ -65,11 +65,12 @@ export function buildHostBridge(
         ? "__bv_bridge_current1"
         : "__bv_bridge_current";
     if (tdz?.names.has(name)) {
+      // 接入转译后的产物时注入代码不会再被降级，局部声明统一用 var。
       return (
         `Object.defineProperty(${globalsVar}, ${key}, ` +
-        `{ get: function () { let ${localValue}; try { ${localValue} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
+        `{ get: function () { var ${localValue}; try { ${localValue} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
         `if (${localValue} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + ${key} + "' before initialization"); return ${localValue}; }, ` +
-        `set: function (${valueParam}) { let ${localCurrent}; try { ${localCurrent} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
+        `set: function (${valueParam}) { var ${localCurrent}; try { ${localCurrent} = ${name}; } catch (e) { throw ${errorVar}(${key}, e); } ` +
         `if (${localCurrent} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + ${key} + "' before initialization"); ` +
         (tdz.constNames.has(name)
           ? `throw new TypeError("Assignment to constant variable."); `

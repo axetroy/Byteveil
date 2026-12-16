@@ -3,8 +3,8 @@
 exports[`模块体虚拟化 > re-export 不把外部名当成本地导出 1`] = `
 ""use strict";
 export { foo, bar as baz } from "./m.js";
-const __bv_tdz = {};
-let keep = __bv_tdz;
+var __bv_tdz = {};
+var keep = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "keep") { keep = __bv_value; return; }
 }
@@ -12,6 +12,7 @@ function __bv_module() {
   __bv_init("keep", 1);
 }
 __bv_module();
+
 export { keep };
 "
 `;
@@ -19,14 +20,13 @@ export { keep };
 exports[`模块体虚拟化 > 保留 import/export，把其余语句搬进虚拟函数 1`] = `
 ""use strict";
 import { helper } from "./h.js";
-const __bv_tdz = {};
-let VALUE = __bv_tdz, base = __bv_tdz, total = __bv_tdz, native;
+var __bv_tdz = {};
+var VALUE = __bv_tdz, base = __bv_tdz, total = __bv_tdz, native;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "VALUE") { VALUE = __bv_value; return; }
   if (__bv_name === "base") { base = __bv_value; return; }
   if (__bv_name === "total") { total = __bv_value; return; }
 }
-export { VALUE, total, native };
 function __bv_module() {
   native = function () { return 9; };
   __bv_init("VALUE", 5);
@@ -34,6 +34,8 @@ function __bv_module() {
   __bv_init("total", base + VALUE);
 }
 __bv_module();
+export { VALUE, total, native };
+
 
 
 
@@ -44,8 +46,8 @@ exports[`模块体虚拟化 > 完整模块语法改写快照 1`] = `
 ""use strict";
 import def, { helper as h } from "./h.js";
 import * as ns from "./ns.js";
-const __bv_tdz = {};
-let a = __bv_tdz, c = __bv_tdz, x = __bv_tdz, y = __bv_tdz, local = __bv_tdz, add, __bv_default;
+var __bv_tdz = {};
+var a = __bv_tdz, c = __bv_tdz, x = __bv_tdz, y = __bv_tdz, local = __bv_tdz, add, __bv_default;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "a") { a = __bv_value; return; }
   if (__bv_name === "c") { c = __bv_value; return; }
@@ -53,9 +55,8 @@ function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "y") { y = __bv_value; return; }
   if (__bv_name === "local") { local = __bv_value; return; }
 }
-export { a, c, x, y, __bv_default as default };
 function __bv_module() {
-  const __bv_pattern_target = {};
+  var __bv_pattern_target = {};
   add = function (p, q) { return local(p) + q + h + ns.k + def; };
   Object.defineProperty(__bv_pattern_target, "a", { set: function (__bv_pattern_value) { __bv_init("a", __bv_pattern_value); }, configurable: true });
   Object.defineProperty(__bv_pattern_target, "c", { set: function (__bv_pattern_value) { __bv_init("c", __bv_pattern_value); }, configurable: true });
@@ -66,6 +67,8 @@ function __bv_module() {
   __bv_default = { a, c, x, y, add };
 }
 __bv_module();
+export { a, c, x, y, __bv_default as default };
+
 
 
 
@@ -78,18 +81,19 @@ export * from "./all.js";
 
 exports[`模块体虚拟化 > 导出函数可访问未导出的模块绑定 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let factor = __bv_tdz, calc, run;
+var __bv_tdz = {};
+var factor = __bv_tdz, calc, run;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "factor") { factor = __bv_value; return; }
 }
-export { run };
 function __bv_module() {
   calc = function (n) { return n * factor; };
   run = function (n) { return calc(n); };
   __bv_init("factor", 3);
 }
 __bv_module();
+export { run };
+
 
 
 "
@@ -97,30 +101,31 @@ __bv_module();
 
 exports[`模块体虚拟化 > 导出声明里的解构模式 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let source = __bv_tdz, p = __bv_tdz, renamed = __bv_tdz;
+var __bv_tdz = {};
+var source = __bv_tdz, p = __bv_tdz, renamed = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "source") { source = __bv_value; return; }
   if (__bv_name === "p") { p = __bv_value; return; }
   if (__bv_name === "renamed") { renamed = __bv_value; return; }
 }
-export { p, renamed };
 function __bv_module() {
-  const __bv_pattern_target = {};
+  var __bv_pattern_target = {};
   __bv_init("source", { p: 4, q: 5 });
   Object.defineProperty(__bv_pattern_target, "p", { set: function (__bv_pattern_value) { __bv_init("p", __bv_pattern_value); }, configurable: true });
   Object.defineProperty(__bv_pattern_target, "renamed", { set: function (__bv_pattern_value) { __bv_init("renamed", __bv_pattern_value); }, configurable: true });
   ({ ["p"]: __bv_pattern_target["p"], ["q"]: __bv_pattern_target["renamed"] } = source);
 }
 __bv_module();
+export { p, renamed };
+
 
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > do...while、标签与控制流一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let count = __bv_tdz;
+var __bv_tdz = {};
+var count = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "count") { count = __bv_value; return; }
 }
@@ -138,13 +143,14 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { count };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > try/catch、throw 与 switch 中的 var 一致 1`] = `
 ""use strict";
-let n, message, steps;
+var n, message, steps;
 function __bv_module() {
   steps = [];
   try {
@@ -164,14 +170,15 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { n, message, steps };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > typeof、裸 let 与类声明前的访问保持 TDZ 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let typeofBefore = __bv_tdz, late = __bv_tdz, readBare = __bv_tdz, classBefore = __bv_tdz, Klass = __bv_tdz, classAfter = __bv_tdz;
+var __bv_tdz = {};
+var typeofBefore = __bv_tdz, late = __bv_tdz, readBare = __bv_tdz, classBefore = __bv_tdz, Klass = __bv_tdz, classAfter = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "typeofBefore") { typeofBefore = __bv_value; return; }
   if (__bv_name === "late") { late = __bv_value; return; }
@@ -201,14 +208,15 @@ __bv_module();
 
 
 
+
 export { typeofBefore, readBare, classBefore, classAfter };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 函数声明提升与互相递归一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let early = __bv_tdz, isEven, isOdd, result = __bv_tdz;
+var __bv_tdz = {};
+var early = __bv_tdz, isEven, isOdd, result = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "early") { early = __bv_value; return; }
   if (__bv_name === "result") { result = __bv_value; return; }
@@ -223,14 +231,15 @@ __bv_module();
 
 
 
+
 export { isEven, isOdd, result };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 初始化器中的闭包捕获宿主活绑定 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let readSelf = __bv_tdz, constRead = __bv_tdz, get = __bv_tdz, item = __bv_tdz;
+var __bv_tdz = {};
+var readSelf = __bv_tdz, constRead = __bv_tdz, get = __bv_tdz, item = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "readSelf") { readSelf = __bv_value; return; }
   if (__bv_name === "constRead") { constRead = __bv_value; return; }
@@ -238,7 +247,7 @@ function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "item") { item = __bv_value; return; }
 }
 function __bv_module() {
-  const __bv_pattern_target = {};
+  var __bv_pattern_target = {};
   __bv_init("readSelf", { "readSelf": () => readSelf }["readSelf"]);
   readSelf = 2;
   __bv_init("constRead", readSelf);
@@ -252,57 +261,61 @@ __bv_module();
 
 
 
+
 export { readSelf, constRead, get, item };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 匿名默认导出函数、生成器与类保留推断名 default 1`] = `
 ""use strict";
-let __bv_default;
-export { __bv_default as default };
+var __bv_default;
 function __bv_module() {
   __bv_default = { default: function () {} }.default;
   ;
 }
 __bv_module();
+export { __bv_default as default };
+
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 匿名默认导出函数、生成器与类保留推断名 default 2`] = `
 ""use strict";
-let __bv_default;
-export { __bv_default as default };
+var __bv_default;
 function __bv_module() {
   __bv_default = { default: function* () {} }.default;
   ;
 }
 __bv_module();
+export { __bv_default as default };
+
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 匿名默认导出函数、生成器与类保留推断名 default 3`] = `
 ""use strict";
-const __bv_tdz = {};
-let __bv_default = __bv_tdz;
+var __bv_tdz = {};
+var __bv_default = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "__bv_default") { __bv_default = __bv_value; return; }
 }
-export { __bv_default as default };
 function __bv_module() {
   {
-    const __bv_default = { default: class {} }.default;
+    var __bv_default = { default: class {} }.default;
     __bv_init("__bv_default", __bv_default);
   }
   ;
 }
 __bv_module();
+export { __bv_default as default };
+
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 块、循环、for-in 与 for-of 中的 var 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let i, status, key, k, v, keys = __bv_tdz, total, out = __bv_tdz;
+var __bv_tdz = {};
+var i, status, key, k, v, keys = __bv_tdz, total, out = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "keys") { keys = __bv_value; return; }
   if (__bv_name === "out") { out = __bv_value; return; }
@@ -325,14 +338,15 @@ __bv_module();
 
 
 
+
 export { total, i, status, keys, key, out };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 多声明符与导出别名的求值顺序一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let log = __bv_tdz, push, a = __bv_tdz, b = __bv_tdz;
+var __bv_tdz = {};
+var log = __bv_tdz, push, a = __bv_tdz, b = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "log") { log = __bv_value; return; }
   if (__bv_name === "a") { a = __bv_value; return; }
@@ -347,24 +361,26 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { a as first, b, log };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 宿主写入顶层 let 后 VM 函数立即读到新值 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let value = __bv_tdz, read, inc;
+var __bv_tdz = {};
+var value = __bv_tdz, read, inc;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "value") { value = __bv_value; return; }
 }
-export { read, inc };
 function __bv_module() {
   read = function () { return value; };
   inc = function () { value += 1; return value; };
   __bv_init("value", 2);
 }
 __bv_module();
+export { read, inc };
+
 
 
 "
@@ -372,8 +388,8 @@ __bv_module();
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 对象与数组解构的默认值、嵌套和 rest 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let input = __bv_tdz, a = __bv_tdz, renamed = __bv_tdz, missing = __bv_tdz, rest = __bv_tdz, first = __bv_tdz, third = __bv_tdz, tail = __bv_tdz;
+var __bv_tdz = {};
+var input = __bv_tdz, a = __bv_tdz, renamed = __bv_tdz, missing = __bv_tdz, rest = __bv_tdz, first = __bv_tdz, third = __bv_tdz, tail = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "input") { input = __bv_value; return; }
   if (__bv_name === "a") { a = __bv_value; return; }
@@ -385,7 +401,7 @@ function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "tail") { tail = __bv_value; return; }
 }
 function __bv_module() {
-  const __bv_pattern_target = {};
+  var __bv_pattern_target = {};
   __bv_init("input", { a: 2, nested: { b: 3 }, list: [4, 5] });
   Object.defineProperty(__bv_pattern_target, "a", { set: function (__bv_pattern_value) { __bv_init("a", __bv_pattern_value); }, configurable: true });
   Object.defineProperty(__bv_pattern_target, "renamed", { set: function (__bv_pattern_value) { __bv_init("renamed", __bv_pattern_value); }, configurable: true });
@@ -400,14 +416,15 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { a, renamed, missing, rest, first, third, tail };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 导出函数访问声明前的绑定保持 TDZ 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let readValue, writeValue, beforeRead = __bv_tdz, beforeWrite = __bv_tdz, value = __bv_tdz, afterRead = __bv_tdz, afterWrite = __bv_tdz;
+var __bv_tdz = {};
+var readValue, writeValue, beforeRead = __bv_tdz, beforeWrite = __bv_tdz, value = __bv_tdz, afterRead = __bv_tdz, afterWrite = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "beforeRead") { beforeRead = __bv_value; return; }
   if (__bv_name === "beforeWrite") { beforeWrite = __bv_value; return; }
@@ -415,7 +432,6 @@ function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "afterRead") { afterRead = __bv_value; return; }
   if (__bv_name === "afterWrite") { afterWrite = __bv_value; return; }
 }
-export { readValue, writeValue };
 function __bv_module() {
   readValue = function () {
     try { return value; } catch (error) { return error.name; }
@@ -430,6 +446,8 @@ function __bv_module() {
   __bv_init("afterWrite", writeValue());
 }
 __bv_module();
+export { readValue, writeValue };
+
 
 
 
@@ -442,18 +460,19 @@ export { beforeRead, beforeWrite, afterRead, afterWrite, value };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 导出生成器与委托 yield 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let inner, outer, values = __bv_tdz;
+var __bv_tdz = {};
+var inner, outer, values = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "values") { values = __bv_value; return; }
 }
-export { outer };
 function __bv_module() {
   inner = function* () { yield 1; yield 2; };
   outer = function* () { yield 0; yield* inner(); yield 3; };
   __bv_init("values", [...outer()]);
 }
 __bv_module();
+export { outer };
+
 
 
 export { values };
@@ -462,15 +481,14 @@ export { values };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 桥接内部变量避开相近的绑定名 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let __bv_bridge_value = __bv_tdz, __bv_bridge_value1 = __bv_tdz, __bv_bridge_current = __bv_tdz, __bv_bridge_current1 = __bv_tdz, read, write;
+var __bv_tdz = {};
+var __bv_bridge_value = __bv_tdz, __bv_bridge_value1 = __bv_tdz, __bv_bridge_current = __bv_tdz, __bv_bridge_current1 = __bv_tdz, read, write;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "__bv_bridge_value") { __bv_bridge_value = __bv_value; return; }
   if (__bv_name === "__bv_bridge_value1") { __bv_bridge_value1 = __bv_value; return; }
   if (__bv_name === "__bv_bridge_current") { __bv_bridge_current = __bv_value; return; }
   if (__bv_name === "__bv_bridge_current1") { __bv_bridge_current1 = __bv_value; return; }
 }
-export { read, write };
 function __bv_module() {
   read = function () {
     return [__bv_bridge_value, __bv_bridge_value1, __bv_bridge_current, __bv_bridge_current1];
@@ -488,6 +506,8 @@ function __bv_module() {
   __bv_init("__bv_bridge_current1", 4);
 }
 __bv_module();
+export { read, write };
+
 
 
 
@@ -498,8 +518,8 @@ __bv_module();
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 生成名避开源码已有的 helper 同名标识符 1`] = `
 ""use strict";
-const __bv_tdz1 = {};
-let __bv_tdz = __bv_tdz1, __bv_init = __bv_tdz1, __bv_name = __bv_tdz1, __bv_value = __bv_tdz1, __bv_pattern_target = __bv_tdz1, __bv_pattern_value = __bv_tdz1, __bv_default = __bv_tdz1, total = __bv_tdz1, __bv_default1;
+var __bv_tdz1 = {};
+var __bv_tdz = __bv_tdz1, __bv_init = __bv_tdz1, __bv_name = __bv_tdz1, __bv_value = __bv_tdz1, __bv_pattern_target = __bv_tdz1, __bv_pattern_value = __bv_tdz1, __bv_default = __bv_tdz1, total = __bv_tdz1, __bv_default1;
 function __bv_init1(__bv_name1, __bv_value1) {
   if (__bv_name1 === "__bv_tdz") { __bv_tdz = __bv_value1; return; }
   if (__bv_name1 === "__bv_init") { __bv_init = __bv_value1; return; }
@@ -510,9 +530,8 @@ function __bv_init1(__bv_name1, __bv_value1) {
   if (__bv_name1 === "__bv_default") { __bv_default = __bv_value1; return; }
   if (__bv_name1 === "total") { total = __bv_value1; return; }
 }
-export { __bv_default1 as default };
 function __bv_module() {
-  const __bv_pattern_target1 = {};
+  var __bv_pattern_target1 = {};
   __bv_init1("__bv_tdz", 1);
   __bv_init1("__bv_init", 2);
   __bv_init1("__bv_name", 3);
@@ -529,6 +548,8 @@ function __bv_module() {
   __bv_default1 = total;
 }
 __bv_module();
+export { __bv_default1 as default };
+
 
 
 
@@ -541,8 +562,8 @@ export { total, __bv_tdz, __bv_init, __bv_name, __bv_value, __bv_pattern_target,
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 箭头递归与函数表达式行为一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let factorial = __bv_tdz, square = __bv_tdz, results = __bv_tdz;
+var __bv_tdz = {};
+var factorial = __bv_tdz, square = __bv_tdz, results = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "factorial") { factorial = __bv_value; return; }
   if (__bv_name === "square") { square = __bv_value; return; }
@@ -556,14 +577,15 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { results };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 类继承表达式、字段与构造顺序一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let observed = __bv_tdz, Base = __bv_tdz, Derived = __bv_tdz, instance = __bv_tdz;
+var __bv_tdz = {};
+var observed = __bv_tdz, Base = __bv_tdz, Derived = __bv_tdz, instance = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "observed") { observed = __bv_value; return; }
   if (__bv_name === "Base") { Base = __bv_value; return; }
@@ -589,19 +611,19 @@ __bv_module();
 
 
 
+
 export { observed, instance };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 类静态块与 switch 中的同名 const 遮蔽一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let VALUE = __bv_tdz, Holder = __bv_tdz, pick;
+var __bv_tdz = {};
+var VALUE = __bv_tdz, Holder = __bv_tdz, pick;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "VALUE") { VALUE = __bv_value; return; }
   if (__bv_name === "Holder") { Holder = __bv_value; return; }
 }
-export { VALUE };
 function __bv_module() {
   pick = function (n) {
     switch (n) {
@@ -626,6 +648,8 @@ function __bv_module() {
   }
 }
 __bv_module();
+export { VALUE };
+
 
 
 "
@@ -633,15 +657,14 @@ __bv_module();
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 被桥接绑定名为 __bv_value 时同样一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let __bv_value = __bv_tdz, read = __bv_tdz, update = __bv_tdz, next = __bv_tdz;
+var __bv_tdz = {};
+var __bv_value = __bv_tdz, read = __bv_tdz, update = __bv_tdz, next = __bv_tdz;
 function __bv_init(__bv_name, __bv_value1) {
   if (__bv_name === "__bv_value") { __bv_value = __bv_value1; return; }
   if (__bv_name === "read") { read = __bv_value1; return; }
   if (__bv_name === "update") { update = __bv_value1; return; }
   if (__bv_name === "next") { next = __bv_value1; return; }
 }
-export { read };
 function __bv_module() {
   __bv_init("__bv_value", 1);
   __bv_init("read", { "read": () => __bv_value }["read"]);
@@ -649,6 +672,8 @@ function __bv_module() {
   __bv_init("next", update(5));
 }
 __bv_module();
+export { read };
+
 
 
 
@@ -658,8 +683,8 @@ export { __bv_value, next };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 闭包读写顶层 let 与多次调用一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let state = __bv_tdz, make = __bv_tdz, inc = __bv_tdz, first = __bv_tdz, second = __bv_tdz;
+var __bv_tdz = {};
+var state = __bv_tdz, make = __bv_tdz, inc = __bv_tdz, first = __bv_tdz, second = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "state") { state = __bv_value; return; }
   if (__bv_name === "make") { make = __bv_value; return; }
@@ -679,20 +704,20 @@ __bv_module();
 
 
 
+
 export { state, first, second };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 非导出类与模块状态可被原生导出函数共享 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let count = __bv_tdz, Counter = __bv_tdz, counter = __bv_tdz, bump, current;
+var __bv_tdz = {};
+var count = __bv_tdz, Counter = __bv_tdz, counter = __bv_tdz, bump, current;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "count") { count = __bv_value; return; }
   if (__bv_name === "Counter") { Counter = __bv_value; return; }
   if (__bv_name === "counter") { counter = __bv_value; return; }
 }
-export { bump, current };
 function __bv_module() {
   bump = function () { return counter.inc(); };
   current = function () { return { count, value: counter.value }; };
@@ -707,6 +732,8 @@ function __bv_module() {
   __bv_init("counter", new Counter(10));
 }
 __bv_module();
+export { bump, current };
+
 
 
 
@@ -716,8 +743,8 @@ __bv_module();
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层 let / const 声明前读取与提前赋值保持 TDZ 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let readResult = __bv_tdz, writeResult = __bv_tdz, x = __bv_tdz;
+var __bv_tdz = {};
+var readResult = __bv_tdz, writeResult = __bv_tdz, x = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "readResult") { readResult = __bv_value; return; }
   if (__bv_name === "writeResult") { writeResult = __bv_value; return; }
@@ -735,14 +762,15 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { readResult, writeResult, x };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层 var 在声明前可读且重复声明不覆盖已有值 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let early = __bv_tdz, x, later = __bv_tdz, y, final = __bv_tdz;
+var __bv_tdz = {};
+var early = __bv_tdz, x, later = __bv_tdz, y, final = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "early") { early = __bv_value; return; }
   if (__bv_name === "later") { later = __bv_value; return; }
@@ -762,14 +790,15 @@ __bv_module();
 
 
 
+
 export { early, later, final };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层 var 解构与 export var 提升一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let seen = __bv_tdz, a, renamed, first, rest;
+var __bv_tdz = {};
+var seen = __bv_tdz, a, renamed, first, rest;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "seen") { seen = __bv_value; return; }
 }
@@ -781,14 +810,15 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { seen, a, renamed, first, rest };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层声明与解构默认值的匿名函数保留推断名 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let nested, arrow = __bv_tdz, fn = __bv_tdz, klass, renamed = __bv_tdz, item = __bv_tdz, make, fromCall = __bv_tdz;
+var __bv_tdz = {};
+var nested, arrow = __bv_tdz, fn = __bv_tdz, klass, renamed = __bv_tdz, item = __bv_tdz, make, fromCall = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "arrow") { arrow = __bv_value; return; }
   if (__bv_name === "fn") { fn = __bv_value; return; }
@@ -797,7 +827,7 @@ function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "fromCall") { fromCall = __bv_value; return; }
 }
 function __bv_module() {
-  const __bv_pattern_target = {};
+  var __bv_pattern_target = {};
   make = function () { return () => {}; };
   __bv_init("arrow", { "arrow": () => {} }["arrow"]);
   __bv_init("fn", { "fn": function () {} }["fn"]);
@@ -817,14 +847,15 @@ __bv_module();
 
 
 
+
 export { arrow, fn, klass, nested, renamed, item, fromCall };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层声明初始化为序列表达式时优先级一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let a = __bv_tdz, b = __bv_tdz;
+var __bv_tdz = {};
+var a = __bv_tdz, b = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "a") { a = __bv_value; return; }
   if (__bv_name === "b") { b = __bv_value; return; }
@@ -835,14 +866,15 @@ function __bv_module() {
 }
 __bv_module();
 
+
 export { a, b };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层循环头部 let 的每轮绑定与 for-of 解构一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let fns = __bv_tdz, values = __bv_tdz, total = __bv_tdz;
+var __bv_tdz = {};
+var fns = __bv_tdz, values = __bv_tdz, total = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "fns") { fns = __bv_value; return; }
   if (__bv_name === "values") { values = __bv_value; return; }
@@ -860,23 +892,23 @@ __bv_module();
 
 
 
+
 export { values, total };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层解构声明前后的访问保持 TDZ 一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let readA, before = __bv_tdz, a = __bv_tdz, b = __bv_tdz, after = __bv_tdz;
+var __bv_tdz = {};
+var readA, before = __bv_tdz, a = __bv_tdz, b = __bv_tdz, after = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "before") { before = __bv_value; return; }
   if (__bv_name === "a") { a = __bv_value; return; }
   if (__bv_name === "b") { b = __bv_value; return; }
   if (__bv_name === "after") { after = __bv_value; return; }
 }
-export { readA };
 function __bv_module() {
-  const __bv_pattern_target = {};
+  var __bv_pattern_target = {};
   readA = function () {
     try { return a; } catch (error) { return error.name; }
   };
@@ -887,6 +919,8 @@ function __bv_module() {
   __bv_init("after", readA());
 }
 __bv_module();
+export { readA };
+
 
 
 
@@ -896,17 +930,18 @@ export { before, after, a, b };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 默认导出的函数提升与类顺序与原生一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let early = __bv_tdz, fn;
+var __bv_tdz = {};
+var early = __bv_tdz, fn;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "early") { early = __bv_value; return; }
 }
-export { fn as default };
 function __bv_module() {
   fn = function () { return 7; };
   __bv_init("early", fn());
 }
 __bv_module();
+export { fn as default };
+
 
 export { early };
 "
@@ -914,13 +949,12 @@ export { early };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 默认导出的函数提升与类顺序与原生一致 2`] = `
 ""use strict";
-const __bv_tdz = {};
-let C = __bv_tdz, y = __bv_tdz;
+var __bv_tdz = {};
+var C = __bv_tdz, y = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "C") { C = __bv_value; return; }
   if (__bv_name === "y") { y = __bv_value; return; }
 }
-export { C as default };
 function __bv_module() {
   {
     class C { static x = 1; }
@@ -929,6 +963,8 @@ function __bv_module() {
   __bv_init("y", C.x + 1);
 }
 __bv_module();
+export { C as default };
+
 
 export { y };
 "
@@ -936,19 +972,20 @@ export { y };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 默认导出的求值时机与顺序一致 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let log = __bv_tdz, value = __bv_tdz, __bv_default;
+var __bv_tdz = {};
+var log = __bv_tdz, value = __bv_tdz, __bv_default;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "log") { log = __bv_value; return; }
   if (__bv_name === "value") { value = __bv_value; return; }
 }
-export { __bv_default as default };
 function __bv_module() {
   __bv_init("log", []);
   __bv_init("value", (log.push("body"), 5));
   __bv_default = (log.push("default"), value + 1);
 }
 __bv_module();
+export { __bv_default as default };
+
 
 
 export { log, value };
@@ -957,19 +994,20 @@ export { log, value };
 
 exports[`模块体虚拟化 > 无 import 的模块体也能整体虚拟化 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let a = __bv_tdz, b = __bv_tdz;
+var __bv_tdz = {};
+var a = __bv_tdz, b = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "a") { a = __bv_value; return; }
   if (__bv_name === "b") { b = __bv_value; return; }
 }
-export { a, b };
 function __bv_module() {
   __bv_init("a", 3);
   __bv_init("b", 4);
   console.log(a + b);
 }
 __bv_module();
+export { a, b };
+
 
 "
 `;
@@ -983,34 +1021,34 @@ function __bv_bridge_error(name, cause) {
   }
   return cause;
 }
-Object.defineProperty(__bv_globals, "VALUE", { get: function () { let __bv_bridge_value; try { __bv_bridge_value = VALUE; } catch (e) { throw __bv_bridge_error("VALUE", e); } if (__bv_bridge_value === __bv_tdz) throw new ReferenceError("Cannot access '" + "VALUE" + "' before initialization"); return __bv_bridge_value; }, set: function (__bv_value) { let __bv_bridge_current; try { __bv_bridge_current = VALUE; } catch (e) { throw __bv_bridge_error("VALUE", e); } if (__bv_bridge_current === __bv_tdz) throw new ReferenceError("Cannot access '" + "VALUE" + "' before initialization"); throw new TypeError("Assignment to constant variable."); }, configurable: true });
+Object.defineProperty(__bv_globals, "VALUE", { get: function () { var __bv_bridge_value; try { __bv_bridge_value = VALUE; } catch (e) { throw __bv_bridge_error("VALUE", e); } if (__bv_bridge_value === __bv_tdz) throw new ReferenceError("Cannot access '" + "VALUE" + "' before initialization"); return __bv_bridge_value; }, set: function (__bv_value) { var __bv_bridge_current; try { __bv_bridge_current = VALUE; } catch (e) { throw __bv_bridge_error("VALUE", e); } if (__bv_bridge_current === __bv_tdz) throw new ReferenceError("Cannot access '" + "VALUE" + "' before initialization"); throw new TypeError("Assignment to constant variable."); }, configurable: true });
 Object.defineProperty(__bv_globals, "__bv_init", { get: function () { try { return __bv_init; } catch (e) { throw __bv_bridge_error("__bv_init", e); } }, set: function (__bv_value) { try { void __bv_init; __bv_init = __bv_value; } catch (e) { throw __bv_bridge_error("__bv_init", e); } }, configurable: true });
 var __bv_opts={globals:__bv_globals};
 var __byteveil=createRuntime("QlZCQwwAAAAAAAAABgkLX19idl9tb2R1bGUJCV9fYnZfaW5pdAkFVkFMVUUICgkFdG90YWwIAgEBAAADABcCAAACEQEBAgEDTAIEAhEBAQQRAi4FTAIETQ==", __bv_opts);
 
 "use strict";
-const __bv_tdz = {};
-let VALUE = __bv_tdz, total = __bv_tdz;
+var __bv_tdz = {};
+var VALUE = __bv_tdz, total = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "VALUE") { VALUE = __bv_value; return; }
   if (__bv_name === "total") { total = __bv_value; return; }
 }
-export { VALUE, total };
 function __bv_module() { "use strict"; return __byteveil.call(0, Array.prototype.slice.call(arguments), this); }
 __bv_module();
+export { VALUE, total };
+
 
 "
 `;
 
 exports[`模块体虚拟化 > 类声明位于模块体之前、中间或之后的顺序正确 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let C = __bv_tdz, y = __bv_tdz;
+var __bv_tdz = {};
+var C = __bv_tdz, y = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "C") { C = __bv_value; return; }
   if (__bv_name === "y") { y = __bv_value; return; }
 }
-export { C };
 function __bv_module() {
   {
     class C { static x = 1; }
@@ -1019,6 +1057,8 @@ function __bv_module() {
   __bv_init("y", C.x + 1);
 }
 __bv_module();
+export { C };
+
 
 export { y };
 "
@@ -1026,14 +1066,13 @@ export { y };
 
 exports[`模块体虚拟化 > 类声明位于模块体之前、中间或之后的顺序正确 2`] = `
 ""use strict";
-const __bv_tdz = {};
-let y = __bv_tdz, C = __bv_tdz, z = __bv_tdz;
+var __bv_tdz = {};
+var y = __bv_tdz, C = __bv_tdz, z = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "y") { y = __bv_value; return; }
   if (__bv_name === "C") { C = __bv_value; return; }
   if (__bv_name === "z") { z = __bv_value; return; }
 }
-export { C };
 function __bv_module() {
   __bv_init("y", 1);
   {
@@ -1043,6 +1082,8 @@ function __bv_module() {
   __bv_init("z", y + 1);
 }
 __bv_module();
+export { C };
+
 
 
 export { z };
@@ -1051,14 +1092,13 @@ export { z };
 
 exports[`模块体虚拟化 > 类声明位于模块体之前、中间或之后的顺序正确 3`] = `
 ""use strict";
-const __bv_tdz = {};
-let y = __bv_tdz, z = __bv_tdz, C = __bv_tdz;
+var __bv_tdz = {};
+var y = __bv_tdz, z = __bv_tdz, C = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "y") { y = __bv_value; return; }
   if (__bv_name === "z") { z = __bv_value; return; }
   if (__bv_name === "C") { C = __bv_value; return; }
 }
-export { z, C };
 function __bv_module() {
   __bv_init("y", 1);
   __bv_init("z", y + 1);
@@ -1068,6 +1108,8 @@ function __bv_module() {
   }
 }
 __bv_module();
+export { z, C };
+
 
 
 "
@@ -1075,8 +1117,8 @@ __bv_module();
 
 exports[`模块体虚拟化 > 虚拟函数名避开源码已有标识符 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let __bv_module, x = __bv_tdz;
+var __bv_tdz = {};
+var __bv_module, x = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "x") { x = __bv_value; return; }
 }
@@ -1085,6 +1127,7 @@ function __bv_module1() {
   __bv_init("x", __bv_module());
 }
 __bv_module1();
+
 "
 `;
 
@@ -1092,8 +1135,8 @@ exports[`模块体虚拟化 > 重导出命名空间与导出别名保留在宿�
 ""use strict";
 export * as ns from "./ns.js";
 export { default } from "./m.js";
-const __bv_tdz = {};
-let local = __bv_tdz;
+var __bv_tdz = {};
+var local = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "local") { local = __bv_value; return; }
 }
@@ -1101,18 +1144,18 @@ function __bv_module() {
   __bv_init("local", 1);
 }
 __bv_module();
+
 export { local as alias };
 "
 `;
 
 exports[`模块体虚拟化 > 非导出类声明可被导出函数访问 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let C = __bv_tdz, run;
+var __bv_tdz = {};
+var C = __bv_tdz, run;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "C") { C = __bv_value; return; }
 }
-export { run };
 function __bv_module() {
   run = function () { return new C().value(); };
   {
@@ -1121,14 +1164,16 @@ function __bv_module() {
   }
 }
 __bv_module();
+export { run };
+
 
 "
 `;
 
 exports[`模块体虚拟化 > 顶层函数声明提升后可通过 export 子句导出 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let fact, label = __bv_tdz;
+var __bv_tdz = {};
+var fact, label = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "label") { label = __bv_value; return; }
 }
@@ -1138,14 +1183,15 @@ function __bv_module() {
 }
 __bv_module();
 
+
 export { fact, label };
 "
 `;
 
 exports[`模块体虚拟化 > 顶层块与循环里的 var 提升为模块绑定并通过桥接写回 1`] = `
 ""use strict";
-const __bv_tdz = {};
-let i, tag, sum = __bv_tdz, get;
+var __bv_tdz = {};
+var i, tag, sum = __bv_tdz, get;
 function __bv_init(__bv_name, __bv_value) {
   if (__bv_name === "sum") { sum = __bv_value; return; }
 }
@@ -1158,6 +1204,7 @@ function __bv_module() {
 __bv_module();
 
 
+
 export { sum, i, tag };
 
 export { get };
@@ -1166,11 +1213,12 @@ export { get };
 
 exports[`模块体虚拟化 > 默认导出表达式的匿名函数保留推断名 default 1`] = `
 ""use strict";
-let __bv_default;
-export { __bv_default as default };
+var __bv_default;
 function __bv_module() {
   __bv_default = { "default": () => {} }["default"];
 }
 __bv_module();
+export { __bv_default as default };
+
 "
 `;

@@ -325,6 +325,37 @@ export { VALUE, shadow };
     expect(afterRewritten.code).toMatchSnapshot();
   });
 
+  it("生成代码先完成虚拟化初始化再输出导出子句", () => {
+    const { code } = rewriteModuleBody(
+      `export const value = 1;\nexport function run() { return value; }\n`,
+    );
+    const initIndex = code.indexOf('__bv_init("value", 1)');
+    const callIndex = code.indexOf("__bv_module();");
+    const exportIndex = code.indexOf("export {");
+    expect(initIndex).toBeGreaterThan(-1);
+    expect(callIndex).toBeGreaterThan(initIndex);
+    expect(exportIndex).toBeGreaterThan(callIndex);
+  });
+
+  it("模块体与桥接注入的声明统一使用 var", () => {
+    const src = `export let value = 1;\nexport const { a, b } = { a: 1, b: 2 };\nexport function set(v) { value = v; }\n`;
+    const { code: rewritten } = rewriteModuleBody(src);
+
+    expect(rewritten).toContain("var __bv_tdz = {};");
+    expect(rewritten).toContain(
+      "var value = __bv_tdz, a = __bv_tdz, b = __bv_tdz, set;",
+    );
+    expect(rewritten).toContain("var __bv_pattern_target = {};");
+    expect(rewritten).not.toMatch(/(?:^|\n)\s*(?:let|const)\s/);
+
+    const { code } = obfuscate(src, { moduleBody: true, format: "module" });
+    expect(code).toContain("get: function () { var __bv_bridge_value;");
+    expect(code).toContain(
+      "set: function (__bv_value) { var __bv_bridge_current;",
+    );
+    expect(code).not.toMatch(/\b(?:let|const) __bv_/);
+  });
+
   it("重导出命名空间与导出别名保留在宿主模块", () => {
     const src = `export * as ns from "./ns.js";
 export { default } from "./m.js";

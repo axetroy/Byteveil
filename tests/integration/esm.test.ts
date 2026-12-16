@@ -53,4 +53,57 @@ console.log(f(5));`;
     const stdout = execFileSync(process.execPath, [out], { encoding: "utf8" });
     expect(stdout.trim()).toBe("11");
   });
+
+  it("模块体虚拟化的导出顺序、默认导出与活绑定与原生一致", async () => {
+    const source = `export const order = [];
+order.push("start");
+export function first() { return "first"; }
+order.push(first());
+export let counter = 0;
+export function bump() { counter += 1; return counter; }
+export default function main() { return order.join(","); }
+`;
+    const runner = `import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const before = mod.counter;
+const bumped = mod.bump();
+console.log(JSON.stringify({
+  order: mod.order,
+  first: mod.first(),
+  before,
+  bumped,
+  after: mod.counter,
+  main: mod.default(),
+}));
+`;
+    const runnerFile = join(dir, "runner.mjs");
+    const nativeFile = join(dir, "native.mjs");
+    const virtualFile = join(dir, "virtual.mjs");
+    await writeFile(runnerFile, runner);
+    await writeFile(nativeFile, source);
+
+    const { code } = obfuscate(source, {
+      sourceType: "module",
+      format: "module",
+      moduleBody: true,
+      runtime: { mode: "import", specifier: runtimeEntry },
+    });
+    await writeFile(virtualFile, code);
+
+    const native = execFileSync(process.execPath, [runnerFile, nativeFile], {
+      encoding: "utf8",
+    });
+    const virtual = execFileSync(process.execPath, [runnerFile, virtualFile], {
+      encoding: "utf8",
+    });
+    expect(virtual).toBe(native);
+    expect(JSON.parse(virtual)).toEqual({
+      order: ["start", "first"],
+      first: "first",
+      before: 0,
+      bumped: 1,
+      after: 1,
+      main: "start,first",
+    });
+  });
 });

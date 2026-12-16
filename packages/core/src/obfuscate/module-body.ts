@@ -1060,7 +1060,7 @@ export function rewriteModuleBody(
     const classText = source.slice(declaration.start, declaration.end);
     const declarationText = id
       ? classText
-      : `const ${name} = { default: ${classText} }.default;`;
+      : `var ${name} = { default: ${classText} }.default;`;
     vmParts.push(
       `{\n  ${declarationText}\n  ${initName}(${JSON.stringify(name)}, ${name});\n}`,
     );
@@ -1198,8 +1198,10 @@ export function rewriteModuleBody(
     const declarations = [...hostNames].map((name) =>
       tdzNames.has(name) ? `${name} = ${sentinelName}` : name,
     );
-    if (tdzNames.size > 0) hostDeclLines.push(`const ${sentinelName} = {};`);
-    hostDeclLines.push(`let ${declarations.join(", ")};`);
+    // 生成代码可能插在前置转译之后，用 var 避免旧目标残留 let / const；
+    // 模块顶层的 var 仍是模块作用域，导出与桥接语义不变。
+    if (tdzNames.size > 0) hostDeclLines.push(`var ${sentinelName} = {};`);
+    hostDeclLines.push(`var ${declarations.join(", ")};`);
   }
   const initHelper =
     tdzNames.size > 0
@@ -1219,20 +1221,21 @@ export function rewriteModuleBody(
       ? `export { ${[...declarationExportNames].join(", ")} };\n`
       : "";
   const bodyParts = [
-    ...(usesPatternTarget ? [`const ${patternTargetName} = {};`] : []),
+    ...(usesPatternTarget ? [`var ${patternTargetName} = {};`] : []),
     ...hoistedFunctionParts,
     ...vmParts,
   ];
+  // 导出子句放在虚拟化调用之后：先生成虚拟化初始值，再列出导出。
   const generated =
     hostDecl +
     initHelper +
-    reExport +
     `function ${functionName}() {\n${bodyParts
       .join("\n")
       .split("\n")
       .map((line) => `  ${line}`)
       .join("\n")}\n}\n` +
-    `${functionName}();`;
+    `${functionName}();\n` +
+    reExport;
 
   const edits: SourceEdit[] = movedNodes.map((node) => ({
     start: node.start,
