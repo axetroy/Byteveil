@@ -11,6 +11,7 @@ import {
   formatDiagnostics,
   obfuscate,
   type CandidateReport,
+  type SourceType,
 } from "@byteveil/core";
 
 // 版本号以包自己的 package.json 为准：core 里的常量曾停在 0.1.0，与发布版本脱节。
@@ -19,7 +20,6 @@ const { version } = createRequire(import.meta.url)("../package.json") as {
 };
 
 export interface ListOptions {
-  sourceType: string;
   quiet: boolean;
 }
 
@@ -36,14 +36,14 @@ export function createProgram(): Command {
 
   program
     .command("list", { isDefault: true })
+    .description("列出文件中的函数候选并检查是否可虚拟化")
     .argument("<file>", "JavaScript file to analyse")
-    .option("--source-type <type>", "script or module", "module")
     .option("--quiet", "only print candidate names")
     .action(async (file: string, opts: ListOptions) => {
       const source = await readFile(file, "utf8");
-      const report = findVirtualizationCandidates(source, {
-        sourceType: opts.sourceType === "script" ? "script" : "module",
-      });
+      const report = withSourceType(source, (sourceType) =>
+        findVirtualizationCandidates(source, { sourceType }),
+      );
       printReport(report, file, opts.quiet);
     });
 
@@ -59,16 +59,6 @@ export function createProgram(): Command {
     .option("--function <name>", "指定要虚拟化的函数名")
     .option("--module-body", "虚拟化整个模块体（保留 import/export）")
     .option("--seed <n>", "随机种子（相同种子产生可复现的物理 Opcode 映射）")
-    .option(
-      "--aggregate <mode>",
-      "聚合粒度：module 让同文件多个目标共用一份运行时与字节码容器（减小体积），function 逐个独立（默认）",
-      "function",
-    )
-    .option(
-      "--host-bindings <mode>",
-      "宿主绑定处理：bridge 生成 accessor 活桥接（默认），off 不桥接，error 检测到就中断",
-      "bridge",
-    )
     .description("将受限函数编译为自包含的虚拟化 JS 文件")
     .action(
       async (
@@ -79,24 +69,19 @@ export function createProgram(): Command {
           function?: string;
           moduleBody?: boolean;
           seed?: string;
-          aggregate: string;
-          hostBindings: string;
         },
       ) => {
         const source = await readFile(file, "utf8");
-        const format = opts.format === "iife" ? "iife" : "module";
-        const aggregate = opts.aggregate === "module" ? "module" : "function";
-        const hostBindings =
-          opts.hostBindings === "off" || opts.hostBindings === "error"
-            ? opts.hostBindings
-            : "bridge";
+        const format = parseFormat(opts.format);
         const result = obfuscate(source, {
           format,
           functionName: opts.function,
           moduleBody: opts.moduleBody === true,
           seed: opts.seed !== undefined ? Number(opts.seed) : undefined,
-          aggregate,
-          hostBindings,
+          // 多个目标默认共用一份运行时和字节码容器，避免逐个编译膨胀产物。
+          aggregate: "module",
+          // 宿主绑定固定使用活桥接，普通使用不需要了解或关闭它。
+          hostBindings: "bridge",
           // 运行时不再内嵌：module 产物自带 import，交给使用方打包器解析。
           runtime: { mode: format === "module" ? "import" : "none" },
         });
@@ -117,20 +102,40 @@ export function createProgram(): Command {
     .command("inspect")
     .argument("<file>", "JavaScript file to compile")
     .option("-f, --function <name>", "只反汇编指定名称的函数")
-    .option("--source-type <type>", "script or module", "module")
     .description("编译后打印字节码反汇编，用于检查编译器输出")
-    .action(
-      async (file: string, opts: { function?: string; sourceType: string }) => {
-        const source = await readFile(file, "utf8");
-        const { module } = compile(source, {
-          sourceType: opts.sourceType === "script" ? "script" : "module",
-          functionName: opts.function,
-        });
-        process.stdout.write(`${disassemble(module)}\n`);
-      },
-    );
+    .action(async (file: string, opts: { function?: string }) => {
+      const source = await readFile(file, "utf8");
+      const { module } = withSourceType(source, (sourceType) =>
+        compile(source, { sourceType, functionName: opts.function }),
+      );
+      process.stdout.write(`${disassemble(module)}\n`);
+    });
 
   return program;
+}
+
+/** 优先按 ES 模块解析，失败时兼容非严格脚本源码。 */
+function withSourceType<T>(
+  source: string,
+  run: (sourceType: SourceType) => T,
+): T {
+  try {
+    return run("module");
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    try {
+      return run("script");
+    } catch (scriptErr) {
+      // 两种模式都解析失败时保留模块模式的报错，避免掩盖常见模块源码的错误。
+      if (scriptErr instanceof SyntaxError) throw err;
+      throw scriptErr;
+    }
+  }
+}
+
+function parseFormat(value: string): "module" | "iife" {
+  if (value === "module" || value === "iife") return value;
+  throw new Error(`未知的输出格式 "${value}"，可选值为 module 或 iife`);
 }
 
 function printReport(

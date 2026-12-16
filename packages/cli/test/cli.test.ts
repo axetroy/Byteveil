@@ -75,6 +75,17 @@ describe("byteveil CLI", () => {
     expect(stdout).toBe("a\nb\n");
   });
 
+  it("list 自动回退按 script 解析非严格源码", async () => {
+    const file = join(dir, "legacy.js");
+    // 前导零八进制只在非严格脚本中合法，按 module 解析会报语法错误。
+    await writeFile(file, "function legacy(a) { return 010 + a; }\n");
+
+    const { stdout } = await runCli(["list", file]);
+
+    expect(stdout).toContain("(script)");
+    expect(stdout).toContain("legacy");
+  });
+
   it("build 生成引用运行时的产物文件", async () => {
     const input = join(dir, "input.js");
     const out = join(dir, "out.js");
@@ -101,7 +112,7 @@ describe("byteveil CLI", () => {
     expect(stdout.trim()).toBe("5");
   });
 
-  it("build --aggregate module 让多个函数共用一份运行时实例", async () => {
+  it("build 默认按模块聚合，多个函数共用一份运行时实例", async () => {
     const input = join(dir, "input.js");
     const out = join(dir, "out.js");
     await writeFile(
@@ -109,11 +120,24 @@ describe("byteveil CLI", () => {
       `/* @virtualize */ function a(x){ return x + 1; }\n/* @virtualize */ function b(x){ return x + 2; }\nconsole.log(a(1) + b(2));`,
     );
 
-    await runCli(["build", input, "--out", out, "--aggregate", "module"]);
+    await runCli(["build", input, "--out", out]);
 
     const code = await readFile(out, "utf8");
-    // 模块聚合只调用一次 createRuntime；默认逐个编译会有两次。
     expect((code.match(/createRuntime\(/g) ?? []).length).toBe(1);
+  });
+
+  it("build 默认生成模块顶层绑定的活桥接", async () => {
+    const input = join(dir, "input.js");
+    const out = join(dir, "out.js");
+    await writeFile(
+      input,
+      `const factor = 3;\n/* @virtualize */\nfunction mul(x) { return x * factor; }\nconsole.log(mul(4));\n`,
+    );
+
+    await runCli(["build", input, "--out", out]);
+
+    const code = await readFile(out, "utf8");
+    expect(code).toContain('Object.defineProperty(__bv_globals, "factor"');
   });
 
   it("build 默认拒绝引用外层函数作用域绑定的目标", async () => {
@@ -129,26 +153,21 @@ describe("byteveil CLI", () => {
     expect(stderr).toContain("BYV108");
   });
 
-  it("build --host-bindings off 只警告，照常生成产物", async () => {
+  it("build 拒绝未知的输出格式", async () => {
     const input = join(dir, "input.js");
     const out = join(dir, "out.js");
-    await writeFile(
-      input,
-      `function outer(k) {\n  /* @virtualize */\n  function inner(x) { return x + k; }\n  return inner;\n}\n`,
-    );
+    await writeFile(input, "function add(a, b) { return a + b; }\n");
 
     const { stderr } = await runCli([
       "build",
       input,
       "--out",
       out,
-      "--host-bindings",
-      "off",
+      "--format",
+      "esm",
     ]);
 
-    expect(stderr).toContain("没有桥接");
-    const code = await readFile(out, "utf8");
-    expect(code).toContain("__byteveil");
+    expect(stderr).toContain("module 或 iife");
   });
 
   it("inspect 打印字节码反汇编", async () => {
@@ -159,6 +178,16 @@ describe("byteveil CLI", () => {
 
     expect(stdout).toContain("Byteveil 字节码");
     expect(stdout).toContain("add");
+  });
+
+  it("inspect 自动回退按 script 解析非严格源码", async () => {
+    const file = join(dir, "legacy.js");
+    await writeFile(file, "function legacy(a) { return 010 + a; }\n");
+
+    const { stdout } = await runCli(["inspect", file]);
+
+    expect(stdout).toContain("Byteveil 字节码");
+    expect(stdout).toContain("legacy");
   });
 
   it("reports a parse error on invalid input", async () => {
