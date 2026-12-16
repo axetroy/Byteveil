@@ -135,6 +135,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "get-property-local-const":
       return 1; // 从槽位读接收者，压入属性值
+    case "get-property-local-dynamic":
+      return 1; // 从两槽读接收者与键，压入属性值
     case "copy-local":
       return 0;
     case "delete":
@@ -484,6 +486,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "get-property-local-const":
             if (!current.has(ins.binding)) {
               issues.push({ block: b.id, binding: ins.binding });
+            }
+            break;
+          case "get-property-local-dynamic":
+            // target 是对象槽（只读），key 是键槽（只读），都需检查已定义
+            for (const binding of [ins.target, ins.key]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
           case "load-local2":

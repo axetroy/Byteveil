@@ -4199,6 +4199,64 @@ function step(vm: ExecState): boolean {
           frame.stack[frame.sp++] = gpObj1107[gpKey1107];
           break;
         }
+        case 223: {
+          // GET_PROPERTY_LOCAL_DYNAMIC：obj[key]，两个槽位操作数。
+          // 顺序：读 obj 槽 → 读 key 槽 → 属性读取（含 null 检查 / 私有成员校验 →
+          // Reflect.get，receiver 保留原始值）。与 GET_PROPERTY 语义一致，但
+          // 操作数为两个槽位而非栈，少一次分发且中间值不入栈。
+          const gpSlot223 = r.readOperand();
+          const gpKeySlot223 = r.readOperand();
+          const gpObjCell223 = frame.environment[gpSlot223]!;
+          if (!gpObjCell223.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const gpObj223: Value = gpObjCell223.value;
+          const gpKeyCell223 = frame.environment[gpKeySlot223]!;
+          if (!gpKeyCell223.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const gpKey223: PropertyKey = gpKeyCell223.value as PropertyKey;
+          if (gpObj223 === null || gpObj223 === undefined) {
+            throw new TypeError("cannot read property of " + gpObj223);
+          }
+          if (typeof gpKey223 === "string" && gpKey223.startsWith("__bvP")) {
+            const obj223 = Object(gpObj223);
+            let owns223 = Object.prototype.hasOwnProperty.call(
+              obj223,
+              gpKey223,
+            );
+            let proto223 = Object.getPrototypeOf(obj223);
+            while (!owns223 && proto223 !== null) {
+              owns223 = Object.prototype.hasOwnProperty.call(
+                proto223,
+                gpKey223,
+              );
+              proto223 = Object.getPrototypeOf(proto223);
+            }
+            if (!owns223) {
+              const via223 = readPrivateElementFromBrand(
+                frame.brand,
+                gpObj223,
+                gpKey223,
+              );
+              if (!via223.found) {
+                throw new TypeError(
+                  "Byteveil VM: cannot access private member on non-instance",
+                );
+              }
+              frame.stack[frame.sp++] = via223.value;
+              break;
+            }
+            frame.stack[frame.sp++] = getPrivateMember(gpObj223, gpKey223);
+            break;
+          }
+          frame.stack[frame.sp++] = gpObj223[gpKey223];
+          break;
+        }
         case 168: {
           // ADD_ACCUMULATE_LOCAL_INDEX：`target += base[index]`。顺序照搬展开：
           // 读三槽（TDZ）→ 属性读取（含 getter）→ 算术 → target 检查 → 写回。

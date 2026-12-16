@@ -223,5 +223,6 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 219 DIV_PROP_ACCUMULATE_CONST slot,slot,slot
 220 DIV_PROP_ACCUMULATE_LOCAL slot,slot,slot
 221 MOD_PROP_ACCUMULATE_CONST slot,slot,slot
-222 MOD_PROP_ACCUMULATE_LOCAL slot,slot,slot"
+222 MOD_PROP_ACCUMULATE_LOCAL slot,slot,slot
+223 GET_PROPERTY_LOCAL_DYNAMIC slot,slot"
 `;

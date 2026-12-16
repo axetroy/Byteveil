@@ -173,6 +173,18 @@ export type IRInstruction =
       readonly binding: BindingId;
       readonly key: Constant;
     }
+  /**
+   * 动态键属性读取：`target[key]`，压入属性值。
+   *
+   * 由 `LOAD_LOCAL obj_slot; LOAD_LOCAL key_slot; GET_PROPERTY` 融合而来（`obj[key]` 的固定形状）。
+   * 运行时顺序照搬展开：读对象槽与键槽（TDZ）→ 属性读取（含 null 检查 /
+   * 私有 mangled 成员校验 → Reflect.get(obj, key, obj)）。
+   */
+  | {
+      readonly op: "get-property-local-dynamic";
+      readonly target: BindingId;
+      readonly key: BindingId;
+    }
   | {
       readonly op: "copy-local";
       readonly source: BindingId;

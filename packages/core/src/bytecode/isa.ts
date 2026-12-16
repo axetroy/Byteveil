@@ -609,6 +609,15 @@ export const OP = {
    * 对象属性模累加（局部）：`obj[key] %= local`。
    */
   MOD_PROP_ACCUMULATE_LOCAL: 222,
+  /**
+   * 动态键属性读取：`obj[key]`，无栈效应变化（压入属性值）。
+   *
+   * 由 `LOAD_LOCAL obj_slot; LOAD_LOCAL key_slot; GET_PROPERTY` 融合而来。
+   * 运行时顺序照搬展开：读对象槽与键槽（TDZ）→ 属性读取（含 null 检查 /
+   * 私有 mangled 成员校验 → Reflect.get）。与 GET_PROPERTY 的差别是操作数
+   * 为两个槽位而非栈，少一次分发且中间值不入栈。
+   */
+  GET_PROPERTY_LOCAL_DYNAMIC: 223,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

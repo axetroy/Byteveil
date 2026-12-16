@@ -122,6 +122,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "accum-prop-local-local-div":
     case "accum-prop-local-local-mod":
       return [instruction.target, instruction.source];
+    case "get-property-local-dynamic":
+      return [instruction.target, instruction.key];
     case "iterator-next":
       return [instruction.iterator, instruction.next];
     default:
@@ -190,6 +192,12 @@ function remapInstruction(
     case "load-local":
     case "get-property-local-const":
       return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "get-property-local-dynamic":
+      return {
+        op: "get-property-local-dynamic",
+        target: mapBinding(instruction.target),
+        key: mapBinding(instruction.key),
+      };
     case "store-local":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "load-local-optional":

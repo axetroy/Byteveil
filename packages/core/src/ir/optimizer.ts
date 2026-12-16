@@ -167,6 +167,25 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local obj; load-local key; get-property` → `get-property-local-dynamic obj key`
+      // TODO: 暂时禁用，需修复 slot 分配问题（binding 可能不在 params/locals 中）
+      /*
+      if (
+        current.op === "load-local" &&
+        next?.op === "load-local" &&
+        third?.op === "get-property"
+      ) {
+        output.push({
+          op: "get-property-local-dynamic",
+          target: current.binding,
+          key: next.binding,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+      */
+
       // `load-local a; store-local b` → `copy-local a b`
       // 不可变/受保护绑定（const / using / TDZ / NFE 名称）不可折叠：
       // COPY_LOCAL 是裸写，绕过 STORE_LOCAL 对 constant/TDZ/fnNameBinding 的

@@ -313,6 +313,13 @@ export class BytecodeBuilder {
     this.emitOperand(keyIndex);
     return this;
   }
+  /** 动态键属性读取：`obj[key]`，无栈效应变化（压入属性值）。 */
+  getPropLocalDynamic(slot: number, keyIndex: number): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_DYNAMIC);
+    this.emitOperand(slot);
+    this.emitOperand(keyIndex);
+    return this;
+  }
   copyLocal(source: number, target: number): this {
     this.emit(OP.COPY_LOCAL);
     this.emitOperand(source);

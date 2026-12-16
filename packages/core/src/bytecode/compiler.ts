@@ -643,6 +643,12 @@ function emitInstruction(
         builder.addConstant(instruction.key),
       );
       return;
+    case "get-property-local-dynamic":
+      builder.getPropLocalDynamic(
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.key),
+      );
+      return;
     case "copy-local":
       builder.copyLocal(
         requireSlot(slotOf, instruction.source),
