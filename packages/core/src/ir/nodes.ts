@@ -355,6 +355,21 @@ export type IRInstruction =
       readonly value: Constant;
     }
   /**
+   * 属性累加（局部操作数）：`target[key] += source`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; LOAD_LOCAL source_slot;
+   * BINARY +; STORE_LOCAL obj_slot` 融合而来（`obj.prop += local` 的固定形状）。
+   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读局部槽
+   * → 加法（可能触发 valueOf）→ 对象写保护检查（constant / fnNameBinding /
+   * tdz）→ 写回属性。
+   */
+  | {
+      readonly op: "accum-prop-local-local";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly source: BindingId;
+    }
+  /**
    * 上值累加 `+=`：`target = target + source`，无栈效应。
    *
    * 由 `load-up depth binding; load-local source; binary +; store-up depth

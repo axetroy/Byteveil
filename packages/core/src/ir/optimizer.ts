@@ -367,6 +367,34 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local obj; get-property-const key; load-local source; binary +;
+      // store-local obj` → `accum-prop-local-local obj key source`
+      //
+      // `obj.prop += local` 的固定形状：属性读取 + 局部值加法 + 回写，原本
+      // 5 条指令（LOAD_LOCAL 3B + GET_PROPERTY_CONST 3B + LOAD_LOCAL 3B +
+      // BINARY 1B + STORE_LOCAL 3B = 13B，五次分发）合成一条 7B 指令，少
+      // 四次分发且中间值不入栈。运行时顺序照搬展开：读对象槽与常量键
+      // （TDZ）→ 属性读取 → 读局部槽 → 加法 → 对象写保护检查 → 写回。
+      if (
+        current.op === "load-local" &&
+        next?.op === "get-property-const" &&
+        third?.op === "load-local" &&
+        fourth?.op === "binary" &&
+        fourth.operator === "+" &&
+        fifth?.op === "store-local" &&
+        fifth.binding === current.binding
+      ) {
+        output.push({
+          op: "accum-prop-local-local",
+          target: current.binding,
+          key: next.key,
+          source: third.binding,
+        });
+        i += 4;
+        changed = true;
+        continue;
+      }
+
       // `load-local2 target first; load-local second; binary *; binary +;
       // store-local target` → `accum-local-mul target first second`
       //

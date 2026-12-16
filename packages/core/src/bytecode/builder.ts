@@ -504,6 +504,18 @@ export class BytecodeBuilder {
     this.emitOperand(constIndex);
     return this;
   }
+  /** 属性累加（局部操作数）：`obj[key] += local`，无栈效应。 */
+  accumPropLocalLocal(
+    target: number,
+    keyIndex: number,
+    localIndex: number,
+  ): this {
+    this.emit(OP.GET_PROP_ACCUMULATE_LOCAL);
+    this.emitOperand(target);
+    this.emitOperand(keyIndex);
+    this.emitOperand(localIndex);
+    return this;
+  }
   loadTemplateCache(site: number): this {
     this.emit(OP.LOAD_TEMPLATE_CACHE);
     this.emitOperand(this.addConstant(site));

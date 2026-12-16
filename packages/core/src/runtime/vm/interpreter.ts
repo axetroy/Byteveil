@@ -4000,6 +4000,51 @@ function step(vm: ExecState): boolean {
           obj213.initialized = true;
           break;
         }
+        case 214: {
+          // GET_PROP_ACCUMULATE_LOCAL：obj[key] += local。
+          // 顺序：读 obj 槽 → 读 key 常量 → 读 local 槽 → 属性读取 → 加法 →
+          // target 检查 → 写回 obj[key]。third 操作数是局部槽位（非常量）。
+          const slot214 = r.readOperand();
+          const keyIdx214 = r.readOperand();
+          const localIdx214 = r.readOperand();
+          const obj214 = frame.environment[slot214]!;
+          if (!obj214.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const key214 = module.constants[keyIdx214] as PropertyKey;
+          const localCell214 = frame.environment[localIdx214]!;
+          if (!localCell214.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const localVal214 = localCell214.value as number;
+          const curVal214 = (obj214.value as Record<string | number, unknown>)[
+            key214 as string | number
+          ] as number;
+          const next214 = curVal214 + localVal214;
+          if (obj214.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (obj214.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (obj214.tdz === true && !obj214.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          (obj214.value as Record<string | number, unknown>)[
+            key214 as string | number
+          ] = next214;
+          obj214.initialized = true;
+          break;
+        }
         case 167: {
           // GET_PROPERTY_LOCAL_CONST：从槽位读常量键属性。顺序照搬
           // `load-local; get-property-const`：读槽（TDZ）→ null/undefined →

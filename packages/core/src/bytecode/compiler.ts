@@ -452,6 +452,13 @@ function emitInstruction(
         builder.addConstant(instruction.value),
       );
       return;
+    case "accum-prop-local-local":
+      builder.accumPropLocalLocal(
+        requireSlot(slotOf, instruction.target),
+        builder.addConstant(instruction.key),
+        requireSlot(slotOf, instruction.source),
+      );
+      return;
     case "accum-up-local":
       builder.accumUpvalueLocal(
         instruction.depth,

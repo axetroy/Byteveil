@@ -567,6 +567,16 @@ export const OP = {
    * obj[key] = 结果。
    */
   GET_PROP_ACCUMULATE_CONST: 213,
+  /**
+   * 对象属性累加（局部操作数）：`[op][obj_slot][key_index][local_slot]`，
+   * 把 `LOAD_LOCAL obj; GET_PROPERTY_CONST key; LOAD_LOCAL local; BINARY +;
+   * STORE_LOCAL obj_slot` 合成一条，即 `obj[key] += local`。
+   *
+   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读局部槽
+   * → 加法（可能触发用户 valueOf）→ 对象写保护检查（constant /
+   * fnNameBinding / tdz）→ obj[key] = 结果。
+   */
+  GET_PROP_ACCUMULATE_LOCAL: 214,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
