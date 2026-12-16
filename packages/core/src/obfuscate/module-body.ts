@@ -676,6 +676,7 @@ function rewriteVariableDeclaration(
   vmParts: string[],
   initName: string,
   patternTargetName: string,
+  patternHelperName: string,
 ): boolean {
   const declarators = field(declaration, "declarations");
   if (!Array.isArray(declarators)) {
@@ -728,8 +729,7 @@ function rewriteVariableDeclaration(
     const setterLines = [...names]
       .map(
         (name) =>
-          `Object.defineProperty(${patternTargetName}, ${JSON.stringify(name)}, ` +
-          `{ set: function (__bv_pattern_value) { ${initName}(${JSON.stringify(name)}, __bv_pattern_value); }, configurable: true });`,
+          `${patternHelperName}(${patternTargetName}, ${JSON.stringify(name)});`,
       )
       .join("\n");
     const target = bindingPatternToTarget(id, source, patternTargetName);
@@ -918,6 +918,7 @@ export function rewriteModuleBody(
   const initNameParam = pickName("__bv_name");
   const initValueParam = pickName("__bv_value");
   const patternTargetName = pickName("__bv_pattern_target");
+  const patternHelperName = pickName("__bv_pattern");
   const defaultExportName = pickName("__bv_default");
 
   // 收集导出名，以及需要生成 `export { ... }` 子句的直接导出声明。带 source
@@ -1078,6 +1079,7 @@ export function rewriteModuleBody(
           vmParts,
           initName,
           patternTargetName,
+          patternHelperName,
         ) || usesPatternTarget;
       movedNodes.push(wrapper);
       return;
@@ -1156,6 +1158,7 @@ export function rewriteModuleBody(
               vmParts,
               initName,
               patternTargetName,
+              patternHelperName,
             ) || usesPatternTarget;
           movedNodes.push(node);
           continue;
@@ -1203,17 +1206,24 @@ export function rewriteModuleBody(
     if (tdzNames.size > 0) hostDeclLines.push(`var ${sentinelName} = {};`);
     hostDeclLines.push(`var ${declarations.join(", ")};`);
   }
+  // 每个绑定一个 case，比逐行 if 更短；返回仍然只结束当前初始化调用。
   const initHelper =
     tdzNames.size > 0
-      ? `function ${initName}(${initNameParam}, ${initValueParam}) {\n${[
+      ? `function ${initName}(${initNameParam}, ${initValueParam}) {\n  switch (${initNameParam}) {\n${[
           ...tdzNames,
         ]
           .map(
             (name) =>
-              `  if (${initNameParam} === ${JSON.stringify(name)}) { ${name} = ${initValueParam}; return; }`,
+              `    case ${JSON.stringify(name)}: ${name} = ${initValueParam}; return;`,
           )
-          .join("\n")}\n}\n`
+          .join("\n")}\n  }\n}\n`
       : "";
+  // 解构声明的属性 setter 由辅助函数统一生成，避免每个属性展开一整段 defineProperty。
+  const patternHelper = usesPatternTarget
+    ? `function ${patternHelperName}(target, key) {\n` +
+      `  Object.defineProperty(target, key, { set: function (v) { ${initName}(key, v); }, configurable: true });\n` +
+      `}\n`
+    : "";
   const hostDecl =
     hostDeclLines.length > 0 ? `${hostDeclLines.join("\n")}\n` : "";
   const reExport =
@@ -1229,6 +1239,7 @@ export function rewriteModuleBody(
   const generated =
     hostDecl +
     initHelper +
+    patternHelper +
     `function ${functionName}() {\n${bodyParts
       .join("\n")
       .split("\n")

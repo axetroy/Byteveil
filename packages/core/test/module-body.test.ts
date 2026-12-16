@@ -355,6 +355,19 @@ export { VALUE, shadow };
     expect(code).not.toMatch(/\b(?:let|const) __bv_/);
   });
 
+  it("初始化分发使用 switch，解构 setter 复用辅助函数", () => {
+    const { code } = rewriteModuleBody(
+      `export let value = 1;\nexport const { a, b } = { a: 2, b: 3 };\n`,
+    );
+
+    expect(code).toContain("switch (__bv_name)");
+    expect(code).toContain('    case "value": value = __bv_value; return;');
+    expect(code).toContain("function __bv_pattern(target, key)");
+    expect(code).toContain('__bv_pattern(__bv_pattern_target, "a")');
+    expect(code).toContain('__bv_pattern(__bv_pattern_target, "b")');
+    expect(code).not.toContain("Object.defineProperty(__bv_pattern_target");
+  });
+
   it("重导出命名空间与导出别名保留在宿主模块", () => {
     const src = `export * as ns from "./ns.js";
 export { default } from "./m.js";
