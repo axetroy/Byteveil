@@ -325,6 +325,18 @@ export { VALUE, shadow };
     expect(afterRewritten.code).toMatchSnapshot();
   });
 
+  it("重导出命名空间与导出别名保留在宿主模块", () => {
+    const src = `export * as ns from "./ns.js";
+export { default } from "./m.js";
+let local = 1;
+export { local as alias };
+`;
+    const rewritten = rewriteModuleBody(src);
+
+    expect(rewritten.code).toMatchSnapshot();
+    expect([...rewritten.exportedNames]).toEqual(["local"]);
+  });
+
   describe("改写产物与原生执行一致", () => {
     /** 同时快照改写结果，并比较原生模块与虚拟化模块的返回值。 */
     const expectSameAsNative = (source: string, returnExpr: string): void => {
@@ -655,6 +667,108 @@ export { total, __bv_tdz, __bv_init, __bv_name, __bv_value, __bv_pattern_target,
       expectSameAsNative(
         src,
         "{ total, a: __bv_tdz, b: __bv_init, c: __bv_name, d: __bv_value, e: __bv_pattern_target, f: __bv_pattern_value, g: __bv_default }",
+      );
+    });
+
+    it("匿名默认导出函数、生成器与类保留推断名 default", () => {
+      for (const declaration of [
+        "function () {}",
+        "function* () {}",
+        "class {}",
+      ]) {
+        const src = `export default ${declaration};\n`;
+        const rewritten = rewriteModuleBody(src);
+        expect(rewritten.code).toMatchSnapshot();
+        const { code } = obfuscate(src, { moduleBody: true });
+        expect(load(code, "__bv_default.name")).toBe("default");
+      }
+    });
+
+    it("宿主写入顶层 let 后 VM 函数立即读到新值", () => {
+      const src = `let value = 2;
+export function read() { return value; }
+export function inc() { value += 1; return value; }
+`;
+      const resultExpr = `(() => {
+  const initial = read();
+  value = 10;
+  const afterHostWrite = read();
+  const incremented = inc();
+  return { initial, afterHostWrite, incremented, final: value };
+})()`;
+      expectSameAsNative(src, resultExpr);
+    });
+
+    it("顶层 var 在声明前可读且重复声明不覆盖已有值", () => {
+      const src = `const early = [typeof x, String(x)];
+var x = 1;
+var x;
+const later = x;
+var y;
+var y = 2;
+const final = y;
+export { early, later, final };
+`;
+      expectSameAsNative(src, "{ early, later, final }");
+    });
+
+    it("顶层 var 解构与 export var 提升一致", () => {
+      const src = `const seen = [typeof a, String(a)];
+var { a = 2, b: renamed } = { b: 3 };
+var [first, ...rest] = [4, 5, 6];
+export { seen, a, renamed, first, rest };
+`;
+      expectSameAsNative(src, "{ seen, a, renamed, first, rest }");
+    });
+
+    it("顶层循环头部 let 的每轮绑定与 for-of 解构一致", () => {
+      const src = `const fns = [];
+for (let i = 0; i < 3; i += 1) fns.push(() => i);
+const values = fns.map((fn) => fn());
+let total = 0;
+for (const [n, m] of [[1, 2], [3, 4]]) total += n * m;
+export { values, total };
+`;
+      expectSameAsNative(src, "{ values, total }");
+    });
+
+    it("do...while、标签与控制流一致", () => {
+      const src = `let count = 0;
+outer: for (let i = 0; i < 4; i += 1) {
+  for (let j = 0; j < 4; j += 1) {
+    if (j === 1) continue outer;
+    if (i === 2) break outer;
+    count += i * 10 + j;
+  }
+}
+do { count += 1; } while (count < 10);
+export { count };
+`;
+      expectSameAsNative(src, "count");
+    });
+
+    it("导出生成器与委托 yield 一致", () => {
+      const src = `function* inner() { yield 1; yield 2; }
+export function* outer() { yield 0; yield* inner(); yield 3; }
+const values = [...outer()];
+export { values };
+`;
+      expectSameAsNative(src, "values");
+    });
+
+    it("类继承表达式、字段与构造顺序一致", () => {
+      const src = `const observed = [];
+class Base { constructor() { observed.push("base"); } }
+class Derived extends Base {
+  field = (observed.push("field"), 1);
+  constructor() { super(); observed.push("ctor"); }
+}
+const instance = new Derived();
+export { observed, instance };
+`;
+      expectSameAsNative(
+        src,
+        "{ observed, value: instance.field, child: instance instanceof Base }",
       );
     });
   });
