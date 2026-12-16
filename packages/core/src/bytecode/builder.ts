@@ -76,6 +76,24 @@ export interface BeginFunctionOptions {
   flags?: number;
 }
 
+/** 属性复合赋值（常量操作数）：操作符 → 对应 opcode 的映射。 */
+const PROP_ACCUM_CONST_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
+  "+": OP.GET_PROP_ACCUMULATE_CONST,
+  "-": OP.SUB_PROP_ACCUMULATE_CONST,
+  "*": OP.MUL_PROP_ACCUMULATE_CONST,
+  "/": OP.DIV_PROP_ACCUMULATE_CONST,
+  "%": OP.MOD_PROP_ACCUMULATE_CONST,
+};
+
+/** 属性复合赋值（局部操作数）：操作符 → 对应 opcode 的映射。 */
+const PROP_ACCUM_LOCAL_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
+  "+": OP.GET_PROP_ACCUMULATE_LOCAL,
+  "-": OP.SUB_PROP_ACCUMULATE_LOCAL,
+  "*": OP.MUL_PROP_ACCUMULATE_LOCAL,
+  "/": OP.DIV_PROP_ACCUMULATE_LOCAL,
+  "%": OP.MOD_PROP_ACCUMULATE_LOCAL,
+};
+
 export class BytecodeBuilder {
   private readonly constants: Constant[] = [];
   private readonly constantKeys = new Map<string, number>();
@@ -492,25 +510,29 @@ export class BytecodeBuilder {
     this.emitOperand(source);
     return this;
   }
-  /** 属性累加：`obj[key] += constant`，无栈效应。 */
+  /** 属性复合赋值：`obj[key] op= constant`，无栈效应。 */
   accumPropConstLocal(
     target: number,
     keyIndex: number,
     constIndex: number,
+    op: "+" | "-" | "*" | "/" | "%" = "+",
   ): this {
-    this.emit(OP.GET_PROP_ACCUMULATE_CONST);
+    const opcode = PROP_ACCUM_CONST_OPCODE[op];
+    this.emit(opcode);
     this.emitOperand(target);
     this.emitOperand(keyIndex);
     this.emitOperand(constIndex);
     return this;
   }
-  /** 属性累加（局部操作数）：`obj[key] += local`，无栈效应。 */
+  /** 属性复合赋值（局部操作数）：`obj[key] op= local`，无栈效应。 */
   accumPropLocalLocal(
     target: number,
     keyIndex: number,
     localIndex: number,
+    op: "+" | "-" | "*" | "/" | "%" = "+",
   ): this {
-    this.emit(OP.GET_PROP_ACCUMULATE_LOCAL);
+    const opcode = PROP_ACCUM_LOCAL_OPCODE[op];
+    this.emit(opcode);
     this.emitOperand(target);
     this.emitOperand(keyIndex);
     this.emitOperand(localIndex);

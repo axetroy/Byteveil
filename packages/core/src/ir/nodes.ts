@@ -370,6 +370,66 @@ export type IRInstruction =
       readonly source: BindingId;
     }
   /**
+   * 对象属性复合赋值（常量）：`target[key] op= constant`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; BINARY_CONST op const_index; STORE_LOCAL obj_slot` 融合而来。
+   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读常量 → 二元运算 → 对象写保护检查 → 写回属性。
+   */
+  | {
+      readonly op: "accum-prop-const-local-sub";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
+    }
+  | {
+      readonly op: "accum-prop-const-local-mul";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
+    }
+  | {
+      readonly op: "accum-prop-const-local-div";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
+    }
+  | {
+      readonly op: "accum-prop-const-local-mod";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
+    }
+  /**
+   * 对象属性复合赋值（局部操作数）：`target[key] op= source`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; LOAD_LOCAL source_slot; BINARY op; STORE_LOCAL obj_slot` 融合而来。
+   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读局部槽 → 二元运算 → 对象写保护检查 → 写回属性。
+   */
+  | {
+      readonly op: "accum-prop-local-local-sub";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly source: BindingId;
+    }
+  | {
+      readonly op: "accum-prop-local-local-mul";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly source: BindingId;
+    }
+  | {
+      readonly op: "accum-prop-local-local-div";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly source: BindingId;
+    }
+  | {
+      readonly op: "accum-prop-local-local-mod";
+      readonly target: BindingId;
+      readonly key: Constant;
+      readonly source: BindingId;
+    }
+  /**
    * 上值累加 `+=`：`target = target + source`，无栈效应。
    *
    * 由 `load-up depth binding; load-local source; binary +; store-up depth

@@ -112,6 +112,16 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target];
     case "accum-prop-local-local":
       return [instruction.target, instruction.source];
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod":
+      return [instruction.target];
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod":
+      return [instruction.target, instruction.source];
     case "iterator-next":
       return [instruction.iterator, instruction.next];
     default:
@@ -235,6 +245,26 @@ function remapInstruction(
     case "accum-prop-local-local":
       return {
         op: "accum-prop-local-local",
+        target: mapBinding(instruction.target),
+        key: instruction.key,
+        source: mapBinding(instruction.source),
+      };
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod":
+      return {
+        op: instruction.op,
+        target: mapBinding(instruction.target),
+        key: instruction.key,
+        value: instruction.value,
+      };
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod":
+      return {
+        op: instruction.op,
         target: mapBinding(instruction.target),
         key: instruction.key,
         source: mapBinding(instruction.source),

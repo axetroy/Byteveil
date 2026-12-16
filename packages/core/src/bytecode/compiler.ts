@@ -459,6 +459,44 @@ function emitInstruction(
         requireSlot(slotOf, instruction.source),
       );
       return;
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod": {
+      const opMap: Record<string, "+" | "-" | "*" | "/" | "%"> = {
+        "accum-prop-const-local-sub": "-",
+        "accum-prop-const-local-mul": "*",
+        "accum-prop-const-local-div": "/",
+        "accum-prop-const-local-mod": "%",
+      };
+      const op = opMap[instruction.op]!;
+      builder.accumPropConstLocal(
+        requireSlot(slotOf, instruction.target),
+        builder.addConstant(instruction.key),
+        builder.addConstant(instruction.value),
+        op,
+      );
+      return;
+    }
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod": {
+      const opMap: Record<string, "+" | "-" | "*" | "/" | "%"> = {
+        "accum-prop-local-local-sub": "-",
+        "accum-prop-local-local-mul": "*",
+        "accum-prop-local-local-div": "/",
+        "accum-prop-local-local-mod": "%",
+      };
+      const op = opMap[instruction.op]!;
+      builder.accumPropLocalLocal(
+        requireSlot(slotOf, instruction.target),
+        builder.addConstant(instruction.key),
+        requireSlot(slotOf, instruction.source),
+        op,
+      );
+      return;
+    }
     case "accum-up-local":
       builder.accumUpvalueLocal(
         instruction.depth,

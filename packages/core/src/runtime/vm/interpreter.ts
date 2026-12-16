@@ -800,54 +800,6 @@ OP_HANDLERS[59] = (ctx) => {
   }
 };
 
-OP_HANDLERS[68] = (ctx) => {
-  {
-    const r68 = stPop(ctx.frame);
-    const l68 = stPop(ctx.frame);
-    stPush(ctx.frame, l68 !== r68);
-  }
-};
-
-OP_HANDLERS[69] = (ctx) => {
-  {
-    const r69 = stPop(ctx.frame);
-    const l69 = stPop(ctx.frame);
-    stPush(ctx.frame, l69 == r69);
-  }
-};
-
-OP_HANDLERS[70] = (ctx) => {
-  {
-    const r70 = stPop(ctx.frame);
-    const l70 = stPop(ctx.frame);
-    stPush(ctx.frame, l70 != r70);
-  }
-};
-
-OP_HANDLERS[71] = (ctx) => {
-  {
-    const r71 = stPop(ctx.frame);
-    const l71 = stPop(ctx.frame);
-    stPush(ctx.frame, l71 > r71);
-  }
-};
-
-OP_HANDLERS[72] = (ctx) => {
-  {
-    const r72 = stPop(ctx.frame);
-    const l72 = stPop(ctx.frame);
-    stPush(ctx.frame, l72 <= r72);
-  }
-};
-
-OP_HANDLERS[73] = (ctx) => {
-  {
-    const r73 = stPop(ctx.frame);
-    const l73 = stPop(ctx.frame);
-    stPush(ctx.frame, l73 >= r73);
-  }
-};
-
 OP_HANDLERS[91] = (ctx) => {
   stPush(ctx.frame, ctx.frame.thisValue);
 };
@@ -2325,6 +2277,65 @@ function bitAccumConst(
 }
 
 /**
+ * 对象属性复合赋值的公共实现（SUB/MUL/DIV/MOD × CONST/LOCAL）。
+ *
+ * 顺序：读 obj 槽 → 读 key 常量 → 读 const 值或 local 槽 → 属性读取 → 二元运算 →
+ * target 检查（constant / fnNameBinding / tdz）→ 写回 obj[key]。
+ * isConst 为 true 时第三个操作数是常量池索引，为 false 时是局部槽位。
+ */
+function propAccumulate(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  op: (a: number, b: number) => number,
+  isConst: boolean,
+): void {
+  const slot = r.readOperand();
+  const keyIdx = r.readOperand();
+  const thirdIdx = r.readOperand();
+  const obj = frame.environment[slot]!;
+  if (!obj.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const key = module.constants[keyIdx] as PropertyKey;
+  let val: number;
+  if (isConst) {
+    val = module.constants[thirdIdx] as number;
+  } else {
+    const localCell = frame.environment[thirdIdx]!;
+    if (!localCell.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    val = localCell.value as number;
+  }
+  const curVal = (obj.value as Record<string | number, unknown>)[
+    key as string | number
+  ] as number;
+  const next = op(curVal, val);
+  if (obj.constant === true) {
+    throw new TypeError("Assignment to constant variable");
+  }
+  if (obj.fnNameBinding === true) {
+    if (frame.strict) {
+      throw new TypeError("Assignment to constant variable");
+    }
+    return;
+  }
+  if (obj.tdz === true && !obj.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  (obj.value as Record<string | number, unknown>)[key as string | number] =
+    next;
+  obj.initialized = true;
+}
+
+/**
  * 执行一段字节码，直到结束或挂起。
  *
  * 返回 true 表示整个 VM 已结束（结果在 vm.returnValue）；false 表示挂起，
@@ -2514,6 +2525,60 @@ function step(vm: ExecState): boolean {
           const lhs65 = frame.stack[sp65 - 2];
           frame.stack[sp65 - 2] = (lhs65 as number) < (rhs65 as number);
           frame.sp = sp65 - 1;
+          break;
+        }
+        case 68: {
+          const sp68 = frame.sp;
+          if (sp68 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs68 = frame.stack[sp68 - 1];
+          const lhs68 = frame.stack[sp68 - 2];
+          frame.stack[sp68 - 2] = lhs68 !== rhs68;
+          frame.sp = sp68 - 1;
+          break;
+        }
+        case 69: {
+          const sp69 = frame.sp;
+          if (sp69 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs69 = frame.stack[sp69 - 1];
+          const lhs69 = frame.stack[sp69 - 2];
+          frame.stack[sp69 - 2] = lhs69 == rhs69;
+          frame.sp = sp69 - 1;
+          break;
+        }
+        case 70: {
+          const sp70 = frame.sp;
+          if (sp70 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs70 = frame.stack[sp70 - 1];
+          const lhs70 = frame.stack[sp70 - 2];
+          frame.stack[sp70 - 2] = lhs70 != rhs70;
+          frame.sp = sp70 - 1;
+          break;
+        }
+        case 71: {
+          const sp71 = frame.sp;
+          if (sp71 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs71 = frame.stack[sp71 - 1];
+          const lhs71 = frame.stack[sp71 - 2];
+          frame.stack[sp71 - 2] = (lhs71 as number) > (rhs71 as number);
+          frame.sp = sp71 - 1;
+          break;
+        }
+        case 72: {
+          const sp72 = frame.sp;
+          if (sp72 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs72 = frame.stack[sp72 - 1];
+          const lhs72 = frame.stack[sp72 - 2];
+          frame.stack[sp72 - 2] = (lhs72 as number) <= (rhs72 as number);
+          frame.sp = sp72 - 1;
+          break;
+        }
+        case 73: {
+          const sp73 = frame.sp;
+          if (sp73 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const rhs73 = frame.stack[sp73 - 1];
+          const lhs73 = frame.stack[sp73 - 2];
+          frame.stack[sp73 - 2] = (lhs73 as number) >= (rhs73 as number);
+          frame.sp = sp73 - 1;
           break;
         }
         case 41: {
@@ -4043,6 +4108,46 @@ function step(vm: ExecState): boolean {
             key214 as string | number
           ] = next214;
           obj214.initialized = true;
+          break;
+        }
+        case 215: {
+          // SUB_PROP_ACCUMULATE_CONST：obj[key] -= constant。
+          propAccumulate(frame, r, module, (a, b) => a - b, true);
+          break;
+        }
+        case 216: {
+          // SUB_PROP_ACCUMULATE_LOCAL：obj[key] -= local。
+          propAccumulate(frame, r, module, (a, b) => a - b, false);
+          break;
+        }
+        case 217: {
+          // MUL_PROP_ACCUMULATE_CONST：obj[key] *= constant。
+          propAccumulate(frame, r, module, (a, b) => a * b, true);
+          break;
+        }
+        case 218: {
+          // MUL_PROP_ACCUMULATE_LOCAL：obj[key] *= local。
+          propAccumulate(frame, r, module, (a, b) => a * b, false);
+          break;
+        }
+        case 219: {
+          // DIV_PROP_ACCUMULATE_CONST：obj[key] /= constant。
+          propAccumulate(frame, r, module, (a, b) => a / b, true);
+          break;
+        }
+        case 220: {
+          // DIV_PROP_ACCUMULATE_LOCAL：obj[key] /= local。
+          propAccumulate(frame, r, module, (a, b) => a / b, false);
+          break;
+        }
+        case 221: {
+          // MOD_PROP_ACCUMULATE_CONST：obj[key] %= constant。
+          propAccumulate(frame, r, module, (a, b) => a % b, true);
+          break;
+        }
+        case 222: {
+          // MOD_PROP_ACCUMULATE_LOCAL：obj[key] %= local。
+          propAccumulate(frame, r, module, (a, b) => a % b, false);
           break;
         }
         case 167: {

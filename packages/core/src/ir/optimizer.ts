@@ -395,6 +395,67 @@ function simplifyBlock(
         continue;
       }
 
+      // 对象属性复合赋值（常量）：`load-local obj; get-property-const key;
+      // binary-const op k; store-local obj` → `accum-prop-const-local-<op>`
+      // 覆盖 `-=`, `*=`, `/=`, `%=` 四种运算符。
+      if (
+        current.op === "load-local" &&
+        next?.op === "get-property-const" &&
+        third?.op === "binary-const" &&
+        FUSABLE.has(third.operator) &&
+        fourth?.op === "store-local" &&
+        fourth.binding === current.binding
+      ) {
+        const opMap: Record<"-" | "*" | "/" | "%", string> = {
+          "-": "accum-prop-const-local-sub",
+          "*": "accum-prop-const-local-mul",
+          "/": "accum-prop-const-local-div",
+          "%": "accum-prop-const-local-mod",
+        };
+        output.push({
+          op: opMap[
+            third.operator as "-" | "*" | "/" | "%"
+          ]! as IRInstruction["op"],
+          target: current.binding,
+          key: next.key,
+          value: third.value,
+        } as IRInstruction);
+        i += 3;
+        changed = true;
+        continue;
+      }
+
+      // 对象属性复合赋值（局部操作数）：`load-local obj;
+      // get-property-const key; load-local source; binary op; store-local obj`
+      // → `accum-prop-local-local-<op>`。覆盖 `-=`, `*=`, `/=`, `%=`。
+      if (
+        current.op === "load-local" &&
+        next?.op === "get-property-const" &&
+        third?.op === "load-local" &&
+        fourth?.op === "binary" &&
+        FUSABLE.has(fourth.operator) &&
+        fifth?.op === "store-local" &&
+        fifth.binding === current.binding
+      ) {
+        const opMap: Record<"-" | "*" | "/" | "%", string> = {
+          "-": "accum-prop-local-local-sub",
+          "*": "accum-prop-local-local-mul",
+          "/": "accum-prop-local-local-div",
+          "%": "accum-prop-local-local-mod",
+        };
+        output.push({
+          op: opMap[
+            fourth.operator as "-" | "*" | "/" | "%"
+          ]! as IRInstruction["op"],
+          target: current.binding,
+          key: next.key,
+          source: third.binding,
+        } as IRInstruction);
+        i += 4;
+        changed = true;
+        continue;
+      }
+
       // `load-local2 target first; load-local second; binary *; binary +;
       // store-local target` → `accum-local-mul target first second`
       //

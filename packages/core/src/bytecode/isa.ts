@@ -577,6 +577,38 @@ export const OP = {
    * fnNameBinding / tdz）→ obj[key] = 结果。
    */
   GET_PROP_ACCUMULATE_LOCAL: 214,
+  /**
+   * 对象属性减累加（常量）：`obj[key] -= constant`。
+   */
+  SUB_PROP_ACCUMULATE_CONST: 215,
+  /**
+   * 对象属性减累加（局部）：`obj[key] -= local`。
+   */
+  SUB_PROP_ACCUMULATE_LOCAL: 216,
+  /**
+   * 对象属性乘累加（常量）：`obj[key] *= constant`。
+   */
+  MUL_PROP_ACCUMULATE_CONST: 217,
+  /**
+   * 对象属性乘累加（局部）：`obj[key] *= local`。
+   */
+  MUL_PROP_ACCUMULATE_LOCAL: 218,
+  /**
+   * 对象属性除累加（常量）：`obj[key] /= constant`。
+   */
+  DIV_PROP_ACCUMULATE_CONST: 219,
+  /**
+   * 对象属性除累加（局部）：`obj[key] /= local`。
+   */
+  DIV_PROP_ACCUMULATE_LOCAL: 220,
+  /**
+   * 对象属性模累加（常量）：`obj[key] %= constant`。
+   */
+  MOD_PROP_ACCUMULATE_CONST: 221,
+  /**
+   * 对象属性模累加（局部）：`obj[key] %= local`。
+   */
+  MOD_PROP_ACCUMULATE_LOCAL: 222,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
