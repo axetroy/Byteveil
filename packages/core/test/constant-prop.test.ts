@@ -168,3 +168,153 @@ describe("常量传播", () => {
     expect(runVM(source, "f", ["bbb"])).toBe(native(source, "f", ["bbb"]));
   });
 });
+
+describe("常量条件分支折叠（死分支不生成字节码）", () => {
+  const hasDeadConstant = (source: string, prefix = "dead-"): boolean => {
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    return module.constants.some(
+      (value) => typeof value === "string" && value.startsWith(prefix),
+    );
+  };
+
+  it("const 绑定的 if / 逻辑短路 / 空值合并死分支被折叠", () => {
+    const source = `function f(a) {
+      const OFF = false;
+      const ON = 1;
+      const N = 2;
+      if (OFF) {
+        return "dead-if-" + a;
+      }
+      let r = "ok";
+      OFF && (r = "dead-and");
+      ON || (r = "dead-or");
+      N ?? (r = "dead-nullish");
+      return r;
+    }`;
+    expect(hasDeadConstant(source)).toBe(false);
+    for (const a of [0, 1, "x"]) {
+      expect(runVM(source, "f", [a])).toBe(native(source, "f", [a]));
+      expect(runVM(source, "f", [a])).toBe("ok");
+    }
+  });
+
+  it("短路结果被后续表达式使用时语义保持一致", () => {
+    const source = `function f() {
+      const Z = 0;
+      const T = 2;
+      const U = null;
+      const a = Z || "fallback";
+      const b = T && "used";
+      const c = Z ?? "dead-nullish";
+      const d = T || "dead-or";
+      const e = U ?? "nullish";
+      return [a, b, c, d, e].join("|");
+    }`;
+    expect(hasDeadConstant(source)).toBe(false);
+    expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+    expect(runVM(source, "f", [])).toBe("fallback|used|0|2|nullish");
+  });
+
+  it("未初始化的 let（undefined）条件同样可折叠且不丢 TDZ 初始化", () => {
+    const source = `function f() {
+      let k;
+      if (k) {
+        return "dead-let";
+      }
+      k = 1;
+      return k;
+    }`;
+    expect(hasDeadConstant(source)).toBe(false);
+    expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+    expect(runVM(source, "f", [])).toBe(1);
+  });
+
+  it("while 条件为常量绑定假值时循环体被整体裁掉", () => {
+    const source = `function f() {
+      let out = "a";
+      const NEVER = false;
+      while (NEVER) {
+        out = "dead-loop";
+      }
+      return out;
+    }`;
+    expect(hasDeadConstant(source)).toBe(false);
+    expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+    expect(runVM(source, "f", [])).toBe("a");
+  });
+
+  it("有副作用的非纯条件保持运行时求值且只求值一次", () => {
+    const source = `function f() {
+      let calls = 0;
+      const probe = () => {
+        calls++;
+        return false;
+      };
+      if (probe()) {
+        return "dead-probe";
+      }
+      return calls;
+    }`;
+    expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+    expect(runVM(source, "f", [])).toBe(1);
+  });
+
+  it("try / catch / finally 中的常量分支折叠后异常边保持正确", () => {
+    const source = `function f(x) {
+      let out = "";
+      try {
+        const K = false;
+        if (K) {
+          out += "dead-try";
+        } else {
+          out += "live";
+        }
+        if (x) throw new Error("boom");
+      } catch (e) {
+        const K2 = true;
+        if (K2) {
+          out += "-caught";
+        } else {
+          out += "dead-catch";
+        }
+      } finally {
+        const K3 = 0;
+        if (K3) {
+          out += "dead-finally";
+        } else {
+          out += "-fin";
+        }
+      }
+      return out;
+    }`;
+    expect(hasDeadConstant(source)).toBe(false);
+    for (const x of [0, 1]) {
+      expect(runVM(source, "f", [x])).toBe(native(source, "f", [x]));
+    }
+    expect(runVM(source, "f", [0])).toBe("live-fin");
+    expect(runVM(source, "f", [1])).toBe("live-caught-fin");
+  });
+
+  it("闭包捕获的绑定即使初值为常量也不折叠分支", () => {
+    const source = `function f() {
+      let flag = false;
+      const read = () => flag;
+      const toggle = () => {
+        flag = true;
+      };
+      if (read()) {
+        return "before";
+      }
+      toggle();
+      if (read()) {
+        return "after";
+      }
+      return "none";
+    }`;
+    expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+    expect(runVM(source, "f", [])).toBe("after");
+  });
+});

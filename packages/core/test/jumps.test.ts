@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { OP, compile, createRuntime, decode, serialize } from "@byteveil/core";
-import { collectUsedOpcodes } from "@byteveil/core/advanced";
+import { BytecodeBuilder, collectUsedOpcodes } from "@byteveil/core/advanced";
 
 describe("P0：短跳转（i8 相对）与松弛", () => {
   it("小范围跳转编码为短跳转，语义正确", () => {
@@ -33,5 +33,32 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
     expect(used.has(OP.JUMP)).toBe(true);
     // sum_{i=0}^{3} 60*i = 60*6 = 360
     expect(createRuntime(serialize(module)).call(0, [4], undefined)).toBe(360);
+  });
+
+  it("先升格的短跳转不会破坏后续融合短跳转的 opcode 位置", () => {
+    // 两个都会越过 i8 范围的短跳转：第一个是普通跳转，第二个是带
+    // opcodePos 的融合比较跳转。第一个升格后必须同步平移第二个的
+    // opcodePos，否则第二个升格时会把长 opcode 写回已错位的位置。
+    const b = new BytecodeBuilder(2, 1);
+    b.beginFunction({ localCount: 4 });
+    b.jumpShort("far");
+    b.cmpLocalPropShort(
+      OP.CMP_LESS_THAN_LOCAL_PROP_SHORT,
+      OP.CMP_LESS_THAN_LOCAL_PROP,
+      0,
+      1,
+      0,
+      "farCmp",
+    );
+    for (let i = 0; i < 200; i++) b.nop();
+    b.label("far");
+    b.label("farCmp");
+    b.endFunction();
+    const module = b.build();
+    // 第一个跳转升格为 3 字节（JUMP + u16 目标），目标小于 256，高字节为 0。
+    expect(module.code[2]).toBe(0);
+    // 融合比较跳转的 opcode 应整体后移 1 字节并替换为长 opcode。
+    expect(module.code[3]).toBe(OP.CMP_LESS_THAN_LOCAL_PROP);
+    expect(Array.from(module.code.slice(4, 7))).toEqual([0, 1, 0]);
   });
 });

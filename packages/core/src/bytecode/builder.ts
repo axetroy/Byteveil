@@ -1096,7 +1096,13 @@ export class BytecodeBuilder {
       if (pos > fix.pos) fn.labels.set(name, pos + delta);
     }
     for (const other of fn.fixups) {
-      if (other !== fix && other.pos > fix.pos) other.pos += delta;
+      if (other === fix) continue;
+      if (other.pos > fix.pos) other.pos += delta;
+      // 融合指令的短跳转把操作数前的 opcode 位置显式记在 opcodePos，升格
+      // 其它短跳转后同样要跟着平移，否则后续升格会改写错位的 opcode。
+      if (other.opcodePos !== undefined && other.opcodePos > fix.pos) {
+        other.opcodePos += delta;
+      }
     }
     for (const entry of fn.exceptions) {
       if (entry.start > fix.pos) entry.start += delta;

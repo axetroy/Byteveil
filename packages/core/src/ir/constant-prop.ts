@@ -26,7 +26,8 @@
 import type { BindingId } from "../analysis/binding.js";
 import type { Constant } from "../bytecode/container.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
-import { foldConstantBinary } from "./fold.js";
+import { foldConstantBinary, isTruthyConstant } from "./fold.js";
+import { removeUnreachableBlocks, threadJumps } from "./optimizer.js";
 import { blockSuccessors } from "./successors.js";
 import {
   TEMP_BINDING_BASE,
@@ -34,6 +35,7 @@ import {
   type BlockId,
   type FunctionIR,
   type IRInstruction,
+  type Terminator,
 } from "./nodes.js";
 
 /** 状态：绑定 → 在所有到达路径上都相同的字面量。 */
@@ -131,12 +133,13 @@ function transferBlock(
   trackable: (id: BindingId) => boolean,
   writable: (id: BindingId) => boolean,
   rewrite = false,
-): { out: Facts; instructions: IRInstruction[] } {
+): { out: Facts; instructions: IRInstruction[]; changed: boolean } {
   const facts: Facts = new Map(input);
   // 上一条指令压入的常量，只在栈顶未被扰动时继续有效。
   let pending: { known: boolean; value?: Constant } = { known: false };
   // 已发射指令末尾连续「常量装载」的条数：折叠与替换都以它为前提。
   let constantRun = 0;
+  let changed = false;
   const instructions: IRInstruction[] = [];
   const source = block.instructions;
 
@@ -161,6 +164,7 @@ function transferBlock(
             instructions.push({ op: "push-const", value: folded });
             constantRun = 1;
             pending = { known: true, value: folded };
+            changed = true;
             continue;
           }
         }
@@ -184,6 +188,7 @@ function transferBlock(
           instructions.push({ op: "push-const", value });
           constantRun += 1;
           pending = { known: true, value };
+          changed = true;
           continue;
         }
       }
@@ -245,7 +250,7 @@ function transferBlock(
       }
     }
   }
-  return { out: facts, instructions };
+  return { out: facts, instructions, changed };
 }
 
 /** 把两个路径的状态合并：只有取值完全相同的绑定才保留。 */
@@ -374,8 +379,88 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
   return reads;
 }
 
+/** 读取一条指令能确定压入的原始常量；对象与未知值不折叠。 */
+function constantLoadValue(
+  instruction: IRInstruction | undefined,
+  facts: Facts,
+): { found: true; value: Constant } | { found: false } {
+  if (instruction === undefined) return { found: false };
+  let value: Constant;
+  if (instruction.op === "push-const") {
+    value = instruction.value;
+  } else if (
+    instruction.op === "load-local" &&
+    facts.has(instruction.binding)
+  ) {
+    value = facts.get(instruction.binding)!;
+  } else {
+    return { found: false };
+  }
+  // 对象常量（如 RegExp）不参与常量折叠，保持运行期求值。
+  if (typeof value === "object" && value !== null) return { found: false };
+  return { found: true, value };
+}
+
 /**
- * 对单个函数做常量传播与死存储删除。
+ * 用块末的常量状态折叠 `branch` 终结符。
+ *
+ * 只处理两种栈形状：
+ * - `X; branch`：X 是 `push-const` 或已知常量的 `load-local`，删掉 X 并把
+ *   `branch` 改为直接 `jump`（二者对栈的净效应都是消费一个条件值）。
+ * - `X; dup; store-local tmp; branch`（逻辑短路）：条件值是 X 的值；保留
+ *   `store-local tmp` 作为结果写入、删掉 `dup`，跳到被选中的目标。
+ *
+ * `push-undefined` 刻意不折叠：生成器入口的 early-error 守卫靠它保留一个
+ * 可达的标记块（见 IRBuilder.compileBody）。
+ */
+function foldBranchTerminator(
+  block: BasicBlock,
+  instructions: IRInstruction[],
+  endFacts: Facts,
+): { instructions: IRInstruction[]; terminator: Terminator; changed: boolean } {
+  const terminator = block.terminator;
+  if (terminator.op !== "branch") {
+    return { instructions, terminator, changed: false };
+  }
+  const length = instructions.length;
+  if (length >= 3) {
+    const store = instructions[length - 1]!;
+    const dup = instructions[length - 2]!;
+    if (store.op === "store-local" && dup.op === "dup") {
+      const source = constantLoadValue(instructions[length - 3], endFacts);
+      if (source.found) {
+        const target = isTruthyConstant(source.value)
+          ? terminator.then
+          : terminator.else;
+        return {
+          instructions: [...instructions.slice(0, length - 2), store],
+          terminator: { op: "jump", target },
+          changed: true,
+        };
+      }
+    }
+  }
+  const last = constantLoadValue(instructions[length - 1], endFacts);
+  if (last.found) {
+    const target = isTruthyConstant(last.value)
+      ? terminator.then
+      : terminator.else;
+    return {
+      instructions: instructions.slice(0, length - 1),
+      terminator: { op: "jump", target },
+      changed: true,
+    };
+  }
+  return { instructions, terminator, changed: false };
+}
+
+/**
+ * 对单个函数做常量传播、常量分支折叠与死存储删除。
+ *
+ * 折叠分支后可能让某些块不再可达；把它们移除后，汇合点前驱变少，原本被死
+ * 分支稀释的常量事实会重新成立。因此整个传播 / 折叠 / 裁剪流程迭代到不动点。
+ * 指令融合（简化块内形状）仍留给 `optimizeFunctionIR`，避免过早融合阻断常量
+ * 读取的替换。
  *
  * @param captured 被嵌套函数捕获的绑定集合；这些绑定不参与传播。
  */
@@ -400,40 +485,72 @@ export function propagateConstants(
   const writable = (id: BindingId): boolean =>
     !immutable.has(id) && !fnNameBindingIds.has(id);
 
-  const handlers = handlerTargets(ir.blocks);
-  const inputs = blockInputs(ir.blocks, trackable, writable, handlers);
+  let current = ir;
+  const maxRounds = Math.max(8, Math.min(64, ir.blocks.length + 4));
+  for (let round = 0; round < maxRounds; round++) {
+    let changed = false;
+    const handlers = handlerTargets(current.blocks);
+    const inputs = blockInputs(current.blocks, trackable, writable, handlers);
 
-  // 第一遍：折叠常量运算，并在落槽前把常量读取换成字面量。
-  let blocks: BasicBlock[] = ir.blocks.map((block) => {
-    const { instructions } = transferBlock(
-      block,
-      inputs.get(block.id)!,
-      trackable,
-      writable,
-      true,
-    );
-    return { ...block, instructions };
-  });
+    // 第一遍：折叠常量运算、替换已知常量读取，并折叠常量条件分支。
+    let blocks: BasicBlock[] = current.blocks.map((block) => {
+      const transferred = transferBlock(
+        block,
+        inputs.get(block.id)!,
+        trackable,
+        writable,
+        true,
+      );
+      if (transferred.changed) changed = true;
+      const folded = foldBranchTerminator(
+        block,
+        transferred.instructions,
+        transferred.out,
+      );
+      if (folded.changed) changed = true;
+      return {
+        ...block,
+        instructions: folded.instructions,
+        terminator: folded.terminator,
+      };
+    });
 
-  // 第二遍：读出全部被读取的临时槽位，剩下的写入退化为 pop。
-  const reads = readTemps(blocks);
-  blocks = blocks.map((block) => {
-    const instructions: IRInstruction[] = [];
-    for (const instruction of block.instructions) {
-      if (instruction.op === "store-local" && isTemp(instruction.binding)) {
-        if (!reads.has(instruction.binding)) {
-          // store-local 与 pop 的栈效应相同，读被消掉后写入只剩丢弃语义。
-          instructions.push({ op: "pop" });
-          continue;
+    // 第二遍：读出全部被读取的临时槽位，剩下的写入退化为 pop。
+    const reads = readTemps(blocks);
+    blocks = blocks.map((block) => {
+      const instructions: IRInstruction[] = [];
+      let blockChanged = false;
+      for (const instruction of block.instructions) {
+        if (instruction.op === "store-local" && isTemp(instruction.binding)) {
+          if (!reads.has(instruction.binding)) {
+            // store-local 与 pop 的栈效应相同，读被消掉后写入只剩丢弃语义。
+            instructions.push({ op: "pop" });
+            blockChanged = true;
+            continue;
+          }
         }
+        if (instruction.op === "copy-local" && isTemp(instruction.target)) {
+          if (!reads.has(instruction.target)) {
+            blockChanged = true;
+            continue;
+          }
+        }
+        instructions.push(instruction);
       }
-      if (instruction.op === "copy-local" && isTemp(instruction.target)) {
-        if (!reads.has(instruction.target)) continue;
-      }
-      instructions.push(instruction);
-    }
-    return { ...block, instructions };
-  });
+      if (!blockChanged) return block;
+      changed = true;
+      return { ...block, instructions };
+    });
 
-  return { ...ir, blocks };
+    // 控制流整理：线索化跳转并移除不可达块，让下一轮常量事实继续沿单一路径传播。
+    const threaded = threadJumps(blocks);
+    if (threaded.some((block, index) => block !== blocks[index])) {
+      changed = true;
+    }
+    const reachable = removeUnreachableBlocks(threaded, current.entry);
+    if (reachable.length !== threaded.length) changed = true;
+    current = { ...current, blocks: reachable };
+    if (!changed) break;
+  }
+  return current;
 }

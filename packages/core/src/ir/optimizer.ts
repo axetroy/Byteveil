@@ -808,7 +808,21 @@ function simplifyTerminators(blocks: BasicBlock[]): BasicBlock[] {
     const t = b.terminator;
     if (t.op !== "branch") return b;
     if (t.then === t.else) {
-      return { ...b, terminator: { op: "jump", target: t.then } };
+      // `branch` 会弹出条件值，改成 `jump` 后必须把该值消费掉，否则循环回边
+      // 每轮净增一个栈槽，最终触发验证器的栈深上限。
+      const last = b.instructions[b.instructions.length - 1];
+      if (last && last.op === "push-const") {
+        return {
+          ...b,
+          instructions: b.instructions.slice(0, -1),
+          terminator: { op: "jump", target: t.then },
+        };
+      }
+      return {
+        ...b,
+        instructions: [...b.instructions, { op: "pop" }],
+        terminator: { op: "jump", target: t.then },
+      };
     }
     const last = b.instructions[b.instructions.length - 1];
     if (last && last.op === "push-const") {
@@ -998,9 +1012,8 @@ function fuseLoopBackEdgeLocal(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
-/** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */ function threadJumps(
-  blocks: BasicBlock[],
-): BasicBlock[] {
+/** 跳转线索化：把 `jump` 直接指向最终目标（避免中间空跳转）。 */
+export function threadJumps(blocks: BasicBlock[]): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
   for (const b of blocks) byId.set(b.id, b);
   const resolve = (target: BlockId): BlockId => {
@@ -1038,11 +1051,14 @@ function fuseLoopBackEdgeLocal(blocks: BasicBlock[]): BasicBlock[] {
 }
 
 /** 删除从入口不可达的基本块（含异常处理器可达边）。 */
-function removeUnreachable(ir: FunctionIR): BasicBlock[] {
+export function removeUnreachableBlocks(
+  blocks: BasicBlock[],
+  entry: BlockId,
+): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
-  for (const b of ir.blocks) byId.set(b.id, b);
+  for (const b of blocks) byId.set(b.id, b);
   const reachable = new Set<BlockId>();
-  const stack: BlockId[] = [ir.entry];
+  const stack: BlockId[] = [entry];
   while (stack.length > 0) {
     const id = stack.pop()!;
     if (reachable.has(id)) continue;
@@ -1053,7 +1069,11 @@ function removeUnreachable(ir: FunctionIR): BasicBlock[] {
     // 到的块当成不可达删掉。
     for (const next of blockSuccessors(b)) stack.push(next);
   }
-  return ir.blocks.filter((b) => reachable.has(b.id));
+  return blocks.filter((b) => reachable.has(b.id));
+}
+
+function removeUnreachable(ir: FunctionIR): BasicBlock[] {
+  return removeUnreachableBlocks(ir.blocks, ir.entry);
 }
 
 /** 对单个函数 IR 做一整套精简与融合。 */
