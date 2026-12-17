@@ -11,6 +11,7 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
+import { NO_NAME } from "../bytecode/container.js";
 import {
   TEMP_BINDING_BASE,
   type FunctionIR,
@@ -149,24 +150,29 @@ function instructionPriv(instruction: IRInstruction): number | undefined {
   }
 }
 
-/** 指令引用的函数 id。 */
-function instructionFunction(
+/** 指令引用的函数 id；`NO_NAME` 是「没有构造函数」哨兵，不算函数引用。 */
+export function instructionFunction(
   instruction: IRInstruction,
 ): { readonly field: "function" | "ctor"; readonly id: number } | undefined {
   switch (instruction.op) {
     case "make-closure":
     case "make-method":
     case "make-accessor":
-      return { field: "function", id: instruction.function };
+      return instruction.function === NO_NAME
+        ? undefined
+        : { field: "function", id: instruction.function };
     case "make-class":
     case "make-derived-class":
-      return { field: "ctor", id: instruction.ctor };
+      return instruction.ctor === NO_NAME
+        ? undefined
+        : { field: "ctor", id: instruction.ctor };
     default:
       return undefined;
   }
 }
 
-function remapInstruction(
+/** 按给定映射重写一条指令中的绑定 / 函数 / 私有名引用。 */
+export function remapInstruction(
   instruction: IRInstruction,
   mapBinding: (id: BindingId) => BindingId,
   mapFunction: (id: number) => number,

@@ -7,6 +7,7 @@
 
 import { asNode, field, type Node } from "../../frontend/parser/ast-types.js";
 import { asStatement, assertNever } from "../../frontend/ast/nodes.js";
+import type { AnalyzedFunction } from "../../analysis/scope.js";
 import { type BlockId } from "../nodes.js";
 import { ClassBuilder } from "./classes.js";
 import type { UsingResource } from "./types.js";
@@ -117,6 +118,47 @@ export abstract class StatementBuilder extends ClassBuilder {
   }
 
   /**
+   * 函数体顶层的函数声明若从未被引用（读取、赋值、typeof、闭包捕获都算引用），
+   * 闭包创建与名称绑定都不可观察，可跳过创建以剪掉整棵死函数树。
+   *
+   * 全局代码模式下声明是全局对象属性，块级函数声明（let 绑定）涉及 TDZ /
+   * Annex B 语义，均保守保留。
+   */
+  private isUnreferencedFunctionDeclaration(node: Node): boolean {
+    const idNode = asNode(field(node, "id"));
+    if (!idNode) return false;
+    const ref = this.analyzed.references.get(idNode);
+    if (!ref) return false;
+    const binding = this.analyzed.bindings.get(ref.binding);
+    if (!binding) return false;
+    if (
+      binding.kind !== "function" ||
+      binding.globalCode === true ||
+      binding.captured
+    ) {
+      return false;
+    }
+    // 引用可能出现在本函数或任意嵌套函数里：遍历整棵分析树，只要存在声明
+    // 标识符以外的引用就保留。赋值目标也会登记 references（虽然不算读取），
+    // 因此 `g += 1` 之类的复合赋值同样不会被误判为无引用。
+    const stack: AnalyzedFunction[] = [this.analyzed];
+    while (stack.length > 0) {
+      const analyzed = stack.pop()!;
+      for (const [refNode, resolved] of analyzed.references) {
+        if (
+          refNode !== idNode &&
+          resolved !== null &&
+          resolved.binding === binding.id
+        ) {
+          return false;
+        }
+      }
+      for (const child of analyzed.children) stack.push(child);
+    }
+    return true;
+  }
+
+  /**
    * 编译函数声明：生成闭包并绑定到其名（供提升）。
    * eval 声明的函数在模块函数表中是匿名的（避免未声明标识符按名字解析到它），
    * 因此这里需要用 set-function-name 补回源码中的名字。
@@ -125,6 +167,7 @@ export abstract class StatementBuilder extends ClassBuilder {
     const child = this.analyzed.childByNode.get(node);
     if (!child)
       throw new Error("IR build error: missing nested function analysis");
+    if (this.isUnreferencedFunctionDeclaration(node)) return;
     const idNode = asNode(field(node, "id"));
     const ref = idNode ? this.analyzed.references.get(idNode) : undefined;
     if (!ref)

@@ -15,6 +15,7 @@ import { IRBuilder } from "./ir/builder.js";
 import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
+import { pruneUnreachableFunctions } from "./ir/prune.js";
 import { shareLocalSlots } from "./ir/slots.js";
 import type { FunctionIR } from "./ir/nodes.js";
 import { verifyFunctionIR } from "./ir/verifier.js";
@@ -136,10 +137,12 @@ function lowerFunction(
   }
 
   // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
-  const irs = rawIrs
+  const optimized = rawIrs
     .map((ir) => propagateConstants(ir, captured))
     .map(optimizeFunctionIR)
     .map(shareLocalSlots);
+  // 只保留从根函数沿闭包 / 类引用可达的函数；不可达函数不进入函数表与常量池。
+  const irs = pruneUnreachableFunctions(optimized, root.id);
   for (const ir of irs) verifyFunctionIR(ir);
 
   return { irs, name: root.name, unresolved };
