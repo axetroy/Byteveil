@@ -324,18 +324,24 @@ function buildTarget(
   };
 }
 
+/** 解析本次产物实际使用的种子；常量池、opcode 与宿主桥接共享同一份。 */
+function resolveSeed(options: ObfuscateOptions): number {
+  const seed = options.seed ?? 0;
+  // 启用 obfuscation 但没给 seed 时用一个固定默认值，保证产物仍可复现。
+  return options.obfuscation && seed === 0 ? 0x5b5b5b5b : seed;
+}
+
 /** 把整份载荷压成一次序列化所需的字节（含常量池置换与种子下发）。 */
 function serializeModule(
   module: BytecodeModule,
   options: ObfuscateOptions,
 ): Uint8Array {
   let prepared = module;
-  let seed = options.seed ?? 0;
+  const seed = resolveSeed(options);
   const obfuscation = options.obfuscation;
   // 一旦启用 obfuscation 选项，常量池字符串即按 seed 异或编码，使产物中
   // 不再出现明文变量名、字符串字面量与函数名；seed 也用于 opcode 随机化
   // 与常量池置换，三者共享同一份种子，容器头部已下发，无需额外字节。
-  if (obfuscation && seed === 0) seed = 0x5b5b5b5b;
   if (obfuscation?.constantPoolShuffle) {
     prepared = permuteConstantPool(prepared, seed);
   }
@@ -739,6 +745,7 @@ export function obfuscate(
             globalsNames,
             reserveName("__bv_bridge", usedNames),
             moduleBodyTdz,
+            resolveSeed(options),
           )
         : buildLegacyGlobalsInit(globalsVar, globalsNames);
   const runtimeOptions: string[] = [];

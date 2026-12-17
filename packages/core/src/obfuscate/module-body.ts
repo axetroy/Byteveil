@@ -508,7 +508,7 @@ function varDeclarationExpression(node: Node, source: string): string {
  * 把顶层语句里嵌套的 `var` 声明改写为对外层模块绑定的赋值。
  *
  * `var` 的绑定属于模块作用域，但搬进虚拟函数后会被函数作用域截获；这里先由
- * 调用方把名字提升到模块顶层 `let`，再把声明本身改成赋值，让 VM 通过宿主桥接
+ * 调用方把导出绑定提升到模块顶层 `var`，再把声明本身改成赋值，让 VM 通过宿主桥接
  * 写入同一份绑定。
  */
 function rewriteNestedModuleVars(
@@ -604,6 +604,7 @@ function rewriteNestedModuleVars(
 /**
  * 保留 `import` / `export`，把其余顶层语句搬进一个虚拟函数。
  *
+ * 只有导出绑定提升到宿主作用域；非导出声明作为 VM 局部绑定留在虚拟函数内。
  * 不支持的语法会在构建期抛出带 `BYVM001` 的 `ByteveilError`，避免静默改变
  * 模块语义。
  */
@@ -704,8 +705,8 @@ export function rewriteModuleBody(
     }
   }
 
-  // 模块的顶层 const 绑定会被改写为 let，记录声明完成位置与名字：之后的静态
-  // 写入在这里拒绝，声明完成之前与动态调用交给运行时的 TDZ / const 桥接检查。
+  // 记录导出顶层 const 的声明完成位置与名字：声明完成之前与动态调用交给
+  // 运行时的 TDZ / const 桥接检查，导出绑定在宿主用 var 承接。
   const topLevelConstNames = new Map<string, number>();
   const recordConstDeclaration = (declaration: Node): void => {
     if (field(declaration, "kind") !== "const") return;

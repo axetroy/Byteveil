@@ -218,6 +218,40 @@ export function run(x) { return calc(x) + Box.value(); }
     expect(load(code, "run(3)")).toBe(9);
   });
 
+  it("开启混淆时隐藏模块体宿主桥接的键名与回调标识符", () => {
+    const src = `import { STORAGE_CRYPTO_SCOPE } from "./crypto.js";
+export { STORAGE_CRYPTO_SCOPE };
+export function read() { return STORAGE_CRYPTO_SCOPE; }
+`;
+    const { code } = obfuscate(src, {
+      moduleBody: true,
+      obfuscation: { constantPoolShuffle: false },
+    });
+    const bridgeLines = code
+      .split("\n")
+      .filter((line) => line.includes("__bv_bridge(__bv_globals"));
+    expect(bridgeLines.length).toBeGreaterThan(0);
+    const bridgeText = bridgeLines.join("\n");
+    expect(bridgeText).not.toContain("STORAGE_CRYPTO_SCOPE");
+    expect(code).not.toContain("function () { return STORAGE_CRYPTO_SCOPE; }");
+  });
+
+  it("开启混淆时模块体读写、const 写入与导出桥接仍正确", () => {
+    const src = `export let count = 1;
+export const VALUE = 5;
+export function inc() { count += 1; return count + VALUE; }
+export function writeConst(v) {
+  try { VALUE = v; return "ok"; } catch (error) { return error.name; }
+}
+`;
+    const { code } = obfuscate(src, {
+      moduleBody: true,
+      obfuscation: { constantPoolShuffle: false },
+    });
+    const api = load(code, "{ inc: inc(), count, writeConst: writeConst(9) }");
+    expect(api).toEqual({ inc: 7, count: 2, writeConst: "TypeError" });
+  });
+
   it("虚拟函数名避开源码已有标识符", () => {
     const src = `function __bv_module() { return 1; }
 const x = __bv_module();`;

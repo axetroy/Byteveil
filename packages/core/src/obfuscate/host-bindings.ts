@@ -26,6 +26,40 @@ export function buildLegacyGlobalsInit(
   return `var ${globalsVar} = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
+/**
+ * 把绑定名按 `seed` 与 UTF-16 码元下标做字节级异或，再输出为 `\uXXXX` 转义
+ * 字符串字面量，避免键名以明文出现在宿主代码里。与字节码序列化器的字符串编码
+ * 使用同一套掩码；`seed` 为 0 时退回原样字符串字面量。
+ */
+function encodeKeyLiteral(value: string, seed: number): string {
+  if (seed === 0) return JSON.stringify(value);
+  let out = '"';
+  for (let i = 0; i < value.length; i += 1) {
+    const encoded = (value.charCodeAt(i) ^ ((seed + i) & 0xff)) & 0xffff;
+    out += `\\u${encoded.toString(16).padStart(4, "0")}`;
+  }
+  return out + '"';
+}
+
+/**
+ * 把标识符写成 Unicode 转义形式。JS 词法允许标识符使用转义，运行时解析到
+ * 同一个宿主词法绑定，但产物源码里不再出现明文变量名。
+ *
+ * 这里不用「编码表 + 动态属性访问」：模块顶层词法绑定不是全局对象属性，
+ * 无法用字符串键安全读写；标识符转义既保留活绑定与 TDZ，也不需要 eval。
+ */
+function encodeIdentifier(name: string): string {
+  let out = "";
+  for (const ch of name) {
+    const cp = ch.codePointAt(0)!;
+    out +=
+      cp <= 0xffff
+        ? `\\u${cp.toString(16).padStart(4, "0")}`
+        : `\\u{${cp.toString(16)}}`;
+  }
+  return out;
+}
+
 /** 需要模拟 TDZ 的顶层词法绑定信息。 */
 export interface HostBridgeTdz {
   readonly sentinelVar: string;
@@ -43,25 +77,32 @@ export interface HostBridgeTdz {
  *
  * 重复的错误包装、TDZ 检查和 const 写入检查放进一个 `bridgeVar` 辅助函数，每个绑定
  * 只保留极短的 getter / setter 回调，避免每个名字展开一大段相同代码。读写都包一层
- * try：产物被搬到别的作用域后，绑定名在回调里会变成未解析名，`fail` 把它换成带名字
- * 与原因的 ReferenceError。setter 先经 `read` 读一次，既确认绑定可达，也保留非严格
- * 模式下不会静默创建全局属性的行为。`write` 传 `null` 表示 TDZ 里的 const 绑定，
- * 写入直接抛 TypeError。
+ * try：产物被搬到别的作用域后，绑定名在回调里会变成未解析名，`fail` 把它换成
+ * ReferenceError（编码模式不拼明文键名）。setter 先经 `read` 读一次，既确认绑定可达，
+ * 也保留非严格模式下不会静默创建全局属性的行为。`write` 传 `null` 表示 TDZ 里的
+ * const 绑定，写入直接抛 TypeError。
+ *
+ * `seed` 非 0 时键名与回调里的宿主标识符也会编码：键名复用常量池的异或掩码，
+ * 在辅助函数内解码；标识符改用 Unicode 转义，仍直接引用原绑定。
  */
 export function buildHostBridge(
   globalsVar: string,
   names: readonly string[],
   bridgeVar: string,
   tdz?: HostBridgeTdz,
+  seed = 0,
 ): string {
   if (names.length === 0) return "";
   const lines = names.map((name) => {
-    const key = JSON.stringify(name);
+    const key = encodeKeyLiteral(name, seed);
+    // 回调里的宿主标识符只在开启编码后转义；编码模式里错误消息也不再拼接
+    // 明文键名，避免错误路径泄露更名后的绑定。
+    const ref = seed === 0 ? name : encodeIdentifier(name);
     // setter 回调参数只需避开当前这一个被桥接的绑定名：回调只引用自己的 name，
     // 同名会遮蔽它。
     const valueParam = name === "__bv_value" ? "__bv_value1" : "__bv_value";
-    const read = `function () { return ${name}; }`;
-    const write = `function (${valueParam}) { ${name} = ${valueParam}; }`;
+    const read = `function () { return ${ref}; }`;
+    const write = `function (${valueParam}) { ${ref} = ${valueParam}; }`;
     if (tdz?.names.has(name)) {
       return `${bridgeVar}(${globalsVar}, ${key}, ${read}, ${
         tdz.constNames.has(name) ? "null" : write
@@ -72,13 +113,25 @@ export function buildHostBridge(
   // 接入转译后的产物时注入代码不会再被降级，局部声明统一用 var。
   // 哨兵变量要在访问器执行时才能读到初始化后的对象，所以直接引用模块作用域名字，
   // 不能在建桥时按值传入（那时 var 哨兵尚未赋值）。
+  const sentinelRef =
+    tdz && seed !== 0 ? encodeIdentifier(tdz.sentinelVar) : tdz?.sentinelVar;
   const tdzCheck = (value: string): string =>
     tdz
-      ? `if (${value} === ${tdz.sentinelVar}) throw new ReferenceError("Cannot access '" + key + "' before initialization"); `
+      ? `if (${value} === ${sentinelRef}) throw new ReferenceError("Cannot access '" + key + "' before initialization"); `
       : "";
+  // 键名传入的是编码后的字符串，先按相同掩码还原再作为属性键使用。
+  const decodeKey =
+    seed === 0
+      ? ""
+      : `  for (var i = 0, k = ""; i < key.length; i++) k += String.fromCharCode(key.charCodeAt(i) ^ ((${seed >>> 0} + i) & 255));\n  key = k;\n`;
+  const failBody =
+    seed === 0
+      ? `if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e;`
+      : `if (e && e.name === "ReferenceError") { if (e.message && e.message.indexOf("before initialization") !== -1) return new ReferenceError("Cannot access '" + key + "' before initialization"); return new ReferenceError("byteveil: host binding is unreachable from the bridge; the output is probably outside the module scope that declares it."); } return e;`;
   const helper =
     `function ${bridgeVar}(g, key, read, write) {\n` +
-    `  function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }\n` +
+    decodeKey +
+    `  function fail(e) { ${failBody} }\n` +
     `  Object.defineProperty(g, key, {\n` +
     `    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } ${tdzCheck("v")}return v; },\n` +
     `    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } ${tdzCheck("cur")}if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },\n` +

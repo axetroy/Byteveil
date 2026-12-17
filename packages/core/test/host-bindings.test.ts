@@ -839,6 +839,91 @@ describe("宿主绑定：补充场景", () => {
     expect(code).toContain('__bv_bridge(__bv_globals, "K"');
   });
 
+  it("开启混淆时编码桥接键名与回调标识符并保持读写语义", () => {
+    const src = `
+      const STORAGE_CRYPTO_SCOPE = 3;
+      let counter = 1;
+      /* @virtualize */
+      function read() { return [STORAGE_CRYPTO_SCOPE, counter]; }
+      /* @virtualize */
+      function bump() { counter += 1; return counter; }
+      /* @virtualize */
+      function setConst() { STORAGE_CRYPTO_SCOPE = 9; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      obfuscation: { constantPoolShuffle: false },
+    });
+
+    const bridgeLines = code
+      .split("\n")
+      .filter((line) => line.includes("__bv_bridge(__bv_globals"));
+    expect(bridgeLines).toHaveLength(2);
+    const bridgeText = bridgeLines.join("\n");
+    expect(bridgeText).not.toContain("STORAGE_CRYPTO_SCOPE");
+    expect(bridgeText).not.toContain("counter");
+    expect(code).not.toContain("function () { return STORAGE_CRYPTO_SCOPE; }");
+    expect(code).not.toContain("function () { return counter; }");
+
+    const api = load<{
+      read: () => [number, number];
+      bump: () => number;
+      setConst: () => void;
+    }>(code, "{ read, bump, setConst }");
+    expect(api.read()).toEqual([3, 1]);
+    expect(api.bump()).toBe(2);
+    expect(api.read()).toEqual([3, 2]);
+    expect(() => api.setConst()).toThrow(TypeError);
+  });
+
+  it("开启混淆时桥接仍保留 TDZ 检查", () => {
+    const src = `
+      /* @virtualize */
+      function f() { return __bvTdzEncoded; }
+      f();
+      const __bvTdzEncoded = 3;
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      obfuscation: { constantPoolShuffle: false },
+    });
+    const bridgeLine = code
+      .split("\n")
+      .find((line) => line.includes("__bv_bridge(__bv_globals"));
+    expect(bridgeLine).toBeDefined();
+    expect(bridgeLine).not.toContain("__bvTdzEncoded");
+    expect(() => load(code, "{ f }")).toThrow(/__bvTdzEncoded/);
+    expect(() => load(code, "{ f }")).toThrow(/before initialization/);
+  });
+
+  it("开启混淆时桥接失效错误消息不泄露绑定名", () => {
+    const src = `
+      const SECRET_BINDING = 3;
+      /* @virtualize */
+      function useSecret() { return SECRET_BINDING; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      obfuscation: { constantPoolShuffle: false },
+    });
+    const moved = code.replace("const SECRET_BINDING = 3;", "");
+    expect(moved).not.toContain("SECRET_BINDING");
+
+    const { useSecret } = load<{ useSecret: () => number }>(
+      moved,
+      "{ useSecret }",
+    );
+    let caught: unknown;
+    try {
+      useSecret();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ReferenceError);
+    expect((caught as Error).message).toMatch(/unreachable/);
+    expect((caught as Error).message).not.toContain("SECRET_BINDING");
+  });
+
   it("BYV107 同一个名字只报一次", () => {
     const src = `
       function other() { let missing = 1; return missing; }
