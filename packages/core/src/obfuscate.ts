@@ -8,6 +8,7 @@
 
 import { resolveDirective } from "./frontend/ast/directives.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
+import { analyzeModuleScope } from "./analysis/module-scope.js";
 import type { Diagnostic } from "./diagnostics/diagnostic.js";
 import {
   ByteveilError,
@@ -332,6 +333,43 @@ function resolveSeed(options: ObfuscateOptions): number {
   return options.obfuscation && seed === 0 ? 0x5b5b5b5b : seed;
 }
 
+/** 按当前选项从已解析模块中挑选候选函数。 */
+function selectTargetFunctions(
+  functions: readonly FunctionLikeNode[],
+  annotated: readonly FunctionLikeNode[],
+  targetName: string | undefined,
+  selection: "auto" | "annotated",
+): readonly FunctionLikeNode[] {
+  return targetName
+    ? functions.filter((fn) => functionName(fn) === targetName)
+    : selection === "annotated" || annotated.length > 0
+      ? annotated
+      : functions;
+}
+
+/** 收集候选函数体实际引用到的模块顶层绑定，只有这些绑定需要随混淆改名。 */
+function collectTargetBindingNames(
+  ast: ProgramNode,
+  targets: readonly FunctionLikeNode[],
+): Set<string> {
+  const names = new Set<string>();
+  if (targets.length === 0) return names;
+  const analysis = analyzeModuleScope(ast);
+  for (const [name, binding] of analysis.root.bindings) {
+    if (
+      binding.references.some((ref) =>
+        targets.some(
+          (target) =>
+            target.start <= ref.node.start && ref.node.end <= target.end,
+        ),
+      )
+    ) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
 /** 把整份载荷压成一次序列化所需的字节（含常量池置换与种子下发）。 */
 function serializeModule(
   module: BytecodeModule,
@@ -433,21 +471,15 @@ export function obfuscate(
 
   // 混淆开启时把模块顶层可安全改名的绑定替换成不透明标识符，让桥接键名、
   // 回调标识符与宿主引用都只出现生成名；导入/导出契约通过别名保留。
-  // 模块体虚拟化在源码预处理之前执行这一步，生成出来的宿主 var 与初始化分发
-  // 也会使用不透明名；外部字节码拿不到源码作用域，不在此处理。
+  // 外部字节码拿不到源码作用域，不在此处理。
+  const sourceType = options.sourceType ?? "module";
+  const selection = options.selection ?? "auto";
   const effectiveSeed = resolveSeed(options);
-  if (
-    effectiveSeed !== 0 &&
-    !options.bytecode &&
-    (options.sourceType ?? "module") === "module"
-  ) {
-    source = mangleModuleBindings(source, {
-      sourceType: "module",
-      ecmaVersion: options.ecmaVersion ?? "latest",
-      seed: effectiveSeed,
-    });
-  }
-
+  const parseOptions: ParseOptions = {
+    sourceType,
+    ecmaVersion: options.ecmaVersion ?? "latest",
+    preserveComments: true,
+  };
   let targetName = options.functionName;
   let moduleBodyTdz: HostBridgeTdz | undefined;
   if (options.moduleBody === true) {
@@ -459,8 +491,17 @@ export function obfuscate(
         "byteveil: moduleBody cannot be combined with functionName",
       );
     }
-    if ((options.sourceType ?? "module") !== "module") {
+    if (sourceType !== "module") {
       throw new Error('byteveil: moduleBody requires sourceType "module"');
+    }
+    // 整模块虚拟化会用到全部顶层绑定：先改名再改写模块体，生成出来的宿主
+    // var 与初始化分发也会使用不透明名。
+    if (effectiveSeed !== 0) {
+      source = mangleModuleBindings(source, {
+        sourceType: "module",
+        ecmaVersion: options.ecmaVersion ?? "latest",
+        seed: effectiveSeed,
+      });
     }
     const rewritten = rewriteModuleBody(source, {
       sourceType: options.sourceType,
@@ -475,13 +516,34 @@ export function obfuscate(
           constNames: new Set(rewritten.tdz.constNames),
         }
       : undefined;
+  } else if (
+    effectiveSeed !== 0 &&
+    !options.bytecode &&
+    sourceType === "module"
+  ) {
+    // 只虚拟化部分函数时，只重命名候选函数体实际引用到的模块顶层绑定；
+    // 无关的全局变量和其他未编译函数引用的名字保持原样。
+    const probe = new AcornParserAdapter().parse(source, parseOptions);
+    const probeFunctions = collectFunctions(probe.ast);
+    const probeAnnotated = probeFunctions.filter(
+      (fn) => resolveDirective(fn, probe.comments, source) === "virtualize",
+    );
+    const probeCandidates = selectTargetFunctions(
+      probeFunctions,
+      probeAnnotated,
+      targetName,
+      selection,
+    );
+    const bindings = collectTargetBindingNames(probe.ast, probeCandidates);
+    if (bindings.size > 0) {
+      source = mangleModuleBindings(source, {
+        sourceType: "module",
+        ecmaVersion: options.ecmaVersion ?? "latest",
+        seed: effectiveSeed,
+        bindings,
+      });
+    }
   }
-
-  const parseOptions: ParseOptions = {
-    sourceType: options.sourceType ?? "module",
-    ecmaVersion: options.ecmaVersion ?? "latest",
-    preserveComments: true,
-  };
 
   const { ast, comments } = new AcornParserAdapter().parse(
     source,
@@ -492,12 +554,12 @@ export function obfuscate(
     (fn) => resolveDirective(fn, comments, source) === "virtualize",
   );
 
-  const selection = options.selection ?? "auto";
-  let candidates = targetName
-    ? functions.filter((fn) => functionName(fn) === targetName)
-    : selection === "annotated" || annotated.length > 0
-      ? annotated
-      : functions;
+  let candidates: readonly FunctionLikeNode[] = selectTargetFunctions(
+    functions,
+    annotated,
+    targetName,
+    selection,
+  );
   // 外部字节码只有一份，不能给多个函数复用。
   if (options.bytecode) candidates = candidates.slice(0, 1);
 

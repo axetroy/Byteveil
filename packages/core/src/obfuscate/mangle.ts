@@ -29,6 +29,11 @@ export interface MangleOptions {
   readonly sourceType?: "module" | "script";
   readonly ecmaVersion?: "latest" | number;
   readonly seed: number;
+  /**
+   * 只重命名这些模块顶层绑定；省略时重命名所有可安全改名的顶层绑定。
+   * 单函数虚拟化只传候选函数实际引用的绑定名，避免改动无关的全局变量。
+   */
+  readonly bindings?: ReadonlySet<string>;
 }
 
 /** 确定性伪随机标识符；只依赖 seed 与序号，同输入产物可复现。 */
@@ -148,8 +153,10 @@ export function mangleModuleBindings(
   });
 
   const renameMap = new Map<string, string>();
+  const only = options.bindings;
   let index = 0;
   for (const [name, binding] of analysis.root.bindings) {
+    if (only && !only.has(name)) continue;
     if (!eligibleBinding(binding)) continue;
     let candidate = opaqueIdentifier(options.seed, index++);
     let suffix = 0;

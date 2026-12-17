@@ -26,17 +26,33 @@ export function buildLegacyGlobalsInit(
   return `var ${globalsVar} = Object.create(globalThis);\n${lines.join("\n")}\n`;
 }
 
+/** 模块绑定重命名生成的不透明标识符（含碰撞回退添加的数字后缀）。 */
+const OPAQUE_IDENTIFIER = /^_\$[0-9a-z_]+$/;
+
 /**
- * 把绑定名按 `seed` 与 UTF-16 码元下标做字节级异或，再输出为 `\uXXXX` 转义
- * 字符串字面量，避免键名以明文出现在宿主代码里。与字节码序列化器的字符串编码
- * 使用同一套掩码；`seed` 为 0 时退回原样字符串字面量。
+ * 把绑定名按 `seed` 与 UTF-16 码元下标做字节级异或，再输出为可打印 ASCII 的
+ * 十六进制字符串字面量。已被模块绑定改名成 `_$xxxx` 的不透明名不再是原始
+ * 变量名，直接输出原样字符串最短；其余名字以 `~` 为前缀标记编码（标识符
+ * 不能包含 `~`，不会与直接键混淆），ASCII 码元每字 2 位，出现高位码元时
+ * 整体改用每字 4 位并加 `u` 标记。`seed` 为 0 时退回原样字符串字面量。
  */
 function encodeKeyLiteral(value: string, seed: number): string {
-  if (seed === 0) return JSON.stringify(value);
-  let out = '"';
+  if (seed === 0 || OPAQUE_IDENTIFIER.test(value)) {
+    return JSON.stringify(value);
+  }
+  let wide = false;
   for (let i = 0; i < value.length; i += 1) {
-    const encoded = (value.charCodeAt(i) ^ ((seed + i) & 0xff)) & 0xffff;
-    out += `\\u${encoded.toString(16).padStart(4, "0")}`;
+    if (value.charCodeAt(i) > 0xff) {
+      wide = true;
+      break;
+    }
+  }
+  const width = wide ? 4 : 2;
+  let out = wide ? '"~u' : '"~';
+  for (let i = 0; i < value.length; i += 1) {
+    const encoded =
+      (value.charCodeAt(i) ^ ((seed + i) & 0xff)) & (wide ? 0xffff : 0xff);
+    out += encoded.toString(16).padStart(width, "0");
   }
   return out + '"';
 }
@@ -47,8 +63,12 @@ function encodeKeyLiteral(value: string, seed: number): string {
  *
  * 这里不用「编码表 + 动态属性访问」：模块顶层词法绑定不是全局对象属性，
  * 无法用字符串键安全读写；标识符转义既保留活绑定与 TDZ，也不需要 eval。
+ *
+ * 已被模块绑定改名成 `_$xxxx` 不透明标识符的名字本身就是可见 ASCII，
+ * 且不包含原始变量名，直接输出，避免回调代码变成难以阅读的转义序列。
  */
 function encodeIdentifier(name: string): string {
+  if (OPAQUE_IDENTIFIER.test(name)) return name;
   let out = "";
   for (const ch of name) {
     const cp = ch.codePointAt(0)!;
@@ -82,8 +102,10 @@ export interface HostBridgeTdz {
  * 也保留非严格模式下不会静默创建全局属性的行为。`write` 传 `null` 表示 TDZ 里的
  * const 绑定，写入直接抛 TypeError。
  *
- * `seed` 非 0 时键名与回调里的宿主标识符也会编码：键名复用常量池的异或掩码，
- * 在辅助函数内解码；标识符改用 Unicode 转义，仍直接引用原绑定。
+ * `seed` 非 0 时键名与回调里的宿主标识符也会保护：已重命名为 `_$xxxx` 的绑定
+ * 直接把不透明名当作键名；其余名字复用常量池的异或掩码，以可打印 ASCII 的
+ * 紧凑十六进制输出并在辅助函数内解码。回调标识符使用不透明名或 Unicode 转义，
+ * 仍直接引用原绑定。
  */
 export function buildHostBridge(
   globalsVar: string,
@@ -113,17 +135,22 @@ export function buildHostBridge(
   // 接入转译后的产物时注入代码不会再被降级，局部声明统一用 var。
   // 哨兵变量要在访问器执行时才能读到初始化后的对象，所以直接引用模块作用域名字，
   // 不能在建桥时按值传入（那时 var 哨兵尚未赋值）。
-  const sentinelRef =
-    tdz && seed !== 0 ? encodeIdentifier(tdz.sentinelVar) : tdz?.sentinelVar;
+  // 哨兵变量名是注入产物时生成的辅助名，源码里本来就有明文声明，无需再转义。
+  const sentinelRef = tdz?.sentinelVar;
   const tdzCheck = (value: string): string =>
     tdz
       ? `if (${value} === ${sentinelRef}) throw new ReferenceError("Cannot access '" + key + "' before initialization"); `
       : "";
-  // 键名传入的是编码后的字符串，先按相同掩码还原再作为属性键使用。
+  // 以 `~` 开头的键名是十六进制编码：`~u` 表示 4 位/码元，`~` 表示 2 位/码元；
+  // 直接输出的不透明标识符键不进入解码分支。
   const decodeKey =
     seed === 0
       ? ""
-      : `  for (var i = 0, k = ""; i < key.length; i++) k += String.fromCharCode(key.charCodeAt(i) ^ ((${seed >>> 0} + i) & 255));\n  key = k;\n`;
+      : `  if (key.charCodeAt(0) === 126) {\n` +
+        `    var wide = key.charCodeAt(1) === 117, step = wide ? 4 : 2, i = wide ? 2 : 1, n = 0, k = "", v = 0, j = 0, c = 0;\n` +
+        `    for (; i < key.length; i += step, n++) { v = 0; for (j = 0; j < step; j++) { c = key.charCodeAt(i + j); v = (v << 4) | (c < 58 ? c - 48 : c - 87); } k += String.fromCharCode(v ^ ((${seed >>> 0} + n) & 255)); }\n` +
+        `    key = k;\n` +
+        `  }\n`;
   const failBody =
     seed === 0
       ? `if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e;`

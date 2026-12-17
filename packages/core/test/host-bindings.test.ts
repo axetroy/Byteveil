@@ -488,6 +488,8 @@ describe("宿主绑定桥接", () => {
       const arrow = () => VALUE;
       function shadow(VALUE) { return VALUE + 1; }
       /* @virtualize */
+      function getValue() { return VALUE; }
+      /* @virtualize */
       function read(VALUE) { return VALUE + arrow(); }
     `;
     const { code } = obfuscate(src, {
@@ -495,7 +497,7 @@ describe("宿主绑定桥接", () => {
       obfuscation: { constantPoolShuffle: false },
     });
 
-    // 顶层 VALUE 消失，但参数 VALUE 属于内层绑定，不能被误改。
+    // 目标函数引用的顶层 VALUE 消失，但参数 VALUE 属于内层绑定，不能被误改。
     expect(code).not.toMatch(/const VALUE/);
     expect(code).toMatch(/function shadow\(VALUE\)/);
     expect(code).toMatch(/function read\(VALUE\)/);
@@ -505,6 +507,39 @@ describe("宿主绑定桥接", () => {
     }>(code, "{ read, shadow }");
     expect(read(4)).toBe(7);
     expect(shadow(4)).toBe(5);
+  });
+
+  it("只虚拟化部分函数时只重命名目标引用的顶层绑定，无关全局保持原样", () => {
+    const src = `
+      const UNRELATED = 10;
+      const untouchedValue = 20;
+      const TARGET_DEP = 5;
+      /* @virtualize */
+      function target() { return TARGET_DEP; }
+      function other() { return UNRELATED + untouchedValue; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      obfuscation: { constantPoolShuffle: false },
+    });
+
+    // 只被非目标函数使用的全局变量和函数体保持原名、原样。
+    expect(code).toContain("const UNRELATED = 10;");
+    expect(code).toContain("const untouchedValue = 20;");
+    expect(code).toContain(
+      "function other() { return UNRELATED + untouchedValue; }",
+    );
+    // 只有目标函数引用的绑定被改为不透明名，并作为桥接键名。
+    expect(code).not.toContain("const TARGET_DEP = 5;");
+    expect(code).not.toContain("TARGET_DEP");
+    expect(code).toMatch(/__bv_bridge\(__bv_globals, "_\$[0-9a-z]+"/);
+
+    const api = load<{ target: () => number; other: () => number }>(
+      code,
+      "{ target, other }",
+    );
+    expect(api.target()).toBe(5);
+    expect(api.other()).toBe(30);
   });
 
   it("开启混淆时模块体私有绑定名不出现在产物中", () => {
@@ -937,6 +972,123 @@ describe("宿主绑定：补充场景", () => {
     expect(api.bump()).toBe(2);
     expect(api.read()).toEqual([3, 2]);
     expect(() => api.setConst()).toThrow(TypeError);
+  });
+
+  it("开启混淆时桥接键名使用短不透明标识符且重复转换稳定", () => {
+    const src = `
+      const STORAGE_CRYPTO_SCOPE = 3;
+      let counter = 1;
+      /* @virtualize */
+      function read() { return [STORAGE_CRYPTO_SCOPE, counter]; }
+      /* @virtualize */
+      function bump() { counter += 1; return counter; }
+    `;
+    const options = {
+      format: "module" as const,
+      seed: 2026,
+      obfuscation: { constantPoolShuffle: false },
+    };
+    const first = obfuscate(src, options).code;
+    // 同一源码、同一 seed 重复转换，键名与整体产物都稳定一致。
+    const second = obfuscate(src, options).code;
+    expect(first).toBe(second);
+
+    const bridgeLines = first
+      .split("\n")
+      .filter((line) => line.includes("__bv_bridge(__bv_globals"));
+    expect(bridgeLines.length).toBeGreaterThan(0);
+
+    for (const line of bridgeLines) {
+      // 桥接行全部是可打印 ASCII，不再出现 \uXXXX 形式的转义与控制字符。
+      expect(line).toMatch(/^[\x20-\x7e]+$/);
+      expect(line).not.toContain("\\u");
+      const key = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(line)?.[1];
+      expect(key).toBeDefined();
+      // 已重命名的绑定直接以 `_$xxxx` 作为键名，不再是长十六进制串。
+      expect(key).toMatch(/^_\$[0-9a-z]+$/);
+      expect(key!.length).toBeLessThanOrEqual(16);
+      // 回调直接引用同一个不透明标识符，而不是二次转义的 \u005f...
+      const identifier = /return ([_$a-z0-9]+);/.exec(line)?.[1];
+      expect(identifier).toBe(key);
+    }
+
+    // 换 seed 后键名不同，但仍保持可打印 ASCII 与可执行语义。
+    const other = obfuscate(src, { ...options, seed: 2027 }).code;
+    expect(other).not.toBe(first);
+    const otherKey = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(other)?.[1];
+    const firstKey = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(
+      bridgeLines[0]!,
+    )?.[1];
+    expect(otherKey).toBeDefined();
+    expect(otherKey).not.toBe(firstKey);
+
+    const api = load<{
+      read: () => [number, number];
+      bump: () => number;
+    }>(first, "{ read, bump }");
+    expect(api.read()).toEqual([3, 1]);
+    expect(api.bump()).toBe(2);
+    expect(api.read()).toEqual([3, 2]);
+  });
+
+  it("开启混淆时非重命名的 ASCII 宿主绑定键名缩短为 2 位十六进制编码", () => {
+    const src = `
+      function helper() { return 2; }
+      /* @virtualize */
+      function calc() { return helper() + 1; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      seed: 2026,
+      obfuscation: { constantPoolShuffle: false },
+    });
+    const bridgeLine = code
+      .split("\n")
+      .find((line) => line.includes("__bv_bridge(__bv_globals"));
+    expect(bridgeLine).toBeDefined();
+    expect(bridgeLine).toMatch(/^[\x20-\x7e]+$/);
+    expect(bridgeLine).not.toContain("helper");
+    const key = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(bridgeLine!)?.[1];
+    expect(key).toMatch(/^~[0-9a-f]+$/);
+    // 每个 UTF-16 码元只占 2 位十六进制。
+    expect(key!.length).toBe(1 + "helper".length * 2);
+    let decoded = "";
+    for (let i = 1, n = 0; i < key!.length; i += 2, n += 1) {
+      decoded += String.fromCharCode(
+        parseInt(key!.slice(i, i + 2), 16) ^ ((2026 + n) & 255),
+      );
+    }
+    expect(decoded).toBe("helper");
+    expect(load<{ calc: () => number }>(code, "{ calc }").calc()).toBe(3);
+  });
+
+  it("开启混淆时非 ASCII 宿主绑定名编码为 ASCII 且仍可调用", () => {
+    const src = `
+      function 助手() { return 2; }
+      /* @virtualize */
+      function calc() { return 助手() + 1; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      seed: 2026,
+      obfuscation: { constantPoolShuffle: false },
+    });
+    const bridgeLine = code
+      .split("\n")
+      .find((line) => line.includes("__bv_bridge(__bv_globals"));
+    expect(bridgeLine).toBeDefined();
+    expect(bridgeLine).toMatch(/^[\x20-\x7e]+$/);
+    expect(bridgeLine).not.toContain("助手");
+    const key = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(bridgeLine!)?.[1];
+    expect(key).toMatch(/^~u[0-9a-f]+$/);
+    let decoded = "";
+    for (let i = 2, n = 0; i < key!.length; i += 4, n += 1) {
+      decoded += String.fromCharCode(
+        parseInt(key!.slice(i, i + 4), 16) ^ ((2026 + n) & 255),
+      );
+    }
+    expect(decoded).toBe("助手");
+    expect(load<{ calc: () => number }>(code, "{ calc }").calc()).toBe(3);
   });
 
   it("开启混淆时桥接仍保留 TDZ 检查", () => {

@@ -102,6 +102,37 @@ export { keep, secret };
     assertParses(output);
   });
 
+  it("生成的标识符避开源码已占用名且彼此不重复", () => {
+    // seed=2026 的第一个候选名是 _$1phgp8y；源码里预先声明同名函数制造碰撞。
+    const source = `function _$1phgp8y() { return 10; }
+const secret = 3;
+const other = 4;
+globalThis.__bvMangleCollisionProbe =
+  secret + other + _$1phgp8y();
+`;
+    const output = mangle(source, 2026);
+    expect(output).not.toContain("secret");
+    expect(output).not.toContain("other");
+    // 原有函数声明保留，生成的 const 名不与它或彼此相同。
+    expect(output).toContain("function _$1phgp8y()");
+    const declared = [...output.matchAll(/const (_\$[0-9a-z_]+)/g)].map(
+      (match) => match[1],
+    );
+    expect(declared).toHaveLength(2);
+    expect(new Set(declared).size).toBe(declared.length);
+    expect(declared).not.toContain("_$1phgp8y");
+    assertParses(output);
+
+    try {
+      new Function(output)();
+      expect(
+        (globalThis as Record<string, unknown>).__bvMangleCollisionProbe,
+      ).toBe(17);
+    } finally {
+      delete (globalThis as Record<string, unknown>).__bvMangleCollisionProbe;
+    }
+  });
+
   it("全量虚拟化 playground 示例在 seed=2026 下产物可继续解析", () => {
     const source = `// 勾选“虚拟化整个模块”后，模块体的顶层语句会整体进入虚拟函数。
 export const TAX = 0.2;
