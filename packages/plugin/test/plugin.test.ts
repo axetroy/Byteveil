@@ -172,6 +172,92 @@ describe("byteveil 插件：文件选择", () => {
   });
 });
 
+describe("byteveil 插件：includeMode", () => {
+  // 框架文件（.vue / .tsx 等）不是默认候选，需靠 include 圈定范围；
+  // includeMode 决定命中文件是整文件虚拟化还是只处理标注函数。
+  const VUE_ID = "/src/App.vue?vue&type=script&lang.js";
+  const MIXED =
+    "function keep(a){ return a + 1; }\n" +
+    "/* @virtualize */ function protect(a){ return a * 2; }\n" +
+    "function keep2(a){ return a + 3; }";
+
+  it("默认 whole-file：命中 include 即整文件虚拟化，无需指令", () => {
+    const result = byteveilPlugin({ include: [/\.vue$/] }).transform(
+      NO_FILE,
+      VUE_ID,
+    );
+    expect(result?.code).toContain("function __bv_module");
+  });
+
+  it("显式 whole-file 与默认一致", () => {
+    const result = byteveilPlugin({
+      include: [/\.vue$/],
+      includeMode: "whole-file",
+    }).transform(NO_FILE, VUE_ID);
+    expect(result?.code).toContain("function __bv_module");
+  });
+
+  it("annotated：命中 include 只虚拟化标注函数，其余保持原生", () => {
+    const result = byteveilPlugin({
+      include: [/\.vue$/],
+      includeMode: "annotated",
+    }).transform(MIXED, VUE_ID);
+
+    expect(result?.code).toContain("createRuntime");
+    expect(result?.code).not.toContain("function __bv_module");
+    // 标注函数体已被字节码调用替换。
+    expect(result?.code).not.toContain("return a * 2;");
+    expect(result?.code).toMatch(/function protect\b/);
+    // 未标注函数保留原生实现。
+    expect(result?.code).toContain("function keep(a){ return a + 1; }");
+    expect(result?.code).toContain("function keep2(a){ return a + 3; }");
+  });
+
+  it("annotated 模式下文件级 @virtualize-file 仍整文件虚拟化", () => {
+    const result = byteveilPlugin({
+      include: [/\.vue$/],
+      includeMode: "annotated",
+    }).transform(`${FILE}${MIXED}`, VUE_ID);
+    expect(result?.code).toContain("function __bv_module");
+    expect(result?.code).not.toContain("return a + 1;");
+  });
+
+  it("annotated 模式下命中 include 但没有有效指令时原样输出", () => {
+    const plugin = byteveilPlugin({
+      include: [/\.vue$/],
+      includeMode: "annotated",
+    });
+    for (const src of [
+      NO_FILE,
+      "/* @native */ function f(a){ return a + 1; }",
+      // 伪指令不能因子串匹配而误触发编译 / BYV102 诊断。
+      "/* @virtualized */ function f(a){ return a + 1; }",
+      "/* @virtualizeXYZ */ function f(a){ return a + 1; }",
+    ]) {
+      const warnings: unknown[] = [];
+      const ctx = { warn: (w: unknown) => warnings.push(w) };
+      expect(plugin.transform.call(ctx, src, VUE_ID)).toBeNull();
+      expect(warnings).toHaveLength(0);
+    }
+  });
+
+  it("annotated 可通过 Webpack loader 配置传递", () => {
+    const compiler: { options: { module?: { rules: unknown[] } } } = {
+      options: {},
+    };
+    new ByteveilWebpackPlugin({
+      include: [/\.vue$/],
+      includeMode: "annotated",
+    }).apply(compiler as never);
+    const rules = compiler.options.module?.rules as {
+      use: { options: Record<string, unknown> }[];
+    }[];
+    expect(rules[0]!.use[0]!.options).toMatchObject({
+      includeMode: "annotated",
+    });
+  });
+});
+
 describe("byteveil 插件：函数级标注", () => {
   it("未标注的箭头函数不会导致构建失败", () => {
     const source = "export const mul = (a, b) => a * b;";

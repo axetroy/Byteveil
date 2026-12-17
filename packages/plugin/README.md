@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh.md)
 
-The build plugin package of Byteveil, providing virtualization at bundle time for Vite, Rollup, and Webpack. **No file without annotations is processed by default**: a file matched by `include` or marked with `/* @virtualize-file */` is virtualized as a whole file; otherwise only functions annotated with `/* @virtualize */` are virtualized.
+The build plugin package of Byteveil, providing virtualization at bundle time for Vite, Rollup, and Webpack. **No file without annotations is processed by default**: a file matched by `include` or marked with `/* @virtualize-file */` is virtualized as a whole file; otherwise only functions annotated with `/* @virtualize */` are virtualized. Use `includeMode: "annotated"` to virtualize only annotated functions in files matched by `include`, leaving the rest native.
 
 ## Installation
 

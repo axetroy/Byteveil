@@ -25,6 +25,7 @@ export type { ByteveilPluginOptions } from "./transform.js";
  *
  * 默认不处理没有标注的文件：命中 `include` 或带文件级
  * `@virtualize-file` 时整文件虚拟化；否则只虚拟化带 `@virtualize` 标注的函数。
+ * `include` 命中时可用 `includeMode: "annotated"` 改为只虚拟化标注函数、其余保持原生。
  * 产物中的运行时 `import` 由插件让 core 写入，入口固定为完整运行时。
  *
  * 插件以 `enforce: "post"` 注册，`transform` 排在其他插件之后，确保拿到的是
@@ -93,7 +94,8 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
  * 使插件注入的运行时 `import` 能被 webpack 正常解析并打包。
  *
  * 匹配规则与 {@link byteveilPlugin} 相同：命中 `include` 或带文件级
- * `@virtualize-file` 时整文件虚拟化，否则只虚拟化 `@virtualize` 标注的函数。
+ * `@virtualize-file` 时整文件虚拟化，否则只虚拟化 `@virtualize` 标注的函数；
+ * `includeMode: "annotated"` 可让命中文件只虚拟化标注函数。
  *
  * 注册的 module rule 带 `enforce: "post"`，在任何普通 loader（babel、
  * ts-loader 等）之后执行；前置 loader 需保持 ESM 输出，否则注入的运行时

@@ -60,11 +60,15 @@ Webpack 插件会自动注册 `@byteveil/plugin/loader`，在模块进入依赖�
 
 插件默认**不配置 `include`，没有标注的文件不会被处理**。处理顺序如下：
 
-1. 先看文件是否命中显式配置的 `include`。命中就**整个文件虚拟化**，不需要再写任何注释。
+1. 先看文件是否命中显式配置的 `include`。命中后如何虚拟化由 `includeMode` 决定：
+   - `"whole-file"`（默认）：整个文件虚拟化，不需要写任何注释。适合「一整类文件全部保护」。
+   - `"annotated"`：文件进入编译，但只虚拟化带 `/* @virtualize */` 的函数，其余保持原生。适合「按目录/扩展名圈定范围，再逐个标注」（例如 Vue / React 等框架文件配 `include: [/\.vue$/]`）。
 2. 没有命中文件时，看文件内的标注：
    - `/* @virtualize-file */`：整个文件虚拟化，默认只对 `.js` / `.mjs` 生效（`node_modules` 仍被排除）。
    - `/* @virtualize */`：只虚拟化紧邻该注释的函数，其余函数保持原生。
    - 没有任何标注：文件原样透传。
+
+`includeMode: "annotated"` 不影响文件级 `/* @virtualize-file */`：带该标注的文件始终整文件虚拟化。
 
 ```ts
 byteveilPlugin({
@@ -110,20 +114,21 @@ export function helper(value) {
 
 ## 选项与默认值
 
-| 选项                              | 默认值                    | 说明                                                         |
-| --------------------------------- | ------------------------- | ------------------------------------------------------------ |
-| `format`                          | `"module"`                | 只支持 `"module"`，传其它值直接报错                          |
-| `sourceType`                      | `"module"`                | 源模块按 ES 模块解析                                         |
-| `ecmaVersion`                     | `"latest"`                | 跟随内置 acorn 支持的最高版本                                |
-| `fallback`                        | `"error"`                 | 标注了但编译失败会中断构建；`"native"` 保留原生实现          |
-| `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定               |
-| `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                       |
-| `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                |
-| `moduleBody`                      | `false`                   | 显式整模块虚拟化；命中文件或文件级指令本来就按整模块处理     |
-| `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                           |
-| `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                     |
-| `include`                         | `undefined`               | 显式参与虚拟化的模块 id 正则；命中即整文件虚拟化，不依赖注释 |
-| `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                |
+| 选项                              | 默认值                    | 说明                                                                               |
+| --------------------------------- | ------------------------- | ---------------------------------------------------------------------------------- |
+| `format`                          | `"module"`                | 只支持 `"module"`，传其它值直接报错                                                |
+| `sourceType`                      | `"module"`                | 源模块按 ES 模块解析                                                               |
+| `ecmaVersion`                     | `"latest"`                | 跟随内置 acorn 支持的最高版本                                                      |
+| `fallback`                        | `"error"`                 | 标注了但编译失败会中断构建；`"native"` 保留原生实现                                |
+| `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定                                     |
+| `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                                             |
+| `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                                      |
+| `moduleBody`                      | `false`                   | 显式整模块虚拟化；命中文件或文件级指令本来就按整模块处理                           |
+| `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                                                 |
+| `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                                           |
+| `include`                         | `undefined`               | 显式参与虚拟化的模块 id 正则                                                       |
+| `includeMode`                     | `"whole-file"`            | 命中 `include` 的文件：`"whole-file"` 整文件虚拟化；`"annotated"` 只虚拟化标注函数 |
+| `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                                      |
 
 `runtime`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：插件固定把运行时写成 `import`，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
 

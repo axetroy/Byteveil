@@ -39,7 +39,7 @@ type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
  * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定 |
  * | `compression` | `false` | 载荷不压缩 |
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
- * | `moduleBody` | `false` | 开启后整个模块体作为一个虚拟函数；命中的文件总是按整模块处理 |
+ * | `moduleBody` | `false` | 显式开启整模块虚拟化；是否生效还取决于文件选择（见 {@link includeMode}） |
  *
  * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件固定把
  * 运行时写成 `import`，或这些字段只用于编程式调用，传入会得到类型错误而不是静默忽略。
@@ -49,12 +49,23 @@ export interface ByteveilPluginOptions extends Omit<
   PluginManagedOption
 > {
   /**
-   * 参与虚拟化的模块 id 正则，任一条匹配即整文件虚拟化。
+   * 参与虚拟化的模块 id 正则。命中后是否整文件虚拟化由 {@link includeMode} 决定。
    * 不配置时，文件只有在带 `@virtualize-file` 或函数级 `@virtualize` 标注时
    * 才会进入编译。
    * @default undefined
    */
   include?: RegExp[];
+  /**
+   * 命中 `include` 的文件如何虚拟化：
+   * - `"whole-file"`（默认）：整文件虚拟化，不需要任何注释。适合「一整类文件
+   *   全部保护」的场景；
+   * - `"annotated"`：文件进入编译，但只虚拟化带 `@virtualize` 的函数，其余
+   *   函数保持原生。适合「按目录/扩展名圈定范围，再逐个标注」的场景。
+   *
+   * 不影响文件级 `@virtualize-file`：带该标注的文件始终整文件虚拟化。
+   * @default "whole-file"
+   */
+  includeMode?: "whole-file" | "annotated";
   /**
    * 排除的模块 id 正则，任一条匹配即跳过。
    * 默认排除 `node_modules`；此外引擎总会跳过 Rollup 内部 `\0` 虚拟模块与
@@ -70,13 +81,15 @@ export interface ByteveilPluginOptions extends Omit<
 }
 
 /**
- * 文件级标注：整文件虚拟化。命中 `include` 的文件也按整文件处理。
- * 与函数级的 {@link DIRECTIVE} 分开，避免文件标注被误当成第一个函数的标注。
+ * 文件级 `@virtualize-file` 指令：整文件虚拟化，不受 includeMode 影响。
+ *
+ * 指令正则必须与 core 的 `resolveDirective`（`@(virtualize|native)\b`）用词边界
+ * 一致。用 `code.includes("@virtualize")` 会把 `@virtualized`、`@virtualizeXYZ`
+ * 等误判为指令，导致无标注文件也进入编译并产生 BYV102。
  */
-const FILE_DIRECTIVE = "@virtualize-file";
-
-/** 函数级标注：只虚拟化紧邻该注释的函数。 */
-const DIRECTIVE = "@virtualize";
+const FILE_DIRECTIVE_RE = /@virtualize-file\b/;
+/** 函数级 `@virtualize` 指令：只虚拟化紧邻该注释的函数。 */
+const DIRECTIVE_RE = /@virtualize\b/;
 
 /** 没有显式配置时，文件级指令只在默认候选扩展名上生效。 */
 const DEFAULT_CANDIDATE = /\.(m?js)$/;
@@ -172,14 +185,21 @@ export function createMatcher(
 }
 
 /**
- * loader 收到的配置：`obfuscate()` 选项加上插件自用的运行时入口。
+ * Webpack loader 收到的配置：`obfuscate()` 选项加上插件自用的文件选择字段。
  *
- * webpack 侧先把插件配置收敛成这份再交给 loader，loader 再用它调用
- * {@link transformSource}；`runtimeSpecifier` 随字段一起传递，不会被丢掉。
+ * Webpack 插件在注册 module rule 时由 {@link toLoaderOptions} 把
+ * {@link ByteveilPluginOptions} 收敛成这份配置，loader 再用它调用
+ * {@link transformSource}。`include` / `exclude` 必须随配置传递：Webpack 的
+ * rule `test` 只做路径预筛，真正的范围判断在 loader 里完成。
  */
 export type LoaderOptions = ObfuscateOptions & {
+  /** 运行时 import 使用的模块标识符，随配置透传给 core 写入。 */
   readonly runtimeSpecifier?: string;
+  /** 参与虚拟化的模块 id 正则，任一条命中即视为显式选中。 */
   readonly include?: RegExp[];
+  /** 命中 `include` 的文件如何虚拟化，见 {@link ByteveilPluginOptions.includeMode}。 */
+  readonly includeMode?: "whole-file" | "annotated";
+  /** 排除的模块 id 正则，任一条命中即跳过。 */
   readonly exclude?: RegExp[];
 };
 
@@ -213,19 +233,29 @@ export function toObfuscateOptions(
 }
 
 /**
- * 生成传给 webpack loader 的配置。
+ * 把插件配置收敛成传给 Webpack loader 的 {@link LoaderOptions}。
  *
- * loader 里的 {@link transformSource} 还要判断文件是否被显式选中；webpack 的
- * rule `test` 只做路径预筛，所以 `include` / `exclude` 必须一起传下去。
+ * loader 里的 {@link transformSource} 还要判断文件是否被显式选中；Webpack 的
+ * rule `test` 只做路径预筛，所以 `include` / `includeMode` / `exclude` 必须一起传下去。
+ *
+ * @param options 插件配置
+ * @returns 收敛后的 loader 配置，供 loader.cjs 调用 {@link transformSource}
  */
 export function toLoaderOptions(options: ByteveilPluginOptions): LoaderOptions {
   return {
     ...toObfuscateOptions(options),
     include: options.include,
+    includeMode: options.includeMode,
     exclude: options.exclude,
   };
 }
 
+/**
+ * 模块转换结果，由 {@link transformSource} 返回。
+ *
+ * 调用方（Vite/Rollup 的 `transform` 钩子与 Webpack loader）据此把代码交给
+ * 打包器，并把诊断转成构建日志。`null` 结果表示模块无需改写，调用方应原样透传。
+ */
 export interface TransformResult {
   /** 改写后的模块源码（含自动注入的运行时 import）；无需改写时与入参一致。 */
   readonly code: string;
@@ -270,14 +300,23 @@ export function transformSource(
   // 按 core 写入的标记判断，不去认生成代码里的名字。
   if (code.includes(PRODUCT_MARKER)) return null;
 
-  // 文件选择：命中 include，或带文件级标注时，整个文件进入虚拟化。
-  // 否则看函数级标注：带 @virtualize 的函数单独成为目标；两者都没有就跳过。
+  // 文件选择：命中 include 或带文件级标注的文件进入编译；否则看函数级标注。
+  // includeMode 决定命中 include 的文件是整文件虚拟化，还是只处理标注函数。
   const path = filePathOf(id);
   const candidate = isDirectiveCandidate(path, options);
+  const explicitlySelected = isExplicitlySelected(path, options);
+  const includeMode = options.includeMode ?? "whole-file";
   const wholeFile =
-    isExplicitlySelected(path, options) ||
-    (candidate && code.includes(FILE_DIRECTIVE));
-  if (!wholeFile && !(candidate && code.includes(DIRECTIVE))) {
+    (explicitlySelected && includeMode === "whole-file") ||
+    ((candidate || explicitlySelected) && FILE_DIRECTIVE_RE.test(code));
+  const hasFnDirective = DIRECTIVE_RE.test(code);
+  // 默认候选文件带函数标注，或命中 include 且 annotated 模式下带函数标注，
+  // 才进入编译；两者都没有则跳过。
+  if (
+    !wholeFile &&
+    !(candidate && hasFnDirective) &&
+    !(explicitlySelected && includeMode === "annotated" && hasFnDirective)
+  ) {
     return null;
   }
 
