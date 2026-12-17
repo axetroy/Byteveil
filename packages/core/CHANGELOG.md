@@ -1,5 +1,70 @@
 # @byteveil/core
 
+## 0.5.0
+
+### Minor Changes
+
+- 77f392c: 编译器新增上值累加融合：闭包内对捕获变量的 `+=` 从四条指令压到一条。
+
+  - `local += x`（上值 + 局部）融合为 `ADD_ACCUMULATE_UPVALUE_LOCAL`。
+  - `total += local`（同深度的两个上值）融合为 `ADD_ACCUMULATE_UPVALUE_UPVALUE`。
+
+  运行时按展开形态逐项保留求值顺序（先读旧值，再算右值可能触发 `valueOf`，最后做写保护检查），差分测试覆盖多闭包隔离、嵌套闭包与副作用顺序。closure-capture 基准 vm 耗时不回退并略有改善。
+
+- a9f5011: 编译器新增位运算常量累加融合：局部变量的 `x <<= 1` 等（右操作数为编译期常量）的位运算复合赋值，从三条指令压到一条。
+
+  - 新增 `BIT_*_CONST_ACCUMULATE_LOCAL` 族指令（`&= |= ^= <<= >>= >>>=`）。
+  - 位运算没有独立的 `BINARY_CONST` 形态，融合规则直接识别 `load-local; push-const; binary; store-local` 四元组。
+  - 运行时逐项保留展开语义（读旧值 → 取常量 → 位运算，数字 / BigInt 交给 JS 原生 → 写保护检查 → 写回），差分测试覆盖移位、位运算、循环与 BigInt。
+
+- 0986164: 编译器新增位运算复合赋值融合：闭包外局部变量的 `&= |= ^= <<= >>= >>>=`（右操作数为局部）从三条指令压到一条。
+
+  - 语句位置的 `x &= b` 等融合为 `BIT_*_ACCUMULATE_LOCAL` 族指令。
+  - 运行时逐项保留展开语义（读旧值 → 位运算，数字 / BigInt 交给 JS 原生 → 写保护检查 → 写回），差分测试覆盖三种位运算、移位与 BigInt。
+
+- 94a97c3: 新增模块体虚拟化模式：保留 ESM 的 `import` / `export` 声明，把其余顶层语句整体编译进 VM
+
+  - `obfuscate()` 新增 `moduleBody: true`，适合希望保护整个模块逻辑、同时让打包器正常处理模块依赖的场景；顶层变量、函数、类与导出声明（含默认导出）统一进入虚拟机，仅保留 `import` / 导出子句，宿主与 VM 通过活绑定桥接共享同一份绑定
+  - 顶层 `let` / `const` / `class` 使用哨兵值保留 TDZ：声明前读取或写入抛与宿主一致的 `ReferenceError`，声明后写入 `const` 抛 `TypeError`；声明之后的静态 `const` 写入在构建期拒绝，初始化器中的闭包继续捕获宿主活绑定
+  - `@byteveil/core` 同时导出纯文本预处理器 `rewriteModuleBody()`，可独立使用
+  - 支持解构声明、导出别名、`export { x }` 子句导出与 `export { a as b } from "m"` 等完整模块语法
+  - 顶层 `await` / `arguments` / `yield` 与声明之后可静态识别的 `const` 写入（正确排除函数、块、类静态块与 `switch` 的同名遮蔽）会在构建期以 `BYVM001` 明确拒绝而不是静默改写
+  - 顶层块 / 循环里的 `var`、非导出类声明与函数声明自绑定按模块绑定语义提升；`@byteveil/plugin` 透传 `moduleBody`，CLI `build` 新增 `--module-body`
+  - 修正解构赋值目标未登记为未解析引用，导致宿主绑定桥接缺失的问题；同时修正宿主桥接 setter 参数与被桥接绑定同名导致写入丢失的问题
+
+### Patch Changes
+
+- 2ed2c17: 合并宿主绑定桥接的重复生成代码：把错误包装、TDZ 检查和 const 写入检查收敛到一个 `__bv_bridge` 辅助函数，每个绑定只保留简短的 getter/setter 回调，减小虚拟化产物体积；运行时行为与错误信息不变，并继续避让同名用户标识符。
+- 40d4df9: 模块体虚拟化中的顶层 `const` 写入改为运行期抛 `TypeError`，与原生模块语义一致。
+
+  此前声明之后可静态识别的 `const` 写入会在构建期以 `BYVM001` 拒绝，即使该写入位于从未调用的函数里。现在不再做这项构建期拦截：导出绑定经宿主桥接 setter、非导出绑定作为 VM 常量槽，都在真正执行写入时抛 `TypeError`；未走到的分支不再让构建失败。
+
+- 2a3babf: 修复浏览器中使用 `window` 等全局对象属性时抛 `TypeError: Illegal invocation` 的问题。
+
+  产物把 VM 的全局对象建成 `Object.create(globalThis)`，此前 VM 读取全局绑定时直接用这个派生对象作 receiver；浏览器的 `window` / `document` / `location` 等属性是全局对象上的原生 accessor，拿派生对象当 `this` 会触发非法调用。现在沿原型链识别真正的全局对象并把它作为读取 receiver，虚拟化函数读取浏览器全局的行为与原生一致。
+
+- d4c9ded: 修复导出函数在虚拟化产物中丢失原生命名的问题。
+
+  匿名函数 / 类赋值给未解析引用（宿主全局与模块体导出的桥接绑定）时，此前漏做 NamedEvaluation，导致 `export function f` 等导出函数的 `name` 变成空串。现在这类赋值与已绑定标识符走同一条命名求值路径，导出函数的 `name` 与原生模块一致。
+
+- 95f810f: 模块体虚拟化只把导出绑定提升到宿主层，非导出的顶层变量、函数与类留在虚拟函数内部作为 VM 局部绑定，不再生成对应的宿主声明与桥接代码，减少内部名称与实现细节暴露；导出绑定的活绑定、TDZ 与错误语义保持不变。
+- 5a7d3ef: 压缩模块体虚拟化的生成代码：`__bv_init` 从逐绑定 `if` 改为 `switch`，顶层解构声明的属性 setter 提取为共享的 `__bv_pattern` 辅助函数，减少重复代码和产物体积；运行行为保持不变。
+- 94a97c3: 构建插件移除 `selection` 与 `test` 选项，并新增文件级 `@virtualize-file` 整文件虚拟化
+
+  - **破坏性变更**：`@byteveil/plugin` 移除 `selection` 和 `test` 选项，只保留 `include` / `exclude` 选择文件；不再默认匹配所有 `.js` / `.mjs`，没有标注且未命中 `include` 的文件不处理
+  - 命中显式 `include` 的文件直接整文件虚拟化，不要求注释
+  - 新增文件级 `/* @virtualize-file */` 标注：默认候选 `.js` / `.mjs`（仍排除 `node_modules`）带该标注时整文件虚拟化
+  - 未命中文件时仍支持函数级 `/* @virtualize */`：只虚拟化被标注的函数，其余保持原生
+  - 修正 `@virtualize-file` 被函数级指令解析误认为 `@virtualize` 的问题
+
+- b731fad: 修复 VM 中几处与原生语义不一致的行为：
+
+  - `AsyncFromSyncIterator`（`for await` 遇到同步可迭代对象）先同步读取 `done`（按 ToBoolean）再读取 `value`；`return` / `throw` 在调用时取方法，缺少 `throw` 时先关闭同步迭代器。
+  - `using` 的 `dispose` 方法以完整句柄调用，私有字段与 `super` 可用。
+  - 非严格函数在字节码 `CALL` 与入口调用时补齐 `this` 绑定（原始值装箱、null/undefined 换全局对象）；严格函数显式传入 `globalThis` 不再被改写成 `undefined`。
+  - 对原始值属性赋值的严格模式按规范抛 `TypeError`，非严格模式静默忽略。
+  - 数组展开追加元素改用 `CreateDataProperty`，不再触发 `Array.prototype` 上的索引 setter。
+
 ## 0.4.0
 
 ### Minor Changes

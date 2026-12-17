@@ -1,5 +1,65 @@
 # byteveil
 
+## 0.5.0
+
+### Minor Changes
+
+- dc34b99: 简化 CLI 使用方式（不兼容变更：移除 `--aggregate`、`--host-bindings` 和 `list` / `inspect` 的 `--source-type`）
+
+  - `byteveil build` 默认按模块聚合，同一文件的多个目标共用一份运行时与字节码容器
+  - 宿主绑定固定使用 `bridge` 活桥接，不再通过 CLI 暴露 `off` / `error` 模式
+  - `byteveil list` 与 `byteveil inspect` 自动识别 ES 模块与脚本源码，无需手动指定解析模式
+  - `--format` 只接受 `module` 或 `iife`，拼写错误会直接报错而不是静默回退
+
+- 94a97c3: 新增模块体虚拟化模式：保留 ESM 的 `import` / `export` 声明，把其余顶层语句整体编译进 VM
+
+  - `obfuscate()` 新增 `moduleBody: true`，适合希望保护整个模块逻辑、同时让打包器正常处理模块依赖的场景；顶层变量、函数、类与导出声明（含默认导出）统一进入虚拟机，仅保留 `import` / 导出子句，宿主与 VM 通过活绑定桥接共享同一份绑定
+  - 顶层 `let` / `const` / `class` 使用哨兵值保留 TDZ：声明前读取或写入抛与宿主一致的 `ReferenceError`，声明后写入 `const` 抛 `TypeError`；声明之后的静态 `const` 写入在构建期拒绝，初始化器中的闭包继续捕获宿主活绑定
+  - `@byteveil/core` 同时导出纯文本预处理器 `rewriteModuleBody()`，可独立使用
+  - 支持解构声明、导出别名、`export { x }` 子句导出与 `export { a as b } from "m"` 等完整模块语法
+  - 顶层 `await` / `arguments` / `yield` 与声明之后可静态识别的 `const` 写入（正确排除函数、块、类静态块与 `switch` 的同名遮蔽）会在构建期以 `BYVM001` 明确拒绝而不是静默改写
+  - 顶层块 / 循环里的 `var`、非导出类声明与函数声明自绑定按模块绑定语义提升；`@byteveil/plugin` 透传 `moduleBody`，CLI `build` 新增 `--module-body`
+  - 修正解构赋值目标未登记为未解析引用，导致宿主绑定桥接缺失的问题；同时修正宿主桥接 setter 参数与被桥接绑定同名导致写入丢失的问题
+
+### Patch Changes
+
+- 2ed2c17: 合并宿主绑定桥接的重复生成代码：把错误包装、TDZ 检查和 const 写入检查收敛到一个 `__bv_bridge` 辅助函数，每个绑定只保留简短的 getter/setter 回调，减小虚拟化产物体积；运行时行为与错误信息不变，并继续避让同名用户标识符。
+- 40d4df9: 模块体虚拟化中的顶层 `const` 写入改为运行期抛 `TypeError`，与原生模块语义一致。
+
+  此前声明之后可静态识别的 `const` 写入会在构建期以 `BYVM001` 拒绝，即使该写入位于从未调用的函数里。现在不再做这项构建期拦截：导出绑定经宿主桥接 setter、非导出绑定作为 VM 常量槽，都在真正执行写入时抛 `TypeError`；未走到的分支不再让构建失败。
+
+- 2a3babf: 修复浏览器中使用 `window` 等全局对象属性时抛 `TypeError: Illegal invocation` 的问题。
+
+  产物把 VM 的全局对象建成 `Object.create(globalThis)`，此前 VM 读取全局绑定时直接用这个派生对象作 receiver；浏览器的 `window` / `document` / `location` 等属性是全局对象上的原生 accessor，拿派生对象当 `this` 会触发非法调用。现在沿原型链识别真正的全局对象并把它作为读取 receiver，虚拟化函数读取浏览器全局的行为与原生一致。
+
+- d4c9ded: 修复导出函数在虚拟化产物中丢失原生命名的问题。
+
+  匿名函数 / 类赋值给未解析引用（宿主全局与模块体导出的桥接绑定）时，此前漏做 NamedEvaluation，导致 `export function f` 等导出函数的 `name` 变成空串。现在这类赋值与已绑定标识符走同一条命名求值路径，导出函数的 `name` 与原生模块一致。
+
+- 95f810f: 模块体虚拟化只把导出绑定提升到宿主层，非导出的顶层变量、函数与类留在虚拟函数内部作为 VM 局部绑定，不再生成对应的宿主声明与桥接代码，减少内部名称与实现细节暴露；导出绑定的活绑定、TDZ 与错误语义保持不变。
+- 5a7d3ef: 压缩模块体虚拟化的生成代码：`__bv_init` 从逐绑定 `if` 改为 `switch`，顶层解构声明的属性 setter 提取为共享的 `__bv_pattern` 辅助函数，减少重复代码和产物体积；运行行为保持不变。
+- 94a97c3: 构建插件移除 `selection` 与 `test` 选项，并新增文件级 `@virtualize-file` 整文件虚拟化
+
+  - **破坏性变更**：`@byteveil/plugin` 移除 `selection` 和 `test` 选项，只保留 `include` / `exclude` 选择文件；不再默认匹配所有 `.js` / `.mjs`，没有标注且未命中 `include` 的文件不处理
+  - 命中显式 `include` 的文件直接整文件虚拟化，不要求注释
+  - 新增文件级 `/* @virtualize-file */` 标注：默认候选 `.js` / `.mjs`（仍排除 `node_modules`）带该标注时整文件虚拟化
+  - 未命中文件时仍支持函数级 `/* @virtualize */`：只虚拟化被标注的函数，其余保持原生
+  - 修正 `@virtualize-file` 被函数级指令解析误认为 `@virtualize` 的问题
+
+- Updated dependencies [77f392c]
+- Updated dependencies [a9f5011]
+- Updated dependencies [0986164]
+- Updated dependencies [2ed2c17]
+- Updated dependencies [40d4df9]
+- Updated dependencies [2a3babf]
+- Updated dependencies [d4c9ded]
+- Updated dependencies [95f810f]
+- Updated dependencies [5a7d3ef]
+- Updated dependencies [94a97c3]
+- Updated dependencies [94a97c3]
+- Updated dependencies [b731fad]
+  - @byteveil/core@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
