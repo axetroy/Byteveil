@@ -33,12 +33,12 @@ export default defineConfig({
       include: ["packages/*/src/**/*.ts"],
       exclude: ["**/index.ts", "**/*.d.ts"],
       // 覆盖率门禁：任一指标低于阈值时 `test:coverage` 以非零退出，
-      // CI 借此拦截覆盖率回退。整体先锚定在 80%。
+      // CI 借此拦截覆盖率回退。整体锚定在 85%。
       thresholds: {
-        statements: 80,
-        branches: 80,
-        functions: 80,
-        lines: 80,
+        statements: 85,
+        branches: 85,
+        functions: 85,
+        lines: 85,
       },
     },
   },
