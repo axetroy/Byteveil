@@ -44,11 +44,9 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
-      - name: Unit tests
-        run: pnpm run test
-
-      # 覆盖率门禁：thresholds 低于 80% 时非零退出，拦截覆盖率回退。
-      - name: Coverage gate
+      # 一次 `test:coverage` 同时跑完全部单元测试并检查覆盖率门禁：
+      # 任一指标低于 85% 时非零退出，拦截覆盖率回退。不要再额外跑一遍 `test`。
+      - name: Unit tests & coverage gate
         run: pnpm run test:coverage
 
       - name: Build
