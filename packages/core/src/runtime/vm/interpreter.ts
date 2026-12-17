@@ -288,7 +288,7 @@ OP_HANDLERS[20] = (ctx) => {
     if (typeof n166 !== "string") {
       throw new Error("invalid global name index");
     }
-    Reflect.set(ctx.rt.globals, n166, stPop(ctx.frame));
+    Reflect.set(ctx.rt.globals, n166, stPop(ctx.frame), ctx.rt.globalReceiver);
   }
 };
 
@@ -355,14 +355,20 @@ OP_HANDLERS[23] = (ctx) => {
   const globals145 = ctx.rt.globals;
   // 全局对象上有同名属性时按属性写入（保留 setter / 只读语义）。
   if (name145 in globals145) {
-    if (!Reflect.set(globals145, name145, value145) && ctx.frame.strict) {
+    if (
+      !Reflect.set(globals145, name145, value145, ctx.rt.globalReceiver) &&
+      ctx.frame.strict
+    ) {
       throw new TypeError(
         "Cannot assign to read only property " + name145 + " of global object",
       );
     }
   } else if (isHostLexical(name145)) {
     writeHostLexical(name145, value145);
-  } else if (!Reflect.set(globals145, name145, value145) && ctx.frame.strict) {
+  } else if (
+    !Reflect.set(globals145, name145, value145, ctx.rt.globalReceiver) &&
+    ctx.frame.strict
+  ) {
     throw new TypeError(
       "Cannot assign to read only property " + name145 + " of global object",
     );
@@ -501,7 +507,7 @@ OP_HANDLERS[18] = (ctx) => {
     } else if (tn in ctx.rt.globals) {
       stPush(
         ctx.frame,
-        typeof Reflect.get(ctx.rt.globals, tn, ctx.rt.globalReadReceiver),
+        typeof Reflect.get(ctx.rt.globals, tn, ctx.rt.globalReceiver),
       );
     } else {
       const lx18 = readHostLexical(String(tn));
@@ -2127,7 +2133,7 @@ function createExecState(
       frames,
       module,
       functionId,
-      bindThis(fn ? fn.flags : 0, thisValue, rt.globals),
+      bindThis(fn ? fn.flags : 0, thisValue, rt.globalReceiver),
       args,
       captured,
       home,
@@ -5437,7 +5443,7 @@ function step(vm: ExecState): boolean {
             frame.stack[frame.sp++] = Reflect.get(
               vm.rt.globals,
               gname5,
-              vm.rt.globalReadReceiver,
+              vm.rt.globalReceiver,
             );
           } else {
             const lx5 = readHostLexical(gname5);
@@ -5481,7 +5487,7 @@ function step(vm: ExecState): boolean {
               frame.stack[sp76a] = vm.rt.spawn(
                 callee76.functionId,
                 argv76,
-                bindThis(flags76, thisArg76, vm.rt.globals),
+                bindThis(flags76, thisArg76, vm.rt.globalReceiver),
                 callee76.environment,
                 callee76.home,
                 undefined,
@@ -5490,7 +5496,7 @@ function step(vm: ExecState): boolean {
               );
               frame.sp = sp76a + 1;
             } else {
-              const t76 = bindThis(flags76, thisArg76, vm.rt.globals);
+              const t76 = bindThis(flags76, thisArg76, vm.rt.globalReceiver);
               pushFrame(
                 frames,
                 module,

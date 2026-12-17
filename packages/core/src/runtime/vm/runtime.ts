@@ -219,16 +219,17 @@ export class Runtime {
   module: BytecodeModule;
   globals: object;
   /**
-   * 读取全局绑定时使用的 receiver。
+   * 全局对象操作的 receiver：读写、sloppy 函数的 this 都要用。
    *
    * 产物把 VM 的 globals 建成 `Object.create(globalThis)`：桥接绑定是它的自有
    * 属性，其它全局名沿原型链落到真正的全局对象。浏览器里 `window` / `document`
    * / `location` 这类 [LegacyUnforgeable] 属性是全局对象上的原生 accessor，拿
-   * 派生对象当 this 会抛 "Illegal invocation"。沿原型链找到 globalThis 并以它
-   * 为 receiver，才与原生全局查找的 this 一致；globals 本身就是全局对象或是
-   * 普通对象时 receiver 保持为 globals。构造时算一次，全局读取是热点路径。
+   * 派生对象当 this 会抛 "Illegal invocation"；sloppy 函数的 this 也必须是真正
+   * 的全局对象，否则 `this === globalThis` 为假，宿主桥接还会从 `this` 泄漏。
+   * 沿原型链找到 globalThis 并以它为 receiver；globals 本身就是全局对象或是
+   * 普通对象时 receiver 保持为 globals。构造时算一次，全局操作是热点路径。
    */
-  readonly globalReadReceiver: object;
+  readonly globalReceiver: object;
   importMeta: object;
   importFn: ImportFn;
   tasks: Task[] = [];
@@ -306,7 +307,7 @@ export class Runtime {
       }
       proto = Object.getPrototypeOf(proto);
     }
-    this.globalReadReceiver = receiver;
+    this.globalReceiver = receiver;
     // using / await using 依赖 Symbol.dispose / Symbol.asyncDispose 与
     // SuppressedError，而独立 realm 未必自带；缺失时在此补齐。
     ensureResourceManagementGlobals(this.globals);
@@ -379,7 +380,11 @@ export class Runtime {
     const fnEntry = this.module.functions[fid];
     const bodyOffset = fnEntry ? fnEntry.bodyOffset : 0;
     // 同上：VM CALL 直接 spawn async 函数时也要应用 sloppy this 绑定。
-    thisArg = bindThis(fnEntry ? fnEntry.flags : 0, thisArg, this.globals);
+    thisArg = bindThis(
+      fnEntry ? fnEntry.flags : 0,
+      thisArg,
+      this.globalReceiver,
+    );
     let gen: Generator<unknown, unknown, unknown>;
     if (bodyOffset > 0) {
       const frames = createBareArray<VMFrame>();
@@ -558,7 +563,7 @@ export class Runtime {
     // 统一入口：按 metadata 走帧。严格函数保留 this 原样；非严格函数模拟 sloppy
     // this 绑定（null/undefined → 全局对象，原始值 → 装箱对象）。
     const invoke: HandleInvoke = (thisArg, args, newTarget) => {
-      const t = bindThis(flags, thisArg, rt.globals);
+      const t = bindThis(flags, thisArg, rt.globalReceiver);
       return rt.callSync(
         fid,
         env,
@@ -637,7 +642,7 @@ export class Runtime {
     const strict = meta ? (meta.flags & 2) !== 0 : false;
     // 严格函数保留调用方传入的 this（包括显式传入的全局对象）；
     // 非严格函数按 OrdinaryCallBindThis 绑定。
-    thisArg = bindThis(strict ? 2 : 0, thisArg, this.globals);
+    thisArg = bindThis(strict ? 2 : 0, thisArg, this.globalReceiver);
     if (isGenerator(this.module, fid)) {
       return makeGeneratorObject(
         this,
