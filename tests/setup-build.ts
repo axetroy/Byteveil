@@ -25,4 +25,12 @@ export default function setup(): void {
     cwd: root,
     stdio: "inherit",
   });
+
+  // 内嵌运行时是 gitignore 的生成物，干净检出里不存在。多个测试文件都要读它
+  // （bundle 边界校验、内联产物独立执行），且 vitest 默认并行跑文件——必须在
+  // 全局 setup 里一次生成好，避免某个测试边生成边被另一个读到半截 / 旧内容。
+  execFileSync(process.execPath, ["scripts/bundle-runtime.mjs"], {
+    cwd: root,
+    stdio: "inherit",
+  });
 }

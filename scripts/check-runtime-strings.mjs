@@ -135,8 +135,12 @@ console.log(
   `运行时边界成立：打包 ${inputs.length} 个模块，无 opcode 名字 / 形状标签，` +
     `min 产物 ${bytes} 字节（gzip ${stats.gzipBytes}）`,
 );
-console.log(
-  `  docs 内嵌运行时：${kb(statSync(INLINE_PATH).size)}（gzip ${kb(
-    gzipSync(readFileSync(INLINE_PATH)).length,
-  )}）`,
-);
+// 内嵌运行时是 gitignore 掉的生成物：干净检出时可能不存在（上面的陈旧校验
+// 已妥善处理缺失），成功日志不能因为 stat 一个不存在的文件而让整个校验失败。
+if (existsSync(INLINE_PATH)) {
+  console.log(
+    `  docs 内嵌运行时：${kb(statSync(INLINE_PATH).size)}（gzip ${kb(
+      gzipSync(readFileSync(INLINE_PATH)).length,
+    )}）`,
+  );
+}
