@@ -7,15 +7,37 @@ import { createRuntime, obfuscate, rewriteModuleBody } from "@byteveil/core";
  * 执行，以便直接读回被桥接的绑定。剥掉后绑定本身不变，只是不走模块链接器。
  */
 function load(code: string, returnExpr: string): unknown {
+  // 混淆重命名会把本地名换成不透明名，导出子句形如 `export { _$x as count }`；
+  // 用临时全局 getter 还原对外名字，保持对宿主绑定的实时读取。
+  const aliases: { local: string; exported: string }[] = [];
   const script = code
-    .replace(/^export\s*\{[^}]*\}[^;]*;?\s*$/gm, "")
+    .replace(/^export\s*\{([^}]*)\}[^;]*;?\s*$/gm, (_line, body: string) => {
+      for (const part of body.split(",")) {
+        const match =
+          /^\s*([$A-Za-z_][$\w]*)\s+as\s+([$A-Za-z_][$\w]*)\s*$/.exec(part);
+        if (match) aliases.push({ local: match[1]!, exported: match[2]! });
+      }
+      return "";
+    })
     .replace(/^export\s+default\s+/gm, "")
     .replace(/^export\s+/gm, "");
+  const aliasPrelude = aliases
+    .map(
+      ({ local, exported }) =>
+        `Object.defineProperty(globalThis, ${JSON.stringify(exported)}, { get: function () { return ${local}; }, configurable: true });`,
+    )
+    .join("\n");
   const factory = new Function(
     "createRuntime",
-    `${script}\nreturn (${returnExpr});`,
+    `${script}\n${aliasPrelude}\nreturn (${returnExpr});`,
   );
-  return factory(createRuntime);
+  try {
+    return factory(createRuntime);
+  } finally {
+    for (const { exported } of aliases) {
+      delete (globalThis as Record<string, unknown>)[exported];
+    }
+  }
 }
 
 /** 按严格模式执行去掉 import/export 的原生模块，用于与虚拟化产物对比。 */
@@ -234,6 +256,21 @@ export function read() { return STORAGE_CRYPTO_SCOPE; }
     const bridgeText = bridgeLines.join("\n");
     expect(bridgeText).not.toContain("STORAGE_CRYPTO_SCOPE");
     expect(code).not.toContain("function () { return STORAGE_CRYPTO_SCOPE; }");
+  });
+
+  it("开启混淆时模块体私有本地名不出现，导出别名保持可用", () => {
+    const src = `const secretLocal = 2;
+export { secretLocal as publicName };
+export function read() { return secretLocal; }
+`;
+    const { code } = obfuscate(src, {
+      moduleBody: true,
+      obfuscation: { constantPoolShuffle: false },
+    });
+
+    expect(code).not.toContain("secretLocal");
+    expect(code).toContain("publicName");
+    expect(load(code, "publicName + read()")).toBe(4);
   });
 
   it("开启混淆时模块体读写、const 写入与导出桥接仍正确", () => {

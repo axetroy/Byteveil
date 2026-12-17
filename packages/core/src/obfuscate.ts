@@ -34,6 +34,7 @@ import {
   buildLegacyGlobalsInit,
   type HostBridgeTdz,
 } from "./obfuscate/host-bindings.js";
+import { mangleModuleBindings } from "./obfuscate/mangle.js";
 import { reserveName } from "./obfuscate/naming.js";
 import { rewriteModuleBody } from "./obfuscate/module-body.js";
 import { serialize } from "./bytecode/serializer.js";
@@ -428,6 +429,23 @@ export function obfuscate(
     throw new Error(
       'byteveil: runtime mode "inline" requires a runtime source string (bundled runtime script)',
     );
+  }
+
+  // 混淆开启时把模块顶层可安全改名的绑定替换成不透明标识符，让桥接键名、
+  // 回调标识符与宿主引用都只出现生成名；导入/导出契约通过别名保留。
+  // 模块体虚拟化在源码预处理之前执行这一步，生成出来的宿主 var 与初始化分发
+  // 也会使用不透明名；外部字节码拿不到源码作用域，不在此处理。
+  const effectiveSeed = resolveSeed(options);
+  if (
+    effectiveSeed !== 0 &&
+    !options.bytecode &&
+    (options.sourceType ?? "module") === "module"
+  ) {
+    source = mangleModuleBindings(source, {
+      sourceType: "module",
+      ecmaVersion: options.ecmaVersion ?? "latest",
+      seed: effectiveSeed,
+    });
   }
 
   let targetName = options.functionName;

@@ -463,6 +463,66 @@ describe("宿主绑定桥接", () => {
     expect(del()).toBe(true);
   });
 
+  it("开启混淆时导出绑定的公开名保留、私有名不出现在产物中", () => {
+    const src = `
+      export const PUBLIC_VALUE = 1;
+      const PRIVATE_VALUE = 2;
+      /* @virtualize */
+      export function sum() { return PUBLIC_VALUE + PRIVATE_VALUE; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      obfuscation: { constantPoolShuffle: false },
+    });
+
+    // 私有绑定完全消失；公开绑定只保留在导出子句里作为对外名字。
+    expect(code).not.toContain("PRIVATE_VALUE");
+    expect(code).toContain("PUBLIC_VALUE");
+    expect(code).toMatch(/export \{[^\n]* as PUBLIC_VALUE[^\n]*\}/);
+    expect(code).not.toMatch(/const PUBLIC_VALUE/);
+  });
+
+  it("开启混淆时不改内层遮蔽绑定与函数名", () => {
+    const src = `
+      const VALUE = 3;
+      const arrow = () => VALUE;
+      function shadow(VALUE) { return VALUE + 1; }
+      /* @virtualize */
+      function read(VALUE) { return VALUE + arrow(); }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      obfuscation: { constantPoolShuffle: false },
+    });
+
+    // 顶层 VALUE 消失，但参数 VALUE 属于内层绑定，不能被误改。
+    expect(code).not.toMatch(/const VALUE/);
+    expect(code).toMatch(/function shadow\(VALUE\)/);
+    expect(code).toMatch(/function read\(VALUE\)/);
+    const { read, shadow } = load<{
+      read: (v: number) => number;
+      shadow: (v: number) => number;
+    }>(code, "{ read, shadow }");
+    expect(read(4)).toBe(7);
+    expect(shadow(4)).toBe(5);
+  });
+
+  it("开启混淆时模块体私有绑定名不出现在产物中", () => {
+    const src = `
+      const STORAGE_CRYPTO_SCOPE = 3;
+      let counter = 1;
+      /* @virtualize */
+      export function read() { return STORAGE_CRYPTO_SCOPE + counter; }
+    `;
+    const { code } = obfuscate(src, {
+      format: "module",
+      moduleBody: true,
+      obfuscation: { constantPoolShuffle: false },
+    });
+    expect(code).not.toContain("STORAGE_CRYPTO_SCOPE");
+    expect(code).not.toContain("counter");
+  });
+
   it("delete 全局属性返回 true 并真正删除", () => {
     const src = `
       globalThis.__bvDeleteProbe = 1;
@@ -864,6 +924,9 @@ describe("宿主绑定：补充场景", () => {
     expect(bridgeText).not.toContain("counter");
     expect(code).not.toContain("function () { return STORAGE_CRYPTO_SCOPE; }");
     expect(code).not.toContain("function () { return counter; }");
+    // 原始宿主变量名在整个产物里都不应出现，而不是只做可逆转义。
+    expect(code).not.toContain("STORAGE_CRYPTO_SCOPE");
+    expect(code).not.toContain("counter");
 
     const api = load<{
       read: () => [number, number];
@@ -892,8 +955,15 @@ describe("宿主绑定：补充场景", () => {
       .find((line) => line.includes("__bv_bridge(__bv_globals"));
     expect(bridgeLine).toBeDefined();
     expect(bridgeLine).not.toContain("__bvTdzEncoded");
-    expect(() => load(code, "{ f }")).toThrow(/__bvTdzEncoded/);
+    expect(code).not.toContain("__bvTdzEncoded");
     expect(() => load(code, "{ f }")).toThrow(/before initialization/);
+    let caught: unknown;
+    try {
+      load(code, "{ f }");
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).not.toContain("__bvTdzEncoded");
   });
 
   it("开启混淆时桥接失效错误消息不泄露绑定名", () => {
@@ -906,7 +976,9 @@ describe("宿主绑定：补充场景", () => {
       format: "module",
       obfuscation: { constantPoolShuffle: false },
     });
-    const moved = code.replace("const SECRET_BINDING = 3;", "");
+    expect(code).not.toContain("SECRET_BINDING");
+    // 声明已被改名为不透明标识符，按声明形状移除它来模拟产物被搬离声明作用域。
+    const moved = code.replace(/const [$\w]+ = 3;\n?/, "");
     expect(moved).not.toContain("SECRET_BINDING");
 
     const { useSecret } = load<{ useSecret: () => number }>(
