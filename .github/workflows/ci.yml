@@ -47,6 +47,10 @@ jobs:
       - name: Unit tests
         run: pnpm run test
 
+      # 覆盖率门禁：thresholds 低于 80% 时非零退出，拦截覆盖率回退。
+      - name: Coverage gate
+        run: pnpm run test:coverage
+
       - name: Build
         run: pnpm run build
 

@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@byteveil/core/advanced": r("./packages/core/src/advanced.ts"),
+      "@byteveil/core/runtime": r("./packages/core/src/runtime-entry.ts"),
       "@byteveil/core": r("./packages/core/src/index.ts"),
       byteveil: r("./packages/cli/src/index.ts"),
     },
@@ -31,6 +32,14 @@ export default defineConfig({
       reporter: ["text", "lcov"],
       include: ["packages/*/src/**/*.ts"],
       exclude: ["**/index.ts", "**/*.d.ts"],
+      // 覆盖率门禁：任一指标低于阈值时 `test:coverage` 以非零退出，
+      // CI 借此拦截覆盖率回退。整体先锚定在 80%。
+      thresholds: {
+        statements: 80,
+        branches: 80,
+        functions: 80,
+        lines: 80,
+      },
     },
   },
 });

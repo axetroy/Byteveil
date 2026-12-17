@@ -199,3 +199,42 @@ describe("byteveil CLI", () => {
     expect(stderr).toContain("error");
   });
 });
+
+describe("CLI 入口与运行时子路径", () => {
+  it("cli.ts 顶层入口按 process.argv 执行并输出版本", async () => {
+    const originalArgv = process.argv;
+    const stdout = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation(() => true);
+    // commander 的 --version 会 process.exit(0)，这里拦截避免真实退出。
+    const exit = vi
+      .spyOn(process, "exit")
+      .mockImplementation((() => undefined) as never);
+
+    vi.resetModules();
+    // 顶层入口读取 process.argv，指向 --version 分支。
+    process.argv = ["node", "byteveil", "--version"];
+
+    try {
+      await import("../src/cli.js");
+      // parseAsync 是异步的，等待其完成。
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const pkg = JSON.parse(
+        await readFile(join(import.meta.dirname, "..", "package.json"), "utf8"),
+      ) as { version: string };
+      const output = stdout.mock.calls.map((c) => String(c[0])).join("");
+      expect(output.trim()).toBe(pkg.version);
+    } finally {
+      process.argv = originalArgv;
+      exit.mockRestore();
+      vi.resetModules();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("byteveil/runtime 子路径再导出 createRuntime", async () => {
+    const runtime = await import("../src/runtime.js");
+    expect(typeof runtime.createRuntime).toBe("function");
+  });
+});
