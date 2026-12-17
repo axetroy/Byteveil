@@ -253,21 +253,41 @@ export { obj, value };
     expect(() => rewriteModuleBody(src)).not.toThrow();
   });
 
-  it("不能写入被虚拟化的顶层 const 绑定", () => {
-    expect(() =>
-      obfuscate(`export const VALUE = 5;\nVALUE = 6;`, { moduleBody: true }),
-    ).toThrow(/不能写入模块体虚拟化的 const 绑定/);
+  it("写入顶层 const 在运行时抛 TypeError", () => {
+    // 原生模块也是运行期才抛错：未走到的写入分支不该让构建失败。
+    const cases = [
+      [
+        `export const VALUE = 5;
+export const result = (() => { try { VALUE = 6; return "ok"; } catch (e) { return e.name; } })();
+`,
+        "result",
+      ],
+      [
+        `export const VALUE = 5;
+export function set(v) { try { VALUE = v; return "ok"; } catch (e) { return e.name; } }
+`,
+        "set(6)",
+      ],
+      [
+        `export const VALUE = 5;
+function f() { try { VALUE++; return "ok"; } catch (e) { return e.name; } }
+export { f };
+`,
+        "f()",
+      ],
+    ] as const;
+    for (const [src, expr] of cases) {
+      const native = loadNative(src, expr);
+      expect(native).toBe("TypeError");
+      const { code } = obfuscate(src, { moduleBody: true });
+      expect(load(code, expr)).toEqual(native);
+    }
     expect(() =>
       obfuscate(
-        `export const VALUE = 5;\nexport function set(v) { VALUE = v; }`,
+        `export const VALUE = 5;\nfunction unused() { VALUE = 6; }\nexport const ok = 1;`,
         { moduleBody: true },
       ),
-    ).toThrow(/不能写入模块体虚拟化的 const 绑定/);
-    expect(() =>
-      obfuscate(`export const VALUE = 5;\nfunction f() { VALUE++; }`, {
-        moduleBody: true,
-      }),
-    ).toThrow(/不能写入模块体虚拟化的 const 绑定/);
+    ).not.toThrow();
   });
 
   it("const 的运行时写入错误与原生一致", () => {
