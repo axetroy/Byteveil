@@ -2,9 +2,9 @@
  * 模块体虚拟化（B 方案）的源码预处理器。
  *
  * ESM 的 `import` / `export` 只能出现在模块顶层，无法被包进函数。因此这里保留
- * 所有导入与导出声明，把其余顶层语句整体搬进一个虚拟函数。顶层变量与函数声明
- * 改为由模块顶层的 `let` 持有，虚拟函数通过既有的宿主绑定桥接写入它们，使留在
- * 原生层的导出代码仍能访问同一份绑定。
+ * 所有导入与导出声明，把其余顶层语句整体搬进一个虚拟函数。导出绑定改写为由模块
+ * 顶层的 `var` 持有，虚拟函数通过既有的宿主绑定桥接读写它们；非导出声明保留在
+ * 虚拟函数内部，作为 VM 局部绑定，不暴露到宿主作用域。
  *
  * 这是一次纯文本预处理：输出仍是普通 ESM 源码，由 `obfuscate()` 接管后续的
  * 包装器与运行时注入。
@@ -32,7 +32,7 @@ export interface ModuleBodyRewriteOptions {
 export interface ModuleBodyTdzInfo {
   /** 表示“尚未初始化”的哨兵变量名。 */
   readonly sentinelName: string;
-  /** 由宿主 `let` 承接、需要保留 TDZ 的顶层词法绑定名。 */
+  /** 由宿主 `var` 承接、需要保留 TDZ 的导出词法绑定名。 */
   readonly names: readonly string[];
   /** 需要在桥接 setter 里保持不可重赋值的顶层 `const` 绑定名。 */
   readonly constNames: readonly string[];
@@ -738,8 +738,12 @@ function rewriteVariableDeclaration(
   return usesPatternTarget;
 }
 
-/** 收集嵌套在顶层语句块 / 循环里的模块级 `var` 绑定名。 */
-function collectNestedModuleVarNames(node: Node, names: Set<string>): void {
+/** 收集嵌套在顶层语句块 / 循环里、且需要提升到宿主层的模块级 `var` 绑定名。 */
+function collectNestedModuleVarNames(
+  node: Node,
+  exportedNames: ReadonlySet<string>,
+  names: Set<string>,
+): void {
   const visit = (current: Node): void => {
     switch (current.type) {
       case "FunctionDeclaration":
@@ -751,13 +755,18 @@ function collectNestedModuleVarNames(node: Node, names: Set<string>): void {
       case "VariableDeclaration": {
         if (field(current, "kind") === "var") {
           const declarations = field(current, "declarations");
+          const declared = new Set<string>();
           if (Array.isArray(declarations)) {
             for (const item of declarations) {
               const declarator = asNode(item);
               if (declarator) {
-                collectPatternNames(asNode(field(declarator, "id")), names);
+                collectPatternNames(asNode(field(declarator, "id")), declared);
               }
             }
+          }
+          // 只要一个声明里有导出绑定，就整条声明提升，避免混合声明拆半。
+          if ([...declared].some((name) => exportedNames.has(name))) {
+            for (const name of declared) names.add(name);
           }
         }
         return;
@@ -800,7 +809,11 @@ function varDeclarationExpression(node: Node, source: string): string {
  * 调用方把名字提升到模块顶层 `let`，再把声明本身改成赋值，让 VM 通过宿主桥接
  * 写入同一份绑定。
  */
-function rewriteNestedModuleVars(root: Node, source: string): string {
+function rewriteNestedModuleVars(
+  root: Node,
+  source: string,
+  liftedNames: ReadonlySet<string>,
+): string {
   const edits: SourceEdit[] = [];
 
   const visit = (
@@ -817,6 +830,17 @@ function rewriteNestedModuleVars(root: Node, source: string): string {
         return;
       case "VariableDeclaration": {
         if (field(node, "kind") !== "var" || node === root) return;
+        const declared = new Set<string>();
+        const declarations = field(node, "declarations");
+        if (Array.isArray(declarations)) {
+          for (const item of declarations) {
+            const declarator = asNode(item);
+            if (declarator) {
+              collectPatternNames(asNode(field(declarator, "id")), declared);
+            }
+          }
+        }
+        if (![...declared].some((name) => liftedNames.has(name))) return;
         const expr = varDeclarationExpression(node, source);
         let replacement: string;
         if (parent?.type === "ForStatement" && parentKey === "init") {
@@ -1014,7 +1038,31 @@ export function rewriteModuleBody(
   const hoistedFunctionParts: string[] = [];
   const movedNodes: Node[] = [];
 
-  // 顶层语句块 / 循环里的 `var` 也是模块级绑定，先收集名字，后续改写成赋值。
+  // 只有导出绑定需要提升到宿主层；非导出声明留在虚拟函数内部由 VM 着色成局部绑定。
+  const declarationHasExportedBinding = (declaration: Node): boolean => {
+    if (declaration.type === "VariableDeclaration") {
+      const declarators = field(declaration, "declarations");
+      if (!Array.isArray(declarators)) return false;
+      for (const item of declarators) {
+        const declarator = asNode(item);
+        if (!declarator) continue;
+        const names = new Set<string>();
+        collectPatternNames(asNode(field(declarator, "id")), names);
+        if ([...names].some((name) => exportedNames.has(name))) return true;
+      }
+      return false;
+    }
+    if (
+      declaration.type === "FunctionDeclaration" ||
+      declaration.type === "ClassDeclaration"
+    ) {
+      const name = identifierName(asNode(field(declaration, "id")));
+      return name !== null && exportedNames.has(name);
+    }
+    return false;
+  };
+
+  // 顶层语句块 / 循环里的 `var` 也是模块级绑定，但只有导出绑定需要改写成宿主赋值。
   for (const stmt of statements) {
     if (stmt.kind !== "body") continue;
     const node = stmt.node;
@@ -1025,7 +1073,7 @@ export function rewriteModuleBody(
     ) {
       continue;
     }
-    collectNestedModuleVarNames(node, hostNames);
+    collectNestedModuleVarNames(node, exportedNames, hostNames);
   }
 
   let usesPatternTarget = false;
@@ -1149,17 +1197,21 @@ export function rewriteModuleBody(
         const node = stmt.node;
         if (node.type === "VariableDeclaration") {
           checkTopLevelRestrictions(node);
-          usesPatternTarget =
-            rewriteVariableDeclaration(
-              node,
-              source,
-              hostNames,
-              tdzNames,
-              vmParts,
-              initName,
-              patternTargetName,
-              patternHelperName,
-            ) || usesPatternTarget;
+          if (declarationHasExportedBinding(node)) {
+            usesPatternTarget =
+              rewriteVariableDeclaration(
+                node,
+                source,
+                hostNames,
+                tdzNames,
+                vmParts,
+                initName,
+                patternTargetName,
+                patternHelperName,
+              ) || usesPatternTarget;
+          } else {
+            vmParts.push(source.slice(node.start, node.end));
+          }
           movedNodes.push(node);
           continue;
         }
@@ -1169,9 +1221,14 @@ export function rewriteModuleBody(
           if (name === null) {
             bymError("模块体虚拟化的函数声明缺少名字", node);
           }
-          // 函数声明有提升语义：去掉函数名变成匿名函数表达式，避免命名函数
-          // 表达式内部的不可变自绑定遮蔽模块绑定。
-          addFunctionDeclaration(node, node, name);
+          if (declarationHasExportedBinding(node)) {
+            // 函数声明有提升语义：去掉函数名变成匿名函数表达式，避免命名函数
+            // 表达式内部的不可变自绑定遮蔽模块绑定。
+            addFunctionDeclaration(node, node, name);
+          } else {
+            vmParts.push(source.slice(node.start, node.end));
+            movedNodes.push(node);
+          }
           continue;
         }
         if (node.type === "ClassDeclaration") {
@@ -1180,11 +1237,16 @@ export function rewriteModuleBody(
           if (name === null) {
             bymError("模块体虚拟化的类声明缺少名字", node);
           }
-          addClassDeclaration(node, node, name);
+          if (declarationHasExportedBinding(node)) {
+            addClassDeclaration(node, node, name);
+          } else {
+            vmParts.push(source.slice(node.start, node.end));
+            movedNodes.push(node);
+          }
           continue;
         }
         checkTopLevelRestrictions(node);
-        vmParts.push(rewriteNestedModuleVars(node, source));
+        vmParts.push(rewriteNestedModuleVars(node, source, hostNames));
         movedNodes.push(node);
         continue;
       }
@@ -1276,7 +1338,9 @@ export function rewriteModuleBody(
         ? {
             sentinelName,
             names: [...tdzNames],
-            constNames: [...topLevelConstNames.keys()],
+            constNames: [...tdzNames].filter((name) =>
+              topLevelConstNames.has(name),
+            ),
           }
         : undefined,
   };

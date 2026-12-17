@@ -198,6 +198,26 @@ export function run() { return new C().value(); }
     expect(load(code, "run()")).toBe(42);
   });
 
+  it("非导出顶层声明留在虚拟函数内部，不生成宿主桥接", () => {
+    const src = `const secret = 2;
+function calc(x) { return x * secret; }
+class Box { static value() { return secret + 1; } }
+export function run(x) { return calc(x) + Box.value(); }
+`;
+    const rewritten = rewriteModuleBody(src);
+
+    expect(rewritten.code).toContain("const secret = 2;");
+    expect(rewritten.code).not.toContain("var secret");
+    expect(rewritten.code).not.toContain('case "secret"');
+    expect(rewritten.code).not.toContain('"calc"');
+    expect(rewritten.code).not.toContain('"Box"');
+
+    const { code } = obfuscate(src, { moduleBody: true, format: "module" });
+    expect(code).not.toContain('"secret"');
+    expect(code).not.toContain("var secret");
+    expect(load(code, "run(3)")).toBe(9);
+  });
+
   it("虚拟函数名避开源码已有标识符", () => {
     const src = `function __bv_module() { return 1; }
 const x = __bv_module();`;

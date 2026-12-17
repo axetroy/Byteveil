@@ -23,18 +23,17 @@ exports[`模块体虚拟化 > 保留 import/export，把其余语句搬进虚拟
 ""use strict";
 import { helper } from "./h.js";
 var __bv_tdz = {};
-var VALUE = __bv_tdz, base = __bv_tdz, total = __bv_tdz, native;
+var VALUE = __bv_tdz, total = __bv_tdz, native;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "VALUE": VALUE = __bv_value; return;
-    case "base": base = __bv_value; return;
     case "total": total = __bv_value; return;
   }
 }
 function __bv_module() {
   native = function () { return 9; };
   __bv_init("VALUE", 5);
-  __bv_init("base", 2);
+  const base = 2;
   __bv_init("total", base + VALUE);
 }
 __bv_module();
@@ -90,17 +89,11 @@ export * from "./all.js";
 
 exports[`模块体虚拟化 > 导出函数可访问未导出的模块绑定 1`] = `
 ""use strict";
-var __bv_tdz = {};
-var factor = __bv_tdz, calc, run;
-function __bv_init(__bv_name, __bv_value) {
-  switch (__bv_name) {
-    case "factor": factor = __bv_value; return;
-  }
-}
+var run;
 function __bv_module() {
-  calc = function (n) { return n * factor; };
   run = function (n) { return calc(n); };
-  __bv_init("factor", 3);
+  const factor = 3;
+  function calc(n) { return n * factor; }
 }
 __bv_module();
 export { run };
@@ -113,10 +106,9 @@ export { run };
 exports[`模块体虚拟化 > 导出声明里的解构模式 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var source = __bv_tdz, p = __bv_tdz, renamed = __bv_tdz;
+var p = __bv_tdz, renamed = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "source": source = __bv_value; return;
     case "p": p = __bv_value; return;
     case "renamed": renamed = __bv_value; return;
   }
@@ -126,7 +118,7 @@ function __bv_pattern(target, key) {
 }
 function __bv_module() {
   var __bv_pattern_target = {};
-  __bv_init("source", { p: 4, q: 5 });
+  const source = { p: 4, q: 5 };
   __bv_pattern(__bv_pattern_target, "p");
   __bv_pattern(__bv_pattern_target, "renamed");
   ({ ["p"]: __bv_pattern_target["p"], ["q"]: __bv_pattern_target["renamed"] } = source);
@@ -196,14 +188,12 @@ export { n, message, steps };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > typeof、裸 let 与类声明前的访问保持 TDZ 一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var typeofBefore = __bv_tdz, late = __bv_tdz, readBare = __bv_tdz, classBefore = __bv_tdz, Klass = __bv_tdz, classAfter = __bv_tdz;
+var typeofBefore = __bv_tdz, readBare = __bv_tdz, classBefore = __bv_tdz, classAfter = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "typeofBefore": typeofBefore = __bv_value; return;
-    case "late": late = __bv_value; return;
     case "readBare": readBare = __bv_value; return;
     case "classBefore": classBefore = __bv_value; return;
-    case "Klass": Klass = __bv_value; return;
     case "classAfter": classAfter = __bv_value; return;
   }
 }
@@ -211,15 +201,12 @@ function __bv_module() {
   __bv_init("typeofBefore", (() => {
     try { return typeof late; } catch (error) { return error.name; }
   })());
-  __bv_init("late", void 0);
+  let late;
   __bv_init("readBare", (() => late)());
   __bv_init("classBefore", (() => {
     try { return Klass; } catch (error) { return error.name; }
   })());
-  {
-    class Klass {}
-    __bv_init("Klass", Klass);
-  }
+  class Klass {}
   __bv_init("classAfter", typeof Klass);
 }
 __bv_module();
@@ -236,17 +223,16 @@ export { typeofBefore, readBare, classBefore, classAfter };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 函数声明提升与互相递归一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var early = __bv_tdz, isEven, isOdd, result = __bv_tdz;
+var isEven, isOdd, result = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "early": early = __bv_value; return;
     case "result": result = __bv_value; return;
   }
 }
 function __bv_module() {
   isEven = function (n) { return n === 0 ? true : isOdd(n - 1); };
   isOdd = function (n) { return n === 0 ? false : isEven(n - 1); };
-  __bv_init("early", isEven(4));
+  const early = isEven(4);
   __bv_init("result", [early, isEven(6), isOdd(7), isOdd(8)]);
 }
 __bv_module();
@@ -344,7 +330,7 @@ export { __bv_default as default };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 块、循环、for-in 与 for-of 中的 var 一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var i, status, key, k, v, keys = __bv_tdz, total, out = __bv_tdz;
+var i, status, key, keys = __bv_tdz, total, out = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "keys": keys = __bv_value; return;
@@ -358,7 +344,7 @@ function __bv_module() {
   if (total > 0) { status = "ok"; }
   for (key in { x: 1, y: 2 }) { keys.push(key); }
   __bv_init("out", []);
-  for ({ k, v } of [{ k: "a", v: 1 }, { k: "b", v: 2 }]) {
+  for (var { k, v } of [{ k: "a", v: 1 }, { k: "b", v: 2 }]) {
     out.push(k + v);
   }
 }
@@ -377,7 +363,7 @@ export { total, i, status, keys, key, out };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 多声明符与导出别名的求值顺序一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var log = __bv_tdz, push, a = __bv_tdz, b = __bv_tdz;
+var log = __bv_tdz, a = __bv_tdz, b = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "log": log = __bv_value; return;
@@ -386,8 +372,8 @@ function __bv_init(__bv_name, __bv_value) {
   }
 }
 function __bv_module() {
-  push = function (value) { log.push(value); return value; };
   __bv_init("log", []);
+  function push(value) { log.push(value); return value; }
   __bv_init("a", push(1));
   __bv_init("b", push(a + 1));
 }
@@ -401,17 +387,11 @@ export { a as first, b, log };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 宿主写入顶层 let 后 VM 函数立即读到新值 1`] = `
 ""use strict";
-var __bv_tdz = {};
-var value = __bv_tdz, read, inc;
-function __bv_init(__bv_name, __bv_value) {
-  switch (__bv_name) {
-    case "value": value = __bv_value; return;
-  }
-}
+var read, inc;
 function __bv_module() {
   read = function () { return value; };
   inc = function () { value += 1; return value; };
-  __bv_init("value", 2);
+  let value = 2;
 }
 __bv_module();
 export { read, inc };
@@ -424,10 +404,9 @@ export { read, inc };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 对象与数组解构的默认值、嵌套和 rest 一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var input = __bv_tdz, a = __bv_tdz, renamed = __bv_tdz, missing = __bv_tdz, rest = __bv_tdz, first = __bv_tdz, third = __bv_tdz, tail = __bv_tdz;
+var a = __bv_tdz, renamed = __bv_tdz, missing = __bv_tdz, rest = __bv_tdz, first = __bv_tdz, third = __bv_tdz, tail = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "input": input = __bv_value; return;
     case "a": a = __bv_value; return;
     case "renamed": renamed = __bv_value; return;
     case "missing": missing = __bv_value; return;
@@ -442,7 +421,7 @@ function __bv_pattern(target, key) {
 }
 function __bv_module() {
   var __bv_pattern_target = {};
-  __bv_init("input", { a: 2, nested: { b: 3 }, list: [4, 5] });
+  const input = { a: 2, nested: { b: 3 }, list: [4, 5] };
   __bv_pattern(__bv_pattern_target, "a");
   __bv_pattern(__bv_pattern_target, "renamed");
   __bv_pattern(__bv_pattern_target, "missing");
@@ -503,15 +482,15 @@ export { beforeRead, beforeWrite, afterRead, afterWrite, value };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 导出生成器与委托 yield 一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var inner, outer, values = __bv_tdz;
+var outer, values = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "values": values = __bv_value; return;
   }
 }
 function __bv_module() {
-  inner = function* () { yield 1; yield 2; };
   outer = function* () { yield 0; yield* inner(); yield 3; };
+  function* inner() { yield 1; yield 2; }
   __bv_init("values", [...outer()]);
 }
 __bv_module();
@@ -525,18 +504,7 @@ export { values };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 桥接内部变量避开相近的绑定名 1`] = `
 ""use strict";
-var __bv_tdz = {};
-var __bv_bridge_value = __bv_tdz, __bv_bridge_value1 = __bv_tdz, __bv_bridge_current = __bv_tdz, __bv_bridge_current1 = __bv_tdz, __bv_value = __bv_tdz, __bv_bridge = __bv_tdz, read, write;
-function __bv_init(__bv_name, __bv_value1) {
-  switch (__bv_name) {
-    case "__bv_bridge_value": __bv_bridge_value = __bv_value1; return;
-    case "__bv_bridge_value1": __bv_bridge_value1 = __bv_value1; return;
-    case "__bv_bridge_current": __bv_bridge_current = __bv_value1; return;
-    case "__bv_bridge_current1": __bv_bridge_current1 = __bv_value1; return;
-    case "__bv_value": __bv_value = __bv_value1; return;
-    case "__bv_bridge": __bv_bridge = __bv_value1; return;
-  }
-}
+var read, write;
 function __bv_module() {
   read = function () {
     return [__bv_bridge_value, __bv_bridge_value1, __bv_bridge_current, __bv_bridge_current1, __bv_value, __bv_bridge];
@@ -550,12 +518,12 @@ function __bv_module() {
     __bv_bridge = v + 5;
     return read();
   };
-  __bv_init("__bv_bridge_value", 1);
-  __bv_init("__bv_bridge_value1", 2);
-  __bv_init("__bv_bridge_current", 3);
-  __bv_init("__bv_bridge_current1", 4);
-  __bv_init("__bv_value", 5);
-  __bv_init("__bv_bridge", 6);
+  let __bv_bridge_value = 1;
+  let __bv_bridge_value1 = 2;
+  let __bv_bridge_current = 3;
+  let __bv_bridge_current1 = 4;
+  let __bv_value = 5;
+  let __bv_bridge = 6;
 }
 __bv_module();
 export { read, write };
@@ -622,17 +590,15 @@ export { total, __bv_tdz, __bv_init, __bv_name, __bv_value, __bv_pattern_target,
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 箭头递归与函数表达式行为一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var factorial = __bv_tdz, square = __bv_tdz, results = __bv_tdz;
+var results = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "factorial": factorial = __bv_value; return;
-    case "square": square = __bv_value; return;
     case "results": results = __bv_value; return;
   }
 }
 function __bv_module() {
-  __bv_init("factorial", { "factorial": (n) => n <= 1 ? 1 : n * factorial(n - 1) }["factorial"]);
-  __bv_init("square", { "square": function (n) { return n * n; } }["square"]);
+  const factorial = (n) => n <= 1 ? 1 : n * factorial(n - 1);
+  const square = function (n) { return n * n; };
   __bv_init("results", [factorial(5), square(6)]);
 }
 __bv_module();
@@ -646,27 +612,19 @@ export { results };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 类继承表达式、字段与构造顺序一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var observed = __bv_tdz, Base = __bv_tdz, Derived = __bv_tdz, instance = __bv_tdz;
+var observed = __bv_tdz, instance = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "observed": observed = __bv_value; return;
-    case "Base": Base = __bv_value; return;
-    case "Derived": Derived = __bv_value; return;
     case "instance": instance = __bv_value; return;
   }
 }
 function __bv_module() {
   __bv_init("observed", []);
-  {
-    class Base { constructor() { observed.push("base"); } }
-    __bv_init("Base", Base);
-  }
-  {
-    class Derived extends Base {
+  class Base { constructor() { observed.push("base"); } }
+  class Derived extends Base {
     field = (observed.push("field"), 1);
     constructor() { super(); observed.push("ctor"); }
-  }
-    __bv_init("Derived", Derived);
   }
   __bv_init("instance", new Derived());
 }
@@ -682,15 +640,22 @@ export { observed, instance };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 类静态块与 switch 中的同名 const 遮蔽一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var VALUE = __bv_tdz, Holder = __bv_tdz, pick;
+var VALUE = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "VALUE": VALUE = __bv_value; return;
-    case "Holder": Holder = __bv_value; return;
   }
 }
 function __bv_module() {
-  pick = function (n) {
+  __bv_init("VALUE", 5);
+  class Holder {
+    static {
+      let VALUE = 1;
+      VALUE = 2;
+      this.note = VALUE;
+    }
+  }
+  function pick(n) {
     switch (n) {
       case 1:
         let VALUE = 3;
@@ -699,17 +664,6 @@ function __bv_module() {
       default:
         return -1;
     }
-  };
-  __bv_init("VALUE", 5);
-  {
-    class Holder {
-    static {
-      let VALUE = 1;
-      VALUE = 2;
-      this.note = VALUE;
-    }
-  }
-    __bv_init("Holder", Holder);
   }
 }
 __bv_module();
@@ -723,19 +677,18 @@ export { VALUE };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 被桥接绑定名为 __bv_value 时同样一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var __bv_value = __bv_tdz, read = __bv_tdz, update = __bv_tdz, next = __bv_tdz;
+var __bv_value = __bv_tdz, read = __bv_tdz, next = __bv_tdz;
 function __bv_init(__bv_name, __bv_value1) {
   switch (__bv_name) {
     case "__bv_value": __bv_value = __bv_value1; return;
     case "read": read = __bv_value1; return;
-    case "update": update = __bv_value1; return;
     case "next": next = __bv_value1; return;
   }
 }
 function __bv_module() {
   __bv_init("__bv_value", 1);
   __bv_init("read", { "read": () => __bv_value }["read"]);
-  __bv_init("update", { "update": (value) => { __bv_value = value; return __bv_value; } }["update"]);
+  const update = (value) => { __bv_value = value; return __bv_value; };
   __bv_init("next", update(5));
 }
 __bv_module();
@@ -751,20 +704,18 @@ export { __bv_value, next };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 闭包读写顶层 let 与多次调用一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var state = __bv_tdz, make = __bv_tdz, inc = __bv_tdz, first = __bv_tdz, second = __bv_tdz;
+var state = __bv_tdz, first = __bv_tdz, second = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "state": state = __bv_value; return;
-    case "make": make = __bv_value; return;
-    case "inc": inc = __bv_value; return;
     case "first": first = __bv_value; return;
     case "second": second = __bv_value; return;
   }
 }
 function __bv_module() {
   __bv_init("state", 1);
-  __bv_init("make", { "make": (delta) => () => { state += delta; return state; } }["make"]);
-  __bv_init("inc", make(2));
+  const make = (delta) => () => { state += delta; return state; };
+  const inc = make(2);
   __bv_init("first", inc());
   __bv_init("second", inc());
 }
@@ -780,27 +731,16 @@ export { state, first, second };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 非导出类与模块状态可被原生导出函数共享 1`] = `
 ""use strict";
-var __bv_tdz = {};
-var count = __bv_tdz, Counter = __bv_tdz, counter = __bv_tdz, bump, current;
-function __bv_init(__bv_name, __bv_value) {
-  switch (__bv_name) {
-    case "count": count = __bv_value; return;
-    case "Counter": Counter = __bv_value; return;
-    case "counter": counter = __bv_value; return;
-  }
-}
+var bump, current;
 function __bv_module() {
   bump = function () { return counter.inc(); };
   current = function () { return { count, value: counter.value }; };
-  __bv_init("count", 0);
-  {
-    class Counter {
+  let count = 0;
+  class Counter {
     constructor(start) { this.value = start; }
     inc() { count += 1; this.value += 1; return this.value; }
   }
-    __bv_init("Counter", Counter);
-  }
-  __bv_init("counter", new Counter(10));
+  const counter = new Counter(10);
 }
 __bv_module();
 export { bump, current };
@@ -843,7 +783,7 @@ export { readResult, writeResult, x };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层 var 在声明前可读且重复声明不覆盖已有值 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var early = __bv_tdz, x, later = __bv_tdz, y, final = __bv_tdz;
+var early = __bv_tdz, later = __bv_tdz, final = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "early": early = __bv_value; return;
@@ -853,9 +793,11 @@ function __bv_init(__bv_name, __bv_value) {
 }
 function __bv_module() {
   __bv_init("early", [typeof x, String(x)]);
-  x = 1;
+  var x = 1;
+  var x;
   __bv_init("later", x);
-  y = 2;
+  var y;
+  var y = 2;
   __bv_init("final", y);
 }
 __bv_module();
@@ -895,7 +837,7 @@ export { seen, a, renamed, first, rest };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层声明与解构默认值的匿名函数保留推断名 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var nested, arrow = __bv_tdz, fn = __bv_tdz, klass, renamed = __bv_tdz, item = __bv_tdz, make, fromCall = __bv_tdz;
+var nested, arrow = __bv_tdz, fn = __bv_tdz, klass, renamed = __bv_tdz, item = __bv_tdz, fromCall = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "arrow": arrow = __bv_value; return;
@@ -910,7 +852,6 @@ function __bv_pattern(target, key) {
 }
 function __bv_module() {
   var __bv_pattern_target = {};
-  make = function () { return () => {}; };
   __bv_init("arrow", { "arrow": () => {} }["arrow"]);
   __bv_init("fn", { "fn": function () {} }["fn"]);
   klass = { "klass": class {} }["klass"];
@@ -919,6 +860,7 @@ function __bv_module() {
   ({ ["a"]: __bv_pattern_target["renamed"] = { "renamed": () => {} }["renamed"] } = {});
   __bv_pattern(__bv_pattern_target, "item");
   ([__bv_pattern_target["item"] = { "item": function () {} }["item"]] = []);
+  function make() { return () => {}; }
   __bv_init("fromCall", make());
 }
 __bv_module();
@@ -958,16 +900,15 @@ export { a, b };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 顶层循环头部 let 的每轮绑定与 for-of 解构一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var fns = __bv_tdz, values = __bv_tdz, total = __bv_tdz;
+var values = __bv_tdz, total = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "fns": fns = __bv_value; return;
     case "values": values = __bv_value; return;
     case "total": total = __bv_value; return;
   }
 }
 function __bv_module() {
-  __bv_init("fns", []);
+  const fns = [];
   for (let i = 0; i < 3; i += 1) fns.push(() => i);
   __bv_init("values", fns.map((fn) => fn()));
   __bv_init("total", 0);
@@ -1172,16 +1113,15 @@ export { y };
 exports[`模块体虚拟化 > 类声明位于模块体之前、中间或之后的顺序正确 2`] = `
 ""use strict";
 var __bv_tdz = {};
-var y = __bv_tdz, C = __bv_tdz, z = __bv_tdz;
+var C = __bv_tdz, z = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "y": y = __bv_value; return;
     case "C": C = __bv_value; return;
     case "z": z = __bv_value; return;
   }
 }
 function __bv_module() {
-  __bv_init("y", 1);
+  const y = 1;
   {
     class C {}
     __bv_init("C", C);
@@ -1200,16 +1140,15 @@ export { z };
 exports[`模块体虚拟化 > 类声明位于模块体之前、中间或之后的顺序正确 3`] = `
 ""use strict";
 var __bv_tdz = {};
-var y = __bv_tdz, z = __bv_tdz, C = __bv_tdz;
+var z = __bv_tdz, C = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
-    case "y": y = __bv_value; return;
     case "z": z = __bv_value; return;
     case "C": C = __bv_value; return;
   }
 }
 function __bv_module() {
-  __bv_init("y", 1);
+  const y = 1;
   __bv_init("z", y + 1);
   {
     class C {}
@@ -1226,16 +1165,9 @@ export { z, C };
 
 exports[`模块体虚拟化 > 虚拟函数名避开源码已有标识符 1`] = `
 ""use strict";
-var __bv_tdz = {};
-var __bv_module, x = __bv_tdz;
-function __bv_init(__bv_name, __bv_value) {
-  switch (__bv_name) {
-    case "x": x = __bv_value; return;
-  }
-}
 function __bv_module1() {
-  __bv_module = function () { return 1; };
-  __bv_init("x", __bv_module());
+  function __bv_module() { return 1; }
+  const x = __bv_module();
 }
 __bv_module1();
 
@@ -1264,19 +1196,10 @@ export { local as alias };
 
 exports[`模块体虚拟化 > 非导出类声明可被导出函数访问 1`] = `
 ""use strict";
-var __bv_tdz = {};
-var C = __bv_tdz, run;
-function __bv_init(__bv_name, __bv_value) {
-  switch (__bv_name) {
-    case "C": C = __bv_value; return;
-  }
-}
+var run;
 function __bv_module() {
   run = function () { return new C().value(); };
-  {
-    class C { value() { return 42; } }
-    __bv_init("C", C);
-  }
+  class C { value() { return 42; } }
 }
 __bv_module();
 export { run };
