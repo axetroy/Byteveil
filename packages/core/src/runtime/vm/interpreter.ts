@@ -91,6 +91,30 @@ function superOwnerOf(frame: VMFrame): Value {
 }
 
 /**
+ * 解析全局读写时应使用的 receiver。
+ *
+ * 产物把 VM 的 globals 建成 `Object.create(globalThis)`：桥接绑定是它的自有
+ * 属性，其它全局名沿原型链落到真正的全局对象。
+ *
+ * - 若 key 是 globals 的自有属性（如桥接绑定），receiver 应为 globals 本身，
+ *   这样数据属性的读写都落在 globals 上，读写自洽；
+ * - 若 key 不是 globals 自有属性（如浏览器的 `window` / `location` 这类
+ *   [LegacyUnforgeable] accessor），receiver 应为原型链上真正持有该属性的
+ *   对象（即 globalThis），否则原生 accessor 拿到错误的 this 会抛
+ *   "Illegal invocation"。
+ *
+ * `cachedReceiver` 是构造时沿原型链识别出的 globalThis（找不到时回落为 globals）。
+ */
+export function resolveGlobalReceiver(
+  globals: object,
+  key: PropertyKey,
+  cachedReceiver: object,
+): object {
+  if (Object.hasOwn(globals, key)) return globals;
+  return cachedReceiver;
+}
+
+/**
  * `GET_PROPERTY` 的属性读取语义，供索引累加融合指令复用。
  * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
  * [[Get]]（receiver 保留原始值）。
@@ -288,7 +312,12 @@ OP_HANDLERS[20] = (ctx) => {
     if (typeof n166 !== "string") {
       throw new Error("invalid global name index");
     }
-    Reflect.set(ctx.rt.globals, n166, stPop(ctx.frame), ctx.rt.globalReceiver);
+    Reflect.set(
+      ctx.rt.globals,
+      n166,
+      stPop(ctx.frame),
+      resolveGlobalReceiver(ctx.rt.globals, n166, ctx.rt.globalReceiver),
+    );
   }
 };
 
@@ -354,9 +383,14 @@ OP_HANDLERS[23] = (ctx) => {
   const value145 = stPop(ctx.frame);
   const globals145 = ctx.rt.globals;
   // 全局对象上有同名属性时按属性写入（保留 setter / 只读语义）。
+  const receiver145 = resolveGlobalReceiver(
+    globals145,
+    name145,
+    ctx.rt.globalReceiver,
+  );
   if (name145 in globals145) {
     if (
-      !Reflect.set(globals145, name145, value145, ctx.rt.globalReceiver) &&
+      !Reflect.set(globals145, name145, value145, receiver145) &&
       ctx.frame.strict
     ) {
       throw new TypeError(
@@ -366,7 +400,7 @@ OP_HANDLERS[23] = (ctx) => {
   } else if (isHostLexical(name145)) {
     writeHostLexical(name145, value145);
   } else if (
-    !Reflect.set(globals145, name145, value145, ctx.rt.globalReceiver) &&
+    !Reflect.set(globals145, name145, value145, receiver145) &&
     ctx.frame.strict
   ) {
     throw new TypeError(
@@ -507,7 +541,11 @@ OP_HANDLERS[18] = (ctx) => {
     } else if (tn in ctx.rt.globals) {
       stPush(
         ctx.frame,
-        typeof Reflect.get(ctx.rt.globals, tn, ctx.rt.globalReceiver),
+        typeof Reflect.get(
+          ctx.rt.globals,
+          tn,
+          resolveGlobalReceiver(ctx.rt.globals, tn, ctx.rt.globalReceiver),
+        ),
       );
     } else {
       const lx18 = readHostLexical(String(tn));
@@ -5443,7 +5481,11 @@ function step(vm: ExecState): boolean {
             frame.stack[frame.sp++] = Reflect.get(
               vm.rt.globals,
               gname5,
-              vm.rt.globalReceiver,
+              resolveGlobalReceiver(
+                vm.rt.globals,
+                gname5,
+                vm.rt.globalReceiver,
+              ),
             );
           } else {
             const lx5 = readHostLexical(gname5);
