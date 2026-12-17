@@ -58,17 +58,11 @@ function foldBinary(
   b: Constant,
 ): Constant | typeof NO_FOLD {
   if (!FOLDABLE.has(operator)) return NO_FOLD;
-  // 对象（如 RegExp）的相等比较依赖引用，不在编译期折叠。
+  // 对象（如 RegExp）可能带身份或可被运行时改写 ToPrimitive，任何运算都不折叠。
+  // `null` 是原始值（typeof null === "object"），不在此列。
   if (
-    (operator === "==" ||
-      operator === "!=" ||
-      operator === "===" ||
-      operator === "!==" ||
-      operator === "<" ||
-      operator === ">" ||
-      operator === "<=" ||
-      operator === ">=") &&
-    (typeof a === "object" || typeof b === "object")
+    (typeof a === "object" && a !== null) ||
+    (typeof b === "object" && b !== null)
   ) {
     return NO_FOLD;
   }
