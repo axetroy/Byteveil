@@ -560,6 +560,14 @@ export function current() { return { count, value: counter.value }; }
       );
     });
 
+    it("导出函数保留原生 name", () => {
+      // 导出绑定以隐式全局赋值的形式交给 VM，漏掉 NamedEvaluation 会让 name 变成空串。
+      const src = `export function named(a) { return a; }
+export default function defaultNamed() { return 1; }
+`;
+      expectSameAsNative(src, "[named.name, defaultNamed.name]");
+    });
+
     it("类静态块与 switch 中的同名 const 遮蔽一致", () => {
       // 非导出声明留在 VM 内部；断言要读它们就得先导出，否则宿主侧看不到。
       const src = `export const VALUE = 5;

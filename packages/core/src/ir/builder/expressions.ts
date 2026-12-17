@@ -411,6 +411,8 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     name: string,
     operator: string,
     right: Node,
+    /** 普通 `=` 时匿名函数 / 类的推导名；模块体导出绑定就走这条路径。 */
+    inferredName?: string,
   ): void {
     if (operator === "&&=" || operator === "||=" || operator === "??=") {
       const current = this.newTemp();
@@ -476,10 +478,12 @@ export abstract class ExpressionBuilder extends PatternBuilder {
 
     if (this.analyzed.strict || operator !== "=") {
       // 复合赋值/严格模式：先检查存在性，不存在则抛 ReferenceError（非 "=" 的松模式也如此）。
-      this.compileStrictGlobalAssignment(name, operator, right);
+      this.compileStrictGlobalAssignment(name, operator, right, inferredName);
       return;
     }
-    this.compileExpression(right);
+    // 未解析引用上的 `=` 同样要做 NamedEvaluation：宿主全局 / 宿主绑定桥接
+    // 都按这条路径写入，漏掉会让 `export function f` 变成 name 为空串的函数。
+    this.compileNamedExpression(right, inferredName);
     this.emitWriteGlobal(name);
   }
 
@@ -488,6 +492,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     name: string,
     operator: string,
     right: Node,
+    inferredName?: string,
   ): void {
     const current = this.newTemp();
     const result = this.newTemp();
@@ -506,7 +511,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     }
 
     if (operator === "=") {
-      this.compileExpression(right);
+      this.compileNamedExpression(right, inferredName);
     } else {
       this.emit({ op: "load-local", binding: current });
       this.compileExpression(right);
@@ -590,8 +595,13 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       const name = String(field(left, "name"));
       const ref = this.analyzed.references.get(left);
       if (!ref) {
-        // 隐式全局：sloppy 模式下赋值到未声明标识符即写全局对象。
-        this.compileImplicitGlobalAssignment(name, operator, right);
+        // 未解析引用（含宿主绑定）：普通 `=` 也要做 NamedEvaluation。
+        this.compileImplicitGlobalAssignment(
+          name,
+          operator,
+          right,
+          operator === "=" && !isParenthesized(left, node) ? name : undefined,
+        );
         return;
       }
       if (operator === "=") {

@@ -447,6 +447,20 @@ export { a, renamed, missing, rest, first, third, tail };
 "
 `;
 
+exports[`模块体虚拟化 > 改写产物与原生执行一致 > 导出函数保留原生 name 1`] = `
+""use strict";
+var named, defaultNamed;
+function __bv_module() {
+  named = function (a) { return a; };
+  defaultNamed = function () { return 1; };
+}
+__bv_module();
+export { named, defaultNamed as default };
+
+
+"
+`;
+
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 导出函数访问声明前的绑定保持 TDZ 一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
