@@ -23,10 +23,17 @@ import {
   applyEdits,
   type SourceEdit,
 } from "../backend/output/source-patcher.js";
+import { opaqueIdentifier } from "./naming.js";
 
 export interface ModuleBodyRewriteOptions {
   sourceType?: ParseOptions["sourceType"];
   ecmaVersion?: ParseOptions["ecmaVersion"];
+  /**
+   * 非 0 时生成的模块顶层辅助名改用不透明标识符（与模块绑定改名同一套命名）。
+   * 这些名字会作为宿主绑定被虚拟函数引用，若保留 `__bv_*`，桥接回调会退化成
+   * Unicode 转义串；使用不透明名后键名与回调都是短可打印 ASCII。
+   */
+  seed?: number;
 }
 
 export interface ModuleBodyTdzInfo {
@@ -631,10 +638,19 @@ export function rewriteModuleBody(
       if (typeof name === "string") usedNames.add(name);
     }
   });
+  const seed = options.seed ?? 0;
+  let opaqueIndex = 0;
   const pickName = (base: string): string => {
     let name = base;
-    for (let suffix = 1; usedNames.has(name); suffix += 1) {
-      name = `${base}${suffix}`;
+    if (seed !== 0) {
+      do {
+        name = opaqueIdentifier(seed, opaqueIndex);
+        opaqueIndex += 1;
+      } while (usedNames.has(name));
+    } else {
+      for (let suffix = 1; usedNames.has(name); suffix += 1) {
+        name = `${base}${suffix}`;
+      }
     }
     usedNames.add(name);
     return name;

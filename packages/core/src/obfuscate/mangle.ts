@@ -24,6 +24,7 @@ import {
   type Binding,
   type ExportVariableStatement,
 } from "../analysis/module-scope.js";
+import { opaqueIdentifier } from "./naming.js";
 
 export interface MangleOptions {
   readonly sourceType?: "module" | "script";
@@ -34,17 +35,6 @@ export interface MangleOptions {
    * 单函数虚拟化只传候选函数实际引用的绑定名，避免改动无关的全局变量。
    */
   readonly bindings?: ReadonlySet<string>;
-}
-
-/** 确定性伪随机标识符；只依赖 seed 与序号，同输入产物可复现。 */
-function opaqueIdentifier(seed: number, index: number): string {
-  let h = (seed ^ 0x9e3779b9) >>> 0;
-  h = Math.imul(h ^ (index + 1), 0x85ebca6b) >>> 0;
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35) >>> 0;
-  // 最后一次异或会回到有符号 32 位，必须再转无符号，否则 toString(36) 会带负号。
-  h = (h ^ (h >>> 16)) >>> 0;
-  return `_$${h.toString(36)}`;
 }
 
 /** 初始化器是否可能让绑定名参与命名求值（从而影响函数/类的 `.name`）。 */

@@ -1031,6 +1031,47 @@ describe("宿主绑定：补充场景", () => {
     expect(api.read()).toEqual([3, 2]);
   });
 
+  it("整模块虚拟化时生成的内部绑定同样使用短不透明名，桥接行无 Unicode 转义", () => {
+    const src = `
+      export const TAX = 0.2;
+      let total = 0;
+      function add(price) {
+        const withTax = price * (1 + TAX);
+        total += withTax;
+        return withTax;
+      }
+      const first = add(100);
+      export { total };
+    `;
+    const options = {
+      format: "module" as const,
+      moduleBody: true,
+      seed: 2026,
+      obfuscation: { constantPoolShuffle: false },
+    };
+    const { code } = obfuscate(src, options);
+    // 同一 seed 产物稳定。
+    expect(obfuscate(src, options).code).toBe(code);
+
+    const bridgeLines = code
+      .split("\n")
+      .filter((line) => line.startsWith("__bv_bridge("));
+    expect(bridgeLines.length).toBeGreaterThan(0);
+    for (const line of bridgeLines) {
+      expect(line).toMatch(/^[\x20-\x7e]+$/);
+      expect(line).not.toContain("\\u");
+      const key = /^__bv_bridge\(__bv_globals, "([^"]+)"/.exec(line)?.[1];
+      expect(key).toMatch(/^_\$[0-9a-z]+$/);
+      const identifier = /return ([_$a-z0-9]+);/.exec(line)?.[1];
+      expect(identifier).toBe(key);
+    }
+    // 生成的内部辅助名也不应退回 `__bv_*` 明文形态。
+    expect(code).not.toContain("__bv_init");
+    expect(code).not.toContain("__bv_tdz");
+    expect(code).not.toContain("__bv_value =");
+    expect(code).not.toContain("__bv_module");
+  });
+
   it("开启混淆时非重命名的 ASCII 宿主绑定键名缩短为 2 位十六进制编码", () => {
     const src = `
       function helper() { return 2; }

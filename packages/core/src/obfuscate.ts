@@ -506,6 +506,7 @@ export function obfuscate(
     const rewritten = rewriteModuleBody(source, {
       sourceType: options.sourceType,
       ecmaVersion: options.ecmaVersion,
+      seed: effectiveSeed,
     });
     source = rewritten.code;
     targetName = rewritten.functionName;
