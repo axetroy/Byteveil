@@ -78,8 +78,12 @@ class ByteWriter {
   /**
    * 写入字符串。纯 ASCII 用单字节码元；其余保留 UTF-16，
    * 以保证孤立代理项（lone surrogate）可精确往返。
+   *
+   * 当 `seed !== 0` 时，写入的每个字节会与基于 seed 的掩码异或，
+   * 使常量池中的字符串在产物中不以明文形式出现；`decode` 端用
+   * 相同的 seed 做逆运算还原（异或自逆）。
    */
-  string(value: string): void {
+  string(value: string, seed = 0): void {
     let ascii = true;
     for (let i = 0; i < value.length; i++) {
       if (value.charCodeAt(i) >= 0x80) {
@@ -89,15 +93,17 @@ class ByteWriter {
     }
     this.u8(ascii ? TAG.ASCII_STRING : TAG.STRING);
     this.varUint(value.length);
+    const mask = (i: number) => (seed + i) & 0xff;
     if (ascii) {
-      for (let i = 0; i < value.length; i++) this.u8(value.charCodeAt(i));
+      for (let i = 0; i < value.length; i++)
+        this.u8(value.charCodeAt(i) ^ mask(i));
       return;
     }
     const out = new Uint8Array(value.length * 2);
     for (let i = 0; i < value.length; i++) {
       const code = value.charCodeAt(i);
-      out[i * 2] = code & 0xff;
-      out[i * 2 + 1] = code >>> 8;
+      out[i * 2] = (code & 0xff) ^ mask(i * 2);
+      out[i * 2 + 1] = (code >>> 8) ^ mask(i * 2 + 1);
     }
     this.bytes(out);
   }
@@ -107,7 +113,7 @@ class ByteWriter {
   }
 }
 
-function writeConstant(writer: ByteWriter, value: Constant): void {
+function writeConstant(writer: ByteWriter, value: Constant, seed = 0): void {
   if (value === undefined) {
     writer.u8(TAG.UNDEFINED);
   } else if (value === null) {
@@ -132,14 +138,14 @@ function writeConstant(writer: ByteWriter, value: Constant): void {
     }
   } else if (value instanceof RegExp) {
     writer.u8(TAG.REGEXP);
-    writer.string(value.source);
-    writer.string(value.flags);
+    writer.string(value.source, seed);
+    writer.string(value.flags, seed);
   } else if (typeof value === "bigint") {
     // BigInt 无固定位宽：以十进制字符串往返，支持任意大小。
     writer.u8(TAG.BIGINT);
-    writer.string(value.toString(10));
+    writer.string(value.toString(10), seed);
   } else {
-    writer.string(value);
+    writer.string(value, seed);
   }
 }
 
@@ -175,9 +181,11 @@ function writePayload(
   writer: ByteWriter,
   module: BytecodeModule,
   map: OpcodeMap | undefined,
+  seed = 0,
 ): void {
   writer.varUint(module.constants.length);
-  for (const constant of module.constants) writeConstant(writer, constant);
+  for (const constant of module.constants)
+    writeConstant(writer, constant, seed);
 
   writer.varUint(module.functions.length);
   for (const fn of module.functions) {
@@ -225,7 +233,7 @@ export function serialize(
   writer.u32(module.seed >>> 0);
 
   const payloadWriter = new ByteWriter();
-  writePayload(payloadWriter, module, map);
+  writePayload(payloadWriter, module, map, module.seed);
   const payload = payloadWriter.toUint8Array();
 
   // compression: 0 = 原始载荷，1 = LZSS（随后跟 u32 原始长度）。

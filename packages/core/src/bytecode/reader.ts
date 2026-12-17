@@ -141,13 +141,21 @@ export class BytecodeReader {
     return out;
   }
 
-  /** 读取带类型标签、长度为变长整数的字符串（ASCII 或 UTF-16）。 */
-  readString(tag = this.readU8()): string {
+  /**
+   * 读取带类型标签、长度为变长整数的字符串（ASCII 或 UTF-16）。
+   *
+   * 当 `seed !== 0` 时，读取的每个字节会与基于 seed 的掩码异或，
+   * 与 `serializer.ts` 中 `ByteWriter.string` 的编码逆运算，还原
+   * 常量池中被编码的字符串（异或自逆）。
+   */
+  readString(tag = this.readU8(), seed = 0): string {
     const units = this.readVarUint();
+    const mask = (i: number) => (seed + i) & 0xff;
     if (tag === 9) {
       const bytes = this.readBytes(units);
       let out = "";
-      for (let i = 0; i < units; i++) out += String.fromCharCode(bytes[i]!);
+      for (let i = 0; i < units; i++)
+        out += String.fromCharCode(bytes[i]! ^ mask(i));
       return out;
     }
     if (tag !== 5) {
@@ -157,7 +165,9 @@ export class BytecodeReader {
     const bytes = this.readBytes(units * 2);
     let out = "";
     for (let i = 0; i < units; i++) {
-      out += String.fromCharCode(bytes[i * 2]! | (bytes[i * 2 + 1]! << 8));
+      const low = bytes[i * 2]! ^ mask(i * 2);
+      const high = bytes[i * 2 + 1]! ^ mask(i * 2 + 1);
+      out += String.fromCharCode(low | (high << 8));
     }
     return out;
   }

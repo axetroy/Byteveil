@@ -37,7 +37,7 @@ const MAX_ENTRIES = 1_000_000;
 /** 解压后载荷的长度上限（防止小压缩块声明超大长度导致内存膨胀）。 */
 const MAX_PAYLOAD = 1 << 28;
 
-function readConstant(reader: BytecodeReader): Constant {
+function readConstant(reader: BytecodeReader, seed = 0): Constant {
   const tag = reader.readU8();
   switch (tag) {
     case 0:
@@ -53,15 +53,16 @@ function readConstant(reader: BytecodeReader): Constant {
     case 5:
     case 9:
       // 5 = UTF-16；9 = ASCII。两者都带长度前缀。
-      return reader.readString(tag);
+      return reader.readString(tag, seed);
     case 6: {
-      const source = reader.readString();
-      const flags = reader.readString();
+      const source = reader.readString(tag, seed);
+      const flags = reader.readString(tag, seed);
       return new RegExp(source, flags);
     }
     case 7:
       // BigInt 常量：十进制字符串还原（与序列化器对称）。
-      return BigInt(reader.readString());
+      // tag 为 TAG.BIGINT(7)，不是字符串标签，不传给 readString，由其自行读取。
+      return BigInt(reader.readString(undefined, seed));
     case 8: {
       // zigzag 小整数。
       const zigzag = reader.readVarUint();
@@ -152,6 +153,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     targetWidth,
     operandWidth,
     map,
+    seed,
   );
 
   return {
@@ -173,6 +175,7 @@ function decodePayload(
   targetWidth: TargetWidth,
   operandWidth: OperandWidth,
   map: OpcodeMap | undefined,
+  seed = 0,
 ): {
   constants: Constant[];
   functions: FunctionEntry[];
@@ -184,7 +187,8 @@ function decodePayload(
     throw new BytecodeFormatError(`constant pool too large: ${constantCount}`);
   }
   const constants: Constant[] = [];
-  for (let i = 0; i < constantCount; i++) constants.push(readConstant(reader));
+  for (let i = 0; i < constantCount; i++)
+    constants.push(readConstant(reader, seed));
 
   const functionCount = reader.readVarUint();
   if (functionCount > MAX_ENTRIES) {

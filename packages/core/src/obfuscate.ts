@@ -330,11 +330,16 @@ function serializeModule(
   options: ObfuscateOptions,
 ): Uint8Array {
   let prepared = module;
-  if (options.obfuscation?.constantPoolShuffle && options.seed !== undefined) {
-    prepared = permuteConstantPool(prepared, options.seed);
+  let seed = options.seed ?? 0;
+  const obfuscation = options.obfuscation;
+  // 一旦启用 obfuscation 选项，常量池字符串即按 seed 异或编码，使产物中
+  // 不再出现明文变量名、字符串字面量与函数名；seed 也用于 opcode 随机化
+  // 与常量池置换，三者共享同一份种子，容器头部已下发，无需额外字节。
+  if (obfuscation && seed === 0) seed = 0x5b5b5b5b;
+  if (obfuscation?.constantPoolShuffle) {
+    prepared = permuteConstantPool(prepared, seed);
   }
-  // Opcode 随机化种子随容器一起下发，运行时据此还原物理→逻辑映射。
-  prepared = { ...prepared, seed: options.seed ?? 0 };
+  prepared = { ...prepared, seed };
   return serialize(prepared, { compression: options.compression === true });
 }
 
@@ -798,7 +803,13 @@ export function obfuscate(
     source,
     builds.map((b) => b.edit),
   );
-  const code = assembleOutput(runtimeSource, patched, format);
+  // 移除源码中的虚拟化指令注释（@virtualize / @virtualize-file），避免在产物中
+  // 暴露哪些函数/模块被选中虚拟化。只移除以指令开头的注释行，不误伤普通注释。
+  const stripped = patched.replace(
+    /\/\/[ \t]*@virtualize(?:-file)?[ \t]*(\r?\n|$)/g,
+    "",
+  );
+  const code = assembleOutput(runtimeSource, stripped, format);
 
   diagnostics.unshift(
     info("BYV100", `已虚拟化 ${builds.length} 个函数 (${format})`),
