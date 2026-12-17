@@ -13,6 +13,7 @@ import {
   type Node,
 } from "../../frontend/parser/ast-types.js";
 import { asExpression, assertNever } from "../../frontend/ast/nodes.js";
+import { isTruthyConstant } from "../fold.js";
 import { type BinaryOperator, type BlockId } from "../nodes.js";
 import { PatternBuilder } from "./patterns.js";
 import {
@@ -22,6 +23,32 @@ import {
   isParenthesized,
   unwrapChain,
 } from "./helpers.js";
+
+/**
+ * 原始字面量节点的编译期值。
+ *
+ * 只收 boolean / number / string / bigint / null：RegExp 字面量是对象（每次求值
+ * 都新建），不能当作常量折叠。
+ */
+function primitiveLiteral(
+  node: Node | undefined,
+):
+  | { known: true; value: boolean | number | string | bigint | null }
+  | { known: false } {
+  if (!node || node.type !== "Literal") return { known: false };
+  if (field(node, "regex")) return { known: false };
+  const value = field(node, "value");
+  if (value === null) return { known: true, value: null };
+  if (
+    typeof value === "boolean" ||
+    typeof value === "number" ||
+    typeof value === "string" ||
+    typeof value === "bigint"
+  ) {
+    return { known: true, value };
+  }
+  return { known: false };
+}
 
 export abstract class ExpressionBuilder extends PatternBuilder {
   // —— 表达式降级（结果留在栈顶）——
@@ -237,9 +264,28 @@ export abstract class ExpressionBuilder extends PatternBuilder {
 
   compileLogical(node: Node): void {
     const operator = String(field(node, "operator"));
+    const leftNode = asNode(field(node, "left"))!;
+    const rightNode = asNode(field(node, "right"))!;
+    // 左操作数是原始字面量时结果在编译期就能确定：只编译被选中的分支，
+    // 避免为死分支建立基本块与临时槽。
+    const literal = primitiveLiteral(leftNode);
+    if (literal.known) {
+      if (operator === "&&") {
+        this.compileExpression(
+          isTruthyConstant(literal.value) ? rightNode : leftNode,
+        );
+      } else if (operator === "||") {
+        this.compileExpression(
+          isTruthyConstant(literal.value) ? leftNode : rightNode,
+        );
+      } else {
+        this.compileExpression(literal.value === null ? rightNode : leftNode);
+      }
+      return;
+    }
     const tmp = this.newTemp();
 
-    this.compileExpression(asNode(field(node, "left"))!);
+    this.compileExpression(leftNode);
 
     const rightBlock = this.newBlock();
     const endBlock = this.newBlock();
@@ -268,7 +314,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     }
 
     this.start(rightBlock.id);
-    this.compileExpression(asNode(field(node, "right"))!);
+    this.compileExpression(rightNode);
     this.emit({ op: "store-local", binding: tmp });
     this.terminate({ op: "jump", target: endBlock.id });
 
@@ -2227,7 +2273,21 @@ export abstract class ExpressionBuilder extends PatternBuilder {
   }
 
   compileConditional(node: Node): void {
-    this.compileExpression(asNode(field(node, "test"))!);
+    const testNode = asNode(field(node, "test"))!;
+    // 字面量条件在构建期直接落到被选中的分支，省去基本块与结果临时槽往返。
+    const literal = primitiveLiteral(testNode);
+    if (literal.known) {
+      this.compileExpression(
+        asNode(
+          field(
+            node,
+            isTruthyConstant(literal.value) ? "consequent" : "alternate",
+          ),
+        )!,
+      );
+      return;
+    }
+    this.compileExpression(testNode);
     const thenBlock = this.newBlock();
     const elseBlock = this.newBlock();
     const endBlock = this.newBlock();
