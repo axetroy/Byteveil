@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { compile, createRuntime, obfuscate } from "@byteveil/core";
 
+import { buildHostBridge } from "../src/obfuscate/host-bindings.js";
+
 /**
  * 在函数作用域里执行产物，模拟产物与宿主声明同处一个作用域的真实场景。
  *
@@ -1070,6 +1072,8 @@ describe("宿主绑定：补充场景", () => {
     expect(code).not.toContain("__bv_tdz");
     expect(code).not.toContain("__bv_value =");
     expect(code).not.toContain("__bv_module");
+    // 所有宿主绑定都是不透明名时键名原样输出，辅助函数里无需附带解码分支。
+    expect(code).not.toContain('key[0] === "~"');
   });
 
   it("开启混淆时非重命名的 ASCII 宿主绑定键名缩短为 2 位十六进制编码", () => {
@@ -1093,6 +1097,10 @@ describe("宿主绑定：补充场景", () => {
     expect(key).toMatch(/^~[0-9a-f]+$/);
     // 每个 UTF-16 码元只占 2 位十六进制。
     expect(key!.length).toBe(1 + "helper".length * 2);
+    // 解码分支是单层 for + parseInt，不再内嵌手写十六进制累加循环。
+    expect(code).toContain('key[0] === "~"');
+    expect(code).toContain("parseInt(key.slice(i, i + step), 16)");
+    expect(code).not.toContain("var wide");
     let decoded = "";
     for (let i = 1, n = 0; i < key!.length; i += 2, n += 1) {
       decoded += String.fromCharCode(
@@ -1201,5 +1209,47 @@ describe("宿主绑定：补充场景", () => {
     const warnings = diagnostics.filter((d) => d.code === "BYV107");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]!.message).toContain('"missing"');
+  });
+
+  it("桥接模板在不同 seed 下把编码键名还原为原名", () => {
+    const names = ["alpha", "Beta", "助手", "𠀀x", "_$abc"];
+    for (const seed of [2026, 12345, 0x5b5b5b5b, -7, 1.5]) {
+      const tpl = buildHostBridge("G", names, "B", undefined, seed);
+      const keys: string[] = [];
+      const fakeObject = {
+        create: (proto: object) => Object.create(proto),
+        defineProperty: (o: object, k: PropertyKey, d: PropertyDescriptor) => {
+          keys.push(String(k));
+          return Object.defineProperty(o, k, d);
+        },
+      };
+      const fn = new Function("Object", ...names, `${tpl}\nreturn G;`) as (
+        obj: typeof fakeObject,
+        ...values: unknown[]
+      ) => Record<string, unknown>;
+      const g = fn(fakeObject, 1, 2, 3, 4, 5);
+      expect(keys).toEqual(names);
+      expect(g["alpha"]).toBe(1);
+      expect(g["Beta"]).toBe(2);
+      expect(g["助手"]).toBe(3);
+      expect(g["𠀀x"]).toBe(4);
+      expect(g["_$abc"]).toBe(5);
+      expect(tpl).not.toContain("var wide");
+    }
+  });
+
+  it("键名全是不透明名时省略解码分支，seed 为 0 时保留明文", () => {
+    const opaque = buildHostBridge(
+      "G",
+      ["_$abc", "_$xyz"],
+      "B",
+      undefined,
+      2026,
+    );
+    expect(opaque).not.toContain('key[0] === "~"');
+    expect(opaque).not.toContain("parseInt");
+    const plain = buildHostBridge("G", ["alpha"], "B", undefined, 0);
+    expect(plain).not.toContain('key[0] === "~"');
+    expect(plain).toContain('"alpha"');
   });
 });

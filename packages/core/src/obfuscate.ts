@@ -827,6 +827,7 @@ export function obfuscate(
             reserveName("__bv_bridge", usedNames),
             moduleBodyTdz,
             resolveSeed(options),
+            format === "module",
           )
         : buildLegacyGlobalsInit(globalsVar, globalsNames);
   const runtimeOptions: string[] = [];

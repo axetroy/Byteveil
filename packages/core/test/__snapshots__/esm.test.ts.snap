@@ -7,8 +7,8 @@ var __bv_globals = Object.create(globalThis);
 function __bv_bridge(g, key, read, write) {
   function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }
   Object.defineProperty(g, key, {
-    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } return v; },
-    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },
+    get: function () { try { return read(); } catch (e) { throw fail(e); } },
+    set: function (v) { try { write(v); } catch (e) { throw fail(e); } },
     configurable: true
   });
 }
@@ -29,8 +29,8 @@ var __bv_globals = Object.create(globalThis);
 function __bv_bridge(g, key, read, write) {
   function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }
   Object.defineProperty(g, key, {
-    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } return v; },
-    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },
+    get: function () { try { return read(); } catch (e) { throw fail(e); } },
+    set: function (v) { try { write(v); } catch (e) { throw fail(e); } },
     configurable: true
   });
 }

@@ -225,7 +225,8 @@ console.log(JSON.stringify({ sum: sumTo(100) }));
 
     const bundle = join(outDir, "bundle.cjs");
     const code = await readFile(bundle, "utf8");
-    expect(code).toContain("function __bv_module");
+    // seed 非 0 时整模块虚拟化生成的入口函数也使用不透明名 `_$xxxx`。
+    expect(code).toMatch(/function _\$[0-9a-z]+\(\)/);
     expect(code).not.toContain("total += i");
     expect(runBundle(bundle)).toEqual({ sum: 5050 });
   });

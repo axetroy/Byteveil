@@ -98,9 +98,9 @@ export interface HostBridgeTdz {
  * 重复的错误包装、TDZ 检查和 const 写入检查放进一个 `bridgeVar` 辅助函数，每个绑定
  * 只保留极短的 getter / setter 回调，避免每个名字展开一大段相同代码。读写都包一层
  * try：产物被搬到别的作用域后，绑定名在回调里会变成未解析名，`fail` 把它换成
- * ReferenceError（编码模式不拼明文键名）。setter 先经 `read` 读一次，既确认绑定可达，
- * 也保留非严格模式下不会静默创建全局属性的行为。`write` 传 `null` 表示 TDZ 里的
- * const 绑定，写入直接抛 TypeError。
+ * ReferenceError（编码模式不拼明文键名）。无 TDZ 时 setter 只调用一次 write 回调，
+ * 严格输出直接赋值，非严格输出在回调内先用 `void` 读一次防止静默创建全局属性；
+ * `write` 传 `null` 表示 TDZ 里的 const 绑定，写入直接抛 TypeError。
  *
  * `seed` 非 0 时键名与回调里的宿主标识符也会保护：已重命名为 `_$xxxx` 的绑定
  * 直接把不透明名当作键名；其余名字复用常量池的异或掩码，以可打印 ASCII 的
@@ -113,6 +113,7 @@ export function buildHostBridge(
   bridgeVar: string,
   tdz?: HostBridgeTdz,
   seed = 0,
+  strictAssignment = false,
 ): string {
   if (names.length === 0) return "";
   const lines = names.map((name) => {
@@ -124,12 +125,19 @@ export function buildHostBridge(
     // 同名会遮蔽它。
     const valueParam = name === "__bv_value" ? "__bv_value1" : "__bv_value";
     const read = `function () { return ${ref}; }`;
-    const write = `function (${valueParam}) { ${ref} = ${valueParam}; }`;
+    const plainWrite = `function (${valueParam}) { ${ref} = ${valueParam}; }`;
     if (tdz?.names.has(name)) {
       return `${bridgeVar}(${globalsVar}, ${key}, ${read}, ${
-        tdz.constNames.has(name) ? "null" : write
+        tdz.constNames.has(name) ? "null" : plainWrite
       });`;
     }
+    // 非严格输出必须先用 `void` 读一次，否则产物被搬出声明作用域后，写入未解析
+    // 绑定会在非严格模式下静默创建全局属性；严格输出（ESM）赋值本身就会抛
+    // ReferenceError，可以省掉这次读取。两种路径都只有一个 write 回调调用。
+    const write =
+      tdz === undefined && !strictAssignment
+        ? `function (${valueParam}) { void ${ref}; ${ref} = ${valueParam}; }`
+        : plainWrite;
     return `${bridgeVar}(${globalsVar}, ${key}, ${read}, ${write});`;
   });
   // 接入转译后的产物时注入代码不会再被降级，局部声明统一用 var。
@@ -141,16 +149,20 @@ export function buildHostBridge(
     tdz
       ? `if (${value} === ${sentinelRef}) throw new ReferenceError("Cannot access '" + key + "' before initialization"); `
       : "";
-  // 以 `~` 开头的键名是十六进制编码：`~u` 表示 4 位/码元，`~` 表示 2 位/码元；
-  // 直接输出的不透明标识符键不进入解码分支。
-  const decodeKey =
-    seed === 0
-      ? ""
-      : `  if (key.charCodeAt(0) === 126) {\n` +
-        `    var wide = key.charCodeAt(1) === 117, step = wide ? 4 : 2, i = wide ? 2 : 1, n = 0, k = "", v = 0, j = 0, c = 0;\n` +
-        `    for (; i < key.length; i += step, n++) { v = 0; for (j = 0; j < step; j++) { c = key.charCodeAt(i + j); v = (v << 4) | (c < 58 ? c - 48 : c - 87); } k += String.fromCharCode(v ^ ((${seed >>> 0} + n) & 255)); }\n` +
-        `    key = k;\n` +
-        `  }\n`;
+  // 以 `~` 开头的键名是十六进制编码：`~u` 表示每码元 4 位，`~` 表示 2 位；
+  // 直接输出的不透明标识符键不进入解码分支。前缀长度恰为每码元位宽的一半
+  // （`~` → 1，`~u` → 2），掩码基数先取 `seed & 255`，与编码端 `(seed + i) & 0xff`
+  // 模 256 同余，避免在产物里保留完整 seed。所有绑定都已是不透明名时所有键都
+  // 是原样输出，整个解码分支可以省略。
+  const needsDecode =
+    seed !== 0 && names.some((name) => !OPAQUE_IDENTIFIER.test(name));
+  const maskSeed = seed & 0xff;
+  const decodeKey = !needsDecode
+    ? ""
+    : `  if (key[0] === "~") {\n` +
+      `    for (var step = key[1] === "u" ? 4 : 2, i = step >> 1, n = 0, k = ""; i < key.length; i += step, n++) k += String.fromCharCode(parseInt(key.slice(i, i + step), 16) ^ ((${maskSeed} + n) & 255));\n` +
+      `    key = k;\n` +
+      `  }\n`;
   const failBody =
     seed === 0
       ? `if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e;`
@@ -160,8 +172,12 @@ export function buildHostBridge(
     decodeKey +
     `  function fail(e) { ${failBody} }\n` +
     `  Object.defineProperty(g, key, {\n` +
-    `    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } ${tdzCheck("v")}return v; },\n` +
-    `    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } ${tdzCheck("cur")}if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },\n` +
+    (tdz === undefined
+      ? // 无 TDZ 路径：getter / setter 各只调用一次回调，不重复做可达性读取与哨兵比较。
+        `    get: function () { try { return read(); } catch (e) { throw fail(e); } },\n` +
+        `    set: function (v) { try { write(v); } catch (e) { throw fail(e); } },\n`
+      : `    get: function () { var v; try { v = read(); } catch (e) { throw fail(e); } ${tdzCheck("v")}return v; },\n` +
+        `    set: function (v) { var cur; try { cur = read(); } catch (e) { throw fail(e); } ${tdzCheck("cur")}if (!write) throw new TypeError("Assignment to constant variable."); try { write(v); } catch (e) { throw fail(e); } },\n`) +
     `    configurable: true\n` +
     `  });\n` +
     `}\n`;
