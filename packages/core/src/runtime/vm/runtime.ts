@@ -218,6 +218,17 @@ const CTOR_WRAPPERS: readonly WrapperFactory[] = [
 export class Runtime {
   module: BytecodeModule;
   globals: object;
+  /**
+   * 读取全局绑定时使用的 receiver。
+   *
+   * 产物把 VM 的 globals 建成 `Object.create(globalThis)`：桥接绑定是它的自有
+   * 属性，其它全局名沿原型链落到真正的全局对象。浏览器里 `window` / `document`
+   * / `location` 这类 [LegacyUnforgeable] 属性是全局对象上的原生 accessor，拿
+   * 派生对象当 this 会抛 "Illegal invocation"。沿原型链找到 globalThis 并以它
+   * 为 receiver，才与原生全局查找的 this 一致；globals 本身就是全局对象或是
+   * 普通对象时 receiver 保持为 globals。构造时算一次，全局读取是热点路径。
+   */
+  readonly globalReadReceiver: object;
   importMeta: object;
   importFn: ImportFn;
   tasks: Task[] = [];
@@ -286,6 +297,16 @@ export class Runtime {
     this.module = module;
     this.globals =
       globals || (typeof globalThis !== "undefined" ? globalThis : {});
+    let receiver: object = this.globals;
+    let proto = Object.getPrototypeOf(this.globals);
+    while (proto !== null) {
+      if (proto === globalThis) {
+        receiver = globalThis;
+        break;
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+    this.globalReadReceiver = receiver;
     // using / await using 依赖 Symbol.dispose / Symbol.asyncDispose 与
     // SuppressedError，而独立 realm 未必自带；缺失时在此补齐。
     ensureResourceManagementGlobals(this.globals);

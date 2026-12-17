@@ -133,6 +133,8 @@ export interface RuntimeLike {
 export interface RuntimeApi extends RuntimeLike {
   /** 宿主全局对象（含 SuppressedError 等内建）。 */
   readonly globals: object;
+  /** 读取全局绑定的 receiver：globals 派生自 globalThis 时指向真正的全局对象。 */
+  readonly globalReadReceiver: object;
   /** 每个私有字段编号对应一张“实例 → 槽”弱映射。 */
   privMap(pid: number): WeakMap<object, Record<number, PrivateSlot>>;
   /** 静态私有字段槽。 */

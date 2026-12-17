@@ -499,7 +499,10 @@ OP_HANDLERS[18] = (ctx) => {
     if (ctx.rt.nameToFunc && Object.hasOwn(ctx.rt.nameToFunc, tn)) {
       stPush(ctx.frame, "function");
     } else if (tn in ctx.rt.globals) {
-      stPush(ctx.frame, typeof Reflect.get(ctx.rt.globals, tn));
+      stPush(
+        ctx.frame,
+        typeof Reflect.get(ctx.rt.globals, tn, ctx.rt.globalReadReceiver),
+      );
     } else {
       const lx18 = readHostLexical(String(tn));
       stPush(ctx.frame, lx18 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx18);
@@ -5431,7 +5434,11 @@ function step(vm: ExecState): boolean {
               fid5 === 0 ? undefined : frame.environment,
             );
           } else if (gname5 in vm.rt.globals) {
-            frame.stack[frame.sp++] = Reflect.get(vm.rt.globals, gname5);
+            frame.stack[frame.sp++] = Reflect.get(
+              vm.rt.globals,
+              gname5,
+              vm.rt.globalReadReceiver,
+            );
           } else {
             const lx5 = readHostLexical(gname5);
             if (lx5 === LEXICAL_NOT_FOUND) {
