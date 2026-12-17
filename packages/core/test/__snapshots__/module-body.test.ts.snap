@@ -387,17 +387,24 @@ export { a as first, b, log };
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 宿主写入顶层 let 后 VM 函数立即读到新值 1`] = `
 ""use strict";
-var read, inc;
+var __bv_tdz = {};
+var value = __bv_tdz, read, inc;
+function __bv_init(__bv_name, __bv_value) {
+  switch (__bv_name) {
+    case "value": value = __bv_value; return;
+  }
+}
 function __bv_module() {
   read = function () { return value; };
   inc = function () { value += 1; return value; };
-  let value = 2;
+  __bv_init("value", 2);
 }
 __bv_module();
 export { read, inc };
 
 
 
+export { value };
 "
 `;
 
@@ -612,16 +619,20 @@ export { results };
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 类继承表达式、字段与构造顺序一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var observed = __bv_tdz, instance = __bv_tdz;
+var observed = __bv_tdz, Base = __bv_tdz, instance = __bv_tdz;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "observed": observed = __bv_value; return;
+    case "Base": Base = __bv_value; return;
     case "instance": instance = __bv_value; return;
   }
 }
 function __bv_module() {
   __bv_init("observed", []);
-  class Base { constructor() { observed.push("base"); } }
+  {
+    class Base { constructor() { observed.push("base"); } }
+    __bv_init("Base", Base);
+  }
   class Derived extends Base {
     field = (observed.push("field"), 1);
     constructor() { super(); observed.push("ctor"); }
@@ -633,29 +644,22 @@ __bv_module();
 
 
 
-export { observed, instance };
+export { observed, instance, Base };
 "
 `;
 
 exports[`模块体虚拟化 > 改写产物与原生执行一致 > 类静态块与 switch 中的同名 const 遮蔽一致 1`] = `
 ""use strict";
 var __bv_tdz = {};
-var VALUE = __bv_tdz;
+var VALUE = __bv_tdz, Holder = __bv_tdz, pick;
 function __bv_init(__bv_name, __bv_value) {
   switch (__bv_name) {
     case "VALUE": VALUE = __bv_value; return;
+    case "Holder": Holder = __bv_value; return;
   }
 }
 function __bv_module() {
-  __bv_init("VALUE", 5);
-  class Holder {
-    static {
-      let VALUE = 1;
-      VALUE = 2;
-      this.note = VALUE;
-    }
-  }
-  function pick(n) {
+  pick = function (n) {
     switch (n) {
       case 1:
         let VALUE = 3;
@@ -664,6 +668,17 @@ function __bv_module() {
       default:
         return -1;
     }
+  };
+  __bv_init("VALUE", 5);
+  {
+    class Holder {
+    static {
+      let VALUE = 1;
+      VALUE = 2;
+      this.note = VALUE;
+    }
+  }
+    __bv_init("Holder", Holder);
   }
 }
 __bv_module();
@@ -671,6 +686,7 @@ export { VALUE };
 
 
 
+export { Holder, pick };
 "
 `;
 

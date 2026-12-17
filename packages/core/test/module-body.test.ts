@@ -561,6 +561,7 @@ export function current() { return { count, value: counter.value }; }
     });
 
     it("类静态块与 switch 中的同名 const 遮蔽一致", () => {
+      // 非导出声明留在 VM 内部；断言要读它们就得先导出，否则宿主侧看不到。
       const src = `export const VALUE = 5;
 class Holder {
   static {
@@ -579,6 +580,7 @@ function pick(n) {
       return -1;
   }
 }
+export { Holder, pick };
 `;
       expectSameAsNative(
         src,
@@ -752,9 +754,11 @@ export { total, __bv_tdz, __bv_init, __bv_name, __bv_value, __bv_pattern_target,
     });
 
     it("宿主写入顶层 let 后 VM 函数立即读到新值", () => {
+      // 只有导出绑定才有宿主桥接：宿主写入非导出的顶层 let 在真实模块里也不可见。
       const src = `let value = 2;
 export function read() { return value; }
 export function inc() { value += 1; return value; }
+export { value };
 `;
       const resultExpr = `(() => {
   const initial = read();
@@ -831,7 +835,7 @@ class Derived extends Base {
   constructor() { super(); observed.push("ctor"); }
 }
 const instance = new Derived();
-export { observed, instance };
+export { observed, instance, Base };
 `;
       expectSameAsNative(
         src,
