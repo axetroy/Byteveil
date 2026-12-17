@@ -2446,7 +2446,6 @@ function incCmpLocalsProp(
   r: BytecodeReader,
   module: BytecodeModule,
   cmp: (a: number, b: number) => boolean,
-  keyIdx: number,
   isShort: boolean,
 ): void {
   const slot = r.readOperand();
@@ -2473,13 +2472,13 @@ function incCmpLocalsProp(
     cell.value = typeof numeric === "bigint" ? numeric + 1n : numeric + 1;
     cell.initialized = true;
   }
-  const key = module.constants[keyIdx] as PropertyKey;
   const second = frame.environment[r.readOperand()]!;
   if (!second.initialized) {
     throw new ReferenceError(
       "Byteveil VM: cannot access binding before initialization",
     );
   }
+  const key = module.constants[r.readOperand()] as PropertyKey;
   const propVal = (second.value as Record<string | number, unknown>)[
     key as string | number
   ] as number;
@@ -3262,123 +3261,62 @@ function step(vm: ExecState): boolean {
         }
         case 236: {
           // INC_CMP_GREATER_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 做 > 比较。
-          const keyIdx236 = r.readOperand();
-          incCmpLocalsProp(frame, r, module, (a, b) => a > b, keyIdx236, true);
+          incCmpLocalsProp(frame, r, module, (a, b) => a > b, true);
           break;
         }
         case 237: {
           // INC_CMP_GREATER_THAN_LOCAL_PROP：slot += 1 后与 second[key] 做 > 比较。
-          const keyIdx237 = r.readOperand();
-          incCmpLocalsProp(frame, r, module, (a, b) => a > b, keyIdx237, false);
+          incCmpLocalsProp(frame, r, module, (a, b) => a > b, false);
           break;
         }
         case 238: {
           // INC_CMP_GREATER_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 做 >= 比较。
-          const keyIdx238 = r.readOperand();
-          incCmpLocalsProp(frame, r, module, (a, b) => a >= b, keyIdx238, true);
+          incCmpLocalsProp(frame, r, module, (a, b) => a >= b, true);
           break;
         }
         case 239: {
           // INC_CMP_GREATER_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 做 >= 比较。
-          const keyIdx239 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a >= b,
-            keyIdx239,
-            false,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a >= b, false);
           break;
         }
         case 240: {
           // INC_CMP_STRICT_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 做 === 比较。
-          const keyIdx240 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a === b,
-            keyIdx240,
-            true,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a === b, true);
           break;
         }
         case 241: {
           // INC_CMP_STRICT_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 做 === 比较。
-          const keyIdx241 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a === b,
-            keyIdx241,
-            false,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a === b, false);
           break;
         }
         case 242: {
           // INC_CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 做 !== 比较。
-          const keyIdx242 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a !== b,
-            keyIdx242,
-            true,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a !== b, true);
           break;
         }
         case 243: {
           // INC_CMP_STRICT_NOT_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 做 !== 比较。
-          const keyIdx243 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a !== b,
-            keyIdx243,
-            false,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a !== b, false);
           break;
         }
         case 244: {
           // INC_CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 做 == 比较。
-          const keyIdx244 = r.readOperand();
-          incCmpLocalsProp(frame, r, module, (a, b) => a == b, keyIdx244, true);
+          incCmpLocalsProp(frame, r, module, (a, b) => a == b, true);
           break;
         }
         case 245: {
           // INC_CMP_LOOSE_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 做 == 比较。
-          const keyIdx245 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a == b,
-            keyIdx245,
-            false,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a == b, false);
           break;
         }
         case 246: {
           // INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 做 != 比较。
-          const keyIdx246 = r.readOperand();
-          incCmpLocalsProp(frame, r, module, (a, b) => a != b, keyIdx246, true);
+          incCmpLocalsProp(frame, r, module, (a, b) => a != b, true);
           break;
         }
         case 247: {
           // INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 做 != 比较。
-          const keyIdx247 = r.readOperand();
-          incCmpLocalsProp(
-            frame,
-            r,
-            module,
-            (a, b) => a != b,
-            keyIdx247,
-            false,
-          );
+          incCmpLocalsProp(frame, r, module, (a, b) => a != b, false);
           break;
         }
         case 248: {
