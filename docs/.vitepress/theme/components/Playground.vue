@@ -1782,6 +1782,8 @@ textarea.bv-pg-code {
 }
 
 .bv-pg-code-wrap {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: auto;
