@@ -475,7 +475,6 @@ console.log("circleArea(5) =", circleArea(5));`,
 const t = labels;
 const source = ref(examples[0]!.code);
 const inputEditorEl = ref<HTMLElement | null>(null);
-const diffEditorEl = ref<HTMLElement | null>(null);
 const outputEditorEl = ref<HTMLElement | null>(null);
 const nativeOutput = ref("");
 const vmOutput = ref("");
@@ -488,26 +487,14 @@ interface MonacoEditorLike {
   setModel(model: unknown): void;
 }
 
-interface MonacoDiffEditorLike {
-  setModel(model: unknown): void;
-  getModel(): { original: unknown; modified: unknown } | null;
-  dispose(): void;
-}
-
 interface MonacoModuleLike {
   editor: {
     create(element: HTMLElement, options: unknown): MonacoEditorLike;
-    createDiffEditor(
-      element: HTMLElement,
-      options: unknown,
-    ): MonacoDiffEditorLike;
-    createModel(value: string, language: string): unknown;
     setTheme(theme: string): void;
   };
 }
 
 let inputEditor: MonacoEditorLike | null = null;
-let diffEditor: MonacoDiffEditorLike | null = null;
 let outputEditor: MonacoEditorLike | null = null;
 let monacoModule: MonacoModuleLike | null = null;
 let handleKeyDown: ((e: KeyboardEvent) => void) | null = null;
@@ -541,10 +528,6 @@ type TabId = "output" | "ir" | "stack" | "bytecode" | "size";
 const activeTab = ref<TabId>("output");
 const monacoTheme = computed(() => (isDark.value ? "vs-dark" : "vs"));
 
-// 分割条拖拽状态
-const splitterDragging = ref(false);
-const inputFlex = ref(38); // 输入面板初始百分比
-
 interface StackFrame {
   id: number;
   name: string;
@@ -558,14 +541,6 @@ const stackFrames = ref<StackFrame[]>([]);
 const nativeLogs = ref<string[]>([]);
 const nativeTime = ref(0);
 const vmTime = ref(0);
-const diffItems = ref<
-  {
-    index: number;
-    native: string;
-    vm: string;
-    match: boolean;
-  }[]
->([]);
 const bytecodeHex = ref("");
 const bytecodeDisasm = ref("");
 const sizeBreakdown = ref<SizePart[]>([]);
@@ -618,34 +593,6 @@ const sizeDeltaClass = computed(() => {
   if (difference > 0) return "is-larger";
   if (difference < 0) return "is-smaller";
   return "is-equal";
-});
-
-const matchedCount = computed(() => {
-  return diffItems.value.filter((item) => item.match).length;
-});
-
-const mismatchCount = computed(() => {
-  return diffItems.value.filter((item) => !item.match).length;
-});
-
-const matchRate = computed(() => {
-  const total = diffItems.value.length;
-  if (total === 0) return "0%";
-  return `${((matchedCount.value / total) * 100).toFixed(1)}%`;
-});
-
-/** 生成统一 diff 格式文本：空格=相同，-=仅原生，+=仅 VM。 */
-const diffText = computed(() => {
-  const lines: string[] = [];
-  for (const item of diffItems.value) {
-    if (item.match) {
-      lines.push(`  ${item.native}`);
-    } else {
-      if (item.native) lines.push(`- ${item.native}`);
-      if (item.vm) lines.push(`+ ${item.vm}`);
-    }
-  }
-  return lines;
 });
 
 /** 把运行时值转成可读文本；字符串保持原样，其余尽量 JSON 化。 */
@@ -1015,26 +962,8 @@ async function runNativeExecution() {
   return { time: nativeTime.value, logs: [...nativeLogs.value] };
 }
 
-/** 从原生日志和 VM 日志构建 diff 数据。 */
+/** 把原生日志与 VM 日志分别写入右侧对比面板。 */
 function buildDiffData(nativeLogs: string[], vmLogs: string[]) {
-  const n = Math.max(nativeLogs.length, vmLogs.length);
-  const items: {
-    index: number;
-    native: string;
-    vm: string;
-    match: boolean;
-  }[] = [];
-  for (let i = 0; i < n; i++) {
-    const nativeLine = nativeLogs[i] ?? "";
-    const vmLine = vmLogs[i] ?? "";
-    items.push({
-      index: i + 1,
-      native: nativeLine,
-      vm: vmLine,
-      match: nativeLine === vmLine,
-    });
-  }
-  diffItems.value = items;
   nativeOutput.value = nativeLogs.join("\n");
   vmOutput.value = vmLogs.join("\n");
 }
@@ -1211,7 +1140,6 @@ function reset(): void {
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
-  diffItems.value = [];
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
@@ -1243,7 +1171,6 @@ function loadExample(name: string): void {
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
-  diffItems.value = [];
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
@@ -1253,38 +1180,6 @@ function loadExample(name: string): void {
     isLoadingExample = false;
     scheduleAutoRun();
   }, 100);
-}
-
-/** 分割条拖拽：mousedown/touchstart 开始，mousemove/touchmove 调整，mouseup/touchend 结束。 */
-function startSplitterDrag(event: MouseEvent | TouchEvent): void {
-  splitterDragging.value = true;
-  document.addEventListener("mousemove", onSplitterMove);
-  document.addEventListener("touchmove", onSplitterMove, { passive: false });
-  document.addEventListener("mouseup", stopSplitterDrag);
-  document.addEventListener("touchend", stopSplitterDrag);
-}
-
-function onSplitterMove(event: MouseEvent | TouchEvent): void {
-  if (!splitterDragging.value) return;
-  event.preventDefault();
-  const main = document.querySelector(".bv-pg-main") as HTMLElement | null;
-  if (!main) return;
-  const rect = main.getBoundingClientRect();
-  const clientX =
-    event instanceof TouchEvent
-      ? event.touches[0]!.clientX
-      : (event as MouseEvent).clientX;
-  let percent = ((clientX - rect.left) / rect.width) * 100;
-  percent = Math.max(25, Math.min(75, percent));
-  inputFlex.value = percent;
-}
-
-function stopSplitterDrag(): void {
-  splitterDragging.value = false;
-  document.removeEventListener("mousemove", onSplitterMove);
-  document.removeEventListener("touchmove", onSplitterMove);
-  document.removeEventListener("mouseup", stopSplitterDrag);
-  document.removeEventListener("touchend", stopSplitterDrag);
 }
 
 async function loadMonaco(): Promise<any> {
@@ -1374,59 +1269,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.body.classList.remove("bv-playground-page");
   if (inputEditor) inputEditor.dispose();
-  if (diffEditor) diffEditor.dispose();
   if (outputEditor) outputEditor.dispose();
   if (handleKeyDown) window.removeEventListener("keydown", handleKeyDown);
 });
-
-function updateDiffEditor(): void {
-  if (!diffEditor || !monacoModule) return;
-  const oldModel = diffEditor.getModel();
-  const originalModel = monacoModule.editor.createModel(
-    nativeOutput.value,
-    "plaintext",
-  );
-  const modifiedModel = monacoModule.editor.createModel(
-    vmOutput.value,
-    "plaintext",
-  );
-  diffEditor.setModel({ original: originalModel, modified: modifiedModel });
-  if (oldModel) {
-    (oldModel.original as { dispose?: () => void })?.dispose?.();
-    (oldModel.modified as { dispose?: () => void })?.dispose?.();
-  }
-}
-
-watch(
-  [diffItems, nativeOutput, vmOutput],
-  async () => {
-    // 数据清空时也要同步：让 Monaco 显示空白，而不是保留上一次的 diff。
-    // 仅当两根输出模型都为空且编辑器尚未创建时，才无需加载 Monaco。
-    if (
-      !diffItems.value.length &&
-      !nativeOutput.value &&
-      !vmOutput.value &&
-      !diffEditor
-    ) {
-      return;
-    }
-    await nextTick();
-    const m = await loadMonaco();
-    if (!diffEditorEl.value) return;
-    if (!diffEditor) {
-      diffEditor = m.editor.createDiffEditor(diffEditorEl.value, {
-        readOnly: true,
-        theme: monacoTheme.value,
-        automaticLayout: true,
-        minimap: { enabled: false },
-        fontSize: 13,
-        scrollBeyondLastLine: false,
-      });
-    }
-    updateDiffEditor();
-  },
-  { flush: "post" },
-);
 
 async function ensureOutputEditor() {
   if (activeTab.value !== "output" || !output.value) return;
@@ -1523,209 +1368,205 @@ onMounted(() => {
 
 <template>
   <div class="bv-playground">
-    <ConfigPanel
-      :labels="t"
-      v-model:seed="seed"
-      v-model:functionName="functionName"
-      v-model:moduleBody="moduleBody"
-      v-model:sourceType="sourceType"
-      v-model:outputFormat="outputFormat"
-      v-model:fallbackNative="fallbackNative"
-      v-model:hostBindings="hostBindings"
-      v-model:compression="compression"
-      v-model:constantPoolShuffle="constantPoolShuffle"
-      v-model:inlineRuntime="inlineRuntime"
-      :busy="busy"
-      :ready="ready"
-      :copied="copied"
-      :loadFailed="!!loadError"
-      :output="output"
-      :examples="examples"
-      v-model:selectedExample="selectedExample"
-      @run="run"
-      @copy="copyOutput"
-      @download="downloadOutput"
-      @reset="reset"
-      @retry="retryLoad"
-    />
-
     <p v-if="!ready" class="bv-pg-hint">
       {{ loadError ? `${t.loadFailed} ${loadError}` : t.loading }}
     </p>
 
     <div class="bv-pg-main">
-      <section
-        class="bv-pg-pane bv-pg-pane-input"
-        :style="{ flex: `1 1 ${inputFlex}%` }"
-      >
-        <header>{{ t.input }}</header>
-        <div
-          ref="inputEditorEl"
-          class="bv-pg-monaco bv-pg-input-editor"
-          :aria-label="t.input"
-        ></div>
-      </section>
+      <!-- 左栏：配置 -->
+      <aside class="bv-pg-config">
+        <ConfigPanel
+          vertical
+          :labels="t"
+          v-model:seed="seed"
+          v-model:functionName="functionName"
+          v-model:moduleBody="moduleBody"
+          v-model:sourceType="sourceType"
+          v-model:outputFormat="outputFormat"
+          v-model:fallbackNative="fallbackNative"
+          v-model:hostBindings="hostBindings"
+          v-model:compression="compression"
+          v-model:constantPoolShuffle="constantPoolShuffle"
+          v-model:inlineRuntime="inlineRuntime"
+          :busy="busy"
+          :ready="ready"
+          :copied="copied"
+          :loadFailed="!!loadError"
+          :output="output"
+          :examples="examples"
+          v-model:selectedExample="selectedExample"
+          @run="run"
+          @copy="copyOutput"
+          @download="downloadOutput"
+          @reset="reset"
+          @retry="retryLoad"
+        />
+      </aside>
 
-      <div
-        class="bv-pg-splitter"
-        :class="{ dragging: splitterDragging }"
-        @mousedown="startSplitterDrag"
-        @touchstart="startSplitterDrag"
-      ></div>
-
-      <section
-        class="bv-pg-pane bv-pg-pane-output"
-        :style="{ flex: `1 1 ${100 - inputFlex}%` }"
-      >
-        <header class="bv-pg-pane-header">
-          <div class="bv-pg-tabs">
-            <button
-              class="bv-pg-tab"
-              :class="{ active: activeTab === 'output' }"
-              @click="activeTab = 'output'"
-            >
-              {{ t.output }}
-            </button>
-            <button
-              class="bv-pg-tab"
-              :class="{ active: activeTab === 'ir' }"
-              @click="activeTab = 'ir'"
-            >
-              {{ t.ir }}
-            </button>
-            <button
-              class="bv-pg-tab"
-              :class="{ active: activeTab === 'stack' }"
-              @click="activeTab = 'stack'"
-            >
-              {{ t.stack }}
-            </button>
-            <button
-              class="bv-pg-tab"
-              :class="{ active: activeTab === 'bytecode' }"
-              @click="activeTab = 'bytecode'"
-            >
-              {{ t.bytecode }}
-            </button>
-            <button
-              class="bv-pg-tab"
-              :class="{ active: activeTab === 'size' }"
-              @click="activeTab = 'size'"
-            >
-              {{ t.size }}
-            </button>
-          </div>
-          <button
-            v-if="activeTab === 'output' && hasInlineRuntime"
-            type="button"
-            class="bv-pg-fold"
-            :aria-pressed="showInlineRuntimeSource"
-            @click="showInlineRuntimeSource = !showInlineRuntimeSource"
-          >
-            {{ showInlineRuntimeSource ? t.foldRuntime : t.expandRuntime }}
-          </button>
-          <span class="bv-pg-sizes" :title="t.sizeDelta">
-            <span
-              >{{ t.sizeBefore }} {{ formatBytes(displayedSourceSize) }}</span
-            >
-            <span class="bv-pg-size-arrow" aria-hidden="true">→</span>
-            <span>
-              {{ t.sizeAfter }}
-              {{ output ? formatBytes(outputSize) : "—" }}
-            </span>
-            <span
-              v-if="sizeDifference !== null"
-              class="bv-pg-delta"
-              :class="sizeDeltaClass"
-            >
-              {{ sizeDeltaLabel }}
-            </span>
-          </span>
-        </header>
-        <div class="bv-pg-code-wrap">
+      <!-- 中栏：上面源码，下面编译后的代码 -->
+      <div class="bv-pg-code-column">
+        <section class="bv-pg-pane bv-pg-pane-input">
+          <header>{{ t.input }}</header>
           <div
-            v-if="activeTab === 'output' && output"
-            ref="outputEditorEl"
-            class="bv-pg-monaco bv-pg-output-editor"
+            ref="inputEditorEl"
+            class="bv-pg-monaco bv-pg-input-editor"
+            :aria-label="t.input"
           ></div>
-          <pre
-            v-if="activeTab === 'ir'"
-            class="bv-pg-code bv-pg-output"
-          ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code></pre>
+        </section>
 
-          <pre
-            v-if="activeTab === 'stack'"
-            class="bv-pg-code bv-pg-output"
-          ><code>{{ stackFrames.length ? renderStack(stackFrames) : t.stackEmpty }}</code></pre>
-
-          <!-- P2 字节码物理视图 -->
-          <pre
-            v-if="activeTab === 'bytecode'"
-            class="bv-pg-code bv-pg-output"
-          ><code v-if="bytecodeHex">{{ bytecodeHex }}</code></pre>
-
-          <!-- P3 体积分解 -->
-          <div v-if="activeTab === 'size'" class="bv-pg-size-panel">
-            <div
-              v-for="part in sizeBreakdown"
-              :key="part.kind"
-              class="bv-pg-size-bar"
-            >
-              <span class="bv-pg-size-label">{{ t.sizeParts[part.kind] }}</span>
-              <div class="bv-pg-size-track">
-                <div
-                  class="bv-pg-size-fill"
-                  :style="{ width: part.percent + '%' }"
-                ></div>
-              </div>
-              <span class="bv-pg-size-value"
-                >{{ formatBytes(part.bytes) }} ({{
-                  part.percent.toFixed(1)
-                }}%)</span
+        <section class="bv-pg-pane bv-pg-pane-output">
+          <header class="bv-pg-pane-header">
+            <div class="bv-pg-tabs">
+              <button
+                class="bv-pg-tab"
+                :class="{ active: activeTab === 'output' }"
+                @click="activeTab = 'output'"
               >
+                {{ t.output }}
+              </button>
+              <button
+                class="bv-pg-tab"
+                :class="{ active: activeTab === 'ir' }"
+                @click="activeTab = 'ir'"
+              >
+                {{ t.ir }}
+              </button>
+              <button
+                class="bv-pg-tab"
+                :class="{ active: activeTab === 'stack' }"
+                @click="activeTab = 'stack'"
+              >
+                {{ t.stack }}
+              </button>
+              <button
+                class="bv-pg-tab"
+                :class="{ active: activeTab === 'bytecode' }"
+                @click="activeTab = 'bytecode'"
+              >
+                {{ t.bytecode }}
+              </button>
+              <button
+                class="bv-pg-tab"
+                :class="{ active: activeTab === 'size' }"
+                @click="activeTab = 'size'"
+              >
+                {{ t.size }}
+              </button>
             </div>
-            <!-- 计量口径：折叠只改展示；未内嵌时运行时不在产物里（数字取自构建期统计） -->
-            <p v-if="sizeBreakdown.length" class="bv-pg-size-note">
-              {{ sizeNote }}
+            <button
+              v-if="activeTab === 'output' && hasInlineRuntime"
+              type="button"
+              class="bv-pg-fold"
+              :aria-pressed="showInlineRuntimeSource"
+              @click="showInlineRuntimeSource = !showInlineRuntimeSource"
+            >
+              {{ showInlineRuntimeSource ? t.foldRuntime : t.expandRuntime }}
+            </button>
+            <span class="bv-pg-sizes" :title="t.sizeDelta">
+              <span
+                >{{ t.sizeBefore }} {{ formatBytes(displayedSourceSize) }}</span
+              >
+              <span class="bv-pg-size-arrow" aria-hidden="true">→</span>
+              <span>
+                {{ t.sizeAfter }}
+                {{ output ? formatBytes(outputSize) : "—" }}
+              </span>
+              <span
+                v-if="sizeDifference !== null"
+                class="bv-pg-delta"
+                :class="sizeDeltaClass"
+              >
+                {{ sizeDeltaLabel }}
+              </span>
+            </span>
+          </header>
+          <div class="bv-pg-code-wrap">
+            <div
+              v-if="activeTab === 'output' && output"
+              ref="outputEditorEl"
+              class="bv-pg-monaco bv-pg-output-editor"
+            ></div>
+            <pre
+              v-if="activeTab === 'ir'"
+              class="bv-pg-code bv-pg-output"
+            ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code></pre>
+
+            <pre
+              v-if="activeTab === 'stack'"
+              class="bv-pg-code bv-pg-output"
+            ><code>{{ stackFrames.length ? renderStack(stackFrames) : t.stackEmpty }}</code></pre>
+
+            <!-- P2 字节码物理视图 -->
+            <pre
+              v-if="activeTab === 'bytecode'"
+              class="bv-pg-code bv-pg-output"
+            ><code v-if="bytecodeHex">{{ bytecodeHex }}</code></pre>
+
+            <!-- P3 体积分解 -->
+            <div v-if="activeTab === 'size'" class="bv-pg-size-panel">
+              <div
+                v-for="part in sizeBreakdown"
+                :key="part.kind"
+                class="bv-pg-size-bar"
+              >
+                <span class="bv-pg-size-label">{{
+                  t.sizeParts[part.kind]
+                }}</span>
+                <div class="bv-pg-size-track">
+                  <div
+                    class="bv-pg-size-fill"
+                    :style="{ width: part.percent + '%' }"
+                  ></div>
+                </div>
+                <span class="bv-pg-size-value"
+                  >{{ formatBytes(part.bytes) }} ({{
+                    part.percent.toFixed(1)
+                  }}%)</span
+                >
+              </div>
+              <!-- 计量口径：折叠只改展示；未内嵌时运行时不在产物里（数字取自构建期统计） -->
+              <p v-if="sizeBreakdown.length" class="bv-pg-size-note">
+                {{ sizeNote }}
+              </p>
+            </div>
+
+            <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">
+              {{ t.emptyOutput }}
             </p>
           </div>
+        </section>
+      </div>
+      <!-- /bv-pg-code-column -->
 
-          <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">
-            {{ t.emptyOutput }}
-          </p>
-        </div>
-      </section>
-
-      <section class="bv-pg-pane bv-pg-pane-console">
-        <header>
-          {{ t.console }}
-          <span class="bv-pg-times"
-            >{{ t.diffNative }} {{ nativeTime.toFixed(2) }} ms / {{ t.diffVm }}
-            {{ vmTime.toFixed(2) }} ms</span
-          >
-        </header>
-        <!-- 明确标注 diff 两列：左侧原生、右侧 VM（与 DiffEditor 的左右面板对齐） -->
-        <div v-if="diffItems.length" class="bv-pg-diff-labels">
-          <span class="bv-pg-diff-label bv-pg-diff-label-native">
+      <!-- 右栏：上面 native 运行结果，下面编译后（VM）运行结果 -->
+      <div class="bv-pg-result-column">
+        <section class="bv-pg-pane bv-pg-pane-native">
+          <header>
             {{ t.diffNative }}
-          </span>
-          <span class="bv-pg-diff-label bv-pg-diff-label-vm">
+            <span class="bv-pg-times">{{ nativeTime.toFixed(2) }} ms</span>
+          </header>
+          <pre
+            class="bv-pg-code bv-pg-console"
+          ><code v-if="nativeOutput">{{ nativeOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
+          <p v-if="!nativeOutput && !error" class="bv-pg-empty">
+            {{ t.emptyConsole }}
+          </p>
+        </section>
+
+        <section class="bv-pg-pane bv-pg-pane-vm">
+          <header>
             {{ t.diffVm }}
-          </span>
-        </div>
-        <div
-          v-show="diffItems.length"
-          ref="diffEditorEl"
-          class="bv-pg-monaco bv-pg-diff-editor"
-        ></div>
-        <pre
-          v-if="!diffItems.length && error"
-          class="bv-pg-code bv-pg-output bv-pg-error"
-        ><code>{{ error }}</code></pre>
-        <p v-if="!diffItems.length && !error" class="bv-pg-empty">
-          {{ t.emptyConsole }}
-        </p>
-      </section>
+            <span class="bv-pg-times">{{ vmTime.toFixed(2) }} ms</span>
+          </header>
+          <pre
+            class="bv-pg-code bv-pg-console"
+          ><code v-if="vmOutput">{{ vmOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
+          <p v-if="!vmOutput && !error" class="bv-pg-empty">
+            {{ t.emptyConsole }}
+          </p>
+        </section>
+      </div>
+      <!-- /bv-pg-result-column -->
     </div>
 
     <ul v-if="diagnostics.length" class="bv-pg-diagnostics">
@@ -1743,22 +1584,47 @@ onMounted(() => {
 
 <style scoped>
 .bv-playground {
-  margin: 24px 0;
-  padding: 20px;
+  margin: 12px 0 24px;
+  padding: 16px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 12px;
   background: var(--vp-c-bg-soft);
+  /* 横向占满屏幕宽度 */
+  width: 100%;
   max-width: none;
 }
 
 /* ConfigPanel 的样式已移至该子组件自身，此处保留主布局样式。 */
 
+/* 三栏布局：左配置 / 中代码（上下）/ 右结果（上下） */
 .bv-pg-main {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
   margin-top: 12px;
-  position: relative;
+  min-height: 600px;
+}
+
+.bv-pg-config {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background: var(--vp-c-bg);
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.bv-pg-code-column,
+.bv-pg-result-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bv-pg-code-column > .bv-pg-pane,
+.bv-pg-result-column > .bv-pg-pane {
+  flex: 1 1 50%;
+  min-height: 0;
 }
 
 .bv-pg-pane {
@@ -1768,33 +1634,17 @@ onMounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-
-.bv-pg-pane-input {
-  flex: 1 1 38%;
   min-width: 0;
-  max-width: 100%;
-}
-
-.bv-pg-pane-output {
-  flex: 1 1 62%;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.bv-pg-pane-console {
-  flex: 1 1 100%;
-  min-width: 100%;
-  margin-top: 12px;
 }
 
 .bv-pg-pane > header,
 .bv-pg-pane-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px 12px;
+  min-width: 0;
   padding: 8px 12px;
   border-bottom: 1px solid var(--vp-c-divider);
   background: var(--vp-c-bg-alt);
@@ -1807,6 +1657,10 @@ onMounted(() => {
 .bv-pg-tabs {
   display: inline-flex;
   gap: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
 }
 
 .bv-pg-tab {
@@ -1819,6 +1673,8 @@ onMounted(() => {
   font-weight: 500;
   cursor: pointer;
   margin-right: -1px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .bv-pg-tab.active {
@@ -1853,13 +1709,16 @@ onMounted(() => {
 
 .bv-pg-sizes {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
   color: var(--vp-c-text-3);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   letter-spacing: normal;
+  white-space: nowrap;
 }
 
 .bv-pg-size-arrow {
@@ -1907,7 +1766,7 @@ textarea.bv-pg-code {
 
 .bv-pg-monaco {
   width: 100%;
-  min-height: 220px;
+  min-height: 0;
   flex: 1 1 auto;
   border: 1px solid var(--vp-c-divider);
   border-radius: 8px;
@@ -1915,53 +1774,16 @@ textarea.bv-pg-code {
 }
 
 .bv-pg-input-editor {
-  min-height: 320px;
-}
-
-.bv-pg-diff-editor {
-  min-height: 260px;
-}
-
-/* diff 两列标注：左原生、右 VM，与 DiffEditor 左右面板等宽对齐 */
-.bv-pg-diff-labels {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0;
-  border: 1px solid var(--vp-c-divider);
-  border-bottom: 0;
-  border-radius: 8px 8px 0 0;
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.bv-pg-diff-label {
-  padding: 6px 12px;
-  background: var(--vp-c-bg-alt);
-  color: var(--vp-c-text-2);
-}
-.bv-pg-diff-label + .bv-pg-diff-label {
-  border-left: 1px solid var(--vp-c-divider);
-}
-.bv-pg-diff-label-native {
-  color: var(--vp-c-text-1);
-}
-.bv-pg-diff-label-vm {
-  color: var(--vp-c-brand-1);
-}
-/* 标注条与编辑器拼接成一体：编辑器上沿去掉圆角 */
-.bv-pg-diff-labels + .bv-pg-diff-editor {
-  border-radius: 0 0 8px 8px;
+  min-height: 0;
 }
 
 .bv-pg-output-editor {
-  min-height: 240px;
+  min-height: 0;
 }
 
 .bv-pg-code-wrap {
   flex: 1;
-  min-height: 200px;
-  max-height: 420px;
+  min-height: 0;
   overflow: auto;
 }
 
@@ -1973,10 +1795,13 @@ textarea.bv-pg-code {
 }
 
 .bv-pg-console {
-  max-height: 260px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow: auto;
   resize: none;
   white-space: pre;
+  margin: 0;
 }
 
 .bv-pg-error {
@@ -2080,44 +1905,17 @@ textarea.bv-pg-code {
   color: var(--vp-c-danger-1);
 }
 
-/* 分割条：输入与输出面板之间的可拖拽条 */
-.bv-pg-splitter {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  cursor: ew-resize;
-  z-index: 10;
-  background: transparent;
-}
-
-.bv-pg-splitter.dragging {
-  background: var(--vp-c-brand-1);
-  opacity: 0.6;
-}
-
-.bv-pg-splitter:hover {
-  background: var(--vp-c-divider);
-}
-
-/* 响应式：窄屏时上下堆叠，隐藏分割条 */
-@media (max-width: 900px) {
+/* 响应式：窄屏时三栏依次上下堆叠 */
+@media (max-width: 1100px) {
   .bv-pg-main {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .bv-pg-pane-input,
-  .bv-pg-pane-output,
-  .bv-pg-pane-console {
-    flex: none;
-    width: 100%;
-    min-width: unset;
-    max-width: none;
+  .bv-pg-config {
+    max-height: none;
   }
-  .bv-pg-pane-console {
-    margin-top: 12px;
-  }
-  .bv-pg-splitter {
-    display: none;
+  .bv-pg-code-column,
+  .bv-pg-result-column {
+    min-height: 520px;
   }
 }
 </style>

@@ -45,6 +45,8 @@ interface Emits {
 }
 
 const props = defineProps<{
+  /** 纵向布局：作为三栏 playground 的左栏时，控件竖直堆叠。 */
+  vertical?: boolean;
   labels: Labels;
   seed: number;
   functionName: string;
@@ -73,7 +75,7 @@ const selectedExampleLabel = computed(
 </script>
 
 <template>
-  <div class="bv-pg-toolbar">
+  <div class="bv-pg-toolbar" :class="{ 'is-vertical': vertical }">
     <div class="bv-pg-params">
       <label class="bv-pg-field">
         <span>{{ labels.example }}</span>
@@ -373,5 +375,38 @@ const selectedExampleLabel = computed(
 .bv-pg-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+/* 纵向布局：作为 playground 左栏时控件竖直堆叠，占满栏宽。 */
+.bv-pg-toolbar.is-vertical {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  margin-bottom: 0;
+}
+
+.bv-pg-toolbar.is-vertical .bv-pg-params {
+  flex-direction: column;
+  align-items: stretch;
+  flex: none;
+}
+
+.bv-pg-toolbar.is-vertical .bv-pg-field,
+.bv-pg-toolbar.is-vertical .bv-pg-check {
+  display: flex;
+  justify-content: space-between;
+}
+
+.bv-pg-toolbar.is-vertical .bv-pg-field input,
+.bv-pg-toolbar.is-vertical .bv-pg-field select {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.bv-pg-toolbar.is-vertical .bv-pg-actions {
+  margin-left: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
 }
 </style>
