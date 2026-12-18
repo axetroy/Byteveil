@@ -16,7 +16,6 @@ import inlineRuntimeSource from "./runtime-inline.js?raw";
 // 不在面板里现算，也不写死「87 KB」这类会过期的常数。
 import runtimeStats from "./runtime-inline.json";
 import { formatBytes } from "./format-bytes";
-import { foldInlineRuntime } from "./fold-inline-runtime";
 import { computeSizeBreakdown, type SizePart } from "./size-breakdown";
 
 interface DiagnosticLike {
@@ -63,11 +62,6 @@ const labels = computed(() =>
         compression: "压缩字节码",
         constantPool: "常量池扰动",
         inlineRuntime: "内嵌运行时",
-        expandRuntime: "展开内嵌运行时",
-        foldRuntime: "折叠内嵌运行时",
-        runtimeFoldNote:
-          "内嵌运行时 {size}：VM 解释器、解码器与特性处理器，机器代码，与下面的业务代码无关。",
-        runtimeFoldHint: "仅展示层折叠；“复制产物”与“下载产物”仍是完整文本。",
         sizeBefore: "输入大小",
         sizeAfter: "输出大小",
         run: "混淆并运行",
@@ -144,12 +138,6 @@ const labels = computed(() =>
         compression: "Compress bytecode",
         constantPool: "Shuffle constant pool",
         inlineRuntime: "Inline runtime",
-        expandRuntime: "Expand inline runtime",
-        foldRuntime: "Fold inline runtime",
-        runtimeFoldNote:
-          "Inline runtime {size}: VM interpreter, decoder and feature handlers — machine code, unrelated to the business code below.",
-        runtimeFoldHint:
-          "Display-only fold; copy and download still give the full text.",
         sizeBefore: "Input size",
         sizeAfter: "Output size",
         run: "Obfuscate & Run",
@@ -557,9 +545,6 @@ const outputSize = computed(() =>
 const displayedSourceSize = computed(() =>
   output.value ? compiledSourceSize.value : sourceSize.value,
 );
-/** 输出面板里是否展开内嵌运行时原文；默认折叠，见 {@link foldInlineRuntime}。 */
-const showInlineRuntimeSource = ref(false);
-
 /** 将产物代码中嵌入的 base64 字节码解码为 Uint8Array，避免重新编译源码。 */
 function decodeBase64FromProduct(code: string): Uint8Array | null {
   const match = code.match(/createRuntime\("([A-Za-z0-9+/=]+)"/);
@@ -1009,29 +994,15 @@ function renderStack(frames: StackFrame[]): string {
   return lines.join("\n") || "(no frames)";
 }
 
-/** 折叠后的产物（未内嵌运行时则与原文相同），见 fold-inline-runtime.ts。 */
-const outputFolded = computed(() =>
-  foldInlineRuntime(output.value, {
-    note: t.value.runtimeFoldNote,
-    hint: t.value.runtimeFoldHint,
-  }),
-);
-
-/** 当前产物是否真的内嵌了运行时（决定是否显示折叠开关）。 */
-const hasInlineRuntime = computed(() => outputFolded.value !== output.value);
-/** 体积分解的计量口径：折叠只改展示；未内嵌时运行时不在产物里。复制时一并带上。 */
+/** 体积分解的计量口径：内嵌运行时时算上运行时体积；未内嵌时不包含。 */
 const sizeNote = computed(() => {
-  const template = hasInlineRuntime.value
+  const template = inlineRuntime.value
     ? t.value.sizeNoteInline
     : t.value.sizeNoteExternal;
   return template
     .replace("{size}", formatBytes(runtimeStats.bytes))
     .replace("{gzip}", formatBytes(runtimeStats.gzipBytes));
 });
-/** 编辑器与只读展示使用的文本；始终从 `output` 派生，不反向写回。 */
-const outputDisplay = computed(() =>
-  showInlineRuntimeSource.value ? output.value : outputFolded.value,
-);
 
 async function copyOutput(): Promise<void> {
   let text: string;
@@ -1256,13 +1227,13 @@ async function ensureOutputEditor() {
   await nextTick();
   if (!outputEditorEl.value) return;
   if (outputEditor) {
-    outputEditor.setValue(outputDisplay.value);
+    outputEditor.setValue(output.value);
     return;
   }
   const m = await loadMonaco();
   if (!outputEditorEl.value) return;
   outputEditor = m.editor.create(outputEditorEl.value, {
-    value: outputDisplay.value,
+    value: output.value,
     language: "javascript",
     readOnly: true,
     theme: monacoTheme.value,
@@ -1283,11 +1254,6 @@ watch(output, () => {
     return;
   }
   void ensureOutputEditor();
-});
-
-// 折叠 / 展开只换展示文本，不碰 `output`（复制与下载始终取原文）。
-watch(outputDisplay, () => {
-  if (outputEditor) outputEditor.setValue(outputDisplay.value);
 });
 
 watch(activeTab, (tab) => {
@@ -1436,16 +1402,7 @@ onMounted(() => {
                 {{ t.size }}
               </button>
             </div>
-            <button
-              v-if="activeTab === 'output' && hasInlineRuntime"
-              type="button"
-              class="bv-pg-fold"
-              :aria-pressed="showInlineRuntimeSource"
-              @click="showInlineRuntimeSource = !showInlineRuntimeSource"
-            >
-              {{ showInlineRuntimeSource ? t.foldRuntime : t.expandRuntime }}
-            </button>
-            <span class="bv-pg-sizes" :title="t.sizeAfter">
+            <span class="bv-pg-sizes">
               {{ output ? formatBytes(outputSize) : "—" }}
             </span>
           </header>
@@ -1656,29 +1613,6 @@ onMounted(() => {
   color: var(--vp-c-brand-1);
   border-color: var(--vp-c-divider);
   border-bottom-color: var(--vp-c-bg-alt);
-}
-
-.bv-pg-fold {
-  margin-left: auto;
-  padding: 2px 8px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--vp-c-text-2);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: normal;
-  cursor: pointer;
-}
-
-.bv-pg-fold:hover {
-  border-color: var(--vp-c-brand-1);
-  color: var(--vp-c-brand-1);
-}
-
-.bv-pg-fold[aria-pressed="true"] {
-  border-color: var(--vp-c-brand-1);
-  color: var(--vp-c-brand-1);
 }
 
 .bv-pg-sizes {
