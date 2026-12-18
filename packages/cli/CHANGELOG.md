@@ -1,5 +1,54 @@
 # byteveil
 
+## 0.5.1
+
+### Patch Changes
+
+- 98f6ce9: 优化宿主绑定桥接 `__bv_bridge` 的生成模板，降低访问器每次读写的运行时开销：
+
+  - 没有 TDZ 的绑定改为生成精简版 accessor：getter 直接返回 `read()` 结果，setter 只调用一次合并了可达性读取与写入的 `write` 回调，不再先 `read()` 再 `write()` 调用两次回调。
+  - ESM 严格输出下 setter 直接赋值，省去多余的预读；`iife` / `script` 等非严格输出仍用 `void` 预读，保持“产物被搬出声明作用域时不会静默创建全局属性”的语义。
+  - 有 TDZ 的模块体虚拟化路径保持原有哨兵检查与 const 写入抛错行为不变。
+  - 简化 `seed` 非 0 时的键名解码：单层 `for` + `parseInt` 取代手写十六进制内层循环，掩码基数预计算为 `seed & 255`；所有绑定名均为不透明标识符时省略整个解码分支。
+
+- 4f495f7: 常量池字符串默认按种子异或编码，避免产物中出现明文变量名、字符串字面量与函数名。
+
+  启用 `obfuscation` 选项后，字节码常量池中的字符串会按种子异或编码（seed 与 opcode 随机化共享同一份，容器头部已下发）。解码在运行时 `decode` 端自动完成，对调用方透明。未启用 `obfuscation` 时产物不变，与既有行为向后兼容。
+
+  同时移除产物中的 `@virtualize` / `@virtualize-file` 指令注释，避免泄露哪些函数/模块被选中虚拟化。
+
+- 18c06c0: 优化 IR 中端对死代码的消除，减少不可达分支进入字节码与常量池：
+
+  - 修复 `null` 作为原始值参与比较时被误判为对象而无法折叠的问题（如 `1 == null`、`x ?? y`）。
+  - 常量传播阶段基于块入口事实折叠常量条件分支，删除不会再执行的分支及其副作用字节码。
+  - 构建阶段对字面量条件（逻辑运算 / 三元表达式）只编译被选中的分支。
+  - 只保留从目标函数沿闭包引用可达的嵌套函数进入函数表，并跳过无引用的函数声明闭包创建。
+  - 修复短跳转升格可能改写相邻指令字节、以及同目标分支化简后未消费条件值的栈平衡问题。
+
+- 9a0d9ab: 修复 `for` 循环回边融合中属性上界比较的操作数读取顺序错误
+
+  - 当循环条件形如 `i > box.limit`、`i >= box.limit`、`i === box.limit` 等时，融合后的 `INC_CMP_*_LOCAL_PROP` 指令按 `[slot][对象槽][键下标]` 正确读取操作数，不再误把槽位当常量下标或抛出 TDZ `ReferenceError`。
+  - 补充融合指令、`yield*` 委托状态机、特性处理器与运行时边界的单元测试，覆盖率门禁提升至 85%。
+
+- adb56c8: 修复产物中全局读写与 sloppy 函数 this 的 receiver 语义。
+
+  产物以 `Object.create(globalThis)` 作为 VM 全局对象：桥接绑定是它的自有属性，其它全局名沿原型链落到真正的全局对象。此前只修复了全局读取，写入与 sloppy 函数的 this 仍拿派生对象当 receiver。浏览器里 `location = ...` 等原生 setter 会抛 `Illegal invocation`；脚本模式下 sloppy 函数的 `this === globalThis` 也为假。现在读取、写入与 this 绑定统一按属性所有者选择 receiver：自有属性用 globals 本身（读写自洽，不污染 globalThis），原型链属性（如 `window` / `location`）用真正的全局对象，行为与原生一致。
+
+- 0687e4f: 开启 `obfuscation`（或提供 `seed`）时对宿主绑定与桥接做不可静态还原的保护：
+
+  - 新增模块作用域树分析，把候选虚拟化函数实际引用到的模块顶层绑定替换为不透明标识符，引用同步改写，让产物源码中不再出现被保护函数用到的原始私有变量名；未被目标引用的全局变量与未编译函数保持原名；导出/导入的公开契约通过 `export { 不透明名 as 原名 }`、`import { 原名 as 不透明名 }` 保留。
+  - 桥接键名：已重命名的 `_$xxxx` 不透明绑定直接用作键名（最短且非原始名）；其余绑定名使用与常量池相同的种子异或掩码，编码为可打印 ASCII 的紧凑十六进制（ASCII 每码元 2 位，Unicode 每码元 4 位）并在辅助函数内解码，不再出现长串或 `\uXXXX` 转义；错误消息不拼接明文键名。
+  - 绑定仍是活访问器，读写、TDZ、const 写入与导出命名语义不变；`seed` 为 0 时保持原有明文输出。
+  - 整模块虚拟化生成的内部辅助名（`__bv_init`、`__bv_tdz` 等）在非 0 `seed` 下同样改用不透明标识符，桥接行不再出现 `\uXXXX` 转义串。
+
+- Updated dependencies [98f6ce9]
+- Updated dependencies [4f495f7]
+- Updated dependencies [18c06c0]
+- Updated dependencies [9a0d9ab]
+- Updated dependencies [adb56c8]
+- Updated dependencies [0687e4f]
+  - @byteveil/core@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes
