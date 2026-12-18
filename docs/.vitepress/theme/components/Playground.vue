@@ -68,9 +68,8 @@ const labels = computed(() =>
         runtimeFoldNote:
           "内嵌运行时 {size}：VM 解释器、解码器与特性处理器，机器代码，与下面的业务代码无关。",
         runtimeFoldHint: "仅展示层折叠；“复制产物”与“下载产物”仍是完整文本。",
-        sizeBefore: "编译前",
-        sizeAfter: "编译后",
-        sizeDelta: "相对编译前大小",
+        sizeBefore: "输入大小",
+        sizeAfter: "输出大小",
         run: "混淆并运行",
         running: "运行中…",
         copy: "复制产物",
@@ -151,9 +150,8 @@ const labels = computed(() =>
           "Inline runtime {size}: VM interpreter, decoder and feature handlers — machine code, unrelated to the business code below.",
         runtimeFoldHint:
           "Display-only fold; copy and download still give the full text.",
-        sizeBefore: "Before",
-        sizeAfter: "After",
-        sizeDelta: "relative to source size",
+        sizeBefore: "Input size",
+        sizeAfter: "Output size",
         run: "Obfuscate & Run",
         running: "Running…",
         copy: "Copy output",
@@ -559,10 +557,6 @@ const outputSize = computed(() =>
 const displayedSourceSize = computed(() =>
   output.value ? compiledSourceSize.value : sourceSize.value,
 );
-const sizeDifference = computed(() =>
-  output.value ? outputSize.value - displayedSourceSize.value : null,
-);
-
 /** 输出面板里是否展开内嵌运行时原文；默认折叠，见 {@link foldInlineRuntime}。 */
 const showInlineRuntimeSource = ref(false);
 
@@ -578,22 +572,6 @@ function decodeBase64FromProduct(code: string): Uint8Array | null {
   }
   return bytes;
 }
-
-const sizeDeltaLabel = computed(() => {
-  const difference = sizeDifference.value;
-  if (difference === null || displayedSourceSize.value === 0) return "";
-  const sign = difference > 0 ? "+" : difference < 0 ? "-" : "";
-  const ratio = outputSize.value / compiledSourceSize.value;
-  return `${sign}${formatBytes(Math.abs(difference))} (${ratio.toFixed(2)}×)`;
-});
-
-const sizeDeltaClass = computed(() => {
-  const difference = sizeDifference.value;
-  if (difference === null) return "";
-  if (difference > 0) return "is-larger";
-  if (difference < 0) return "is-smaller";
-  return "is-equal";
-});
 
 /** 把运行时值转成可读文本；字符串保持原样，其余尽量 JSON 化。 */
 function formatValue(value: unknown): string {
@@ -1406,7 +1384,12 @@ onMounted(() => {
       <!-- 中栏：上面源码，下面编译后的代码 -->
       <div class="bv-pg-code-column">
         <section class="bv-pg-pane bv-pg-pane-input">
-          <header>{{ t.input }}</header>
+          <header>
+            {{ t.input }}
+            <span class="bv-pg-sizes" :title="t.sizeBefore">{{
+              formatBytes(displayedSourceSize)
+            }}</span>
+          </header>
           <div
             ref="inputEditorEl"
             class="bv-pg-monaco bv-pg-input-editor"
@@ -1462,22 +1445,8 @@ onMounted(() => {
             >
               {{ showInlineRuntimeSource ? t.foldRuntime : t.expandRuntime }}
             </button>
-            <span class="bv-pg-sizes" :title="t.sizeDelta">
-              <span
-                >{{ t.sizeBefore }} {{ formatBytes(displayedSourceSize) }}</span
-              >
-              <span class="bv-pg-size-arrow" aria-hidden="true">→</span>
-              <span>
-                {{ t.sizeAfter }}
-                {{ output ? formatBytes(outputSize) : "—" }}
-              </span>
-              <span
-                v-if="sizeDifference !== null"
-                class="bv-pg-delta"
-                :class="sizeDeltaClass"
-              >
-                {{ sizeDeltaLabel }}
-              </span>
+            <span class="bv-pg-sizes" :title="t.sizeAfter">
+              {{ output ? formatBytes(outputSize) : "—" }}
             </span>
           </header>
           <div class="bv-pg-code-wrap">
@@ -1719,30 +1688,6 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
   letter-spacing: normal;
   white-space: nowrap;
-}
-
-.bv-pg-size-arrow {
-  color: var(--vp-c-text-3);
-}
-
-.bv-pg-delta {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--vp-c-bg-soft);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.bv-pg-delta.is-larger {
-  color: var(--vp-c-warning-1);
-}
-
-.bv-pg-delta.is-smaller {
-  color: var(--vp-c-brand-1);
-}
-
-.bv-pg-delta.is-equal {
-  color: var(--vp-c-text-3);
 }
 
 .bv-pg-code {
