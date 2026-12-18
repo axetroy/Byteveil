@@ -62,7 +62,7 @@ Webpack 插件会自动注册 `@byteveil/plugin/loader`，在模块进入依赖�
 
 1. 先看文件是否命中显式配置的 `include`。命中后如何虚拟化由 `includeMode` 决定：
    - `"whole-file"`（默认）：整个文件虚拟化，不需要写任何注释。适合「一整类文件全部保护」。
-   - `"annotated"`：文件进入编译，但只虚拟化带 `/* @virtualize */` 的函数，其余保持原生。适合「按目录/扩展名圈定范围，再逐个标注」（例如 Vue / React 等框架文件配 `include: [/\.vue$/]`）。
+   - `"annotated"`：文件进入编译，但只虚拟化带 `/* @virtualize */` 的函数，其余保持原生。适合「按目录/扩展名圈定范围，再逐个标注」。⚠️ 依赖注释在转译后仍然存在，见下方「框架变体文件」与「注意」里的注释剥离说明。
 2. 没有命中文件时，看文件内的标注：
    - `/* @virtualize-file */`：整个文件虚拟化，默认只对 `.js` / `.mjs` 生效（`node_modules` 仍被排除）。
    - `/* @virtualize */`：只虚拟化紧邻该注释的函数，其余函数保持原生。
@@ -78,6 +78,43 @@ byteveilPlugin({
 ```
 
 匹配前会剥离查询串，因此 Vite 的 `?v=` / `?t=` / `?import` 仍能正常处理；`?raw` / `?url` / `?worker` / `?inline` 以及 commonjs 代理（`?commonjs-proxy`）不是可编译的 JS，直接跳过。Rollup 的 `\0` 虚拟模块与资源查询模块始终不处理。运行时自身带 `/* byteveil:runtime */` 标记，插件在 `transform` 里按标记跳过，不靠安装路径推断。
+
+## 框架变体文件（TypeScript / JSX / Vue）
+
+插件在转译之后运行，拿到的是转译完成的 JS，但**模块 id 仍带原始扩展名**。默认候选只匹配 `.js` / `.mjs`，因此 `.ts` / `.tsx` / `.jsx` / `.vue` 等变体文件**不会默认处理**，必须显式配置 `include` 圈定范围：
+
+```ts
+byteveilPlugin({
+  include: [/\.vue$/], // 处理所有 Vue SFC
+  includeMode: "annotated", // 只虚拟化带 @virtualize 的函数
+});
+```
+
+选择 `includeMode` 时要考虑前置转译对注释的影响（`@virtualize` 必须存活才能生效）：
+
+| 文件                                       | 注释能否存活      | 推荐                                           |
+| ------------------------------------------ | ----------------- | ---------------------------------------------- |
+| `.ts` / `.mts` / `.cts`（esbuild 转译）    | 会剥离            | 用默认 `"whole-file"` 整文件虚拟化，不依赖注释 |
+| `.jsx` / `.tsx`（esbuild 转译）            | 会剥离            | 用默认 `"whole-file"`                          |
+| `.vue` 的 `<script setup>`（无 `lang.ts`） | 保留              | 可用 `"annotated"` 逐函数标注                  |
+| `.vue` 的 `<script setup lang="ts">`       | 会被 esbuild 剥离 | 去掉 `lang.ts`，或改用 `"whole-file"`          |
+
+覆盖常见变体的 `include` 正则：
+
+```ts
+byteveilPlugin({
+  // .js / .mjs / .cjs / .ts / .mts / .cts / .jsx / .tsx
+  include: [/\.[cm]?[jt]sx?$/],
+  // .vue 需单独一条（上面的正则不含字母 v）
+  // include: [/\.[cm]?[jt]sx?$/, /\.vue$/],
+});
+```
+
+`filePathOf` 在匹配前剥离查询串，因此 `.vue?vue&type=script&setup=true&lang.ts` 这类 SFC 子块 id 会按 `.vue` 匹配；`?v=` / `?t=` 等缓存参数同样不影响。但注意 `.cjs`（CommonJS）即便被选中，产物仍按 `format: "module"` 输出 ESM，需确保前置转译已转成 ESM。
+
+Vue SFC 需要配合 `@vitejs/plugin-vue` 使用：插件负责把 `.vue` 编译成 JS，Byteveil 插件（后置）再对编译产物做虚拟化。注意 `@vitejs/plugin-vue` 会把 script 块 id 变成 `App.vue?vue&type=script&setup=true&lang.ts` 这类查询串；匹配前剥离查询串的逻辑保证 `include: [/\.vue$/]` 仍能命中。
+
+如果整文件虚拟化遇到与框架编译产物的桥接冲突（例如 `_sfc_main` 这类由框架注入的顶层绑定），改用 `"annotated"` 只虚拟化标注函数即可绕开。
 
 ## 虚拟化范围
 
@@ -147,7 +184,7 @@ export function helper(value) {
 - 只支持 `format: "module"`（默认），传入 `"iife"` 会直接报错：打包器需要保留顶层 `import` / `export`。
 - 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
 - 编译诊断会转成打包器 warning（`BYV101` 回退原生、`BYV102` 无候选），不会被静默丢弃；编译失败的错误信息包含模块路径。
-- 插件在转译之后运行。如果前置转译器（如 babel、ts-loader 或 esbuild 配置）剥离了注释，`@virtualize-file` 和 `@virtualize` 都会丢失，文件会被跳过。请让前置转译保留注释，或改用显式 `include`（必要时配合 `functionName` / `moduleBody`）。
+- 插件在转译之后运行。如果前置转译器（如 babel、ts-loader 或 esbuild 配置）剥离了注释，`@virtualize-file` 和 `@virtualize` 都会丢失，annotated 模式会被跳过。请让前置转译保留注释，或改用默认 `"whole-file"` 的 `include`（必要时配合 `functionName`）。TypeScript / JSX / Vue 等变体文件的具体选择见上方「框架变体文件」。
 - 被标注函数引用模块顶层绑定时，插件生成 getter / setter 桥接（`hostBindings`，默认 `"bridge"`）。因此产物必须与这些声明留在同一模块作用域，拆 chunk 或提升声明会让桥接失效。引用外层函数里的局部变量时无法桥接，构建直接失败（`BYV108`；`fallback: "native"` 时保留原生）。
 - 已由插件改写过的模块会被识别并跳过，重复注册插件也不会二次虚拟化。
 - 模块若自带 `createRuntime` 绑定，插件无法注入运行时并会直接报错，请改名后再接入。

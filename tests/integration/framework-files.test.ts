@@ -138,6 +138,20 @@ console.log(JSON.stringify({ sum: sumTo(100) }));`;
     await expectVirtualized(bundle);
   });
 
+  it("TypeScript ESM (.mts)：include 命中后整文件虚拟化", async () => {
+    const src = `function sumTo(n: number): number {
+  let total = 0;
+  ${SUM_BODY}
+  return total;
+}
+console.log(JSON.stringify({ sum: sumTo(100) }));`;
+    const { dir, entry } = await makeProject("mts", "main.mts", src);
+    const bundle = await buildEntry(dir, entry, [
+      byteveilPlugin({ seed: SEED, include: [/\.mts$/], fallback: "error" }),
+    ]);
+    await expectVirtualized(bundle);
+  });
+
   it("JSX (.jsx)：include 命中后整文件虚拟化", async () => {
     const src = `function h(tag, props, ...children) { return { tag, props, children }; }
 function sumTo(n) {

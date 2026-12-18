@@ -74,6 +74,10 @@ module.exports = {
 | `fallback`         | Fallback strategy for unsupported syntax: `"native"` / `"error"` | `"native"`           |
 | `seed`             | Opcode randomization seed for reproducible builds                | random               |
 
+## Framework files (TS / JSX / Vue)
+
+Variant extensions (`.ts`, `.tsx`, `.jsx`, `.vue`) are **not** default candidates — configure `include` to select them. Because transpilers may strip `/* @virtualize */` comments, use the default `includeMode: "whole-file"` for TS/JSX/TSX, and `includeMode: "annotated"` for Vue `<script setup>` without `lang.ts`. Vue SFCs require `@vitejs/plugin-vue` to run before the Byteveil plugin. See the [plugin guide](./guide/plugin.md#框架变体文件typescript--jsx--vue) for details.
+
 ## More
 
 - [Root README](../../README.md): quick start and CLI usage

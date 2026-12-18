@@ -365,9 +365,41 @@ describe("byteveil 插件：模块匹配", () => {
     }
   });
 
-  it("默认不处理 .cjs / .ts", () => {
-    expect(byteveilPlugin().transform(VIRTUALIZE, "/src/a.cjs")).toBeNull();
-    expect(byteveilPlugin().transform(VIRTUALIZE, "/src/a.ts")).toBeNull();
+  it("默认只匹配 .js / .mjs，变体扩展名不处理", () => {
+    for (const id of [
+      "/src/a.cjs",
+      "/src/a.ts",
+      "/src/a.mts",
+      "/src/a.cts",
+      "/src/a.jsx",
+      "/src/a.tsx",
+      "/src/a.vue",
+      "/src/a.svelte",
+      "/src/a.astro",
+    ]) {
+      expect(byteveilPlugin().transform(VIRTUALIZE, id)).toBeNull();
+    }
+    expect(byteveilPlugin().transform(VIRTUALIZE, "/src/a.js")).not.toBeNull();
+    expect(byteveilPlugin().transform(VIRTUALIZE, "/src/a.mjs")).not.toBeNull();
+  });
+
+  it("宽泛 include 覆盖 JS/TS 全部变体扩展名", () => {
+    const plugin = byteveilPlugin({ include: [/\.[cm]?[jt]sx?$/] });
+    for (const id of [
+      "/src/a.js",
+      "/src/a.mjs",
+      "/src/a.cjs",
+      "/src/a.ts",
+      "/src/a.mts",
+      "/src/a.cts",
+      "/src/a.jsx",
+      "/src/a.tsx",
+    ]) {
+      expect(plugin.transform(VIRTUALIZE, id)).not.toBeNull();
+    }
+    // .vue / .svelte 等不在该正则内；查询串剥离后按扩展名判定。
+    expect(plugin.transform(VIRTUALIZE, "/src/a.vue")).toBeNull();
+    expect(plugin.transform(VIRTUALIZE, "/src/a.ts?v=1712")).not.toBeNull();
   });
 
   it("应用侧另一份运行时同样被排除", () => {
