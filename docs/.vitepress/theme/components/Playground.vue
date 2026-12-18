@@ -1004,6 +1004,18 @@ const sizeNote = computed(() => {
     .replace("{gzip}", formatBytes(runtimeStats.gzipBytes));
 });
 
+/** 输出大小相对于输入大小的倍数。 */
+const sizeRatio = computed(() => {
+  if (!outputSize.value || !displayedSourceSize.value) return 0;
+  return outputSize.value / displayedSourceSize.value;
+});
+
+/** VM 执行耗时相对于原生耗时的倍数。 */
+const timeRatio = computed(() => {
+  if (!vmTime.value || !nativeTime.value) return 0;
+  return vmTime.value / nativeTime.value;
+});
+
 async function copyOutput(): Promise<void> {
   let text: string;
   if (activeTab.value === "ir") text = irText.value || irError.value || "";
@@ -1403,7 +1415,11 @@ onMounted(() => {
               </button>
             </div>
             <span class="bv-pg-sizes">
-              {{ output ? formatBytes(outputSize) : "—" }}
+              {{
+                output
+                  ? formatBytes(outputSize) + " (" + sizeRatio.toFixed(2) + "×)"
+                  : "—"
+              }}
             </span>
           </header>
           <div class="bv-pg-code-wrap">
@@ -1482,7 +1498,9 @@ onMounted(() => {
         <section class="bv-pg-pane bv-pg-pane-vm">
           <header>
             {{ t.diffVm }}
-            <span class="bv-pg-times">{{ vmTime.toFixed(2) }} ms</span>
+            <span class="bv-pg-times"
+              >{{ vmTime.toFixed(2) }} ms ({{ timeRatio.toFixed(2) }})×</span
+            >
           </header>
           <pre
             class="bv-pg-code bv-pg-console"
