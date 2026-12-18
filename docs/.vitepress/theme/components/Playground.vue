@@ -1569,9 +1569,11 @@ onMounted(() => {
 .bv-pg-main {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr) minmax(0, 1fr);
+  /* 行高固定：IR / 字节码等长文本面板在自身内部滚动，不撑开整行，
+     否则切到长内容标签时输入面板会跟着被动变高。 */
+  grid-auto-rows: 640px;
   gap: 12px;
   margin-top: 12px;
-  min-height: 600px;
 }
 
 .bv-pg-config {
@@ -1579,6 +1581,7 @@ onMounted(() => {
   border-radius: 8px;
   background: var(--vp-c-bg);
   padding: 12px;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -1588,11 +1591,13 @@ onMounted(() => {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .bv-pg-code-column > .bv-pg-pane,
 .bv-pg-result-column > .bv-pg-pane {
-  flex: 1 1 50%;
+  flex: 1 1 0;
   min-height: 0;
 }
 
@@ -1735,6 +1740,8 @@ textarea.bv-pg-code {
 }
 
 .bv-pg-output {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: none;
   overflow: auto;
   resize: none;
@@ -1856,9 +1863,11 @@ textarea.bv-pg-code {
 @media (max-width: 1100px) {
   .bv-pg-main {
     grid-template-columns: minmax(0, 1fr);
+    /* 窄屏堆叠时改回自动行高，每栏用 min-height 兜底。 */
+    grid-auto-rows: auto;
   }
   .bv-pg-config {
-    max-height: none;
+    max-height: 520px;
   }
   .bv-pg-code-column,
   .bv-pg-result-column {
