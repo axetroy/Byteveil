@@ -90,6 +90,7 @@ describe("块级作用域（let / const）", () => {
       `function f() { const out = []; for (const k of [1, 2, 3]) { let x = k * 10; out.push(() => x); } return out.map((fn) => fn()).join(","); }`,
       `function f() { const out = []; for (const k in { a: 1, b: 2, c: 3 }) { let x = k; out.push(() => x); } return out.map((fn) => fn()).join(","); }`,
       `function f() { const out = []; for (let i = 0; i < 3; i++) { switch (i) { case 0: case 1: case 2: let x = i; out.push(() => x); break; } } return out.map((fn) => fn()).join(","); }`,
+      `function f() { const out = []; for (let i = 0; i < 3; i++) { class C { get() { return i; } } out.push(() => new C().get()); } return out.map((fn) => fn()).join(","); }`,
     ];
     for (const src of sources) {
       expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
