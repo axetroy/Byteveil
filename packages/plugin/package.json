@@ -1,6 +1,6 @@
 {
   "name": "@byteveil/plugin",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Byteveil build plugins for Vite / Rollup / Webpack.",
   "type": "module",
   "license": "MIT",
