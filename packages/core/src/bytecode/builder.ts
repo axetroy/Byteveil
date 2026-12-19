@@ -269,6 +269,13 @@ export class BytecodeBuilder {
     this.emitOperand(slot);
     return this;
   }
+  /** 把常量池项写入局部槽：`slot = constant`（`push-const; store-local` 的融合形式）。 */
+  storeConstLocal(slot: number, constIndex: number): this {
+    this.emit(OP.STORE_CONST_LOCAL);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
   loadGlobal(name: string): this {
     this.emit(OP.LOAD_GLOBAL);
     this.emitOperand(this.addConstant(name));

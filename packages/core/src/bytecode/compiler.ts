@@ -323,6 +323,12 @@ function emitInstruction(
     case "store-local":
       builder.storeLocal(requireSlot(slotOf, instruction.binding));
       return;
+    case "store-const-local":
+      builder.storeConstLocal(
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.value),
+      );
+      return;
     case "declare-global-var":
       builder.declareGlobalVar(instruction.name);
       return;

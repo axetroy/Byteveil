@@ -711,6 +711,16 @@ export const OP = {
    * 为两个槽位而非栈，少一次分发且中间值不入栈。
    */
   GET_PROPERTY_LOCAL_DYNAMIC: 223,
+  /**
+   * 把常量池项写入局部槽：`[op][slot][constIndex]`，把栈顶常量值写入 `slot`。
+   *
+   * 由 `push-const k; store-local a` 融合而来（`let x = 1` / `x = 5` 的固定形状）。
+   * 展开形态是 PUSH_CONST(3B) + STORE_LOCAL(3B) = 6B 两次分发，融合后 4B 一次分发。
+   *
+   * 运行时顺序与展开一致：读常量池 → 检查 slot 的 constant / fnNameBinding / tdz → 写回。
+   * const / 命名函数表达式绑定再赋值会抛 TypeError。
+   */
+  STORE_CONST_LOCAL: 256,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

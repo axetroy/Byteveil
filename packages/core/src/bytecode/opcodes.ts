@@ -42,6 +42,8 @@ export const LAYOUT_SLOT2_TARGET_I8 = 11;
 export const LAYOUT_SLOT2_CONST_TARGET = 12;
 /** 两个 u16 + 常量池下标 + i8 相对跳转。 */
 export const LAYOUT_SLOT2_CONST_TARGET_I8 = 13;
+/** 一个 u16 槽位 + 一个 u16 常量池下标（slot, const）。 */
+export const LAYOUT_SLOT_CONST = 14;
 /** 空闲编号（编号空间里未使用的槽，`isOpcode` 判否）。 */
 export const LAYOUT_INVALID = 0xffff;
 
@@ -308,6 +310,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 253 MUL_ACCUMULATE_UPVALUE_UPVALUE         */ LAYOUT_SLOT3,
   /* 254 DIV_ACCUMULATE_UPVALUE_UPVALUE         */ LAYOUT_SLOT3,
   /* 255 MOD_ACCUMULATE_UPVALUE_UPVALUE         */ LAYOUT_SLOT3,
+  /* 256 STORE_CONST_LOCAL                      */ LAYOUT_SLOT_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

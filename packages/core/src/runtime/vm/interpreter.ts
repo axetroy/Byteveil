@@ -2728,6 +2728,31 @@ function step(vm: ExecState): boolean {
           c4.initialized = true;
           break;
         }
+        case 256: {
+          // STORE_CONST_LOCAL：`slot = constant`（push-const; store-local 的融合形式）。
+          // 操作数：u16/u8 槽位 + u16/u8 常量池下标（宽度由 operandWidth 决定）。
+          // 运行时顺序与展开一致：读常量池 → 检查 slot 的 constant / fnNameBinding / tdz → 写回。
+          const slot256 = r.readOperand();
+          const constIdx256 = r.readOperand();
+          const c256 = frame.environment[slot256]!;
+          if (c256.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (c256.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (c256.tdz === true && !c256.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          c256.value = module.constants[constIdx256];
+          c256.initialized = true;
+          break;
+        }
         case 3: {
           frame.stack[frame.sp] = frame.stack[frame.sp - 1];
           frame.sp++;

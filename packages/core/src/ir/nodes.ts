@@ -103,6 +103,17 @@ export type IRInstruction =
       readonly second: BindingId;
     }
   | { readonly op: "store-local"; readonly binding: BindingId }
+  /**
+   * 把常量池项写入局部槽：`slot = constant`，栈不变。
+   *
+   * 由 `push-const k; store-local a` 融合而来（`let x = 1` / `x = 5` 的固定形状）。
+   * 运行时顺序与展开一致：读常量池 → 检查 slot 的 constant / fnNameBinding / tdz → 写回。
+   */
+  | {
+      readonly op: "store-const-local";
+      readonly binding: BindingId;
+      readonly value: Constant;
+    }
   | {
       readonly op: "load-up";
       readonly depth: number;

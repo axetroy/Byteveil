@@ -145,6 +145,28 @@ function simplifyBlock(
         continue;
       }
 
+      // `push-const k; store-local a` → `store-const-local a k`
+      //
+      // 局部变量常量初始化 / 赋值（`let x = 1`、`x = 5`）的固定形状：
+      // PUSH_CONST(3B) + STORE_LOCAL(3B) = 6B 两次分发，融合后 4B 一次分发。
+      // 运行时顺序与展开一致：读常量池 → 检查 slot 的 constant / fnNameBinding /
+      // tdz → 写回。const / 命名函数表达式绑定再赋值会抛 TypeError。
+      if (
+        current.op === "push-const" &&
+        next?.op === "store-local" &&
+        current.value !== undefined &&
+        next.binding !== undefined
+      ) {
+        output.push({
+          op: "store-const-local",
+          binding: next.binding,
+          value: current.value,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       // `push-const k; get-property` → `get-property-const k`
       if (current.op === "push-const" && next?.op === "get-property") {
         output.push({ op: "get-property-const", key: current.value });
