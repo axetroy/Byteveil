@@ -16,9 +16,9 @@ describe("逻辑指令集", () => {
   });
 
   it("指令编码长度正确", () => {
-    expect(instructionSize(OP.NOP)).toBe(1);
-    expect(instructionSize(OP.PUSH_CONST)).toBe(3);
-    expect(instructionSize(999)).toBe(-1);
+    expect(instructionSize(OP.NOP, 4, 2, 1)).toBe(1);
+    expect(instructionSize(OP.PUSH_CONST, 4, 2, 1)).toBe(3);
+    expect(instructionSize(999, 4, 2, 1)).toBe(-1);
   });
 
   it("未知编号回退为可诊断名称", () => {

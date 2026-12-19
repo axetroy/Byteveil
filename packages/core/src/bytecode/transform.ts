@@ -10,6 +10,7 @@ import {
   type BytecodeModule,
   type Constant,
   type FunctionEntry,
+  type OpcodeWidth,
 } from "./container.js";
 import {
   LAYOUT_CONST,
@@ -85,30 +86,38 @@ export function permuteConstantPool(
 
   // 回填代码中的常量 / 全局名索引。
   const code = Uint8Array.from(module.code);
+  const opcodeWidth: OpcodeWidth = module.opcodeWidth;
   let pos = 0;
   while (pos < code.length) {
-    const op = code[pos]!;
-    const size = instructionSize(op, module.targetWidth, module.operandWidth);
+    const op =
+      opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
+    const size = instructionSize(
+      op,
+      module.targetWidth,
+      module.operandWidth,
+      opcodeWidth,
+    );
     const layout = isOpcode(op) ? opcodeLayout(op) : -1;
+    const operandBase = pos + opcodeWidth;
     if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
-      const oldIndex = readOperand(code, pos + 1, module.operandWidth);
+      const oldIndex = readOperand(code, operandBase, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {
         throw new Error(
           `constant pool shuffle error: index out of range: ${oldIndex}`,
         );
       }
-      writeOperand(code, pos + 1, newIndex, module.operandWidth);
+      writeOperand(code, operandBase, newIndex, module.operandWidth);
     } else if (op === OP.DECLARE_GLOBAL_LEXICAL) {
       // 第一个操作数是名字索引（第二个是槽位，不参与常量池）。
-      const oldIndex = readOperand(code, pos + 1, module.operandWidth);
+      const oldIndex = readOperand(code, operandBase, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {
         throw new Error(
           `constant pool shuffle error: index out of range: ${oldIndex}`,
         );
       }
-      writeOperand(code, pos + 1, newIndex, module.operandWidth);
+      writeOperand(code, operandBase, newIndex, module.operandWidth);
     }
     pos += size;
   }
@@ -132,11 +141,18 @@ export function permuteConstantPool(
 export function collectUsedOpcodes(module: BytecodeModule): Set<number> {
   const used = new Set<number>();
   const code = module.code;
+  const opcodeWidth: OpcodeWidth = module.opcodeWidth;
   let pos = 0;
   while (pos < code.length) {
-    const op = code[pos]!;
+    const op =
+      opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
     used.add(op);
-    pos += instructionSize(op, module.targetWidth, module.operandWidth);
+    pos += instructionSize(
+      op,
+      module.targetWidth,
+      module.operandWidth,
+      opcodeWidth,
+    );
   }
   return used;
 }

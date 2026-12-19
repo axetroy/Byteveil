@@ -39,7 +39,7 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
     // 两个都会越过 i8 范围的短跳转：第一个是普通跳转，第二个是带
     // opcodePos 的融合比较跳转。第一个升格后必须同步平移第二个的
     // opcodePos，否则第二个升格时会把长 opcode 写回已错位的位置。
-    const b = new BytecodeBuilder(2, 1);
+    const b = new BytecodeBuilder(2, 1, 1);
     b.beginFunction({ localCount: 4 });
     b.jumpShort("far");
     b.cmpLocalPropShort(

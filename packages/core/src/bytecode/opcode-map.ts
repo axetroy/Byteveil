@@ -11,7 +11,7 @@ import { OPCODE_COUNT } from "./opcodes.js";
 export interface OpcodeMap {
   /** 逻辑编号 → 物理字节（长度 = OPCODE_COUNT）。 */
   readonly logicalToPhysical: number[];
-  /** 物理字节 → 逻辑编号（长度 256，未用为 -1）。 */
+  /** 物理字节 → 逻辑编号（长度 65536，未用为 -1）。 */
   readonly physicalToLogical: number[];
 }
 
@@ -44,8 +44,8 @@ export function createOpcodeMap(
   if (cached) return cached;
 
   const rng = mulberry32(seed);
-  // 0..255 的池，部分 Fisher–Yates 洗牌后取前 count 个作为物理字节。
-  const pool = Array.from({ length: 256 }, (_, i) => i);
+  // 0..65535 的池，部分 Fisher–Yates 洗牌后取前 count 个作为物理字节。
+  const pool = Array.from({ length: 65536 }, (_, i) => i);
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     const tmp = pool[i]!;
@@ -54,7 +54,7 @@ export function createOpcodeMap(
   }
 
   const logicalToPhysical = pool.slice(0, count);
-  const physicalToLogical = new Array<number>(256).fill(-1);
+  const physicalToLogical = new Array<number>(65536).fill(-1);
   logicalToPhysical.forEach((physical, logical) => {
     physicalToLogical[physical] = logical;
   });

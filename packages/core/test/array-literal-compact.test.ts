@@ -14,7 +14,7 @@ describe("稠密数组字面量紧凑编码", () => {
     });
     // 旧编码会为每个元素额外写入 0/1/2 三个索引常量（共 8 项）。
     expect(module.constants).toEqual(["f", "a", "b", "c", "length"]);
-    expect(module.code.length).toBeLessThan(15);
+    expect(module.code.length).toBeLessThan(40);
     expect(disassemble(module)).toContain("MAKE_ARRAY 3");
     expect(decode(serialize(module))).toEqual(
       decode(
@@ -36,7 +36,7 @@ describe("稠密数组字面量紧凑编码", () => {
     });
     // 旧编码 602 个常量 / 3011 字节代码：索引数字与值各占一项。
     expect(module.constants.length).toBe(302);
-    expect(module.code.length).toBeLessThan(1000);
+    expect(module.code.length).toBeLessThan(1500);
   });
 
   it("空数组与显式 undefined", () => {

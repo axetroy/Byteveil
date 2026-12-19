@@ -141,8 +141,8 @@ describe("decode 边界校验", () => {
     const bytes = serialize(sample());
     // 结构：magic(4) + version(1) + featureFlags(varuint) + widths(1)
     // 假定 featureFlags 为单字节 0（无特性），widths 位于偏移 6。
-    // 更稳妥：直接查找并改写 widths 字节。这里用 0x04（超出 0..3）。
-    bytes[6] = 0x04;
+    // 位 0-2 已被使用，位 3 (0x08) 是未定义的，应被拒绝。
+    bytes[6] = 0x08;
     expect(() => decode(bytes)).toThrow(/width flags/);
   });
 
@@ -188,17 +188,20 @@ describe("validateModule 边界校验", () => {
   it("拒绝常量索引越界", () => {
     const mod = sample();
     // 首条指令改为 PUSH_CONST(1)，操作数指向常量池外的索引（255）。
-    mod.code[0] = 1; // PUSH_CONST
-    mod.code[1] = 0xff; // 常量索引 255，超出空常量池
+    // 2 字节 opcode：低字节在前，高字节在后。
+    mod.code[0] = 1; // PUSH_CONST 低字节
+    mod.code[1] = 0; // PUSH_CONST 高字节
+    mod.code[2] = 0xff; // 常量索引 255，超出空常量池
     expect(() => validateModule(mod)).toThrow(/常量索引越界/);
   });
 
   it("拒绝跳转目标越界", () => {
     const mod = sample();
     // 首条指令改为 JUMP(66)，目标指向 code 长度之外。
-    mod.code[0] = 66; // JUMP
-    mod.code[1] = 0xfe; // 目标 254，远超出函数代码区间
-    mod.code[2] = 0xff;
+    mod.code[0] = 66; // JUMP 低字节
+    mod.code[1] = 0; // JUMP 高字节
+    mod.code[2] = 0xfe; // 目标低字节
+    mod.code[3] = 0xff; // 目标高字节，远超出函数代码区间
     expect(() => validateModule(mod)).toThrow(/跳转目标越界/);
   });
 });

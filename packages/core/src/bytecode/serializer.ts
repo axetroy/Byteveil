@@ -11,6 +11,7 @@ import {
   type BytecodeModule,
   type Constant,
   type OperandWidth,
+  type OpcodeWidth,
   type TargetWidth,
 } from "./container.js";
 import { instructionSize } from "./opcodes.js";
@@ -184,20 +185,26 @@ function encodeCode(
   targetWidth: TargetWidth,
   operandWidth: OperandWidth,
   map?: OpcodeMap,
+  opcodeWidth: OpcodeWidth = 2,
 ): Uint8Array {
   if (!map) return code;
-  const out = new Uint8Array(code.length);
+  const out: number[] = [];
   let pos = 0;
-  let outPos = 0;
   while (pos < code.length) {
-    const op = code[pos]!;
-    const size = instructionSize(op, targetWidth, operandWidth);
+    const op =
+      opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
+    const size = instructionSize(op, targetWidth, operandWidth, opcodeWidth);
     if (size < 0) throw new Error(`serialization error: invalid opcode ${op}`);
-    out[outPos++] = map.logicalToPhysical[op]!;
-    for (let i = 1; i < size; i++) out[outPos++] = code[pos + i]!;
+    const physical = map.logicalToPhysical[op]!;
+    if (opcodeWidth === 1) {
+      out.push(physical);
+    } else {
+      out.push(physical & 0xff, (physical >>> 8) & 0xff);
+    }
+    for (let i = opcodeWidth; i < size; i++) out.push(code[pos + i]!);
     pos += size;
   }
-  return out;
+  return Uint8Array.from(out);
 }
 
 /** 序列化选项。 */
@@ -212,6 +219,7 @@ function writePayload(
   module: BytecodeModule,
   map: OpcodeMap | undefined,
   seed = 0,
+  opcodeWidth: OpcodeWidth = 2,
 ): void {
   writer.varUint(module.constants.length);
   for (const constant of module.constants)
@@ -240,7 +248,13 @@ function writePayload(
   }
 
   writer.bytes(
-    encodeCode(module.code, module.targetWidth, module.operandWidth, map),
+    encodeCode(
+      module.code,
+      module.targetWidth,
+      module.operandWidth,
+      map,
+      opcodeWidth,
+    ),
   );
 }
 
@@ -256,14 +270,17 @@ export function serialize(
   for (const byte of MAGIC) writer.u8(byte);
   writer.u8(module.version);
   writer.varUint(module.featureFlags);
-  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）。
+  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）；
+  // 位 2：opcode 宽度（0 = 1 字节，1 = 2 字节）。
   writer.u8(
-    (module.targetWidth === 2 ? 0 : 1) | (module.operandWidth === 1 ? 0 : 2),
+    (module.targetWidth === 2 ? 0 : 1) |
+      (module.operandWidth === 1 ? 0 : 2) |
+      (module.opcodeWidth === 1 ? 0 : 4),
   );
   writer.u32(module.seed >>> 0);
 
   const payloadWriter = new ByteWriter();
-  writePayload(payloadWriter, module, map, module.seed);
+  writePayload(payloadWriter, module, map, module.seed, module.opcodeWidth);
   const payload = payloadWriter.toUint8Array();
 
   // compression: 0 = 原始载荷，1 = LZSS（随后跟 u32 原始长度）。

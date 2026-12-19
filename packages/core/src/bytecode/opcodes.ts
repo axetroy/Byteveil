@@ -12,6 +12,8 @@
  * 出现任何 opcode 名字）。
  */
 
+import type { OperandWidth, OpcodeWidth, TargetWidth } from "./container.js";
+
 /** 无操作数。 */
 export const LAYOUT_NONE = 0;
 /** 一个 u16 槽位。 */
@@ -41,7 +43,7 @@ export const LAYOUT_SLOT2_CONST_TARGET = 12;
 /** 两个 u16 + 常量池下标 + i8 相对跳转。 */
 export const LAYOUT_SLOT2_CONST_TARGET_I8 = 13;
 /** 空闲编号（编号空间里未使用的槽，`isOpcode` 判否）。 */
-export const LAYOUT_INVALID = 255;
+export const LAYOUT_INVALID = 0xffff;
 
 /**
  * 逻辑编号 → 操作数形状。下标即编号，所以数组长度就是编号空间大小。
@@ -330,10 +332,11 @@ export function isOpcode(op: number): boolean {
  */
 export function instructionSize(
   op: number,
-  targetWidth: number = 4,
-  operandWidth: number = 2,
+  targetWidth: TargetWidth = 4,
+  operandWidth: OperandWidth = 2,
+  opcodeWidth: OpcodeWidth = 2,
 ): number {
-  return layoutSize(opcodeLayout(op), targetWidth, operandWidth);
+  return layoutSize(opcodeLayout(op), targetWidth, operandWidth, opcodeWidth);
 }
 
 /** 按操作数形状算编码长度；{@link LAYOUT_INVALID} 返回 -1。 */
@@ -341,33 +344,36 @@ export function layoutSize(
   layout: number,
   targetWidth: number,
   operandWidth: number,
+  opcodeWidth: OpcodeWidth = 2,
 ): number {
+  // opcode 本身占 opcodeWidth 个字节，其余按形状计算操作数长度。
+  const opcodeBytes = opcodeWidth;
   switch (layout) {
     case LAYOUT_NONE:
-      return 1;
+      return opcodeBytes;
     case LAYOUT_CTOR:
-      return 5;
+      return opcodeBytes + 4;
     case LAYOUT_TARGET:
-      return 1 + targetWidth;
+      return opcodeBytes + targetWidth;
     case LAYOUT_TARGET_I8:
-      return 2;
+      return opcodeBytes + 1;
     case LAYOUT_SLOT:
     case LAYOUT_CONST:
     case LAYOUT_NAME:
     case LAYOUT_ARGC:
-      return 1 + operandWidth;
+      return opcodeBytes + operandWidth;
     case LAYOUT_SLOT2:
-      return 1 + 2 * operandWidth;
+      return opcodeBytes + 2 * operandWidth;
     case LAYOUT_SLOT3:
-      return 1 + 3 * operandWidth;
+      return opcodeBytes + 3 * operandWidth;
     case LAYOUT_SLOT2_TARGET:
-      return 1 + 2 * operandWidth + targetWidth;
+      return opcodeBytes + 2 * operandWidth + targetWidth;
     case LAYOUT_SLOT2_TARGET_I8:
-      return 2 + 2 * operandWidth;
+      return opcodeBytes + 2 * operandWidth + 1;
     case LAYOUT_SLOT2_CONST_TARGET:
-      return 1 + 3 * operandWidth + targetWidth;
+      return opcodeBytes + 3 * operandWidth + targetWidth;
     case LAYOUT_SLOT2_CONST_TARGET_I8:
-      return 2 + 3 * operandWidth;
+      return opcodeBytes + 3 * operandWidth + 1;
     default:
       return -1;
   }

@@ -67,7 +67,7 @@ describe("静态键对象字面量的紧凑编码", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(module.code.length).toBeLessThan(50);
+    expect(module.code.length).toBeLessThan(80);
     expect(module.functions[0]!.localCount).toBeLessThan(6);
     expect(disassemble(module)).toContain("MAKE_OBJECT 10");
     for (let i = 0; i < 5; i++) expect(module.constants).not.toContain(i);
@@ -121,7 +121,7 @@ describe("计算键数据属性的紧凑写入", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(module.code.length).toBeLessThan(200);
+    expect(module.code.length).toBeLessThan(350);
     expect(module.constants).not.toContain("defineProperty");
     expect(module.constants).not.toContain("writable");
     expect(disassemble(module)).toContain("DEFINE_DATA_PROPERTY");
@@ -171,7 +171,7 @@ describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(module.code.length).toBeLessThan(300);
+    expect(module.code.length).toBeLessThan(400);
     expect(disassemble(module)).toContain("SET_FUNCTION_NAME");
     // 旧编码每个方法都会把 "String" 进常量池，新编码不应包含
     expect(module.constants).not.toContain("String");

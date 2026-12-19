@@ -2035,6 +2035,7 @@ export function pushFrame(
     fn.codeOffset + (endOverride || fn.codeLength),
   );
   reader.operandWidth = module.operandWidth;
+  reader.opcodeWidth = module.opcodeWidth;
   // frames 是裸数组（见 createBareArray）：下标写入不会被原型链拦截，且元素
   // 保持快速模式，省掉 push 带来的方法查找与字典元素退化。
   const newFrame: VMFrame = {
@@ -2657,7 +2658,7 @@ function step(vm: ExecState): boolean {
         }
         continue;
       }
-      const op = r.readU8();
+      const op = r.readOpcode();
       // 热 Opcode 内联在主循环里：省掉一次跨函数间接调用与 ctx 六个字段的
       // 写回，让 V8 能在相邻 case 之间复用寄存器。冷门与可选特性 Opcode
       // 仍走 OP_HANDLERS / featureHandlers（default 分支），保持实现单一来源。

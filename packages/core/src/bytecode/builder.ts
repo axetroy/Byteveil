@@ -12,9 +12,11 @@ import {
   type BytecodeModule,
   type Constant,
   type FunctionEntry,
+  type OpcodeWidth,
+  type OperandWidth,
+  type TargetWidth,
 } from "./container.js";
 import { OP, type Opcode } from "./isa.js";
-import type { OperandWidth, TargetWidth } from "./container.js";
 
 /** 跳转目标超出所选位宽时抛出，用于触发宽编码重建。 */
 export class JumpTargetOverflowError extends Error {
@@ -121,6 +123,7 @@ export class BytecodeBuilder {
   constructor(
     private readonly targetWidth: TargetWidth = 4,
     private readonly operandWidth: OperandWidth = 2,
+    private readonly opcodeWidth: OpcodeWidth = 2,
   ) {}
 
   /** 加入常量池（按值去重），返回常量索引。 */
@@ -187,7 +190,11 @@ export class BytecodeBuilder {
   }
 
   private emit(op: Opcode): void {
-    this.fn().code.push(op);
+    if (this.opcodeWidth === 1) {
+      this.fn().code.push(op);
+    } else {
+      this.fn().code.push(op & 0xff, (op >>> 8) & 0xff);
+    }
   }
 
   private emitOperand(value: number): void {
@@ -1083,10 +1090,18 @@ export class BytecodeBuilder {
 
   /** 把单个短跳转升格为长跳转，并平移后续位置。 */
   private widenShortJump(fn: FunctionState, fix: Fixup): void {
-    const opcodePos = fix.opcodePos ?? fix.pos - 1;
+    // opcodePos 指向短跳转 opcode 的起始字节；emitJumpShort 的 fixup 未显式
+    // 记录 opcodePos，此时需从占位符位置向前回退 opcodeWidth 字节。
+    const opcodePos = fix.opcodePos ?? fix.pos - this.opcodeWidth;
     if (fix.longOp === undefined)
       throw new Error("IR build error: short jump missing long opcode");
-    fn.code[opcodePos] = fix.longOp;
+    // 把短跳转 opcode 改写为长跳转 opcode，占 opcodeWidth 字节（低字节在前）。
+    if (this.opcodeWidth === 1) {
+      fn.code[opcodePos] = fix.longOp;
+    } else {
+      fn.code[opcodePos] = fix.longOp & 0xff;
+      fn.code[opcodePos + 1] = (fix.longOp >>> 8) & 0xff;
+    }
     // 用 targetWidth 个占位字节替换原 1 字节操作数。
     const placeholder = new Array<number>(this.targetWidth).fill(0);
     fn.code.splice(fix.pos, 1, ...placeholder);
@@ -1188,6 +1203,7 @@ export class BytecodeBuilder {
       featureFlags: 0,
       targetWidth: this.targetWidth,
       operandWidth: this.operandWidth,
+      opcodeWidth: this.opcodeWidth,
       seed: 0,
       constants: this.constants,
       functions,

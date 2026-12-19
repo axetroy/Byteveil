@@ -14,6 +14,7 @@ import {
   type ExceptionEntry,
   type FunctionEntry,
   type OperandWidth,
+  type OpcodeWidth,
   type TargetWidth,
 } from "./container.js";
 import {
@@ -79,21 +80,29 @@ function decodeCode(
   targetWidth: TargetWidth,
   operandWidth: OperandWidth,
   map?: OpcodeMap,
+  opcodeWidth: OpcodeWidth = 2,
 ): Uint8Array {
   if (!map) return code;
   const out: number[] = [];
   let pos = 0;
   while (pos < code.length) {
-    const physical = code[pos]!;
+    const physical =
+      opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
     const logical = map.physicalToLogical[physical]!;
     if (logical === undefined || logical < 0) {
       throw new BytecodeFormatError(
         `invalid physical opcode ${physical} @ ${pos}`,
       );
     }
-    const size = instructionSize(logical, targetWidth, operandWidth);
-    out.push(logical);
-    for (let i = 1; i < size; i++) out.push(code[pos + i]!);
+    const size = instructionSize(
+      logical,
+      targetWidth,
+      operandWidth,
+      opcodeWidth,
+    );
+    out.push(logical & 0xff);
+    if (opcodeWidth === 2) out.push((logical >>> 8) & 0xff);
+    for (let i = opcodeWidth; i < size; i++) out.push(code[pos + i]!);
     pos += size;
   }
   return Uint8Array.from(out);
@@ -118,13 +127,15 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
 
   const featureFlags = reader.readVarUint();
-  // 位 0：跳转宽度；位 1：操作数宽度。
+  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）；
+  // 位 2：opcode 宽度（0 = 1 字节，1 = 2 字节）。
   const widths = reader.readU8();
-  if ((widths & ~3) !== 0) {
+  if ((widths & ~7) !== 0) {
     throw new BytecodeFormatError(`unsupported width flags: ${widths}`);
   }
   const targetWidth: TargetWidth = (widths & 1) === 0 ? 2 : 4;
   const operandWidth: OperandWidth = (widths & 2) === 0 ? 1 : 2;
+  const opcodeWidth: OpcodeWidth = (widths & 4) === 0 ? 1 : 2;
   const seed = reader.readU32();
   const map: OpcodeMap | undefined =
     seed !== 0 ? createOpcodeMap(seed) : undefined;
@@ -148,12 +159,14 @@ export function decode(bytes: Uint8Array): BytecodeModule {
 
   const payloadReader = new BytecodeReader(payload, 0, payload.length);
   payloadReader.operandWidth = operandWidth;
+  payloadReader.opcodeWidth = opcodeWidth;
   const { constants, functions, exceptions, code } = decodePayload(
     payloadReader,
     targetWidth,
     operandWidth,
     map,
     seed,
+    opcodeWidth,
   );
 
   return {
@@ -161,6 +174,7 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     featureFlags,
     targetWidth,
     operandWidth,
+    opcodeWidth,
     seed,
     constants,
     functions,
@@ -176,6 +190,7 @@ function decodePayload(
   operandWidth: OperandWidth,
   map: OpcodeMap | undefined,
   seed = 0,
+  opcodeWidth: OpcodeWidth = 2,
 ): {
   constants: Constant[];
   functions: FunctionEntry[];
@@ -238,6 +253,7 @@ function decodePayload(
     targetWidth,
     operandWidth,
     map,
+    opcodeWidth,
   );
 
   return { constants, functions, exceptions, code };
@@ -249,6 +265,7 @@ function decodePayload(
  */
 export function validateModule(module: BytecodeModule): void {
   const { code, functions, constants } = module;
+  const { opcodeWidth = 2 } = module;
 
   for (const fn of functions) {
     const end = fn.codeOffset + fn.codeLength;
@@ -260,12 +277,18 @@ export function validateModule(module: BytecodeModule): void {
 
     let pos = fn.codeOffset;
     while (pos < end) {
-      const op = code[pos]!;
+      const op =
+        opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
       if (!isOpcode(op)) {
         throw new BytecodeFormatError(`invalid opcode ${op} @ ${pos}`);
       }
       const layout = opcodeLayout(op);
-      const size = layoutSize(layout, module.targetWidth, module.operandWidth);
+      const size = layoutSize(
+        layout,
+        module.targetWidth,
+        module.operandWidth,
+        opcodeWidth,
+      );
       if (size < 1 || pos + size > end) {
         throw new BytecodeFormatError(`instruction truncated @ ${pos}`);
       }
@@ -273,7 +296,7 @@ export function validateModule(module: BytecodeModule): void {
       if (jumpAt >= 0) {
         // 短跳转是 i8 相对「操作数结束位置」；绝对跳转按模块的 targetWidth 读。
         const u = isShortTarget(layout)
-          ? pos + jumpAt + 1 + ((code[pos + jumpAt]! << 24) >> 24)
+          ? pos + jumpAt + opcodeWidth + ((code[pos + jumpAt]! << 24) >> 24)
           : module.targetWidth === 2
             ? code[pos + jumpAt]! | (code[pos + jumpAt + 1]! << 8)
             : (code[pos + jumpAt]! |
@@ -289,8 +312,8 @@ export function validateModule(module: BytecodeModule): void {
       } else if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
         const index =
           module.operandWidth === 1
-            ? code[pos + 1]!
-            : code[pos + 1]! | (code[pos + 2]! << 8);
+            ? code[pos + opcodeWidth]!
+            : code[pos + opcodeWidth]! | (code[pos + opcodeWidth + 1]! << 8);
         if (index >= constants.length) {
           throw new BytecodeFormatError(
             `常量索引越界: ${index} >= ${constants.length} @ ${pos}`,

@@ -49,20 +49,32 @@ describe("逻辑指令集格式契约", () => {
   it("编码长度与操作数形状一致", () => {
     // 每条已知指令的长度都必须由形状推得（未知编号没有长度）。
     for (const id of Object.values(OP)) {
-      expect(instructionSize(id, 4, 2)).toBeGreaterThan(0);
+      expect(instructionSize(id, 4, 2, 2)).toBeGreaterThan(0);
     }
-    expect(instructionSize(OP.NOP)).toBe(1);
-    expect(instructionSize(OP.PUSH_CONST)).toBe(3);
-    expect(instructionSize(OP.LOAD_LOCAL)).toBe(3);
-    expect(instructionSize(OP.MAKE_ARRAY)).toBe(3);
-    expect(instructionSize(OP.DUP)).toBe(1);
-    expect(instructionSize(OP.JUMP)).toBe(5);
-    expect(instructionSize(OP.JUMP_SHORT)).toBe(2);
-    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS)).toBe(9);
-    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS_SHORT)).toBe(6);
+    // 默认 opcodeWidth=2 时，每条指令多 1 字节 opcode。
+    expect(instructionSize(OP.NOP, 4, 2, 2)).toBe(2);
+    expect(instructionSize(OP.NOP, 4, 2, 1)).toBe(1);
+    expect(instructionSize(OP.PUSH_CONST, 4, 2, 2)).toBe(4);
+    expect(instructionSize(OP.PUSH_CONST, 4, 2, 1)).toBe(3);
+    expect(instructionSize(OP.LOAD_LOCAL, 4, 2, 2)).toBe(4);
+    expect(instructionSize(OP.LOAD_LOCAL, 4, 2, 1)).toBe(3);
+    expect(instructionSize(OP.MAKE_ARRAY, 4, 2, 2)).toBe(4);
+    expect(instructionSize(OP.MAKE_ARRAY, 4, 2, 1)).toBe(3);
+    expect(instructionSize(OP.DUP, 4, 2, 2)).toBe(2);
+    expect(instructionSize(OP.DUP, 4, 2, 1)).toBe(1);
+    expect(instructionSize(OP.JUMP, 4, 2, 2)).toBe(6);
+    expect(instructionSize(OP.JUMP, 4, 2, 1)).toBe(5);
+    expect(instructionSize(OP.JUMP_SHORT, 4, 2, 2)).toBe(3);
+    expect(instructionSize(OP.JUMP_SHORT, 4, 2, 1)).toBe(2);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 4, 2, 2)).toBe(10);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 4, 2, 1)).toBe(9);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS_SHORT, 4, 2, 2)).toBe(7);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS_SHORT, 4, 2, 1)).toBe(6);
     // 操作数宽度收窄到 1 字节后按形状整体变小。
-    expect(instructionSize(OP.LOAD_LOCAL, 4, 1)).toBe(2);
-    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 2, 1)).toBe(5);
-    expect(instructionSize(999)).toBe(-1);
+    expect(instructionSize(OP.LOAD_LOCAL, 4, 1, 2)).toBe(3);
+    expect(instructionSize(OP.LOAD_LOCAL, 4, 1, 1)).toBe(2);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 2, 1, 2)).toBe(6);
+    expect(instructionSize(OP.CMP_LESS_THAN_LOCALS, 2, 1, 1)).toBe(5);
+    expect(instructionSize(999, 4, 2, 2)).toBe(-1);
   });
 });

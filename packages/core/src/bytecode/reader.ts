@@ -28,6 +28,9 @@ export class BytecodeReader {
   /** 操作数位宽（1 或 2 字节），由容器头部声明。 */
   operandWidth: 1 | 2 = 2;
 
+  /** Opcode 本身的位宽（1 或 2 字节），由容器头部声明。 */
+  opcodeWidth: 1 | 2 = 2;
+
   /**
    * 按位宽读取操作数的单态入口。
    *
@@ -37,6 +40,14 @@ export class BytecodeReader {
    */
   readOperand(): number {
     return this.operandWidth === 1 ? this.readU8() : this.readU16();
+  }
+
+  /**
+   * 读取 opcode：根据 `opcodeWidth` 读取 1 或 2 字节，返回逻辑编号。
+   * 与 `readOperand` 分离，因为 opcode 本身也需要位宽可配置。
+   */
+  readOpcode(): number {
+    return this.opcodeWidth === 1 ? this.readU8() : this.readU16();
   }
 
   /**
