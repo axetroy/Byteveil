@@ -63,16 +63,18 @@ function isCompareOperator(
   return COMPARABLE.has(operator);
 }
 
-/** 单块内的指令级精简（可能多轮）。 */
+/** 单块内的指令级精简（可能多轮）。使用 ping-pong 两个数组交替复用，
+ * 避免每轮 while 循环都分配新的 `IRInstruction[]`。 */
 function simplifyBlock(
   block: BasicBlock,
   protectedBindings: ReadonlySet<number>,
 ): BasicBlock {
   let input = block.instructions;
+  let output: IRInstruction[] = [];
   let changed = true;
   while (changed) {
     changed = false;
-    const output: IRInstruction[] = [];
+    output.length = 0;
     for (let i = 0; i < input.length; i++) {
       const current = input[i]!;
       const next = input[i + 1];
@@ -797,9 +799,17 @@ function simplifyBlock(
 
       output.push(current);
     }
+    // 交换 input 与 output：下一轮复用 output 数组（已 length=0 清空），
+    // 避免每轮 while 循环都分配新的 IRInstruction[]。
+    const temp = input;
     input = output;
+    output = temp;
   }
-  return { ...block, instructions: input };
+  // 只有在发生过优化（input 已换成输出数组）时才返回新 block。
+  if (input !== block.instructions) {
+    return { ...block, instructions: input };
+  }
+  return block;
 }
 
 /** 终止符化简：相同分支目标 → 无条件跳转；常量条件 → 直接跳转。 */

@@ -32,47 +32,75 @@ const TAG = {
   ASCII_STRING: 9,
 } as const;
 
-/** 简单的可增长字节写入器。 */
+/** 简单的可增长字节写入器。使用 Uint8Array 动态扩容，避免 number[]
+ * 的 push 开销与 toUint8Array 时的二次遍历复制。 */
 class ByteWriter {
-  private readonly buf: number[] = [];
+  private buf: Uint8Array;
+  private pos = 0;
+
+  constructor(initialCapacity = 4096) {
+    this.buf = new Uint8Array(initialCapacity);
+  }
+
+  private ensure(extra: number): void {
+    const needed = this.pos + extra;
+    if (needed > this.buf.length) {
+      let cap = this.buf.length * 2;
+      while (cap < needed) cap *= 2;
+      const grown = new Uint8Array(cap);
+      grown.set(this.buf.subarray(0, this.pos));
+      this.buf = grown;
+    }
+  }
 
   u8(value: number): void {
-    this.buf.push(value & 0xff);
+    this.ensure(1);
+    this.buf[this.pos++] = value & 0xff;
   }
 
   u16(value: number): void {
+    this.ensure(2);
     const v = value & 0xffff;
-    this.buf.push(v & 0xff, (v >>> 8) & 0xff);
+    this.buf[this.pos++] = v & 0xff;
+    this.buf[this.pos++] = (v >>> 8) & 0xff;
   }
 
   u32(value: number): void {
+    this.ensure(4);
     const v = value >>> 0;
-    this.buf.push(
-      v & 0xff,
-      (v >>> 8) & 0xff,
-      (v >>> 16) & 0xff,
-      (v >>> 24) & 0xff,
-    );
+    this.buf[this.pos++] = v & 0xff;
+    this.buf[this.pos++] = (v >>> 8) & 0xff;
+    this.buf[this.pos++] = (v >>> 16) & 0xff;
+    this.buf[this.pos++] = (v >>> 24) & 0xff;
   }
 
   /** 无符号变长整数（LEB128）；容器中的计数与偏移均使用此编码。 */
   varUint(value: number): void {
     let v = value >>> 0;
     while (v >= 0x80) {
-      this.u8((v & 0x7f) | 0x80);
+      this.ensure(1);
+      this.buf[this.pos++] = (v & 0x7f) | 0x80;
       v >>>= 7;
     }
-    this.u8(v);
+    this.ensure(1);
+    this.buf[this.pos++] = v;
   }
 
   f64(value: number): void {
-    const view = new DataView(new ArrayBuffer(8));
+    this.ensure(8);
+    const view = new DataView(
+      this.buf.buffer,
+      this.buf.byteOffset + this.pos,
+      8,
+    );
     view.setFloat64(0, value, true);
-    for (let i = 0; i < 8; i++) this.buf.push(view.getUint8(i));
+    this.pos += 8;
   }
 
   bytes(value: Uint8Array): void {
-    for (const byte of value) this.buf.push(byte);
+    this.ensure(value.length);
+    this.buf.set(value, this.pos);
+    this.pos += value.length;
   }
 
   /**
@@ -95,8 +123,9 @@ class ByteWriter {
     this.varUint(value.length);
     const mask = (i: number) => (seed + i) & 0xff;
     if (ascii) {
+      this.ensure(value.length);
       for (let i = 0; i < value.length; i++)
-        this.u8(value.charCodeAt(i) ^ mask(i));
+        this.buf[this.pos++] = value.charCodeAt(i) ^ mask(i);
       return;
     }
     const out = new Uint8Array(value.length * 2);
@@ -109,7 +138,7 @@ class ByteWriter {
   }
 
   toUint8Array(): Uint8Array {
-    return Uint8Array.from(this.buf);
+    return this.buf.subarray(0, this.pos);
   }
 }
 
@@ -157,17 +186,18 @@ function encodeCode(
   map?: OpcodeMap,
 ): Uint8Array {
   if (!map) return code;
-  const out: number[] = [];
+  const out = new Uint8Array(code.length);
   let pos = 0;
+  let outPos = 0;
   while (pos < code.length) {
     const op = code[pos]!;
     const size = instructionSize(op, targetWidth, operandWidth);
     if (size < 0) throw new Error(`serialization error: invalid opcode ${op}`);
-    out.push(map.logicalToPhysical[op]!);
-    for (let i = 1; i < size; i++) out.push(code[pos + i]!);
+    out[outPos++] = map.logicalToPhysical[op]!;
+    for (let i = 1; i < size; i++) out[outPos++] = code[pos + i]!;
     pos += size;
   }
-  return Uint8Array.from(out);
+  return out;
 }
 
 /** 序列化选项。 */
