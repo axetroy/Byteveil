@@ -58,6 +58,7 @@ import {
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
   field,
+  type CommentNode,
   type FunctionLikeNode,
   type ParseOptions,
   type ProgramNode,
@@ -571,11 +572,12 @@ export function obfuscate(
           constNames: new Set(rewritten.tdz.constNames),
         }
       : undefined;
-  } else if (
-    effectiveSeed !== 0 &&
-    !options.bytecode &&
-    sourceType === "module"
-  ) {
+  }
+
+  let ast: ProgramNode | undefined;
+  let comments: readonly CommentNode[] | undefined;
+
+  if (effectiveSeed !== 0 && !options.bytecode && sourceType === "module") {
     // 只虚拟化部分函数时，只重命名候选函数体实际引用到的模块顶层绑定；
     // 无关的全局变量和其他未编译函数引用的名字保持原样。
     const probe = new AcornParserAdapter().parse(source, parseOptions);
@@ -592,7 +594,7 @@ export function obfuscate(
     const { names: bindings, analysis: probeAnalysis } =
       collectTargetBindingNames(probe.ast, probeCandidates);
     if (bindings.size > 0) {
-      // 复用 probe 的 AST 与作用域分析：mangle 原本会对同一份源码再 parse 一次。
+      // mangle 会改写源码，probe 的 AST 已失效，需重新 parse。
       source = mangleModuleBindings(source, {
         sourceType: "module",
         ecmaVersion: options.ecmaVersion ?? "latest",
@@ -600,16 +602,21 @@ export function obfuscate(
         bindings,
         parsed: { ast: probe.ast, analysis: probeAnalysis! },
       });
+    } else {
+      // source 未被修改，复用 probe 的 AST 与 comments，跳过下面的重复 parse。
+      ast = probe.ast;
+      comments = probe.comments;
     }
   }
 
-  const { ast, comments } = new AcornParserAdapter().parse(
-    source,
-    parseOptions,
-  );
-  const functions = collectFunctions(ast);
+  if (!ast) {
+    const parsed = new AcornParserAdapter().parse(source, parseOptions);
+    ast = parsed.ast;
+    comments = parsed.comments;
+  }
+  const functions = collectFunctions(ast!);
   const annotated = functions.filter(
-    (fn) => resolveDirective(fn, comments, source) === "virtualize",
+    (fn) => resolveDirective(fn, comments!, source) === "virtualize",
   );
 
   let candidates: readonly FunctionLikeNode[] = selectTargetFunctions(
@@ -623,7 +630,7 @@ export function obfuscate(
 
   // 一次遍历拿到全部宿主声明信息：顶层名（桥接与辅助变量命名）、全部声明名
   // （诊断）、以及每个目标位置真正可见的宿主绑定（拒绝判定）。
-  const hostScopes = analyzeHostScopes(ast, candidates);
+  const hostScopes = analyzeHostScopes(ast!, candidates);
   // 顶层声明名：编译期判定 `delete name`、以及桥接用，不能混入别的名字。
   const hostBindingNames = hostScopes.topLevel;
   // 命名避让集合：辅助变量与运行时变量都在用户模块里声明，同名的全局引用会被
@@ -665,7 +672,7 @@ export function obfuscate(
             source,
             roots,
             options,
-            ast,
+            ast!,
             usedNames,
             hostBindingNames,
           ),
@@ -709,7 +716,7 @@ export function obfuscate(
             source,
             target,
             options,
-            ast,
+            ast!,
             builds.length,
             usedNames,
             hostBindingNames,

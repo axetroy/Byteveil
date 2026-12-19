@@ -77,6 +77,7 @@ function isCallTarget(
   }
 }
 
+/** 运行时节点类型守卫：仅判断 `type` 为字符串，不要求 `start`/`end`。 */
 function isNode(value: unknown): value is Node {
   return (
     typeof value === "object" &&
