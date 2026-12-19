@@ -12,6 +12,8 @@ Test262 以**只读 git submodule** 固定在仓库根目录 `test262/`（提交
 | --- | --- |
 | `features.yml` | 唯一指导：Byteveil 关心的语法分组 → `test/language` 目录前缀 + frontmatter 标签 |
 | `runner.mjs` | 按需运行器：从子模块按分组选用例，原生 vs VM 差分，每用例独立 realm |
+| `worker.mjs` | 独立 Node 子进程：按批读取用例并执行，批间 GC，超阈值由 runner 回收重启 |
+| `main-realm.mjs` | 少数需要主 realm 的 `global-code` 用例子进程入口 |
 
 范围仅限 `test/language/**`，**不测标准库对象**（`built-ins` / `intl402` / `staging` / `annexB` 全部不纳入）。
 `features.yml` 只列目录前缀和标签，不列具体测试文件；Test262 升级时基本无需修改。
@@ -35,6 +37,21 @@ node tests/test262/runner.mjs --report test262-report.json
 node tests/test262/runner.mjs --baseline tests/test262/baseline.json       # 无回退门禁模式
 node tests/test262/runner.mjs --update-baseline tests/test262/baseline.json # 生成/更新基线
 ```
+
+运行器的 worker 使用独立 Node 子进程（默认与运行 runner 的 Node 相同，即宿主机 Node），
+主进程只保存用例路径与结果，frontmatter / 源码由 worker 按需读取，runtime 与 harness
+只预编译一次。每个 worker 默认限制 V8 堆 `384MB`，RSS 超过 `512MB` 或累计处理
+`1000` 个用例后回收重启，避免 `vm` context 长期堆积导致内存涨到 GB 级。可用参数按需调整：
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `--workers <n>` | `min(cpu-1, 8)` | 并行 worker 子进程数 |
+| `--heap-mb <n>` | `384` | 每个 worker 的 `--max-old-space-size` |
+| `--recycle-mb <n>` | `512` | worker RSS 超过该值后回收重启 |
+| `--recycle-tests <n>` | `1000` | worker 累计处理用例数上限，`0` 表示不按数量回收 |
+| `--batch-size <n>` | `100` | 每次下发给 worker 的用例数 |
+| `--node <path>` | 当前 Node | 启动 worker 的 Node 可执行文件，也可用 `BYTEVEIL_NODE` 指定 |
+| `--stack-size <kb>` | `4096` | worker 的 V8 栈大小（对齐旧 worker_threads 默认值） |
 
 运行器按 Test262 的严格模式语义执行：`onlyStrict` 只跑严格模式，`noStrict` 只跑
 非严格模式，没有这两个 flag 的用例分别跑两种模式，只有两者都通过才记为 `pass`。

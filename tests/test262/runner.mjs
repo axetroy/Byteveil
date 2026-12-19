@@ -4,12 +4,17 @@
  * 测试范围唯一来源：tests/test262/valid-list.txt（由 scripts/scan-test262.mjs 生成）。
  * 列表中的用例全部执行，不测标准库对象（built-ins / intl402 / staging / annexB）。
  * 通过 --baseline 可做无回退门禁（只检查 pass 不回退）。
+ *
+ * 执行模型：主进程只持有用例路径与结果，worker.mjs 以独立 Node 子进程运行。
+ * 每个 worker 有独立 V8 堆（--max-old-space-size 可调），达到 RSS / 用例数阈值后
+ * 由主进程回收并拉起新进程，避免 vm context 长期堆积到 GB 级内存。
  */
+import { fork } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Worker } from "node:worker_threads";
 import os from "node:os";
+import { build } from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
@@ -30,6 +35,25 @@ const offset = Number(option("offset", "0")) || 0;
 const baselineFile = option("baseline", "");
 const updateBaselineFile = option("update-baseline", "");
 
+// 执行环境与内存控制参数。
+// --node 可指定运行 worker 的 Node 可执行文件，默认使用当前（宿主机）Node。
+const nodeExecutable = option(
+  "node",
+  process.env.BYTEVEIL_NODE || process.execPath,
+);
+const heapMb = Math.max(64, Number(option("heap-mb", "384")) || 384);
+// 旧实现跑在 worker_threads 中，默认栈为 4MB；子进程主线程默认约 1MB，
+// 超大用例构建字节码时展开数组会触发栈溢出，这里显式对齐到 4MB。
+const stackKb = Math.max(512, Number(option("stack-size", "4096")) || 4096);
+const recycleMb = Math.max(128, Number(option("recycle-mb", "512")) || 512);
+const recycleTests = Math.max(0, Number(option("recycle-tests", "1000")) || 0);
+const batchSize = Math.max(1, Number(option("batch-size", "100")) || 100);
+const defaultWorkers = Math.min(Math.max(os.cpus().length - 1, 1), 8);
+const workerCount = Math.max(
+  1,
+  Number(option("workers", String(defaultWorkers))) || defaultWorkers,
+);
+
 // Test262 测试范围唯一来源：tests/test262/valid-list.txt
 const listFile = join(repo, "tests", "test262", "valid-list.txt");
 if (!existsSync(listFile)) {
@@ -39,7 +63,9 @@ if (!existsSync(listFile)) {
 }
 
 if (!existsSync(languageRoot)) {
-  console.error("找不到 Test262 子模块，请先执行：git submodule update --init test262");
+  console.error(
+    "找不到 Test262 子模块，请先执行：git submodule update --init test262",
+  );
   process.exit(1);
 }
 if (!existsSync(join(repo, "packages/core/dist/index.js"))) {
@@ -47,65 +73,8 @@ if (!existsSync(join(repo, "packages/core/dist/index.js"))) {
   process.exit(1);
 }
 
-/**
- * 解析 negative 块：声明该用例**应当**失败。
- *
- * `type` 是期望的错误类名，`phase` 指出失败应发生在哪个阶段（缺省 runtime）。
- * phase 为 parse / early 且 type 为 SyntaxError 时，源码本身就该解析失败 ——
- * 我们拒绝它属于符合预期，而不是「不支持该语法」。
- */
-function parseNegative(yaml) {
-  const block = /negative:\s*\n((?:[ \t]+.*\n?)+)/.exec(yaml);
-  if (!block) return null;
-  const type = /type:\s*(\w+)/.exec(block[1])?.[1];
-  if (!type) return null;
-  const phase = /phase:\s*(\w+)/.exec(block[1])?.[1] ?? "runtime";
-  return { type, phase };
-}
-
-/** 解析 Test262 frontmatter 中的 flags / features / includes / negative。 */
-function parseFrontmatter(source) {
-  const start = source.indexOf("/*---");
-  if (start < 0)
-    return {
-      flags: [],
-      features: [],
-      includes: [],
-      negative: null,
-      body: source,
-      yaml: "",
-    };
-  const end = source.indexOf("---*/", start + 4);
-  if (end < 0)
-    return {
-      flags: [],
-      features: [],
-      includes: [],
-      negative: null,
-      body: source,
-      yaml: "",
-    };
-  const yaml = source.slice(start + 4, end);
-  const list = (key) => {
-    const match = new RegExp(`${key}:\\s*\\[([^\\]]*)\\]`).exec(yaml);
-    return match
-      ? match[1].split(",").map((s) => s.trim()).filter(Boolean)
-      : [];
-  };
-  return {
-    flags: list("flags"),
-    features: list("features"),
-    includes: list("includes"),
-    negative: parseNegative(yaml),
-    body: source.slice(end + 5),
-    yaml,
-  };
-}
-
-const cases = [];
-
-// Test262 测试范围唯一来源：valid-list.txt
-// 列表中每一行是一个用例路径，全部执行。
+// 主进程只保留用例相对路径；正文与 frontmatter 由 worker 按需读取，
+// 避免把 1.7 万个用例源码与重复的 harness 文本常驻在主进程内存里。
 const listContent = readFileSync(listFile, "utf8");
 const fileList = listContent
   .split("\n")
@@ -113,6 +82,7 @@ const fileList = listContent
   .filter(Boolean);
 console.log(`从列表文件加载 ${fileList.length} 个待测文件：${listFile}`);
 
+const rels = [];
 for (const relPath of fileList) {
   const absPath = join(repo, relPath);
   if (!existsSync(absPath)) {
@@ -120,147 +90,218 @@ for (const relPath of fileList) {
     continue;
   }
   const rel = relative(languageRoot, absPath).replace(/\\/g, "/");
-  const raw = readFileSync(absPath, "utf8");
-  const info = parseFrontmatter(raw);
   if (filter && !rel.includes(filter)) continue;
-  cases.push({
-    rel,
-    info,
-    groups: [],
-    async: info.flags.includes("async"),
-  });
+  rels.push(rel);
 }
+rels.sort((a, b) => a.localeCompare(b));
+const selected =
+  limit > 0 ? rels.slice(offset, offset + limit) : rels.slice(offset);
 
-cases.sort((a, b) => a.rel.localeCompare(b.rel));
-const selected = limit > 0
-  ? cases.slice(offset, offset + limit)
-  : cases.slice(offset);
-
-const harnessCache = new Map();
-function loadHarness(includes) {
-  const parts = ["assert.js", ...includes];
-  return parts
-    .map((name) => {
-      if (!harnessCache.has(name)) {
-        const file = join(root262, "harness", name);
-        harnessCache.set(
-          name,
-          existsSync(file) ? readFileSync(file, "utf8") : "",
-        );
-      }
-      return harnessCache.get(name);
-    })
-    .join("\n");
-}
-
-// ── Worker 池并行执行 ──
-const workerCount = Math.min(os.cpus().length - 1, 8);
-const batchSize = Number(option("batch-size", "200")) || 200;
-const workerPath = join(here, "worker.mjs");
-
-const results = [];
-let done = 0;
-const total = selected.length;
-
-function runBatch(worker, batch) {
-  return new Promise((resolve) => {
-    worker.once("message", (msg) => resolve(msg.results));
-    worker.postMessage(batch);
-  });
-}
-
-// Test262 的严格模式语义：onlyStrict 只跑严格模式，noStrict 只跑非严格模式，
-// 两者都没标时同一份源码要分别以严格和非严格模式各跑一次。
-function strictModes(flags) {
-  if (flags.includes("onlyStrict")) return ["strict"];
-  if (flags.includes("noStrict")) return ["sloppy"];
-  return ["sloppy", "strict"];
-}
-
-// 把用例分批
-const batches = [];
+// 把用例按批切分；队列里只有路径字符串，体积可以忽略。
+const queue = [];
 for (let i = 0; i < selected.length; i += batchSize) {
-  batches.push(
-    selected.slice(i, i + batchSize).map(({ rel, info, async }) => ({
+  queue.push({ items: selected.slice(i, i + batchSize), attempts: 0 });
+}
+
+// 运行时打包一次并在 init 时下发，避免每个 worker（以及每次回收重启）各自
+// 重新启动 esbuild 打包 runtime-entry。
+const runtimeBundle = await build({
+  entryPoints: [join(repo, "packages", "core", "dist", "runtime-entry.js")],
+  bundle: true,
+  format: "iife",
+  globalName: "__bv_runtime",
+  platform: "browser",
+  target: "es2022",
+  write: false,
+  logLevel: "silent",
+});
+const runtimeScript = `${runtimeBundle.outputFiles[0].text}\nthis.createRuntime = __bv_runtime.createRuntime;\n`;
+
+const workerPath = join(here, "worker.mjs");
+const results = [];
+const total = selected.length;
+let done = 0;
+let lastProgress = 0;
+
+function noteProgress() {
+  if (done === total || done - lastProgress >= 500) {
+    lastProgress = done;
+    console.log(`  进度: ${done}/${total}`);
+  }
+}
+
+function syntheticFailures(job, detail) {
+  for (const rel of job.items) {
+    results.push({
       rel,
-      body: info.body,
-      includes: loadHarness(info.includes),
-      modes: strictModes(info.flags),
-      // module 用例要按 module 解析：脚本模式下 import/export 本身就是
-      // SyntaxError，会让「解析期拒绝」的判定变成无条件通过。
-      module: info.flags.includes("module"),
-      // raw 用例必须整文件解析（首行 #! 等位于 frontmatter 之前）。
-      raw: info.flags.includes("raw"),
-      async,
-      negative: info.negative,
-    })),
-  );
+      status: "mismatch",
+      error: String(detail).slice(0, 400),
+      message: String(detail).slice(0, 300),
+      failedMode: undefined,
+      features: [],
+      flags: [],
+      groups: [],
+    });
+    done++;
+  }
+  noteProgress();
 }
 
-// 创建 worker 池
-const workers = [];
-for (let i = 0; i < workerCount; i++) {
-  workers.push(new Worker(workerPath));
-}
-
-// 分发批次。每个 worker 同一时刻只承载一个批次：批次完成后继续交给同一个
-// worker，避免并发复用导致同一消息被多个 once 监听器重复接收（会丢失批次）。
-let batchIdx = 0;
+const recycleBytes = recycleMb * 1024 * 1024;
+const allWorkers = new Set();
 let activeBatches = 0;
-let finishing = false;
+let finished = false;
+let resolveDone;
+const allFinished = new Promise((resolve) => {
+  resolveDone = resolve;
+});
 
-function finishIfDone() {
-  if (finishing || activeBatches > 0 || batchIdx < batches.length) return;
-  finishing = true;
-  Promise.all(workers.map((w) => w.terminate())).then(() => {
-    done = total;
+function retireWorker(worker) {
+  if (worker.retired) return;
+  worker.retired = true;
+  worker.child.kill();
+  if (!finished && queue.length > 0) spawnWorker();
+}
+
+function spawnWorker() {
+  const child = fork(workerPath, [], {
+    execPath: nodeExecutable,
+    // 子进程独立 V8 堆：限制单个 worker 的峰值，超出后由回收机制重启。
+    execArgv: [
+      `--max-old-space-size=${heapMb}`,
+      `--stack-size=${stackKb}`,
+      "--expose-gc",
+    ],
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
   });
+  const worker = {
+    child,
+    ready: false,
+    retired: false,
+    activeJob: null,
+    processed: 0,
+  };
+  allWorkers.add(worker);
+
+  child.on("message", (message) => {
+    if (!message || typeof message !== "object") return;
+    if (message.type === "ready") {
+      worker.ready = true;
+      dispatch(worker);
+      checkComplete();
+      return;
+    }
+    if (message.type === "results") {
+      const job = worker.activeJob;
+      worker.activeJob = null;
+      if (job) {
+        activeBatches--;
+        worker.processed += job.items.length;
+      }
+      for (const r of message.results) {
+        results.push({ ...r, groups: [] });
+        done++;
+      }
+      noteProgress();
+      const overMemory = Number(message.rss) > recycleBytes;
+      const overTests = recycleTests > 0 && worker.processed >= recycleTests;
+      if (!finished && job && (overMemory || overTests)) {
+        retireWorker(worker);
+      } else if (!finished) {
+        dispatch(worker);
+      }
+      checkComplete();
+    }
+  });
+
+  child.on("exit", (code, signal) => {
+    allWorkers.delete(worker);
+    const job = worker.activeJob;
+    if (job) {
+      worker.activeJob = null;
+      activeBatches--;
+      if (!finished) {
+        if (job.attempts < 2) {
+          // 批次中途崩溃：重新排队，交给新拉起的 worker 重试。
+          job.attempts++;
+          queue.unshift(job);
+        } else {
+          syntheticFailures(
+            job,
+            `worker 进程异常退出 (code=${code}, signal=${signal})`,
+          );
+        }
+      }
+    }
+    if (!finished && !worker.retired && queue.length > 0) {
+      spawnWorker();
+    }
+    checkComplete();
+  });
+
+  child.send({ type: "init", runtimeScript });
+  return worker;
 }
 
 function dispatch(worker) {
-  if (batchIdx >= batches.length) {
-    finishIfDone();
+  if (finished || worker.retired || !worker.ready) return;
+  if (queue.length === 0) {
+    checkComplete();
     return;
   }
-  const batch = batches[batchIdx++];
+  const job = queue.shift();
+  worker.activeJob = job;
   activeBatches++;
-  runBatch(worker, batch).then((batchResults) => {
-    for (const r of batchResults) {
-      // 从 selected 中找到对应的 groups/features
-      const sel = selected.find((s) => s.rel === r.rel);
-      results.push({
-        ...r,
-        groups: sel?.groups ?? [],
-        features: sel?.info.features ?? [],
-        flags: sel?.info.flags ?? [],
-      });
-      done++;
-    }
-    // 增量进度输出
-    if (done % 500 === 0 || done === total) {
-      console.log(`  进度: ${done}/${total}`);
-    }
+  try {
+    worker.child.send({ type: "batch", batch: job.items });
+  } catch (err) {
+    worker.activeJob = null;
     activeBatches--;
-    dispatch(worker);
-    finishIfDone();
-  });
-}
-
-// 启动
-for (let i = 0; i < workerCount; i++) {
-  dispatch(workers[i]);
-}
-finishIfDone();
-
-// 等待完成
-await new Promise((resolve) => {
-  const check = setInterval(() => {
-    if (done >= total) {
-      clearInterval(check);
-      resolve();
+    if (!finished) {
+      if (job.attempts < 2) {
+        job.attempts++;
+        queue.unshift(job);
+      } else {
+        syntheticFailures(
+          job,
+          `发送批次失败：${String((err && err.message) || err)}`,
+        );
+      }
     }
-  }, 100);
-});
+    retireWorker(worker);
+    checkComplete();
+  }
+}
+
+function shutdownWorkers() {
+  const exits = [];
+  for (const worker of [...allWorkers]) {
+    worker.retired = true;
+    const child = worker.child;
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    exits.push(
+      new Promise((resolve) => {
+        child.once("exit", resolve);
+        if (!child.killed) child.kill();
+      }),
+    );
+  }
+  return Promise.all(exits);
+}
+
+function checkComplete() {
+  if (finished || done < total || queue.length > 0 || activeBatches > 0) {
+    return;
+  }
+  finished = true;
+  shutdownWorkers().then(() => resolveDone());
+}
+
+if (total > 0) {
+  for (let i = 0; i < workerCount; i++) spawnWorker();
+  checkComplete();
+  await allFinished;
+}
 
 const counts = {
   total: results.length,
@@ -289,7 +330,10 @@ function errorSignature(r) {
   let text = String(r.message || "").split("\n")[0] || "";
   if (!text || /^[\s\d#]+$/.test(text)) {
     const lines = String(r.error || "").split("\n");
-    text = lines.find((line) => /Error|assert|Expected|Byteveil/i.test(line)) || lines[0] || "";
+    text =
+      lines.find((line) => /Error|assert|Expected|Byteveil/i.test(line)) ||
+      lines[0] ||
+      "";
   }
   const normalized = text || "(无错误信息)"
     .replace(/[A-Za-z]:[\\/][^\s:]+/g, "<path>")
@@ -312,7 +356,11 @@ for (const r of results) {
   byDirectory.set(dir, dirStat);
 
   const signature = errorSignature(r);
-  const errStat = byError.get(signature) ?? { count: 0, examples: [], statuses: {} };
+  const errStat = byError.get(signature) ?? {
+    count: 0,
+    examples: [],
+    statuses: {},
+  };
   errStat.count++;
   errStat.statuses[r.status] = (errStat.statuses[r.status] ?? 0) + 1;
   if (errStat.examples.length < 3) errStat.examples.push(r.rel);
@@ -333,14 +381,21 @@ console.log(
 );
 
 const top = (map, n, format) =>
-  [...map].sort((a, b) => b[1].failed - a[1].failed || b[1].count - a[1].count).slice(0, n)
+  [...map]
+    .sort(
+      (a, b) =>
+        b[1].failed - a[1].failed || b[1].count - a[1].count,
+    )
+    .slice(0, n)
     .map(([name, stat]) => format(name, stat));
 console.log("\n失败最多的目录：");
 for (const line of top(byDirectory, 15, (name, s) =>
   `  ${name.padEnd(42)} ${s.failed} 失败  例：${s.examples[0]}`,
 )) console.log(line);
 console.log("\n最集中的错误类型（同类只需修一处）：");
-for (const [signature, s] of [...byError].sort((a, b) => b[1].count - a[1].count).slice(0, 15)) {
+for (const [signature, s] of [...byError]
+  .sort((a, b) => b[1].count - a[1].count)
+  .slice(0, 15)) {
   console.log(`  ${String(s.count).padStart(5)} 次  ${signature}`);
   console.log(`         例：${s.examples[0]}`);
 }
@@ -378,7 +433,9 @@ if (baseline) {
       lost.sort((a, b) => b.base - b.cur - (a.base - a.cur));
       console.error("  回退的目录：");
       for (const { dir, base, cur } of lost.slice(0, 20)) {
-        console.error(`    ${dir.padEnd(38)} ${base} → ${cur}（-${base - cur}）`);
+        console.error(
+          `    ${dir.padEnd(38)} ${base} → ${cur}（-${base - cur}）`,
+        );
       }
     } else {
       console.error("  目录级快照未发现差异（可能是用例总数变化导致的位移）。");

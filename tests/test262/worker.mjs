@@ -1,50 +1,31 @@
 /**
- * Test262 worker：在独立线程中执行 native + VM 测试。
- * 由 runner.mjs 通过 worker_threads 调度。
+ * Test262 worker 子进程：接收批次 rel 列表，在全新 realm 中执行 native + VM 测试。
+ * 由 runner.mjs 通过 child_process.fork 以独立 Node 进程调度。
+ *
+ * 独立进程的价值：可以设置 V8 堆上限，堆积到阈值后直接退出由 runner 拉起新进程，
+ * 把 vm context / 编译产物占用的内存整块归还给系统；批间主动 GC 减少常驻峰值。
  */
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { parentPort } from "node:worker_threads";
 import vm from "node:vm";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { build } from "esbuild";
-import { AcornParserAdapter } from "../../packages/core/dist/frontend/parser/acorn-adapter.js";
 
 // 用例可能留下未处理的 rejection（如 async 函数体内的同步异常），
 // 与 runner.mjs 一致地吞掉，避免单个用例击穿整个 worker。
 process.on("unhandledRejection", () => {});
+// 父进程退出时 worker 不能滞留。
+process.on("disconnect", () => process.exit(0));
 
 const repo = join(import.meta.dirname, "..", "..");
+const languageRoot = join(repo, "test262", "test", "language");
 
 const { obfuscate } = await import(
   pathToFileURL(join(repo, "packages/core/dist/index.js")).href
 );
 
-// 运行时不再内嵌：把运行时入口打成 IIFE，注入每个 sandbox realm，
-// 保证运行时与用户代码同 realm（异常 instanceof 语义一致）。
-const runtimeBundle = await build({
-  entryPoints: [join(repo, "packages", "core", "dist", "runtime-entry.js")],
-  bundle: true,
-  format: "iife",
-  globalName: "__bv_runtime",
-  platform: "browser",
-  target: "es2022",
-  write: false,
-  logLevel: "silent",
-});
-const runtimeScript = `${runtimeBundle.outputFiles[0].text}\nthis.createRuntime = __bv_runtime.createRuntime;\n`;
-
 const GLOBAL_LEX_KEY = Symbol.for("byteveil.realm.globalLex");
-const parser = new AcornParserAdapter();
 
-/**
- * 必须在主 realm 里执行的用例。
- *
- * 这些用例会对全局对象调用 Object.preventExtensions，而 Node 的 vm context
- * 全局对象不允许不可扩展（抛 `Cannot prevent extensions`）。主 realm 允许，
- * 所以改在子进程里跑；进程被污染后直接丢弃，每次只跑一个 native / vm。
- */
 const MAIN_REALM_CASES = new Set([
   "global-code/script-decl-func-err-non-configurable.js",
   "global-code/script-decl-func-err-non-extensible.js",
@@ -58,10 +39,71 @@ const MAIN_REALM_CASES = new Set([
 const MAIN_REALM_MARKER = "###BV_RESULT###";
 const mainRealmPath = join(import.meta.dirname, "main-realm.mjs");
 
+/** 解析 negative 块：声明该用例**应当**失败。 */
+function parseNegative(yaml) {
+  const block = /negative:\s*\n((?:[ \t]+.*\n?)+)/.exec(yaml);
+  if (!block) return null;
+  const type = /type:\s*(\w+)/.exec(block[1])?.[1];
+  if (!type) return null;
+  const phase = /phase:\s*(\w+)/.exec(block[1])?.[1] ?? "runtime";
+  return { type, phase };
+}
+
+/** 解析 Test262 frontmatter 中的 flags / features / includes / negative。 */
+function parseFrontmatter(source) {
+  const start = source.indexOf("/*---");
+  if (start < 0)
+    return {
+      flags: [],
+      features: [],
+      includes: [],
+      negative: null,
+      body: source,
+      yaml: "",
+    };
+  const end = source.indexOf("---*/", start + 4);
+  if (end < 0)
+    return {
+      flags: [],
+      features: [],
+      includes: [],
+      negative: null,
+      body: source,
+      yaml: "",
+    };
+  const yaml = source.slice(start + 4, end);
+  const list = (key) => {
+    const match = new RegExp(`${key}:\\s*\\[([^\\]]*)\\]`).exec(yaml);
+    return match
+      ? match[1].split(",").map((s) => s.trim()).filter(Boolean)
+      : [];
+  };
+  return {
+    flags: list("flags"),
+    features: list("features"),
+    includes: list("includes"),
+    negative: parseNegative(yaml),
+    body: source.slice(end + 5),
+    yaml,
+  };
+}
+
+// Test262 的严格模式语义：onlyStrict 只跑严格模式，noStrict 只跑非严格模式，
+// 两者都没标时同一份源码要分别以严格和非严格模式各跑一次。
+function strictModes(flags) {
+  if (flags.includes("onlyStrict")) return ["strict"];
+  if (flags.includes("noStrict")) return ["sloppy"];
+  return ["sloppy", "strict"];
+}
+
 /** 在子进程主 realm 中执行一次，返回与 runInFreshRealm 相同形状的结果。 */
 function runInMainRealm(prelude, source) {
   const child = spawnSync(process.execPath, [mainRealmPath], {
-    input: JSON.stringify({ runtime: runtimeScript, prelude, source }),
+    input: JSON.stringify({
+      runtime: runtimeScriptText,
+      prelude,
+      source,
+    }),
     encoding: "utf8",
     timeout: 120000,
     maxBuffer: 8 * 1024 * 1024,
@@ -75,7 +117,7 @@ function runInMainRealm(prelude, source) {
       // 落到下面的兜底错误。
     }
   }
-  const detail=
+  const detail =
     (child.stderr || "").trim() ||
     String(child.error || "") ||
     `exit ${child.status}`;
@@ -107,7 +149,9 @@ function topLevelLexicalNames(src) {
       for (const element of node.elements) collect(element);
     } else if (node.type === "ObjectPattern") {
       for (const property of node.properties) {
-        collect(property.type === "RestElement" ? property.argument : property.value);
+        collect(
+          property.type === "RestElement" ? property.argument : property.value,
+        );
       }
     }
   };
@@ -120,6 +164,13 @@ function topLevelLexicalNames(src) {
   }
   return names;
 }
+
+const { AcornParserAdapter } = await import(
+  pathToFileURL(
+    join(repo, "packages/core/dist/frontend/parser/acorn-adapter.js"),
+  ).href
+);
+const parser = new AcornParserAdapter();
 
 /**
  * $262.evalScript 用 native vm.runInContext 执行，看不到 Byteveil 运行时维护的
@@ -142,25 +193,109 @@ function evalScriptConflict(ctx, src) {
 const hostStub =
   'var $262 = $262 || { agent: { getReport: function(){return {};}, broadcast: function(){}, start: function(){}, stop: function(){}, receiveBroadcast: function(){}, sleep: function(){}, leaving: function(){}, monotonicNow: function(){return 0;} }, gc: function(){}, detachArrayBuffer: function(){} };\n' +
   // $262.global：最初定义 $262 的全局对象引用（createRealm 新 realm 会覆盖为各自的 global）。
-  '$262.global = globalThis;\n' +
+  "$262.global = globalThis;\n" +
   // createRealm / evalScript：宿主注入的 __createRealm 由 worker.mjs 提供；evalScript 用间接 eval
   // 在当前 realm 的全局作用域执行脚本（含 GlobalDeclarationInstantiation 语义）。
   'if (typeof __createRealm === "function") $262.createRealm = function(){ return __createRealm(); };\n' +
   '$262.evalScript = function(s){ var c = __evalScriptConflict(s); if (c) throw new SyntaxError("Identifier " + c + " has already been declared"); return __evalScript(s); };\n' +
   'var Test262Error = Test262Error || function Test262Error(m){ this.message = m || ""; };\n' +
-  'Test262Error.prototype = Object.create(Error.prototype);\n' +
-  'Test262Error.prototype.constructor = Test262Error;\n' +
-  'var $DONOTE = $DONOTE || function(){};\n' +
-  'var $DONOTEVALUATE = $DONOTEVALUATE || function(){};\n';
+  "Test262Error.prototype = Object.create(Error.prototype);\n" +
+  "Test262Error.prototype.constructor = Test262Error;\n" +
+  "var $DONOTE = $DONOTE || function(){};\n" +
+  "var $DONOTEVALUATE = $DONOTEVALUATE || function(){};\n";
 
-// 统一的 sandbox 基础全局对象，主 realm 与 createRealm 新 realm 共用。
+const doneScript = new vm.Script(
+  "var $DONE = function(err){ __bvDone(err); };",
+  { filename: "done.js" },
+);
+
+// harness 文本只读一次；prelude 按 includes 组合缓存编译后的 vm.Script，
+// 避免每个用例都重复拼接并重新编译 runtime 之外的全部 harness。
+const harnessTextCache = new Map();
+function readHarnessText(name) {
+  if (!harnessTextCache.has(name)) {
+    const file = join(repo, "test262", "harness", name);
+    let content = "";
+    try {
+      content = readFileSync(file, "utf8");
+    } catch {
+      // 缺失的 harness 与旧版 loadHarness 保持一致，返回空串。
+    }
+    harnessTextCache.set(name, content);
+  }
+  return harnessTextCache.get(name);
+}
+
+function loadHarnessText(includeNames) {
+  return ["assert.js", ...includeNames]
+    .map((name) => readHarnessText(name))
+    .join("\n");
+}
+
+const preludeScriptCache = new Map();
+function getPreludeScript(includeNames) {
+  const key = includeNames.join("|");
+  let script = preludeScriptCache.get(key);
+  if (!script) {
+    if (preludeScriptCache.size >= 128) preludeScriptCache.clear();
+    script = new vm.Script(hostStub + loadHarnessText(includeNames), {
+      filename: "harness.js",
+    });
+    preludeScriptCache.set(key, script);
+  }
+  return script;
+}
+
+function getPreludeText(includeNames) {
+  return hostStub + loadHarnessText(includeNames);
+}
+
+// ── 每个用例创建的宿主机定时器需要跟踪并清理 ──
+// Test262 异步用例经常 setTimeout 后不等待完成；若不清理，定时器闭包会强引用
+// 整个 vm context，导致 context 永远无法被 GC 回收。worker 串行执行用例，
+// 用模块级 activeTimers 记录当前用例期间创建的全部定时器即可。
+let activeTimers = null;
+
 function sandboxBase() {
+  const setTimeoutWrapper = (fn, ms, ...args) => {
+    if (typeof fn !== "function") return setTimeout(fn, ms, ...args);
+    const handle = setTimeout(
+      (...callbackArgs) => {
+        if (activeTimers) activeTimers.delete(handle);
+        fn(...callbackArgs);
+      },
+      ms,
+      ...args,
+    );
+    if (activeTimers) activeTimers.add(handle);
+    return handle;
+  };
+  const clearTimeoutWrapper = (handle) => {
+    if (activeTimers) activeTimers.delete(handle);
+    clearTimeout(handle);
+  };
+  const setIntervalWrapper = (fn, ms, ...args) => {
+    if (typeof fn !== "function") return setInterval(fn, ms, ...args);
+    const handle = setInterval(
+      (...callbackArgs) => {
+        fn(...callbackArgs);
+      },
+      ms,
+      ...args,
+    );
+    if (activeTimers) activeTimers.add(handle);
+    return handle;
+  };
+  const clearIntervalWrapper = (handle) => {
+    if (activeTimers) activeTimers.delete(handle);
+    clearInterval(handle);
+  };
   return {
     console,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
+    setTimeout: setTimeoutWrapper,
+    clearTimeout: clearTimeoutWrapper,
+    setInterval: setIntervalWrapper,
+    clearInterval: clearIntervalWrapper,
     TextDecoder,
     TextEncoder,
     URL,
@@ -172,25 +307,30 @@ function sandboxBase() {
   };
 }
 
+function clearTrackedTimers(handles) {
+  for (const handle of handles) {
+    clearTimeout(handle);
+    clearInterval(handle);
+  }
+  handles.clear();
+}
+
 // 创建一个全新的 ECMAScript realm（独立 context），并把 $262 API 注入到新 realm 的 global。
 // 递归：新 realm 的 $262.createRealm 同样可用。
 function makeRealm() {
   const sandbox = sandboxBase();
   sandbox.__createRealm = makeRealm;
   const newCtx = vm.createContext(sandbox);
-  // 绑定当前 realm 的脚本执行入口（host 侧 vm.runInContext），供 evalScript 使用。
   newCtx.__evalScript = (src) => vm.runInContext(src, newCtx);
   newCtx.__evalScriptConflict = (src) => evalScriptConflict(newCtx, src);
-  // 先注入宿主桩（Test262Error 等），再覆盖 $262 的 createRealm/evalScript/global。
   try {
     vm.runInContext(hostStub, newCtx, { timeout: 3000, filename: "hostStub.js" });
   } catch {
     // 忽略：保证后续仍然尽量可用
   }
-  // 覆盖 $262（hostStub 已定义了基础 stub）
   try {
     vm.runInContext(
-      '$262.global = globalThis;\n' +
+      "$262.global = globalThis;\n" +
         'if (typeof __createRealm === "function") $262.createRealm = function(){ return __createRealm(); };\n' +
         '$262.evalScript = function(s){ var c = __evalScriptConflict(s); if (c) throw new SyntaxError("Identifier " + c + " has already been declared"); return __evalScript(s); };\n',
       newCtx,
@@ -199,15 +339,16 @@ function makeRealm() {
   } catch {
     // 忽略
   }
-  // 捕获新 realm 的 global 对象引用
   let g = null;
   newCtx.__cap = (o) => {
     g = o;
   };
   try {
-    vm.runInContext("__cap(this);", newCtx, { timeout: 3000, filename: "cap.js" });
+    vm.runInContext("__cap(this);", newCtx, {
+      timeout: 3000,
+      filename: "cap.js",
+    });
   } catch {
-    // 兜底：直接使用 sandbox（通常与 global 一致）
     g = sandbox;
   }
   if (!g) g = sandbox;
@@ -218,19 +359,12 @@ function createContext() {
   const sandbox = sandboxBase();
   sandbox.__createRealm = makeRealm;
   const ctx = vm.createContext(sandbox);
-  // 绑定当前 realm 的脚本执行入口。
   ctx.__evalScript = (src) => vm.runInContext(src, ctx);
   ctx.__evalScriptConflict = (src) => evalScriptConflict(ctx, src);
   return ctx;
 }
 
-/**
- * 是否 SyntaxError。
- *
- * 跨 realm 时 `instanceof` 不可靠（vm context 里的 SyntaxError 不是宿主构造器
- * 的实例），而且 V8 的 stack 首行对部分早期错误不带「SyntaxError:」前缀
- * （例如 `Illegal return statement`），所以只能按错误对象的 name 判定。
- */
+/** 是否 SyntaxError（跨 realm 时 instanceof 不可靠，按 name 判定）。 */
 function isSyntaxErrorValue(err) {
   if (err === undefined || err === null) return false;
   if (typeof err === "string") return false;
@@ -241,11 +375,7 @@ const failResult = (err) => ({
   ok: false,
   error: String((err && err.stack) || err).slice(0, 400),
   message: String((err && err.message) || err).slice(0, 300),
-  // 错误类型名：negative 用例要核对「抛出的类型对不对」。宿主内建的 name
-  // 与构造器同名；Test262Error 这类自定义错误只有构造器名可靠，所以优先
-  // 取构造器名。跨 realm 时对象来自 vm 上下文，同样带 name / constructor。
   errorName: errorTypeName(err),
-  // 保留类型：后续判定要看「是不是解析期错误」，不能只靠 message 正则。
   syntaxError: isSyntaxErrorValue(err),
 });
 
@@ -265,23 +395,32 @@ function matchesErrorType(result, expected) {
   return new RegExp("\\b" + expected + "\\b").test(String(result.error || ""));
 }
 
-/**
- * 兜底：按 message 猜语法错误。
- *
- * 只用于没有错误对象的路径（历史数据 / 字符串超时信息）。类型可用时一律走
- * {@link isSyntaxErrorValue}。
- */
+/** 兜底：按 message 猜语法错误。 */
 function isSyntaxError(errorStr) {
   if (!errorStr) return false;
-  return /SyntaxError|Unexpected token|Unexpected identifier|Invalid or unexpected token/.test(errorStr);
+  return /SyntaxError|Unexpected token|Unexpected identifier|Invalid or unexpected token/.test(
+    errorStr,
+  );
 }
 
-async function runInFreshRealm(prelude, source, waitForDone = false) {
+let runtimeScriptText = null;
+let runtimeScript = null;
+
+function runScript(script, context) {
+  return script.runInContext(context, { timeout: 5000 });
+}
+
+async function runInFreshRealm(includeNames, source, waitForDone = false) {
   const context = createContext();
+  const timers = new Set();
+  const previousTimers = activeTimers;
+  activeTimers = timers;
   let finish;
-  const donePromise = new Promise((resolve) => {
-    finish = resolve;
-  });
+  const donePromise = waitForDone
+    ? new Promise((resolve) => {
+        finish = resolve;
+      })
+    : null;
   if (waitForDone) {
     // Test262 的 async 用例通过宿主注入的 $DONE 报告完成 / 失败。
     context.__bvDone = (err) => {
@@ -291,24 +430,16 @@ async function runInFreshRealm(prelude, source, waitForDone = false) {
           : failResult(err),
       );
     };
-    prelude += "\nvar $DONE = function(err){ __bvDone(err); };\n";
   }
-  // 并行 worker 下 CPU 竞争会让长循环用例接近 3s 上限；5s 仍能拦住死循环，
-  // 又不会把正常的重计算用例误判为超时。
   try {
-    vm.runInContext(runtimeScript, context, {
-      timeout: 5000,
-      filename: "runtime.js",
-    });
-    vm.runInContext(prelude, context, { timeout: 5000, filename: "harness.js" });
-    vm.runInContext(source, context, { timeout: 5000, filename: "test262.js" });
+    runScript(runtimeScript, context);
+    runScript(getPreludeScript(includeNames), context);
+    if (waitForDone) runScript(doneScript, context);
+    runScript(new vm.Script(source, { filename: "test262.js" }), context);
     if (!waitForDone) return { ok: true, error: "", message: "" };
     let timer;
     const timeout = new Promise((resolve) => {
-      timer = setTimeout(
-        () => resolve(failResult("async test timed out")),
-        1000,
-      );
+      timer = setTimeout(() => resolve(failResult("async test timed out")), 1000);
     });
     try {
       return await Promise.race([donePromise, timeout]);
@@ -317,22 +448,39 @@ async function runInFreshRealm(prelude, source, waitForDone = false) {
     }
   } catch (err) {
     return failResult(err);
+  } finally {
+    clearTrackedTimers(timers);
+    activeTimers = previousTimers;
   }
 }
 
-parentPort.on("message", async (batch) => {
-  const results = [];
-  for (const {
-    rel,
-    body,
-    includes,
-    modes,
-    async: isAsync,
-    negative,
-    module: isModule,
-    raw: isRaw,
-  } of batch) {
-    const prelude = hostStub + includes;
+async function processBatch(items) {
+  const batchResults = [];
+  for (const rel of items) {
+    let rawSource;
+    try {
+      rawSource = readFileSync(join(languageRoot, rel), "utf8");
+    } catch (err) {
+      batchResults.push({
+        rel,
+        status: "mismatch",
+        error: String((err && err.message) || err).slice(0, 400),
+        message: `无法读取用例文件：${String((err && err.message) || err)}`.slice(
+          0,
+          300,
+        ),
+        features: [],
+        flags: [],
+      });
+      continue;
+    }
+    const info = parseFrontmatter(rawSource);
+    const modes = strictModes(info.flags);
+    const isAsync = info.flags.includes("async");
+    const isModule = info.flags.includes("module");
+    const isRaw = info.flags.includes("raw");
+    const { body, includes, negative } = info;
+
     // 每个测试可能要在严格 / 非严格两种模式下各执行一次；只有全部模式通过
     // 才记为 pass，任一模式失败则把该模式的失败信息带回报告。
     let failed = null;
@@ -343,8 +491,8 @@ parentPort.on("message", async (batch) => {
         mode === "strict" || isModule ? '"use strict";\n' : "";
       const useMainRealm = MAIN_REALM_CASES.has(rel) && !isAsync;
       const native = useMainRealm
-        ? runInMainRealm(prelude, strictPrefix + body)
-        : await runInFreshRealm(prelude, strictPrefix + body, isAsync);
+        ? runInMainRealm(getPreludeText(includes), strictPrefix + body)
+        : await runInFreshRealm(includes, strictPrefix + body, isAsync);
 
       // negative 且要求「解析期就失败」的用例：这里判的是前端能否拒绝这段源码，
       // 不涉及 VM 执行。必须用原始源码判，不能用下面包进 __bv_main 的版本 ——
@@ -357,17 +505,7 @@ parentPort.on("message", async (batch) => {
       if (expectsParseError) {
         // raw 用例必须整文件解析：真正触发早期错误的内容（如首行 #!）位于
         // frontmatter 之前，已经在 body 里被剥掉了，只看 body 会得出相反结论。
-        let source = strictPrefix + body;
-        if (isRaw) {
-          try {
-            source = readFileSync(
-              join(repo, "test262", "test", "language", rel),
-              "utf8",
-            );
-          } catch {
-            // 读不到就退回 body，至少不比原来更差。
-          }
-        }
+        const source = isRaw ? rawSource : strictPrefix + body;
         let rejected = false;
         try {
           obfuscate(source, {
@@ -419,8 +557,8 @@ parentPort.on("message", async (batch) => {
           globalCode: !isModule,
         });
         vmResult = useMainRealm
-          ? runInMainRealm(prelude, code)
-          : await runInFreshRealm(prelude, code, isAsync);
+          ? runInMainRealm(getPreludeText(includes), code)
+          : await runInFreshRealm(includes, code, isAsync);
       } catch (err) {
         compileError = String((err && err.message) || err).slice(0, 400);
       }
@@ -429,12 +567,20 @@ parentPort.on("message", async (batch) => {
       // frontmatter 一致。这里只以 VM 行为为准 —— 宿主可能尚未实现该语法。
       if (negative !== undefined && negative !== null) {
         const expected = negative.type;
-        if (!compileError && !vmResult.ok && matchesErrorType(vmResult, expected)) {
+        if (
+          !compileError &&
+          !vmResult.ok &&
+          matchesErrorType(vmResult, expected)
+        ) {
           continue;
         }
         failed = {
           mode,
-          status: compileError ? "unsupported" : vmResult.ok ? "native-fail" : "mismatch",
+          status: compileError
+            ? "unsupported"
+            : vmResult.ok
+              ? "native-fail"
+              : "mismatch",
           error: compileError || vmResult.error,
           message: compileError
             ? compileError
@@ -475,13 +621,39 @@ parentPort.on("message", async (batch) => {
       }
     }
 
-    results.push({
+    batchResults.push({
       rel,
       status: failed ? failed.status : "pass",
       error: failed ? failed.error : "",
       message: failed ? `[${failed.mode}] ${failed.message}` : "",
       failedMode: failed?.mode,
+      features: info.features,
+      flags: info.flags,
     });
   }
-  parentPort.postMessage({ results });
+  return batchResults;
+}
+
+process.on("message", async (message) => {
+  if (!message || typeof message !== "object") return;
+  if (message.type === "init") {
+    runtimeScriptText = message.runtimeScript;
+    runtimeScript = new vm.Script(runtimeScriptText, {
+      filename: "runtime.js",
+    });
+    process.send({ type: "ready" });
+    return;
+  }
+  if (message.type === "batch") {
+    const results = await processBatch(message.batch);
+    // 批间完整 GC，及时释放上一批创建的 vm context。
+    if (typeof globalThis.gc === "function") globalThis.gc();
+    const memory = process.memoryUsage();
+    process.send({
+      type: "results",
+      results,
+      rss: memory.rss,
+      heapUsed: memory.heapUsed,
+    });
+  }
 });
