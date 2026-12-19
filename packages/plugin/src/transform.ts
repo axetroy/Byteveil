@@ -6,6 +6,7 @@
  * 产生非法语法。
  */
 
+import { createHash } from "node:crypto";
 import {
   MISSING_RUNTIME_MARKER,
   obfuscate,
@@ -18,12 +19,14 @@ import {
 /**
  * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
  *
- * - `runtime`：构建插件固定写成 `import`（入口可用 `runtimeSpecifier` 换），
- *   内联运行时只适用于自包含单文件场景；
+ * - `runtime`：构建插件默认写成 `import`，可用 `runtimeMode` 切换为 `inline`；
  * - `bytecode` / `functionId` / `globalCode`：属于编程式调用与测试运行器场景，
  *   构建插件只处理源码模块。
  */
 type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
+
+/** 运行时输出模式：`import`（默认）或 `inline`（自包含单文件场景）。 */
+export type RuntimeMode = "import" | "inline";
 
 /**
  * 构建插件配置，继承 `ObfuscateOptions`（已剔除由插件接管的字段）。
@@ -36,12 +39,13 @@ type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
  * | `sourceType` | `"module"` | 源模块按 ES 模块解析 |
  * | `ecmaVersion` | `"latest"` | 跟随内置 acorn |
  * | `fallback` | `"error"` | 标注了但编译失败会中断构建 |
- * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定 |
+ * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定字节码 |
  * | `compression` | `false` | 载荷不压缩 |
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
  * | `moduleBody` | `false` | 显式开启整模块虚拟化；是否生效还取决于文件选择（见 {@link includeMode}） |
+ * | `runtimeMode` | `"import"` | 运行时输出方式：`import` 写 import 语句，`inline` 内联运行时源码 |
  *
- * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件固定把
+ * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件默认把
  * 运行时写成 `import`，或这些字段只用于编程式调用，传入会得到类型错误而不是静默忽略。
  */
 export interface ByteveilPluginOptions extends Omit<
@@ -78,6 +82,18 @@ export interface ByteveilPluginOptions extends Omit<
    * @default "byteveil/runtime"
    */
   runtimeSpecifier?: string;
+  /**
+   * 运行时输出模式。
+   * - `"import"`（默认）：产物写入 `import { createRuntime } from "byteveil/runtime"`；
+   * - `"inline"`：把运行时源码直接内联到产物头部，生成自包含文件，无需外部依赖。
+   *   适合单文件场景或不想引入运行时依赖的场景。内联模式下 `runtimeSpecifier` 无效。
+   *
+   * 当前版本 `inline` 尚未内置已 bundle 的运行时源码，选 `"inline"` 会抛错，
+   * 提示使用 `"import"` 或直接调用 `@byteveil/core` 的 `obfuscate()` 并自行
+   * 传入运行时源码。后续版本会按需补全内联能力。
+   * @default "import"
+   */
+  runtimeMode?: RuntimeMode;
 }
 
 /**
@@ -128,6 +144,9 @@ function filePathOf(id: string): string {
 /**
  * 打包器硬排除：内部虚拟模块、资源查询与 Byteveil 运行时自身。
  * 这些路径无论怎么配置都不会处理。
+ *
+ * 这条判断只与 `id` 有关，与源码内容无关，因此其结果不进入内容缓存：
+ * 同一份源码在不同 id 上的排除规则可能不同。
  */
 function isHardExcluded(id: string): boolean {
   if (id.startsWith("\0")) return true;
@@ -266,6 +285,92 @@ export interface TransformResult {
 }
 
 /**
+ * transform 结果的内容缓存。
+ *
+ * `obfuscate()` 是 transform 链中最重的环节（acorn 解析、IR 构建、字节码生成），
+ * 而同一模块在 watch / HMR / 重复构建下会被多次 transform。缓存以「源码 +
+ * 生效选项」的内容哈希为 key，命中时直接复用上次结果，跳过整个编译流水线。
+ *
+ * 缓存随模块生命周期（单次构建进程），内存占用受 `MAX_CACHE_SIZE` 限制，
+ * 超出时剔除最旧条目。`null` 结果（无需进入编译的模块）同样会被缓存，
+ * 避免重复执行文件选择与标记扫描。
+ *
+ * 仅与源码内容和选项相关，与模块 `id` 无关：仅由 `id` 决定的硬排除
+ *（`isHardExcluded`）不进入缓存，直接返回。
+ */
+const transformCache = new Map<string, TransformResult | null>();
+const MAX_CACHE_SIZE = 256;
+
+/** 把 `RegExp` 列表稳定化为可序列化形式，用于缓存 key。 */
+function stableRegExpList(
+  regexps?: RegExp[],
+): Array<[string, string]> | undefined {
+  if (!regexps) return undefined;
+  return regexps.map((re) => [re.source, re.flags]);
+}
+
+/** 计算本次 transform 的缓存 key：源码 + 模块路径 + 生效选项的内容哈希。
+ *
+ * 路径必须入 key：文件选择（如默认候选扩展名 `.js/.mjs`、`include`/`exclude`）
+ * 仅由路径决定，同一源码在不同路径上可能被不同对待，不能混用缓存。
+ */
+function cacheKey(
+  code: string,
+  options: ByteveilPluginOptions,
+  path: string,
+): string {
+  const stable = {
+    path,
+    sourceType: options.sourceType ?? "module",
+    ecmaVersion: options.ecmaVersion,
+    format: options.format ?? "module",
+    seed: options.seed,
+    functionName: options.functionName,
+    fallback: options.fallback,
+    hostBindings: options.hostBindings,
+    moduleBody: options.moduleBody,
+    compression: options.compression,
+    aggregate: options.aggregate,
+    obfuscation: options.obfuscation,
+    runtimeSpecifier: options.runtimeSpecifier,
+    runtimeMode: options.runtimeMode ?? "import",
+    include: stableRegExpList(options.include),
+    exclude: stableRegExpList(options.exclude),
+    includeMode: options.includeMode,
+  };
+  return createHash("md5")
+    .update(JSON.stringify(stable))
+    .update("\0")
+    .update(code)
+    .digest("hex");
+}
+
+/**
+ * 从缓存读取，或在未命中后将结果写入缓存。
+ *
+ * 未命中时执行完整 transform 并把结果存入缓存；超出上限时剔除最旧条目。
+ */
+function cachedTransform(
+  code: string,
+  options: ByteveilPluginOptions,
+  path: string,
+  compute: () => TransformResult | null,
+): TransformResult | null {
+  const key = cacheKey(code, options, path);
+  const cached = transformCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const result = compute();
+
+  if (transformCache.size >= MAX_CACHE_SIZE) {
+    const oldest = transformCache.keys().next().value;
+    if (oldest !== undefined) transformCache.delete(oldest);
+  }
+  transformCache.set(key, result);
+  return result;
+}
+
+/**
  * 对单个模块执行虚拟化并注入运行时导入，Vite/Rollup 的 `transform` 钩子与
  * Webpack loader 共用。
  *
@@ -292,62 +397,80 @@ export function transformSource(
     );
   }
 
-  // 硬排除与运行时自身先跳过，避免读源码做无用判断。
+  // 仅由 id 决定的硬排除：不进内容缓存，直接返回（同一源码在不同 id 上排除规则可能不同）。
   if (isHardExcluded(id)) return null;
-  if (code.includes(RUNTIME_MARKER)) return null;
 
-  // 已改写过的模块直接放行，避免重复虚拟化（插件被注册两次等）。
-  // 按 core 写入的标记判断，不去认生成代码里的名字。
-  if (code.includes(PRODUCT_MARKER)) return null;
-
-  // 文件选择：命中 include 或带文件级标注的文件进入编译；否则看函数级标注。
-  // includeMode 决定命中 include 的文件是整文件虚拟化，还是只处理标注函数。
   const path = filePathOf(id);
-  const candidate = isDirectiveCandidate(path, options);
-  const explicitlySelected = isExplicitlySelected(path, options);
-  const includeMode = options.includeMode ?? "whole-file";
-  const wholeFile =
-    (explicitlySelected && includeMode === "whole-file") ||
-    ((candidate || explicitlySelected) && FILE_DIRECTIVE_RE.test(code));
-  const hasFnDirective = DIRECTIVE_RE.test(code);
-  // 默认候选文件带函数标注，或命中 include 且 annotated 模式下带函数标注，
-  // 才进入编译；两者都没有则跳过。
-  if (
-    !wholeFile &&
-    !(candidate && hasFnDirective) &&
-    !(explicitlySelected && includeMode === "annotated" && hasFnDirective)
-  ) {
-    return null;
-  }
 
-  let result;
-  try {
-    // 运行时 `import` 交给 core 写入：它知道源码里哪些名字被引用 / 声明，
-    // 能在必要时改用别名，插件不必再解析产物文本。
-    result = obfuscate(code, {
-      ...toObfuscateOptions(options),
-      // 函数级路径固定用 annotated：源码里出现 `@virtualize` 字样但并未真正
-      // 标注函数时，不能让 core 的 auto 退化成全量候选。
-      selection: "annotated",
-      // 命中的文件总是整模块虚拟化；moduleBody 模式会忽略 selection。
-      moduleBody: wholeFile ? true : options.moduleBody,
-      runtime: { mode: "import", specifier: options.runtimeSpecifier },
-    });
-  } catch (cause) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(`byteveil: failed to virtualize ${id}: ${detail}`, {
-      cause,
-    });
-  }
+  // 缓存命中则直接复用，跳过 acorn 解析与 obfuscate 编译（性能热路径）。
+  return cachedTransform(code, options, path, () => {
+    // 已改写过的模块直接放行，避免重复虚拟化（插件被注册两次等）。
+    // 按 core 写入的标记判断，不去认生成代码里的名字。
+    if (code.includes(PRODUCT_MARKER)) return null;
+    if (code.includes(RUNTIME_MARKER)) return null;
 
-  // 源码自带 createRuntime 绑定时，core 不写初始化行，产物会在运行期抛
-  // ReferenceError。core 为这种情况留下了标记，不必解析生成的代码形状。
-  if (result.code.includes(MISSING_RUNTIME_MARKER)) {
-    throw new Error(
-      `byteveil: ${id} declares its own \`createRuntime\` binding; ` +
-        `rename or remove it so the plugin can inject the runtime`,
-    );
-  }
+    // 文件选择：命中 include 或带文件级标注的文件进入编译；否则看函数级标注。
+    // includeMode 决定命中 include 的文件是整文件虚拟化，还是只处理标注函数。
+    const candidate = isDirectiveCandidate(path, options);
+    const explicitlySelected = isExplicitlySelected(path, options);
+    const includeMode = options.includeMode ?? "whole-file";
+    const wholeFile =
+      (explicitlySelected && includeMode === "whole-file") ||
+      ((candidate || explicitlySelected) && FILE_DIRECTIVE_RE.test(code));
+    const hasFnDirective = DIRECTIVE_RE.test(code);
+    // 默认候选文件带函数标注，或命中 include 且 annotated 模式下带函数标注，
+    // 才进入编译；两者都没有则跳过。
+    if (
+      !wholeFile &&
+      !(candidate && hasFnDirective) &&
+      !(explicitlySelected && includeMode === "annotated" && hasFnDirective)
+    ) {
+      return null;
+    }
 
-  return { code: result.code, map: null, diagnostics: result.diagnostics };
+    let result;
+    try {
+      const runtimeMode = options.runtimeMode ?? "import";
+      if (runtimeMode === "inline") {
+        throw new Error(
+          `byteveil: runtimeMode "inline" requires a bundled runtime source string; ` +
+            `the plugin does not bundle the runtime yet. Use the default "import" mode, ` +
+            `or call \`obfuscate()\` from @byteveil/core directly with a bundled runtime source.`,
+        );
+      }
+      const runtime: { readonly mode: "import"; readonly specifier?: string } =
+        {
+          mode: "import",
+          specifier: options.runtimeSpecifier,
+        };
+
+      // 运行时 `import` 交给 core 写入：它知道源码里哪些名字被引用 / 声明，
+      // 能在必要时改用别名，插件不必再解析产物文本。
+      result = obfuscate(code, {
+        ...toObfuscateOptions(options),
+        // 函数级路径固定用 annotated：源码里出现 `@virtualize` 字样但并未真正
+        // 标注函数时，不能让 core 的 auto 退化成全量候选。
+        selection: "annotated",
+        // 命中的文件总是整模块虚拟化；moduleBody 模式会忽略 selection。
+        moduleBody: wholeFile ? true : options.moduleBody,
+        runtime,
+      });
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`byteveil: failed to virtualize ${id}: ${detail}`, {
+        cause,
+      });
+    }
+
+    // 源码自带 createRuntime 绑定时，core 不写初始化行，产物会在运行期抛
+    // ReferenceError。core 为这种情况留下了标记，不必解析生成的代码形状。
+    if (result.code.includes(MISSING_RUNTIME_MARKER)) {
+      throw new Error(
+        `byteveil: ${id} declares its own \`createRuntime\` binding; ` +
+          `rename or remove it so the plugin can inject the runtime`,
+      );
+    }
+
+    return { code: result.code, map: null, diagnostics: result.diagnostics };
+  });
 }
