@@ -55,10 +55,15 @@ export interface ImportBindingInfo {
 }
 
 export interface BindingDeclaration {
+  /** 绑定名的标识符节点（改名时直接替换它）。 */
   readonly node: Node;
   readonly kind: BindingKind;
   readonly variable?: VariableBindingInfo;
   readonly importInfo?: ImportBindingInfo;
+  /** 函数/类声明的完整节点：node 只是名字标识符，改名后靠它恢复 `.name`。 */
+  readonly declarationNode?: Node;
+  /** 声明自带 `export` 前缀（export function/class）：改名需重建导出契约。 */
+  readonly hasExportPrefix?: boolean;
 }
 
 export interface ExportSpecifierInfo {
@@ -164,7 +169,10 @@ export function analyzeModuleScope(ast: ProgramNode): ModuleScopeAnalysis {
     scope: ScopeNode,
     kind: BindingKind,
     node: Node,
-    extras?: Pick<BindingDeclaration, "variable" | "importInfo">,
+    extras?: Pick<
+      BindingDeclaration,
+      "variable" | "importInfo" | "declarationNode" | "hasExportPrefix"
+    >,
   ): void => {
     const name = field(node, "name");
     if (typeof name !== "string") return;
@@ -503,6 +511,17 @@ export function analyzeModuleScope(ast: ProgramNode): ModuleScopeAnalysis {
             });
           } else {
             visit(declaration, scope);
+            // `export function/class` 的名字绑定已被 declare 收录；标记它带导出
+            // 前缀，改名器据此跳过（避免把对外导出名一并改掉）。
+            if (declaration.type === "FunctionDeclaration") {
+              const id = asNode(field(declaration, "id"));
+              const name = id ? field(id, "name") : undefined;
+              if (typeof name === "string") {
+                const binding = scope.bindings.get(name);
+                const decl = binding?.declarations.at(-1);
+                if (decl) Object.assign(decl, { hasExportPrefix: true });
+              }
+            }
           }
           return;
         }
@@ -537,7 +556,8 @@ export function analyzeModuleScope(ast: ProgramNode): ModuleScopeAnalysis {
       }
       case "FunctionDeclaration": {
         const id = asNode(field(node, "id"));
-        if (id?.type === "Identifier") declare(scope, "function", id);
+        if (id?.type === "Identifier")
+          declare(scope, "function", id, { declarationNode: node });
         visitFunction(node, scope);
         return;
       }

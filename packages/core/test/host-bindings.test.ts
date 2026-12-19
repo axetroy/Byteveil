@@ -1076,7 +1076,7 @@ describe("宿主绑定：补充场景", () => {
     expect(code).not.toContain('key[0] === "~"');
   });
 
-  it("开启混淆时非重命名的 ASCII 宿主绑定键名缩短为 2 位十六进制编码", () => {
+  it("开启混淆时未被虚拟化的函数声明改名为不透明标识符并保留 .name", () => {
     const src = `
       function helper() { return 2; }
       /* @virtualize */
@@ -1094,24 +1094,17 @@ describe("宿主绑定：补充场景", () => {
     expect(bridgeLine).toMatch(/^[\x20-\x7e]+$/);
     expect(bridgeLine).not.toContain("helper");
     const key = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(bridgeLine!)?.[1];
-    expect(key).toMatch(/^~[0-9a-f]+$/);
-    // 每个 UTF-16 码元只占 2 位十六进制。
-    expect(key!.length).toBe(1 + "helper".length * 2);
-    // 解码分支是单层 for + parseInt，不再内嵌手写十六进制累加循环。
-    expect(code).toContain('key[0] === "~"');
-    expect(code).toContain("parseInt(key.slice(i, i + step), 16)");
-    expect(code).not.toContain("var wide");
-    let decoded = "";
-    for (let i = 1, n = 0; i < key!.length; i += 2, n += 1) {
-      decoded += String.fromCharCode(
-        parseInt(key!.slice(i, i + 2), 16) ^ ((2026 + n) & 255),
-      );
-    }
-    expect(decoded).toBe("helper");
+    // 函数声明改名成 ASCII 不透明名，桥接键不必再做十六进制编码。
+    expect(key).toMatch(/^_\$[0-9a-z_]+$/);
+    expect(code).toContain(`function ${key}() { return 2; }`);
+    // Function.prototype.name 是可观察语义，改名后用 defineProperty 恢复。
+    expect(code).toContain(
+      `Object.defineProperty(${key}, "name", { value: "helper", configurable: true });`,
+    );
     expect(load<{ calc: () => number }>(code, "{ calc }").calc()).toBe(3);
   });
 
-  it("开启混淆时非 ASCII 宿主绑定名编码为 ASCII 且仍可调用", () => {
+  it("开启混淆时非 ASCII 函数声明改为 ASCII 不透明标识符并保留 .name", () => {
     const src = `
       function 助手() { return 2; }
       /* @virtualize */
@@ -1129,14 +1122,10 @@ describe("宿主绑定：补充场景", () => {
     expect(bridgeLine).toMatch(/^[\x20-\x7e]+$/);
     expect(bridgeLine).not.toContain("助手");
     const key = /__bv_bridge\(__bv_globals, "([^"]+)"/.exec(bridgeLine!)?.[1];
-    expect(key).toMatch(/^~u[0-9a-f]+$/);
-    let decoded = "";
-    for (let i = 2, n = 0; i < key!.length; i += 4, n += 1) {
-      decoded += String.fromCharCode(
-        parseInt(key!.slice(i, i + 4), 16) ^ ((2026 + n) & 255),
-      );
-    }
-    expect(decoded).toBe("助手");
+    expect(key).toMatch(/^_\$[0-9a-z_]+$/);
+    expect(code).toContain(
+      `Object.defineProperty(${key}, "name", { value: "助手", configurable: true });`,
+    );
     expect(load<{ calc: () => number }>(code, "{ calc }").calc()).toBe(3);
   });
 

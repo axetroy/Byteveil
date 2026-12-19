@@ -105,6 +105,9 @@ function collectPatternNames(node: Node | undefined, out: string[]): void {
   }
 }
 
+/** 已经是种子生成的不透明名，不再重复改名。 */
+const OPAQUE_IDENTIFIER = /^_\$[0-9a-z_]+$/;
+
 /** 判断绑定是否满足安全重命名条件。 */
 function eligibleBinding(binding: Binding): boolean {
   const declarations = binding.declarations;
@@ -112,6 +115,17 @@ function eligibleBinding(binding: Binding): boolean {
   const firstKind = declarations[0]!.kind;
   if (firstKind === "import") {
     return declarations.every((decl) => decl.kind === "import");
+  }
+  if (firstKind === "function") {
+    // 函数声明也能改名：node 就是名字标识符，替换后是普通 ASCII 的不透明名，
+    // 宿主桥接不再需要 \uXXXX 转义。带 export 前缀的声明跳过，避免改掉导出契约；
+    // 改名器会为其余声明补回 `.name`（Function.prototype.name 是可观察语义）。
+    return declarations.every(
+      (decl) =>
+        decl.kind === "function" &&
+        decl.declarationNode !== undefined &&
+        !decl.hasExportPrefix,
+    );
   }
   if (firstKind !== "var" && firstKind !== "let" && firstKind !== "const") {
     return false;
@@ -163,6 +177,7 @@ export function mangleModuleBindings(
   let index = 0;
   for (const [name, binding] of analysis.root.bindings) {
     if (only && !only.has(name)) continue;
+    if (OPAQUE_IDENTIFIER.test(name)) continue;
     if (!eligibleBinding(binding)) continue;
     let candidate = opaqueIdentifier(options.seed, index++);
     let suffix = 0;
@@ -206,6 +221,16 @@ export function mangleModuleBindings(
           start: decl.node.start,
           end: decl.node.end,
           replacement: mangled,
+        });
+      }
+      // 函数声明改名后 `.name` 会跟着变成不透明名，而 `Function.prototype.name`
+      // 是可观察语义；在声明末尾补一条恢复，导出别名拿到的仍是原名。
+      if (decl.kind === "function" && decl.declarationNode) {
+        const original = source.slice(decl.node.start, decl.node.end);
+        edits.push({
+          start: decl.declarationNode.end,
+          end: decl.declarationNode.end,
+          replacement: `\nObject.defineProperty(${mangled}, "name", { value: ${JSON.stringify(original)}, configurable: true });`,
         });
       }
     }
