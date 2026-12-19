@@ -10,8 +10,6 @@ import { createHash } from "node:crypto";
 import {
   MISSING_RUNTIME_MARKER,
   obfuscate,
-  PRODUCT_MARKER,
-  RUNTIME_MARKER,
   type Diagnostic,
   type ObfuscateOptions,
 } from "byteveil";
@@ -100,18 +98,203 @@ export interface ByteveilPluginOptions extends Omit<
  * 文件级 `@virtualize-file` 指令：整文件虚拟化，不受 includeMode 影响。
  *
  * 指令正则必须与 core 的 `resolveDirective`（`@(virtualize|native)\b`）用词边界
- * 一致。用 `code.includes("@virtualize")` 会把 `@virtualized`、`@virtualizeXYZ`
- * 等误判为指令，导致无标注文件也进入编译并产生 BYV102。
+ * 一致。扫描由 {@link MARKER_SCAN_RE} 一次性完成，不再用
+ * `code.includes("@virtualize")` 那样会把 `@virtualized`、`@virtualizeXYZ`
+ * 等误判为指令的写法，避免无标注文件也进入编译并产生 BYV102。
  */
-const FILE_DIRECTIVE_RE = /@virtualize-file\b/;
-/** 函数级 `@virtualize` 指令：只虚拟化紧邻该注释的函数。 */
-const DIRECTIVE_RE = /@virtualize\b/;
 
 /** 没有显式配置时，文件级指令只在默认候选扩展名上生效。 */
 const DEFAULT_CANDIDATE = /\.(m?js)$/;
 
 /** 默认排除目录。 */
 const DEFAULT_EXCLUDE = [/node_modules/];
+
+/**
+ * 大于此体积的文件，若判定为「无需进入编译」的 null 结果，不写入缓存，
+ * 避免对一次性出现的大文件做无效的 md5 哈希计算与缓存写入。
+ */
+const LARGE_FILE_LIMIT = 64 * 1024; // 64 KB
+
+/**
+ * 一次扫描源码，收集插件层需要的全部标记，避免多次全文线性扫描。
+ *
+ * 原先对 `code` 做了四次独立扫描（`PRODUCT_MARKER`、`RUNTIME_MARKER`、
+ * `@virtualize-file`、`@virtualize`），这里合并为一次正则遍历。
+ * 对超大文件（未命中缓存时）可显著降低扫描开销。
+ */
+const MARKER_SCAN_RE =
+  /(\/\* byteveil:v1 \*\/)|(\/\* byteveil:runtime \*\/)|(@virtualize-file\b)|(@virtualize\b)/g;
+
+interface CodeMarkers {
+  /** 源码已含产物标记，已由本插件处理过。 */
+  readonly hasProductMarker: boolean;
+  /** 源码含运行时入口标记，即 Byteveil 运行时自身。 */
+  readonly hasRuntimeMarker: boolean;
+  /** 源码含文件级 `@virtualize-file` 指令。 */
+  readonly hasFileDirective: boolean;
+  /** 源码含函数级 `@virtualize` 指令。 */
+  readonly hasFnDirective: boolean;
+}
+
+/** 一次遍历收集所有标记，提前退出：四个标记齐全即停止扫描。 */
+function scanCodeMarkers(code: string): CodeMarkers {
+  let hasProductMarker = false;
+  let hasRuntimeMarker = false;
+  let hasFileDirective = false;
+  let hasFnDirective = false;
+
+  MARKER_SCAN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MARKER_SCAN_RE.exec(code)) !== null) {
+    if (match[1] !== undefined) hasProductMarker = true;
+    else if (match[2] !== undefined) hasRuntimeMarker = true;
+    else if (match[3] !== undefined) hasFileDirective = true;
+    else if (match[4] !== undefined) hasFnDirective = true;
+
+    if (
+      hasProductMarker &&
+      hasRuntimeMarker &&
+      hasFileDirective &&
+      hasFnDirective
+    ) {
+      break;
+    }
+  }
+
+  return {
+    hasProductMarker,
+    hasRuntimeMarker,
+    hasFileDirective,
+    hasFnDirective,
+  };
+}
+
+/**
+ * 基于标记与路径做文件选择预判，决定该文件是否需要进入编译。
+ *
+ * @returns `{ process, wholeFile }`：`process` 为 true 时需要进入 obfuscate；
+ *   `wholeFile` 为 true 时整文件虚拟化，否则只虚拟化标注函数。
+ */
+function selectFile(
+  code: string,
+  path: string,
+  options: ByteveilPluginOptions,
+  markers: CodeMarkers,
+): { readonly process: boolean; readonly wholeFile: boolean } {
+  const includeMode = options.includeMode ?? "whole-file";
+  const explicitlySelected = isExplicitlySelected(path, options);
+  const candidate = isDirectiveCandidate(path, options);
+
+  const wholeFile =
+    (explicitlySelected && includeMode === "whole-file") ||
+    ((candidate || explicitlySelected) && markers.hasFileDirective);
+
+  const process =
+    wholeFile ||
+    (candidate && markers.hasFnDirective) ||
+    (explicitlySelected &&
+      includeMode === "annotated" &&
+      markers.hasFnDirective);
+
+  return { process, wholeFile };
+}
+
+/**
+ * transform 结果的内容缓存。
+ *
+ * `obfuscate()` 是 transform 链中最重的环节（acorn 解析、IR 构建、字节码生成），
+ * 而同一模块在 watch / HMR / 重复构建下会被多次 transform。缓存以「源码 +
+ * 生效选项」的内容哈希为 key，命中时直接复用上次结果，跳过整个编译流水线。
+ *
+ * 缓存随模块生命周期（单次构建进程），内存占用受 `MAX_CACHE_SIZE` 限制，
+ * 超出时剔除最旧条目。
+ *
+ * 以下情况**不进缓存**：
+ * - 仅由 `id` 决定的硬排除（`isHardExcluded`，如 `node_modules`、运行时自身）；
+ * - 已含产物标记或运行时标记的文件（每次只需一次快速标记扫描，不值得占用缓存槽位）；
+ * - 超过 {@link LARGE_FILE_LIMIT} 且判定为无需编译的 null 结果（避免对一次性大文件做无效哈希）。
+ *
+ * 仅与源码内容和选项相关，与模块 `id` 无关。
+ */
+const transformCache = new Map<string, TransformResult | null>();
+const MAX_CACHE_SIZE = 256;
+
+/** 把 `RegExp` 列表稳定化为可序列化形式，用于缓存 key。 */
+function stableRegExpList(
+  regexps?: RegExp[],
+): Array<[string, string]> | undefined {
+  if (!regexps) return undefined;
+  return regexps.map((re) => [re.source, re.flags]);
+}
+
+/** 计算本次 transform 的缓存 key：源码 + 模块路径 + 生效选项的内容哈希。
+ *
+ * 路径必须入 key：文件选择（如默认候选扩展名 `.js/.mjs`、`include`/`exclude`）
+ * 仅由路径决定，同一源码在不同路径上可能被不同对待，不能混用缓存。
+ */
+function cacheKey(
+  code: string,
+  options: ByteveilPluginOptions,
+  path: string,
+): string {
+  const stable = {
+    path,
+    sourceType: options.sourceType ?? "module",
+    ecmaVersion: options.ecmaVersion,
+    format: options.format ?? "module",
+    seed: options.seed,
+    functionName: options.functionName,
+    fallback: options.fallback,
+    hostBindings: options.hostBindings,
+    moduleBody: options.moduleBody,
+    compression: options.compression,
+    aggregate: options.aggregate,
+    obfuscation: options.obfuscation,
+    runtimeSpecifier: options.runtimeSpecifier,
+    runtimeMode: options.runtimeMode ?? "import",
+    include: stableRegExpList(options.include),
+    exclude: stableRegExpList(options.exclude),
+    includeMode: options.includeMode,
+  };
+  return createHash("md5")
+    .update(JSON.stringify(stable))
+    .update("\0")
+    .update(code)
+    .digest("hex");
+}
+
+/**
+ * 从缓存读取，或在未命中后将结果写入缓存。
+ *
+ * `compute` 返回的 `shouldCache` 决定是否写入缓存：对超大文件的一次性
+ * null 结果不写入缓存，避免缓存污染与无效哈希。
+ *
+ * 未命中时执行完整 transform 并把结果存入缓存；超出上限时剔除最旧条目。
+ */
+function cachedTransform(
+  code: string,
+  options: ByteveilPluginOptions,
+  path: string,
+  compute: () => {
+    readonly result: TransformResult | null;
+    readonly shouldCache: boolean;
+  },
+): TransformResult | null {
+  const key = cacheKey(code, options, path);
+  const cached = transformCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const { result, shouldCache } = compute();
+
+  if (shouldCache) {
+    if (transformCache.size >= MAX_CACHE_SIZE) {
+      const oldest = transformCache.keys().next().value;
+      if (oldest !== undefined) transformCache.delete(oldest);
+    }
+    transformCache.set(key, result);
+  }
+  return result;
+}
 
 /**
  * node_modules 下的运行时路径：快速跳过，避免多读一次文件。
@@ -285,92 +468,6 @@ export interface TransformResult {
 }
 
 /**
- * transform 结果的内容缓存。
- *
- * `obfuscate()` 是 transform 链中最重的环节（acorn 解析、IR 构建、字节码生成），
- * 而同一模块在 watch / HMR / 重复构建下会被多次 transform。缓存以「源码 +
- * 生效选项」的内容哈希为 key，命中时直接复用上次结果，跳过整个编译流水线。
- *
- * 缓存随模块生命周期（单次构建进程），内存占用受 `MAX_CACHE_SIZE` 限制，
- * 超出时剔除最旧条目。`null` 结果（无需进入编译的模块）同样会被缓存，
- * 避免重复执行文件选择与标记扫描。
- *
- * 仅与源码内容和选项相关，与模块 `id` 无关：仅由 `id` 决定的硬排除
- *（`isHardExcluded`）不进入缓存，直接返回。
- */
-const transformCache = new Map<string, TransformResult | null>();
-const MAX_CACHE_SIZE = 256;
-
-/** 把 `RegExp` 列表稳定化为可序列化形式，用于缓存 key。 */
-function stableRegExpList(
-  regexps?: RegExp[],
-): Array<[string, string]> | undefined {
-  if (!regexps) return undefined;
-  return regexps.map((re) => [re.source, re.flags]);
-}
-
-/** 计算本次 transform 的缓存 key：源码 + 模块路径 + 生效选项的内容哈希。
- *
- * 路径必须入 key：文件选择（如默认候选扩展名 `.js/.mjs`、`include`/`exclude`）
- * 仅由路径决定，同一源码在不同路径上可能被不同对待，不能混用缓存。
- */
-function cacheKey(
-  code: string,
-  options: ByteveilPluginOptions,
-  path: string,
-): string {
-  const stable = {
-    path,
-    sourceType: options.sourceType ?? "module",
-    ecmaVersion: options.ecmaVersion,
-    format: options.format ?? "module",
-    seed: options.seed,
-    functionName: options.functionName,
-    fallback: options.fallback,
-    hostBindings: options.hostBindings,
-    moduleBody: options.moduleBody,
-    compression: options.compression,
-    aggregate: options.aggregate,
-    obfuscation: options.obfuscation,
-    runtimeSpecifier: options.runtimeSpecifier,
-    runtimeMode: options.runtimeMode ?? "import",
-    include: stableRegExpList(options.include),
-    exclude: stableRegExpList(options.exclude),
-    includeMode: options.includeMode,
-  };
-  return createHash("md5")
-    .update(JSON.stringify(stable))
-    .update("\0")
-    .update(code)
-    .digest("hex");
-}
-
-/**
- * 从缓存读取，或在未命中后将结果写入缓存。
- *
- * 未命中时执行完整 transform 并把结果存入缓存；超出上限时剔除最旧条目。
- */
-function cachedTransform(
-  code: string,
-  options: ByteveilPluginOptions,
-  path: string,
-  compute: () => TransformResult | null,
-): TransformResult | null {
-  const key = cacheKey(code, options, path);
-  const cached = transformCache.get(key);
-  if (cached !== undefined) return cached;
-
-  const result = compute();
-
-  if (transformCache.size >= MAX_CACHE_SIZE) {
-    const oldest = transformCache.keys().next().value;
-    if (oldest !== undefined) transformCache.delete(oldest);
-  }
-  transformCache.set(key, result);
-  return result;
-}
-
-/**
  * 对单个模块执行虚拟化并注入运行时导入，Vite/Rollup 的 `transform` 钩子与
  * Webpack loader 共用。
  *
@@ -402,31 +499,25 @@ export function transformSource(
 
   const path = filePathOf(id);
 
+  // 一次扫描收集全部标记，避免对源码做多次全文线性扫描。
+  const markers = scanCodeMarkers(code);
+
+  // 已改写过的模块或运行时自身，直接放行，不进入缓存（每次只需一次快速扫描，
+  // 比算 md5 哈希更快，且避免缓存被永远-null 的条目污染）。
+  if (markers.hasProductMarker || markers.hasRuntimeMarker) return null;
+
+  // 文件选择预判：决定是否需要进入 obfuscate 编译。
+  const selection = selectFile(code, path, options, markers);
+
+  // 明确无需编译且文件体积过大：直接返回 null，不计算缓存 key、不写缓存，
+  // 避免对一次性出现的大文件做无效的 md5 哈希计算。
+  if (!selection.process && code.length > LARGE_FILE_LIMIT) {
+    return null;
+  }
+
   // 缓存命中则直接复用，跳过 acorn 解析与 obfuscate 编译（性能热路径）。
   return cachedTransform(code, options, path, () => {
-    // 已改写过的模块直接放行，避免重复虚拟化（插件被注册两次等）。
-    // 按 core 写入的标记判断，不去认生成代码里的名字。
-    if (code.includes(PRODUCT_MARKER)) return null;
-    if (code.includes(RUNTIME_MARKER)) return null;
-
-    // 文件选择：命中 include 或带文件级标注的文件进入编译；否则看函数级标注。
-    // includeMode 决定命中 include 的文件是整文件虚拟化，还是只处理标注函数。
-    const candidate = isDirectiveCandidate(path, options);
-    const explicitlySelected = isExplicitlySelected(path, options);
-    const includeMode = options.includeMode ?? "whole-file";
-    const wholeFile =
-      (explicitlySelected && includeMode === "whole-file") ||
-      ((candidate || explicitlySelected) && FILE_DIRECTIVE_RE.test(code));
-    const hasFnDirective = DIRECTIVE_RE.test(code);
-    // 默认候选文件带函数标注，或命中 include 且 annotated 模式下带函数标注，
-    // 才进入编译；两者都没有则跳过。
-    if (
-      !wholeFile &&
-      !(candidate && hasFnDirective) &&
-      !(explicitlySelected && includeMode === "annotated" && hasFnDirective)
-    ) {
-      return null;
-    }
+    if (!selection.process) return { result: null, shouldCache: false };
 
     let result;
     try {
@@ -452,7 +543,7 @@ export function transformSource(
         // 标注函数时，不能让 core 的 auto 退化成全量候选。
         selection: "annotated",
         // 命中的文件总是整模块虚拟化；moduleBody 模式会忽略 selection。
-        moduleBody: wholeFile ? true : options.moduleBody,
+        moduleBody: selection.wholeFile ? true : options.moduleBody,
         runtime,
       });
     } catch (cause) {
@@ -471,6 +562,9 @@ export function transformSource(
       );
     }
 
-    return { code: result.code, map: null, diagnostics: result.diagnostics };
+    return {
+      result: { code: result.code, map: null, diagnostics: result.diagnostics },
+      shouldCache: true,
+    };
   });
 }
