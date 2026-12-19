@@ -628,6 +628,21 @@ export function obfuscate(
   // 外部字节码只有一份，不能给多个函数复用。
   if (options.bytecode) candidates = candidates.slice(0, 1);
 
+  // 没有可虚拟化的目标时，提前返回，避免无谓的宿主作用域分析与编译。
+  if (candidates.length === 0) {
+    return {
+      code: source,
+      diagnostics: [
+        warning(
+          "BYV102",
+          selection === "annotated"
+            ? "没有 @virtualize 标注的函数，已保持原生"
+            : "没有可虚拟化的函数，已回退为原生代码",
+        ),
+      ],
+    };
+  }
+
   // 一次遍历拿到全部宿主声明信息：顶层名（桥接与辅助变量命名）、全部声明名
   // （诊断）、以及每个目标位置真正可见的宿主绑定（拒绝判定）。
   const hostScopes = analyzeHostScopes(ast!, candidates);
