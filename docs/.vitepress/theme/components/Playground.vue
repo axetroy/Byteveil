@@ -74,6 +74,7 @@ const labels = computed(() =>
         input: "输入（JavaScript）",
         output: "虚拟化产物",
         ir: "IR 中间产物",
+        irEmpty: "当前源码没有可编译的函数，暂无 IR 产物。",
         stack: "调用栈",
         diff: "原生 vs VM",
         bytecode: "字节码",
@@ -150,6 +151,7 @@ const labels = computed(() =>
         input: "Input (JavaScript)",
         output: "Virtualized output",
         ir: "IR (intermediate representation)",
+        irEmpty: "No compilable function in the source, so no IR is available.",
         stack: "Call stack",
         diff: "Native vs VM",
         bytecode: "Bytecode",
@@ -491,6 +493,8 @@ const originalSource = ref(examples[0]!.code);
 const output = ref("");
 const irText = ref("");
 const irError = ref("");
+/** 无可编译函数时的友好提示，与普通错误分开，避免把空文件渲染成红色堆栈。 */
+const irEmpty = ref("");
 const logs = ref<string[]>([]);
 const error = ref("");
 const diagnostics = ref<DiagnosticLike[]>([]);
@@ -685,6 +689,7 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
 async function compileIr(): Promise<void> {
   irText.value = "";
   irError.value = "";
+  irEmpty.value = "";
   try {
     let target = source.value;
     let targetName: string | undefined;
@@ -704,8 +709,14 @@ async function compileIr(): Promise<void> {
     const dis = disassemble(module);
     irText.value = dis;
   } catch (err) {
-    irError.value =
-      err instanceof Error ? (err.stack ?? err.message) : String(err);
+    const message = err instanceof Error ? err.message : String(err);
+    // 空文件 / 无函数属于预期情况：IR 本来就不存在，给提示而不是抛栈给用户看。
+    if (/没有可编译的函数|未找到函数/.test(message)) {
+      irEmpty.value = t.value.irEmpty;
+    } else {
+      irError.value =
+        err instanceof Error ? (err.stack ?? err.message) : String(err);
+    }
   }
 }
 
@@ -787,6 +798,7 @@ async function run(): Promise<void> {
   copied.value = false;
   irText.value = "";
   irError.value = "";
+  irEmpty.value = "";
   stackFrames.value = [];
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
@@ -799,34 +811,44 @@ async function run(): Promise<void> {
     output.value = result.code;
     diagnostics.value = result.diagnostics;
 
-    // 编译 IR 并反汇编（用于 IR 标签页展示）
+    // 与执行无关的展示内容：即使后面运行失败，也要保留已编译的产物与这些视图。
+    // compileIr / generateBytecodeDisplay 内部各自有 try/catch，不会向外抛错。
     await compileIr();
-
-    // 执行虚拟化产物
-    const vmResult = await runVMExecution(result.code);
-
-    // 执行原生代码对比
-    const nativeResult = await runNativeExecution();
-
-    // 构建结构化 diff 数据
-    buildDiffData(nativeResult.logs, vmResult.logs);
-
-    // 生成字节码显示
     await generateBytecodeDisplay();
-
-    // 体积分解
     sizeBreakdown.value = computeSizeBreakdown(result.code);
 
-    // 恢复 VM logs 显示（P0 的 console 输出）
-    logs.value = vmResult.logs;
+    // 执行阶段单独容错：运行失败（例如 ESM 示例里相对 import 无法在 Blob 模块中解析）
+    // 只记录错误，不清空或覆盖已经成功生成的产物。
+    try {
+      // 执行虚拟化产物
+      const vmResult = await runVMExecution(result.code);
+
+      // 执行原生代码对比
+      const nativeResult = await runNativeExecution();
+
+      // 构建结构化 diff 数据
+      buildDiffData(nativeResult.logs, vmResult.logs);
+
+      // 恢复 VM logs 显示（P0 的 console 输出）
+      logs.value = vmResult.logs;
+    } catch (err) {
+      error.value =
+        err instanceof Error ? (err.stack ?? err.message) : String(err);
+      // 清掉可能残留的上次运行结果，让错误提示出现在运行输出栏。
+      logs.value = [];
+      nativeLogs.value = [];
+      vmOutput.value = "";
+      nativeOutput.value = "";
+    }
 
     // 配置变更后同步到 URL
     saveStateToHash();
   } catch (err) {
+    // 只有编译阶段失败才把产物替换成错误，让用户看到失败原因。
     const errMsg =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
     error.value = errMsg;
-    output.value = `// 编译或执行失败:\n// ${errMsg}`;
+    output.value = `// 编译失败:\n// ${errMsg}`;
     // 自动切换到输出面板，让用户立即看到错误
     activeTab.value = "output";
   } finally {
@@ -869,7 +891,13 @@ async function runNativeExecution() {
   nativeLogs.value = [];
   const nativeStart = performance.now();
   try {
-    const nativeSource = source.value.replace(/\/\/\s*@virtualize\s*/g, "");
+    // 只剥离独占一行的指令注释（与编译器 obfuscate.ts 的正则一致）。
+    // 旧正则 `/\/\/\s*@virtualize\s*/g` 会把 `// @virtualize-file` 截成 `-file`，
+    // 后者被解析为一元表达式，原生运行便抛出 `ReferenceError: file is not defined`。
+    const nativeSource = source.value.replace(
+      /\/\/[ \t]*@virtualize(?:-file)?[ \t]*(?:\r?\n|$)/g,
+      "",
+    );
     const nativeConsole = {
       log: (...args: unknown[]) =>
         nativeLogs.value.push(args.map(formatValue).join(" ")),
@@ -1018,7 +1046,8 @@ const timeRatio = computed(() => {
 
 async function copyOutput(): Promise<void> {
   let text: string;
-  if (activeTab.value === "ir") text = irText.value || irError.value || "";
+  if (activeTab.value === "ir")
+    text = irText.value || irError.value || irEmpty.value || "";
   else if (activeTab.value === "bytecode") text = bytecodeHex.value || "";
   else if (activeTab.value === "size") {
     if (!sizeBreakdown.value.length) return;
@@ -1089,6 +1118,7 @@ function reset(): void {
   output.value = "";
   irText.value = "";
   irError.value = "";
+  irEmpty.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
@@ -1120,6 +1150,7 @@ function loadExample(name: string): void {
   output.value = "";
   irText.value = "";
   irError.value = "";
+  irEmpty.value = "";
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
@@ -1431,7 +1462,7 @@ onMounted(() => {
             <pre
               v-if="activeTab === 'ir'"
               class="bv-pg-code bv-pg-output"
-            ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code></pre>
+            ><code v-if="irText">{{ irText }}</code><code v-else-if="irError" class="bv-pg-error">{{ irError }}</code><code v-else-if="irEmpty" class="bv-pg-hint-text">{{ irEmpty }}</code></pre>
 
             <pre
               v-if="activeTab === 'stack'"
@@ -1540,10 +1571,11 @@ onMounted(() => {
 
 /* ConfigPanel 的样式已移至该子组件自身，此处保留主布局样式。 */
 
-/* 三栏布局：左配置 / 中代码（上下）/ 右结果（上下） */
+/* 三栏布局：左配置 / 中代码（上下）/ 右结果（上下）
+   宽度分配：左栏加宽以容纳配置项；中栏最宽承载主要代码；右栏收窄展示结果。 */
 .bv-pg-main {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1.5fr) minmax(0, 0.85fr);
   /* 行高固定：IR / 字节码等长文本面板在自身内部滚动，不撑开整行，
      否则切到长内容标签时输入面板会跟着被动变高。 */
   grid-auto-rows: 640px;
@@ -1608,7 +1640,8 @@ onMounted(() => {
   gap: 0;
   flex: 0 1 auto;
   min-width: 0;
-  overflow-x: auto;
+  /* 标签数量固定，宽度足够时不该出现滚动条；隐藏溢出而非滚动。 */
+  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -1712,6 +1745,11 @@ textarea.bv-pg-code {
 
 .bv-pg-error {
   color: var(--vp-c-danger-1);
+}
+
+/* 空文件等预期情况的提示：用次要文字色，区别于真正的编译错误。 */
+.bv-pg-hint-text {
+  color: var(--vp-c-text-3);
 }
 
 .bv-pg-mt {
