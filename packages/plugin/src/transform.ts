@@ -499,6 +499,11 @@ export function transformSource(
 
   const path = filePathOf(id);
 
+  // 默认排除 node_modules 等用户配置的 exclude 路径：不进缓存、不扫描标记，
+  // 直接返回 null，避免对 node_modules 下文件做任何无效工作（md5 哈希、
+  // 标记正则扫描、缓存 Map 查找等）。
+  if (isExcluded(path, options)) return null;
+
   // 一次扫描收集全部标记，避免对源码做多次全文线性扫描。
   const markers = scanCodeMarkers(code);
 
