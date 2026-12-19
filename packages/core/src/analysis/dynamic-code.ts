@@ -13,6 +13,8 @@ import {
   type FunctionLikeNode,
   type Node,
 } from "../frontend/parser/ast-types.js";
+import { SUPPORTED_NODE_TYPES } from "../frontend/ast/check.js";
+import { ByteveilError, error } from "../diagnostics/diagnostic.js";
 
 /** 函数引用了动态代码时抛出；上层据此走 `fallback` 策略。 */
 export class DynamicCodeError extends Error {
@@ -124,4 +126,77 @@ export function assertNoDynamicCode(fn: FunctionLikeNode): void {
     }
   };
   scan(fn as unknown as Node, undefined, undefined);
+}
+
+/**
+ * 一次遍历同时检查：不支持的 AST 节点类型 与 动态代码（eval / Function）引用。
+ *
+ * 合并 `assertSupportedAst` 与 `assertNoDynamicCode` 的两次独立遍历为一次，
+ * 避免对同一棵 AST 子树重复走访。抛出的错误保留各自的错误码：
+ * - 不支持的节点 → BYV105
+ * - 动态代码 → BYV103
+ */
+export function assertSupportedAndNoDynamicCode(fn: FunctionLikeNode): void {
+  let firstUnsupported:
+    { type: string; start: number; end: number } | undefined;
+
+  const scan = (
+    node: Node,
+    parent: Node | undefined,
+    key: string | undefined,
+  ): void => {
+    // 1. 检查节点类型是否受支持（仅报第一个）
+    if (
+      firstUnsupported === undefined &&
+      !SUPPORTED_NODE_TYPES.has(node.type)
+    ) {
+      firstUnsupported = {
+        type: node.type,
+        start: Number(field(node, "start")) || 0,
+        end: Number(field(node, "end")) || 0,
+      };
+    }
+
+    // 2. 检查动态代码引用
+    if (node.type === "Identifier") {
+      const name = String(field(node, "name"));
+      if (name !== "eval" && name !== "Function") {
+        // 继续子树遍历
+      } else if (isNamePosition(node, parent, key)) {
+        // 名字位置，非引用
+      } else if (name === "Function" && !isCallTarget(parent, key)) {
+        // 只读引用，非调用
+      } else {
+        throw new DynamicCodeError(name, Number(field(node, "start")) || 0);
+      }
+    }
+
+    // 如果已经发现不支持的节点，后续子树仍需遍历以发现可能的 DynamicCodeError，
+    // 但不再更新 firstUnsupported（只报第一个）
+    for (const [childKey, value] of Object.entries(
+      node as unknown as Record<string, unknown>,
+    )) {
+      if (childKey === "type" || childKey === "start" || childKey === "end") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (isNode(item)) scan(item, node, childKey);
+        }
+      } else if (isNode(value)) {
+        scan(value, node, childKey);
+      }
+    }
+  };
+  scan(fn as unknown as Node, undefined, undefined);
+
+  // 遍历结束后，若发现不支持的节点，抛出 BYV105
+  if (firstUnsupported !== undefined) {
+    const diagnostic = error(
+      "BYV105",
+      `unsupported syntax "${firstUnsupported.type}": this node type has no bytecode lowering`,
+      { start: firstUnsupported.start, end: firstUnsupported.end },
+    );
+    throw new ByteveilError(diagnostic.message, [diagnostic]);
+  }
 }
