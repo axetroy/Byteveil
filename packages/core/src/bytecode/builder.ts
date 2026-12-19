@@ -276,6 +276,25 @@ export class BytecodeBuilder {
     this.emitOperand(constIndex);
     return this;
   }
+  /** 从栈顶对象读常量键属性并写入局部槽：`slot = stack[top].value[key]`（`get-property-const; store-local` 的融合形式）。 */
+  getPropConstLocal(slot: number, constIndex: number): this {
+    this.emit(OP.GET_PROPERTY_CONST_LOCAL);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 从局部槽位读常量键属性并写入另一个局部槽：`target = source.value[key]`（`load-local; get-property-const; store-local` 的融合形式）。 */
+  getPropLocalConstStore(
+    target: number,
+    source: number,
+    constIndex: number,
+  ): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_CONST_STORE);
+    this.emitOperand(target);
+    this.emitOperand(source);
+    this.emitOperand(constIndex);
+    return this;
+  }
   loadGlobal(name: string): this {
     this.emit(OP.LOAD_GLOBAL);
     this.emitOperand(this.addConstant(name));

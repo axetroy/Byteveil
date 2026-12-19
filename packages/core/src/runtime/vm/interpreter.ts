@@ -2753,6 +2753,71 @@ function step(vm: ExecState): boolean {
           c256.initialized = true;
           break;
         }
+        case 257: {
+          // GET_PROPERTY_CONST_LOCAL：`slot = stack[top].value[key]`（get-property-const; store-local 的融合形式）。
+          // 操作数：u16/u8 槽位 + u16/u8 常量池下标。从栈顶弹出对象，读取常量键属性，写入目标槽。
+          // 栈效应：-1（弹出对象，不压入任何值）。
+          const slot257 = r.readOperand();
+          const keyIdx257 = r.readOperand();
+          const key257 = module.constants[keyIdx257] as PropertyKey;
+          const obj257 = stPop(frame);
+          // 与 GET_PROPERTY_CONST 共用属性读取语义（null 检查 / 私有成员品牌校验 / 原始值 receiver）。
+          const val257 = readIndexValue(frame, obj257, key257);
+          const c257 = frame.environment[slot257]!;
+          if (c257.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (c257.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (c257.tdz === true && !c257.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          c257.value = val257;
+          c257.initialized = true;
+          break;
+        }
+        case 258: {
+          // GET_PROPERTY_LOCAL_CONST_STORE：`target = source.value[key]`（load-local; get-property-const; store-local 的融合形式）。
+          // 操作数：u16/u8 目标槽 + u16/u8 源槽 + u16/u8 常量池下标。
+          // 从源槽读取对象，读取常量键属性，写入目标槽。栈效应：0。
+          const target258 = r.readOperand();
+          const source258 = r.readOperand();
+          const keyIdx258 = r.readOperand();
+          const key258 = module.constants[keyIdx258] as PropertyKey;
+          const srcCell258 = frame.environment[source258]!;
+          // 与 LOAD_LOCAL 一致：任何未初始化绑定读取都抛 ReferenceError。
+          if (!srcCell258.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          // 与 GET_PROPERTY_CONST 共用属性读取语义（null 检查 / 私有成员品牌校验 / 原始值 receiver）。
+          const val258 = readIndexValue(frame, srcCell258.value, key258);
+          const c258 = frame.environment[target258]!;
+          if (c258.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (c258.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (c258.tdz === true && !c258.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          c258.value = val258;
+          c258.initialized = true;
+          break;
+        }
         case 3: {
           frame.stack[frame.sp] = frame.stack[frame.sp - 1];
           frame.sp++;

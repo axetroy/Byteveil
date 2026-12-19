@@ -29,7 +29,9 @@ import {
   LAYOUT_NAME,
   LAYOUT_NONE,
   LAYOUT_SLOT,
+  LAYOUT_SLOT_CONST,
   LAYOUT_SLOT2,
+  LAYOUT_SLOT2_CONST,
   LAYOUT_SLOT2_CONST_TARGET,
   LAYOUT_SLOT2_CONST_TARGET_I8,
   LAYOUT_SLOT2_TARGET,
@@ -721,6 +723,26 @@ export const OP = {
    * const / 命名函数表达式绑定再赋值会抛 TypeError。
    */
   STORE_CONST_LOCAL: 256,
+  /**
+   * 从局部槽位读常量键属性并写入局部槽：`[op][slot][constIndex]`，把
+   * `obj[key]` 的值写入 `slot`。
+   *
+   * 由 `get-property-const k; store-local a` 融合而来（`const x = obj.prop` 的固定形状）。
+   * 展开形态是 GET_PROPERTY_CONST(4B) + STORE_LOCAL(3B) = 7B 两次分发，融合后 4B 一次分发。
+   *
+   * 运行时顺序与展开一致：读对象槽（TDZ）→ 读常量键 → 属性读取 → 检查目标槽的 constant / fnNameBinding / tdz → 写回。
+   */
+  GET_PROPERTY_CONST_LOCAL: 257,
+  /**
+   * 从局部槽位读常量键属性并写入另一个局部槽：`[op][slot][slot][constIndex]`，把
+   * `obj[key]` 的值写入目标槽。
+   *
+   * 由 `load-local obj; get-property-const k; store-local a` 融合而来（`const x = obj.prop` 的局部接收者形状）。
+   * 展开形态是 LOAD_LOCAL(3B) + GET_PROPERTY_CONST(4B) + STORE_LOCAL(3B) = 10B 三次分发，融合后 6B 一次分发。
+   *
+   * 运行时顺序与展开一致：读对象槽（TDZ）→ 读常量键 → 属性读取 → 检查目标槽的 constant / fnNameBinding / tdz → 写回。
+   */
+  GET_PROPERTY_LOCAL_CONST_STORE: 258,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -774,6 +796,10 @@ export function layoutLabel(layout: number): string {
       return "slot,slot,const,target";
     case LAYOUT_SLOT2_CONST_TARGET_I8:
       return "slot,slot,const,target:i8";
+    case LAYOUT_SLOT_CONST:
+      return "slot,const";
+    case LAYOUT_SLOT2_CONST:
+      return "slot,slot,const";
     default:
       return "<invalid>";
   }

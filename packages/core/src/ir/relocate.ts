@@ -77,6 +77,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
   switch (instruction.op) {
     case "load-local":
     case "store-local":
+    case "store-const-local":
+    case "get-property-const-local":
     case "load-local-optional":
     case "get-property-local-const":
     case "load-up":
@@ -127,6 +129,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target, instruction.source];
     case "get-property-local-dynamic":
       return [instruction.target, instruction.key];
+    case "get-property-local-const-store":
+      return [instruction.target, instruction.source];
     case "iterator-next":
       return [instruction.iterator, instruction.next];
     default:
@@ -206,7 +210,16 @@ export function remapInstruction(
         target: mapBinding(instruction.target),
         key: mapBinding(instruction.key),
       };
+    case "get-property-local-const-store":
+      return {
+        op: "get-property-local-const-store",
+        target: mapBinding(instruction.target),
+        source: mapBinding(instruction.source),
+        key: instruction.key,
+      };
     case "store-local":
+    case "store-const-local":
+    case "get-property-const-local":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "load-local-optional":
       return { ...instruction, binding: mapBinding(instruction.binding) };

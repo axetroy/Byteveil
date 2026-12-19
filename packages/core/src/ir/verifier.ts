@@ -131,6 +131,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1;
     case "store-const-local":
       return 0; // 从常量池读取值写入局部槽，不经过操作数栈
+    case "get-property-const-local":
+      return -1; // 从栈顶弹出对象，属性值写入局部槽，不压入栈
+    case "get-property-local-const-store":
+      return 0; // 从源槽读取对象，属性值写入目标槽，不经过操作数栈
     case "binary-const":
       return 0;
     case "get-property-const":
@@ -266,9 +270,14 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       if (
         instruction.op === "load-local" ||
         instruction.op === "store-local" ||
-        instruction.op === "store-const-local"
+        instruction.op === "store-const-local" ||
+        instruction.op === "get-property-const-local"
       ) {
         assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "get-property-local-const-store") {
+        assertBinding(instruction.target, `块 ${block.id}`);
+        assertBinding(instruction.source, `块 ${block.id}`);
       }
       if (instruction.op === "inc-local") {
         assertBinding(instruction.binding, `块 ${block.id}`);
@@ -609,6 +618,15 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             break;
           case "store-local":
           case "store-const-local":
+          case "get-property-const-local":
+            current.add(ins.binding);
+            break;
+          case "get-property-local-const-store":
+            if (!current.has(ins.source)) {
+              issues.push({ block: b.id, binding: ins.source });
+            }
+            current.add(ins.target);
+            break;
           case "init-binding":
           case "init-fn-name":
           case "mark-const":

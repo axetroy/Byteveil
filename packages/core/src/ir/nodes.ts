@@ -114,6 +114,31 @@ export type IRInstruction =
       readonly binding: BindingId;
       readonly value: Constant;
     }
+  /**
+   * 从栈顶对象读常量键属性并写入局部槽：`slot = stack[top].value[key]`，栈 -1。
+   *
+   * 由 `get-property-const k; store-local a` 融合而来（`const x = obj.prop` 的栈顶对象形状）。
+   * 对象来自操作数栈顶，不通过操作数指定源槽。
+   * 运行时顺序与展开一致：从栈顶弹出对象（TDZ）→ 读常量键 → 属性读取 → 检查目标槽的
+   * constant / fnNameBinding / tdz → 写回。
+   */
+  | {
+      readonly op: "get-property-const-local";
+      readonly binding: BindingId;
+      readonly key: Constant;
+    }
+  /**
+   * 从局部槽位读常量键属性并写入另一个局部槽：`target = source.value[key]`，栈不变。
+   *
+   * 由 `load-local obj; get-property-const k; store-local a` 融合而来（`const x = obj.prop` 的局部接收者形状）。
+   * 运行时顺序与展开一致：读对象槽（TDZ）→ 读常量键 → 属性读取 → 检查目标槽的 constant / fnNameBinding / tdz → 写回。
+   */
+  | {
+      readonly op: "get-property-local-const-store";
+      readonly target: BindingId;
+      readonly source: BindingId;
+      readonly key: Constant;
+    }
   | {
       readonly op: "load-up";
       readonly depth: number;

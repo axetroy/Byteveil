@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OP, decode, serialize } from "@byteveil/core";
+import { OP, compile, decode, serialize } from "@byteveil/core";
 import {
   BytecodeBuilder,
   collectUsedOpcodes,
@@ -29,6 +29,16 @@ describe("M5：字节码变换", () => {
     const permuted = permuteConstantPool(mod, 5);
     const norm = (arr: readonly unknown[]) => arr.map((v) => String(v)).sort();
     expect(norm(permuted.constants)).toEqual(norm(mod.constants));
+  });
+
+  it("常量池扰动回填混合布局中的常量索引", () => {
+    const { module } = compile(
+      `function f(o){ const x = o.prop; return x + o.other; }`,
+      { functionName: "f", sourceType: "script" },
+    );
+    const permuted = permuteConstantPool(module, 7);
+    const decoded = decode(serialize(permuted));
+    expect(execute(decoded, { args: [{ prop: 2, other: 3 }] })).toBe(5);
   });
 
   it("collectUsedOpcodes 收集实际 Opcode", () => {

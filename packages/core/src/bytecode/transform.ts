@@ -14,6 +14,12 @@ import {
 import {
   LAYOUT_CONST,
   LAYOUT_NAME,
+  LAYOUT_SLOT_CONST,
+  LAYOUT_SLOT2,
+  LAYOUT_SLOT2_CONST,
+  LAYOUT_SLOT2_CONST_TARGET,
+  LAYOUT_SLOT2_CONST_TARGET_I8,
+  LAYOUT_SLOT3,
   instructionSize,
   isOpcode,
   opcodeLayout,
@@ -59,6 +65,60 @@ function writeOperand(
   }
 }
 
+/**
+ * 一条指令中常量池索引位于第几个 u16 操作数。
+ *
+ * 布局只描述位宽与跳转位置，混合布局（slot + const、slot + slot + const 等）
+ * 里常量所在槽位要按指令语义区分；漏掉任何一条都会在常量池重排后读到别的常量。
+ */
+const PROP_ACCUM_CONST_OPS = new Set<number>([
+  OP.GET_PROP_ACCUMULATE_CONST,
+  OP.SUB_PROP_ACCUMULATE_CONST,
+  OP.MUL_PROP_ACCUMULATE_CONST,
+  OP.DIV_PROP_ACCUMULATE_CONST,
+  OP.MOD_PROP_ACCUMULATE_CONST,
+]);
+
+function constantOperandPositions(
+  op: number,
+  layout: number,
+): readonly number[] {
+  switch (layout) {
+    case LAYOUT_CONST:
+    case LAYOUT_NAME:
+      return [0];
+    case LAYOUT_SLOT_CONST:
+      return [1];
+    case LAYOUT_SLOT2_CONST:
+    case LAYOUT_SLOT2_CONST_TARGET:
+    case LAYOUT_SLOT2_CONST_TARGET_I8:
+      return [2];
+    case LAYOUT_SLOT2:
+      // 全局词法声明的第一个操作数是名字索引，其余混合布局的常量都在第二位。
+      if (op === OP.DECLARE_GLOBAL_LEXICAL) return [0];
+      if (
+        (op >= OP.ADD_CONST_ACCUMULATE_LOCAL &&
+          op <= OP.GET_PROPERTY_LOCAL_CONST) ||
+        (op >= OP.BIT_AND_CONST_ACCUMULATE_LOCAL &&
+          op <= OP.SHIFT_RIGHT_UNSIGNED_CONST_ACCUMULATE_LOCAL)
+      ) {
+        return [1];
+      }
+      return [];
+    case LAYOUT_SLOT3:
+      // 属性复合赋值：第二操作数恒为常量键下标；*_CONST 变体的第三操作数也是常量。
+      if (
+        op >= OP.GET_PROP_ACCUMULATE_CONST &&
+        op <= OP.MOD_PROP_ACCUMULATE_LOCAL
+      ) {
+        return PROP_ACCUM_CONST_OPS.has(op) ? [1, 2] : [1];
+      }
+      return [];
+    default:
+      return [];
+  }
+}
+
 /** 常量池布局扰动：重排常量并回填 PUSH_CONST / LOAD_GLOBAL / 函数名索引。 */
 export function permuteConstantPool(
   module: BytecodeModule,
@@ -91,25 +151,16 @@ export function permuteConstantPool(
     const size = instructionSize(op, module.targetWidth, module.operandWidth);
     const layout = isOpcode(op) ? opcodeLayout(op) : -1;
     const operandBase = pos + 2;
-    if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
-      const oldIndex = readOperand(code, operandBase, module.operandWidth);
+    for (const operandIndex of constantOperandPositions(op, layout)) {
+      const operandPos = operandBase + operandIndex * module.operandWidth;
+      const oldIndex = readOperand(code, operandPos, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
       if (newIndex === undefined) {
         throw new Error(
           `constant pool shuffle error: index out of range: ${oldIndex}`,
         );
       }
-      writeOperand(code, operandBase, newIndex, module.operandWidth);
-    } else if (op === OP.DECLARE_GLOBAL_LEXICAL) {
-      // 第一个操作数是名字索引（第二个是槽位，不参与常量池）。
-      const oldIndex = readOperand(code, operandBase, module.operandWidth);
-      const newIndex = oldToNew[oldIndex];
-      if (newIndex === undefined) {
-        throw new Error(
-          `constant pool shuffle error: index out of range: ${oldIndex}`,
-        );
-      }
-      writeOperand(code, operandBase, newIndex, module.operandWidth);
+      writeOperand(code, operandPos, newIndex, module.operandWidth);
     }
     pos += size;
   }

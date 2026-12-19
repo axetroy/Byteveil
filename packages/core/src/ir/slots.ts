@@ -42,7 +42,13 @@ interface SlotAccess {
 function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
   switch (instruction.op) {
     case "store-local":
+    case "store-const-local":
+    case "get-property-const-local":
+      // 对象来自操作数栈顶，仅目标槽被定义。
       return { defs: [instruction.binding], uses: [] };
+    case "get-property-local-const-store":
+      // 从源槽读对象，写入目标槽：源为使用、目标为定义。
+      return { defs: [instruction.target], uses: [instruction.source] };
     case "inc-local":
       // 读改写同槽：既是定义也是使用，否则槽位复用会把仍被读取的临时槽回收。
       return { defs: [instruction.binding], uses: [instruction.binding] };
@@ -206,8 +212,16 @@ function rewriteInstruction(
 ): IRInstruction {
   switch (instruction.op) {
     case "store-local":
+    case "store-const-local":
+    case "get-property-const-local":
     case "inc-local":
       return { ...instruction, binding: remap(instruction.binding) };
+    case "get-property-local-const-store":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        source: remap(instruction.source),
+      };
     case "load-local":
     case "load-local-optional":
     case "get-property-local-const":

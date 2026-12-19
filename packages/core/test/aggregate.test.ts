@@ -59,6 +59,16 @@ describe("多目标聚合编译", () => {
     expect(runAggregated(source, ["a", "b"])).toEqual([11, 22]);
   });
 
+  it("融合指令引用的绑定随目标重定位", () => {
+    const source = `
+      function a(o) { let x; x = o.a; let y; y = 5; return x + y; }
+      function b(o) { let x; x = o.a; let y; y = 7; return x + y; }
+    `;
+    expect(runAggregated(source, ["a", "b"], [[{ a: 1 }], [{ a: 2 }]])).toEqual(
+      [6, 9],
+    );
+  });
+
   it("私有名编号在不同目标间不串号", () => {
     const source = `
       function a() {

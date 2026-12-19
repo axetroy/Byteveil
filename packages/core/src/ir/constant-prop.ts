@@ -68,8 +68,13 @@ function handlerTargets(blocks: readonly BasicBlock[]): Set<BlockId> {
 function slotWrite(instruction: IRInstruction): BindingId | undefined {
   switch (instruction.op) {
     case "store-local":
+    case "store-const-local":
       return instruction.binding;
     case "copy-local":
+      return instruction.target;
+    case "get-property-const-local":
+      return instruction.binding;
+    case "get-property-local-const-store":
       return instruction.target;
     case "inc-local":
     case "init-fn-name":
@@ -241,6 +246,18 @@ function transferBlock(
         pendingKnown = false;
         continue;
       }
+      case "store-const-local": {
+        const safe = safeConstant(current.value);
+        const unknown = safe === undefined && current.value !== undefined;
+        const target = current.binding;
+        if (!unknown && trackable(target) && writable(target)) {
+          facts.set(target, safe as Constant);
+        } else {
+          facts.delete(target);
+        }
+        pendingKnown = false;
+        continue;
+      }
       case "copy-local": {
         const source = facts.get(current.source);
         if (source !== undefined && trackable(current.target)) {
@@ -379,6 +396,7 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           }
           break;
         case "copy-local":
+        case "get-property-local-const-store":
           if (isTemp(instruction.source)) reads.add(instruction.source);
           break;
         default:

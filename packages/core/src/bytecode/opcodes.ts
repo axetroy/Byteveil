@@ -44,6 +44,8 @@ export const LAYOUT_SLOT2_CONST_TARGET = 12;
 export const LAYOUT_SLOT2_CONST_TARGET_I8 = 13;
 /** 一个 u16 槽位 + 一个 u16 常量池下标（slot, const）。 */
 export const LAYOUT_SLOT_CONST = 14;
+/** 两个 u16 槽位 + 一个 u16 常量池下标（slot, slot, const）。 */
+export const LAYOUT_SLOT2_CONST = 15;
 /** 空闲编号（编号空间里未使用的槽，`isOpcode` 判否）。 */
 export const LAYOUT_INVALID = 0xffff;
 
@@ -311,6 +313,8 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 254 DIV_ACCUMULATE_UPVALUE_UPVALUE         */ LAYOUT_SLOT3,
   /* 255 MOD_ACCUMULATE_UPVALUE_UPVALUE         */ LAYOUT_SLOT3,
   /* 256 STORE_CONST_LOCAL                      */ LAYOUT_SLOT_CONST,
+  /* 257 GET_PROPERTY_CONST_LOCAL               */ LAYOUT_SLOT_CONST,
+  /* 258 GET_PROPERTY_LOCAL_CONST_STORE         */ LAYOUT_SLOT2_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */
@@ -363,8 +367,12 @@ export function layoutSize(
     case LAYOUT_NAME:
     case LAYOUT_ARGC:
       return opcodeBytes + operandWidth;
+    case LAYOUT_SLOT_CONST:
+      return opcodeBytes + 2 * operandWidth;
     case LAYOUT_SLOT2:
       return opcodeBytes + 2 * operandWidth;
+    case LAYOUT_SLOT2_CONST:
+      return opcodeBytes + 3 * operandWidth;
     case LAYOUT_SLOT3:
       return opcodeBytes + 3 * operandWidth;
     case LAYOUT_SLOT2_TARGET:
@@ -422,10 +430,12 @@ export function operandCount(layout: number): number {
     case LAYOUT_SLOT2:
     case LAYOUT_SLOT2_TARGET:
     case LAYOUT_SLOT2_TARGET_I8:
+    case LAYOUT_SLOT_CONST:
       return 2;
     case LAYOUT_SLOT3:
     case LAYOUT_SLOT2_CONST_TARGET:
     case LAYOUT_SLOT2_CONST_TARGET_I8:
+    case LAYOUT_SLOT2_CONST:
       return 3;
     default:
       return 0;

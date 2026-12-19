@@ -167,6 +167,51 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local obj; get-property-const k; store-local target` → `get-property-local-const-store target obj k`
+      //
+      // `const x = obj.prop` 的局部接收者形状：读对象槽、读常量键属性、写回局部槽，三条指令
+      // （LOAD_LOCAL 3B + GET_PROPERTY_CONST 4B + STORE_LOCAL 3B = 10B，三次分发）融合为
+      // 一条 6B 指令，少两次分发。对象从源槽位读取，不经过操作数栈。
+      // 运行时顺序与展开一致：读源槽（TDZ）→ 读常量键 → 属性读取 → 检查目标槽的
+      // constant / fnNameBinding / tdz → 写回。
+      if (
+        current.op === "load-local" &&
+        next?.op === "get-property-const" &&
+        third?.op === "store-local" &&
+        current.binding !== undefined &&
+        third.binding !== undefined
+      ) {
+        output.push({
+          op: "get-property-local-const-store",
+          target: third.binding,
+          source: current.binding,
+          key: next.key,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `get-property-const k; store-local a` → `get-property-const-local a k`
+      //
+      // 对象来自操作数栈顶（由前面的指令压入），写入局部槽。展开形态是
+      // GET_PROPERTY_CONST(4B) + STORE_LOCAL(3B) = 7B 两次分发，融合后 4B 一次分发。
+      // 栈效应：从栈顶弹出对象，不向栈压入任何值，净效应 -1。
+      if (
+        current.op === "get-property-const" &&
+        next?.op === "store-local" &&
+        next.binding !== undefined
+      ) {
+        output.push({
+          op: "get-property-const-local",
+          binding: next.binding,
+          key: current.key,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       // `push-const k; get-property` → `get-property-const k`
       if (current.op === "push-const" && next?.op === "get-property") {
         output.push({ op: "get-property-const", key: current.value });

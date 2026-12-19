@@ -329,6 +329,19 @@ function emitInstruction(
         builder.addConstant(instruction.value),
       );
       return;
+    case "get-property-const-local":
+      builder.getPropConstLocal(
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.key),
+      );
+      return;
+    case "get-property-local-const-store":
+      builder.getPropLocalConstStore(
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.source),
+        builder.addConstant(instruction.key),
+      );
+      return;
     case "declare-global-var":
       builder.declareGlobalVar(instruction.name);
       return;
