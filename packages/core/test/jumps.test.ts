@@ -39,7 +39,7 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
     // 两个都会越过 i8 范围的短跳转：第一个是普通跳转，第二个是带
     // opcodePos 的融合比较跳转。第一个升格后必须同步平移第二个的
     // opcodePos，否则第二个升格时会把长 opcode 写回已错位的位置。
-    const b = new BytecodeBuilder(2, 1, 1);
+    const b = new BytecodeBuilder(2, 1);
     b.beginFunction({ localCount: 4 });
     b.jumpShort("far");
     b.cmpLocalPropShort(
@@ -55,10 +55,12 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
     b.label("farCmp");
     b.endFunction();
     const module = b.build();
-    // 第一个跳转升格为 3 字节（JUMP + u16 目标），目标小于 256，高字节为 0。
-    expect(module.code[2]).toBe(0);
-    // 融合比较跳转的 opcode 应整体后移 1 字节并替换为长 opcode。
-    expect(module.code[3]).toBe(OP.CMP_LESS_THAN_LOCAL_PROP);
-    expect(Array.from(module.code.slice(4, 7))).toEqual([0, 1, 0]);
+    // 第一个跳转升格为 4 字节（2 字节 JUMP + u16 目标），目标跨过 200 个 NOP，高字节非零。
+    expect(module.code[2]! | (module.code[3]! << 8)).toBe(411);
+    // 融合比较跳转的 opcode 应整体后移 1 字节并替换为 2 字节长 opcode（低字节在前）。
+    expect(module.code[4]).toBe(OP.CMP_LESS_THAN_LOCAL_PROP & 0xff);
+    expect(module.code[5]).toBe((OP.CMP_LESS_THAN_LOCAL_PROP >>> 8) & 0xff);
+    // 第一、二个槽位操作数与 key 索引（operandWidth=1，各 1 字节）。
+    expect(Array.from(module.code.slice(6, 9))).toEqual([0, 1, 0]);
   });
 });

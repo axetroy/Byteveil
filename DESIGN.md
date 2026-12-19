@@ -918,7 +918,7 @@ LEB128 变长整数（下称 `varuint`），小数值只占 1 字节：
 Magic "BVBC"            (4 字节)
 formatVersion           u8
 featureFlags            varuint
-widthFlags              u8   (bit0 = 跳转宽度 2/4；bit1 = 操作数宽度 1/2；bit2 = Opcode 宽度 1/2)
+widthFlags              u8   (bit0 = 跳转宽度 2/4；bit1 = 操作数宽度 1/2)
 seed                    u32  (Opcode 随机化种子)
 compression             u8   (0 = 原始载荷；1 = LZSS 压缩)
   ├─ 0：载荷原样（其后即下方 payload）
@@ -941,7 +941,7 @@ UTF-16 码元以精确保留孤立代理项。
 产物里重复内联解码器。改动只涉及容器字段编码与传输层，指令语义不变，
 因此不影响 Test262 覆盖率。
 
-操作数编码：Opcode 自身占 `opcodeWidth` 字节（1 或 2）；无操作数时仅占 Opcode；
+操作数编码：Opcode 自身固定占 2 字节（小端）；无操作数时仅占 2 字节；
 `slot`/`const`/`name`/`argc` 为 `operandWidth`
 字节（1 或 2）；构造器编号（含 `NO_NAME` 哨兵）与非跳转的 `depth-index` 各分量
 按其自身宽度。跳转有两种编码：

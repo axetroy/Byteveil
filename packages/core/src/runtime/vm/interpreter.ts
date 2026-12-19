@@ -2035,7 +2035,6 @@ export function pushFrame(
     fn.codeOffset + (endOverride || fn.codeLength),
   );
   reader.operandWidth = module.operandWidth;
-  reader.opcodeWidth = module.opcodeWidth;
   // frames 是裸数组（见 createBareArray）：下标写入不会被原型链拦截，且元素
   // 保持快速模式，省掉 push 带来的方法查找与字典元素退化。
   const newFrame: VMFrame = {

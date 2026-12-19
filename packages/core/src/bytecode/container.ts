@@ -17,9 +17,6 @@ export type TargetWidth = 2 | 4;
 /** 非跳转操作数（slot / const / name / argc / 环境深度）的位宽。 */
 export type OperandWidth = 1 | 2;
 
-/** Opcode 本身的位宽：1 字节（兼容旧产物）或 2 字节（扩展编号空间）。 */
-export type OpcodeWidth = 1 | 2;
-
 /** 常量池可存储的值类型。 */
 export type Constant =
   undefined | null | boolean | number | bigint | string | RegExp;
@@ -72,8 +69,6 @@ export interface BytecodeModule {
   readonly targetWidth: TargetWidth;
   /** 非跳转操作数位宽（1 或 2 字节）。 */
   readonly operandWidth: OperandWidth;
-  /** Opcode 本身的位宽（1 或 2 字节）。1 兼容旧产物，2 扩展到 65536 个编号。 */
-  readonly opcodeWidth: OpcodeWidth;
   /** Opcode 随机化种子：0 表示逻辑编号未随机化，非 0 时运行时会据此还原映射。 */
   readonly seed: number;
   readonly constants: readonly Constant[];

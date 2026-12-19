@@ -12,7 +12,7 @@
  * 出现任何 opcode 名字）。
  */
 
-import type { OperandWidth, OpcodeWidth, TargetWidth } from "./container.js";
+import type { OperandWidth, TargetWidth } from "./container.js";
 
 /** 无操作数。 */
 export const LAYOUT_NONE = 0;
@@ -328,15 +328,14 @@ export function isOpcode(op: number): boolean {
  * 逻辑 Opcode 编码后的字节长度。
  *
  * `targetWidth` 决定跳转目标位宽（默认 4），`operandWidth` 决定其余操作数位宽
- * （默认 2）。未知编号返回 -1。
+ * （默认 2）。Opcode 自身固定占 2 字节。未知编号返回 -1。
  */
 export function instructionSize(
   op: number,
   targetWidth: TargetWidth = 4,
   operandWidth: OperandWidth = 2,
-  opcodeWidth: OpcodeWidth = 2,
 ): number {
-  return layoutSize(opcodeLayout(op), targetWidth, operandWidth, opcodeWidth);
+  return layoutSize(opcodeLayout(op), targetWidth, operandWidth);
 }
 
 /** 按操作数形状算编码长度；{@link LAYOUT_INVALID} 返回 -1。 */
@@ -344,10 +343,9 @@ export function layoutSize(
   layout: number,
   targetWidth: number,
   operandWidth: number,
-  opcodeWidth: OpcodeWidth = 2,
 ): number {
-  // opcode 本身占 opcodeWidth 个字节，其余按形状计算操作数长度。
-  const opcodeBytes = opcodeWidth;
+  // opcode 本身占 2 个字节，其余按形状计算操作数长度。
+  const opcodeBytes = 2;
   switch (layout) {
     case LAYOUT_NONE:
       return opcodeBytes;

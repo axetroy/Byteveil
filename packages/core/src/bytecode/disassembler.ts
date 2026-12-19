@@ -4,12 +4,7 @@
  * 开发构建必须始终能检查逻辑字节码；发布构建可移除调试元数据，但本工具不受影响。
  */
 
-import {
-  NO_NAME,
-  type BytecodeModule,
-  type Constant,
-  type OpcodeWidth,
-} from "./container.js";
+import { NO_NAME, type BytecodeModule, type Constant } from "./container.js";
 import { opcodeName } from "./isa.js";
 import {
   LAYOUT_CONST,
@@ -89,12 +84,8 @@ export function disassemble(module: BytecodeModule): string {
     lines.push(`函数 #${index} ${functionName(module, fn.nameIndex)}:`);
     const end = fn.codeOffset + fn.codeLength;
     let pos = fn.codeOffset;
-    const opcodeWidth: OpcodeWidth = module.opcodeWidth;
     while (pos < end) {
-      const op =
-        opcodeWidth === 1
-          ? module.code[pos]!
-          : module.code[pos]! | (module.code[pos + 1]! << 8);
+      const op = module.code[pos]! | (module.code[pos + 1]! << 8);
       if (!isOpcode(op)) {
         lines.push(`  ${pos}: <非法 Opcode ${op}>`);
         break;
@@ -104,15 +95,15 @@ export function disassemble(module: BytecodeModule): string {
       // 先按形状读 0–3 个 u16 操作数，再按需要追加跳转目标。
       const parts: string[] = [];
       const plain = operandCount(layout);
-      const operandBase = pos + opcodeWidth;
+      const operandBase = pos + 2;
       for (let i = 0; i < plain; i++) {
         parts.push(String(readOperand(module.code, operandBase + i * w, w)));
       }
       const jumpAt = targetOffset(layout, w);
       if (jumpAt >= 0) {
-        // targetOffset 返回的是相对指令起点的偏移（已含 opcode 字节）；
+        // targetOffset 返回的是相对指令起点的偏移（已含 2 字节 opcode）；
         // operandBase 是紧跟 opcode 之后的位置，所以目标操作数在
-        // operandBase + jumpAt - 1（与 opcodeWidth=1 时的 pos + jumpAt 一致）。
+        // operandBase + jumpAt - 1（与 opcodeWidth=2 时的 pos + jumpAt + 1 一致）。
         const targetPos = operandBase + jumpAt - 1;
         parts.push(
           isShortTarget(layout)
@@ -128,12 +119,7 @@ export function disassemble(module: BytecodeModule): string {
       }
       const operand = parts.length > 0 ? ` ${parts.join(" ")}` : "";
       lines.push(`  ${pos}: ${opcodeName(op)}${operand}`);
-      pos += instructionSize(
-        op,
-        module.targetWidth,
-        module.operandWidth,
-        opcodeWidth,
-      );
+      pos += instructionSize(op, module.targetWidth, module.operandWidth);
     }
   });
 

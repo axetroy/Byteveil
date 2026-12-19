@@ -10,7 +10,6 @@ import {
   type BytecodeModule,
   type Constant,
   type FunctionEntry,
-  type OpcodeWidth,
 } from "./container.js";
 import {
   LAYOUT_CONST,
@@ -86,19 +85,12 @@ export function permuteConstantPool(
 
   // 回填代码中的常量 / 全局名索引。
   const code = Uint8Array.from(module.code);
-  const opcodeWidth: OpcodeWidth = module.opcodeWidth;
   let pos = 0;
   while (pos < code.length) {
-    const op =
-      opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
-    const size = instructionSize(
-      op,
-      module.targetWidth,
-      module.operandWidth,
-      opcodeWidth,
-    );
+    const op = code[pos]! | (code[pos + 1]! << 8);
+    const size = instructionSize(op, module.targetWidth, module.operandWidth);
     const layout = isOpcode(op) ? opcodeLayout(op) : -1;
-    const operandBase = pos + opcodeWidth;
+    const operandBase = pos + 2;
     if (layout === LAYOUT_CONST || layout === LAYOUT_NAME) {
       const oldIndex = readOperand(code, operandBase, module.operandWidth);
       const newIndex = oldToNew[oldIndex];
@@ -141,18 +133,11 @@ export function permuteConstantPool(
 export function collectUsedOpcodes(module: BytecodeModule): Set<number> {
   const used = new Set<number>();
   const code = module.code;
-  const opcodeWidth: OpcodeWidth = module.opcodeWidth;
   let pos = 0;
   while (pos < code.length) {
-    const op =
-      opcodeWidth === 1 ? code[pos]! : code[pos]! | (code[pos + 1]! << 8);
+    const op = code[pos]! | (code[pos + 1]! << 8);
     used.add(op);
-    pos += instructionSize(
-      op,
-      module.targetWidth,
-      module.operandWidth,
-      opcodeWidth,
-    );
+    pos += instructionSize(op, module.targetWidth, module.operandWidth);
   }
   return used;
 }
