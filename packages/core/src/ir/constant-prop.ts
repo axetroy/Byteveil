@@ -41,23 +41,13 @@ import {
 /** 状态：绑定 → 在所有到达路径上都相同的字面量。 */
 type Facts = Map<BindingId, Constant>;
 
-/** 这些指令不改变操作数栈顶，可以让「刚压入的常量」继续传递。 */
-const STACK_NEUTRAL = new Set<IRInstruction["op"]>([
-  "mark-tdz",
-  "mark-const",
-  "refresh-binding",
-  "prologue-end",
-  "declare-global-var",
-  "declare-global-lex",
-  "init-brand",
-  "check-dispose-error",
-  "super-check-this",
-]);
-
 /** 只有原始字面量可以安全替换：对象常量带身份，替换会改变 `===` 结果。 */
 function safeConstant(value: Constant): Constant | undefined {
   return typeof value === "object" && value !== null ? undefined : value;
 }
+
+/** 分析阶段共用的只读空指令数组（rewrite=false 时不会写入）。 */
+const SHARED_EMPTY_INSTRUCTIONS: IRInstruction[] = [];
 
 /** 只跟踪临时绑定（永不被捕获）。 */
 function isTemp(id: BindingId): boolean {
@@ -115,8 +105,23 @@ const SINK_OPS = new Set<IRInstruction["op"]>(["store-local", "init-binding"]);
 
 /** 是否保持栈顶值不变（决定「刚压入的常量」能否继续跟随）。 */
 function keepsStackTop(instruction: IRInstruction): boolean {
-  if (instruction.op === "dup") return true;
-  return STACK_NEUTRAL.has(instruction.op);
+  // 用 switch 代替 Set.has：这是块内每条指令都要走的热路径，
+  // V8 能把紧凑的字符串 case 编译成哈希跳转，省掉一次集合查找调用。
+  switch (instruction.op) {
+    case "dup":
+    case "mark-tdz":
+    case "mark-const":
+    case "refresh-binding":
+    case "prologue-end":
+    case "declare-global-var":
+    case "declare-global-lex":
+    case "init-brand":
+    case "check-dispose-error":
+    case "super-check-this":
+      return true;
+    default:
+      return false;
+  }
 }
 
 /**
@@ -136,11 +141,14 @@ function transferBlock(
 ): { out: Facts; instructions: IRInstruction[]; changed: boolean } {
   const facts: Facts = new Map(input);
   // 上一条指令压入的常量，只在栈顶未被扰动时继续有效。
-  let pending: { known: boolean; value?: Constant } = { known: false };
+  // 拆成两个局部变量而非每次重分配对象——这是块内每条指令都触碰的热路径。
+  let pendingKnown = false;
+  let pendingValue: Constant | undefined;
   // 已发射指令末尾连续「常量装载」的条数：折叠与替换都以它为前提。
   let constantRun = 0;
   let changed = false;
-  const instructions: IRInstruction[] = [];
+  // 不动点分析阶段（rewrite=false）从不写这个数组，共享一个空数组免得每次分配。
+  const instructions = rewrite ? [] : SHARED_EMPTY_INSTRUCTIONS;
   const source = block.instructions;
 
   for (let index = 0; index < source.length; index++) {
@@ -163,7 +171,8 @@ function transferBlock(
             instructions.length -= 2;
             instructions.push({ op: "push-const", value: folded });
             constantRun = 1;
-            pending = { known: true, value: folded };
+            pendingKnown = true;
+            pendingValue = folded;
             changed = true;
             continue;
           }
@@ -187,7 +196,8 @@ function transferBlock(
         if (worthIt) {
           instructions.push({ op: "push-const", value });
           constantRun += 1;
-          pending = { known: true, value };
+          pendingKnown = true;
+          pendingValue = value;
           changed = true;
           continue;
         }
@@ -202,14 +212,14 @@ function transferBlock(
     switch (current.op) {
       case "push-const": {
         const safe = safeConstant(current.value);
-        pending =
-          safe === undefined && current.value !== undefined
-            ? { known: false }
-            : { known: true, value: current.value };
+        const unknown = safe === undefined && current.value !== undefined;
+        pendingKnown = !unknown;
+        pendingValue = unknown ? undefined : current.value;
         continue;
       }
       case "push-undefined":
-        pending = { known: true, value: undefined };
+        pendingKnown = true;
+        pendingValue = undefined;
         continue;
       // store-local 与 init-binding 都是「弹出栈顶写入槽位」：栈顶若是字面量，
       // 该槽位此后就恒为该值（声明初始化同时清掉 TDZ，不影响取值）。
@@ -220,15 +230,15 @@ function transferBlock(
         // 前者运行期抛 TypeError，后者在 sloppy 模式下被静默忽略。此时写入
         // 不改变取值，必须丢弃事实而不是记成新值。init-binding 是合法初始化。
         const effective =
-          pending.known &&
+          pendingKnown &&
           trackable(target) &&
           (current.op === "init-binding" || writable(target));
         if (effective) {
-          facts.set(target, pending.value as Constant);
+          facts.set(target, pendingValue as Constant);
         } else {
           facts.delete(target);
         }
-        pending = { known: false };
+        pendingKnown = false;
         continue;
       }
       case "copy-local": {
@@ -238,7 +248,7 @@ function transferBlock(
         } else {
           facts.delete(current.target);
         }
-        pending = { known: false };
+        pendingKnown = false;
         continue;
       }
       default: {
@@ -246,7 +256,7 @@ function transferBlock(
         const target = slotWrite(current);
         // store-local / init-binding / copy-local 已在上面的分支处理。
         if (target !== undefined) facts.delete(target);
-        if (!keepsStackTop(current)) pending = { known: false };
+        if (!keepsStackTop(current)) pendingKnown = false;
       }
     }
   }
