@@ -870,7 +870,12 @@ async function compileProduct() {
       : functionName.value.trim() || undefined,
     moduleBody: moduleBody.value,
     compression: compression.value,
-    obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
+    // `obfuscation` 对象本身就是「启用混淆」的开关：只要传了它（哪怕子选项为
+    // false），core 就会用默认种子编码桥接键与标识符。没勾选常量池扰动时不要
+    // 传，否则 seed=0 也拿不到可读产物。
+    obfuscation: constantPoolShuffle.value
+      ? { constantPoolShuffle: true }
+      : undefined,
     runtime: inlineRuntime.value
       ? { mode: "inline", source: inlineRuntimeSource }
       : { mode: "none" },
