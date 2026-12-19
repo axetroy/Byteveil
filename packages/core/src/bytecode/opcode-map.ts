@@ -27,11 +27,22 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/**
+ * 序列化与反序列化都会按种子取映射，而映射是 seed/count 的纯函数。
+ * 大型项目里每个文件都洗一次 256 元素的牌纯属重复劳动，按参数缓存。
+ * 种子取值有限（通常就配置里那几个），缓存不会无界增长。
+ */
+const opcodeMapCache = new Map<string, OpcodeMap>();
+
 /** 由种子生成物理 Opcode 映射（默认覆盖全部逻辑 Opcode）。 */
 export function createOpcodeMap(
   seed: number,
   count: number = OPCODE_COUNT,
 ): OpcodeMap {
+  const key = `${seed}:${count}`;
+  const cached = opcodeMapCache.get(key);
+  if (cached) return cached;
+
   const rng = mulberry32(seed);
   // 0..255 的池，部分 Fisher–Yates 洗牌后取前 count 个作为物理字节。
   const pool = Array.from({ length: 256 }, (_, i) => i);
@@ -48,5 +59,7 @@ export function createOpcodeMap(
     physicalToLogical[physical] = logical;
   });
 
-  return { logicalToPhysical, physicalToLogical };
+  const map = { logicalToPhysical, physicalToLogical };
+  opcodeMapCache.set(key, map);
+  return map;
 }

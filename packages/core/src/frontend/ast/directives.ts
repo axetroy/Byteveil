@@ -39,18 +39,26 @@ function findLeadingComment(
   comments: readonly CommentNode[],
   source: string,
 ): CommentNode | null {
-  let best: CommentNode | null = null;
-
-  for (const comment of comments) {
-    if (comment.end > fn.start) continue;
-    if (fn.start - comment.end > MAX_GAP) continue;
+  // Acorn 按源码顺序收集注释，end 单调递增。原来对每个函数线性扫描全部注释
+  // 是 O(函数数 × 注释数)；二分定位后向前回扫，只需检查紧邻的少数候选。
+  let lo = 0;
+  let hi = comments.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (comments[mid]!.end <= fn.start) lo = mid + 1;
+    else hi = mid;
+  }
+  // 从最后一个不晚于函数的注释往回找；间隙一旦超过上限，更早的只会更大。
+  for (let i = lo - 1; i >= 0; i--) {
+    const comment = comments[i]!;
+    if (fn.start - comment.end > MAX_GAP) break;
     // Only whitespace (or a transparent `export` modifier) may separate the
     // comment from the function.
     if (!isTransparentGap(source.slice(comment.end, fn.start))) continue;
-    if (!best || comment.end > best.end) best = comment;
+    return comment;
   }
 
-  return best;
+  return null;
 }
 
 /**

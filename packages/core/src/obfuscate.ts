@@ -8,7 +8,10 @@
 
 import { resolveDirective } from "./frontend/ast/directives.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
-import { analyzeModuleScope } from "./analysis/module-scope.js";
+import {
+  analyzeModuleScope,
+  type ModuleScopeAnalysis,
+} from "./analysis/module-scope.js";
 import type { Diagnostic } from "./diagnostics/diagnostic.js";
 import {
   ByteveilError,
@@ -347,27 +350,48 @@ function selectTargetFunctions(
       : functions;
 }
 
+/** 引用区间是否落在任一目标函数区间内（区间按 start 排序，先二分定位再回扫）。 */
+function isInsideAnyTarget(
+  ranges: readonly { readonly start: number; readonly end: number }[],
+  refStart: number,
+  refEnd: number,
+): boolean {
+  let lo = 0;
+  let hi = ranges.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ranges[mid]!.start <= refStart) lo = mid + 1;
+    else hi = mid;
+  }
+  // 从最后一个起点不超标的区间往回找；函数体区间一般不嵌套，通常一两次命中。
+  for (let i = lo - 1; i >= 0; i--) {
+    if (ranges[i]!.end >= refEnd) return true;
+  }
+  return false;
+}
+
 /** 收集候选函数体实际引用到的模块顶层绑定，只有这些绑定需要随混淆改名。 */
 function collectTargetBindingNames(
   ast: ProgramNode,
   targets: readonly FunctionLikeNode[],
-): Set<string> {
+): { readonly names: Set<string>; readonly analysis?: ModuleScopeAnalysis } {
   const names = new Set<string>();
-  if (targets.length === 0) return names;
+  if (targets.length === 0) return { names };
   const analysis = analyzeModuleScope(ast);
+  // 原实现对每个 (绑定引用 × 目标) 做线性扫描，大文件下是 O(B×R×T)。
+  // 先按起点排序，再用二分把每个引用的候选区间缩到局部。
+  const ranges = targets
+    .map((fn) => ({ start: fn.start, end: fn.end }))
+    .sort((a, b) => a.start - b.start);
   for (const [name, binding] of analysis.root.bindings) {
-    if (
-      binding.references.some((ref) =>
-        targets.some(
-          (target) =>
-            target.start <= ref.node.start && ref.node.end <= target.end,
-        ),
-      )
-    ) {
-      names.add(name);
+    for (const ref of binding.references) {
+      if (isInsideAnyTarget(ranges, ref.node.start, ref.node.end)) {
+        names.add(name);
+        break;
+      }
     }
   }
-  return names;
+  return { names, analysis };
 }
 
 /** 把整份载荷压成一次序列化所需的字节（含常量池置换与种子下发）。 */
@@ -438,6 +462,36 @@ function buildAggregate(
       unresolved,
     };
   });
+}
+
+/**
+ * inline 运行时只用于确认它是合法 script（不含 import/export），解析结果并不使用。
+ * 大型项目里同一份运行时会被每个文件传入，校验结果按源码缓存，避免重复解析
+ * 上百 KB 的 bundle。上限防止调用方传入大量不同运行时源码时无限增长。
+ */
+const inlineRuntimeCheckCache = new Map<string, Error | null>();
+const INLINE_RUNTIME_CACHE_LIMIT = 16;
+
+/** 返回解析失败的错误（可继续作为 throw 的 cause），成功返回 null。 */
+function checkInlineRuntime(source: string): Error | null {
+  if (inlineRuntimeCheckCache.has(source)) {
+    return inlineRuntimeCheckCache.get(source) ?? null;
+  }
+  let failure: Error | null = null;
+  try {
+    new AcornParserAdapter().parse(source, {
+      sourceType: "script",
+      ecmaVersion: "latest",
+      preserveComments: false,
+    });
+  } catch (err) {
+    failure = err instanceof Error ? err : new Error(String(err));
+  }
+  if (inlineRuntimeCheckCache.size >= INLINE_RUNTIME_CACHE_LIMIT) {
+    inlineRuntimeCheckCache.clear();
+  }
+  inlineRuntimeCheckCache.set(source, failure);
+  return failure;
 }
 
 /**
@@ -535,13 +589,16 @@ export function obfuscate(
       targetName,
       selection,
     );
-    const bindings = collectTargetBindingNames(probe.ast, probeCandidates);
+    const { names: bindings, analysis: probeAnalysis } =
+      collectTargetBindingNames(probe.ast, probeCandidates);
     if (bindings.size > 0) {
+      // 复用 probe 的 AST 与作用域分析：mangle 原本会对同一份源码再 parse 一次。
       source = mangleModuleBindings(source, {
         sourceType: "module",
         ecmaVersion: options.ecmaVersion ?? "latest",
         seed: effectiveSeed,
         bindings,
+        parsed: { ast: probe.ast, analysis: probeAnalysis! },
       });
     }
   }
@@ -857,17 +914,12 @@ export function obfuscate(
     // 这个变量也声明在用户模块里：源码引用同名全局时同样要避让。
     createRuntimeRef = reserveName("__bv_createRuntime", usedNames);
     // 运行时会被包进函数体，ESM 的 import / export 在那里是非法语法。
-    // 按脚本语法实际解析一次：字符串里出现同形文本不会误判。
-    try {
-      new AcornParserAdapter().parse(runtime.source, {
-        sourceType: "script",
-        ecmaVersion: "latest",
-        preserveComments: false,
-      });
-    } catch (cause) {
+    // 按脚本语法实际解析（结果缓存复用），字符串里出现同形文本不会误判。
+    const runtimeParseError = checkInlineRuntime(runtime.source);
+    if (runtimeParseError) {
       throw new Error(
         'byteveil: runtime mode "inline" requires a script without import/export statements (bundle it with format: "iife")',
-        { cause },
+        { cause: runtimeParseError },
       );
     }
     inlinePrefix = `${inlineRuntimeOpen(createRuntimeRef)}${runtime.source}${INLINE_RUNTIME_CLOSE}\n`;

@@ -13,7 +13,12 @@
  */
 
 import { AcornParserAdapter } from "../frontend/parser/acorn-adapter.js";
-import { asNode, field, type Node } from "../frontend/parser/ast-types.js";
+import {
+  asNode,
+  field,
+  type Node,
+  type ProgramNode,
+} from "../frontend/parser/ast-types.js";
 import { walk } from "../frontend/ast/visitor.js";
 import {
   applyEdits,
@@ -23,6 +28,7 @@ import {
   analyzeModuleScope,
   type Binding,
   type ExportVariableStatement,
+  type ModuleScopeAnalysis,
 } from "../analysis/module-scope.js";
 import { opaqueIdentifier } from "./naming.js";
 
@@ -35,6 +41,14 @@ export interface MangleOptions {
    * 单函数虚拟化只传候选函数实际引用的绑定名，避免改动无关的全局变量。
    */
   readonly bindings?: ReadonlySet<string>;
+  /**
+   * 复用调用方已经解析并分析过的 AST。probe 阶段和改名针对的是同一份源码，
+   * 重新 parse 与分析纯属重复劳动；仅在调用方持有同源 AST 时传入。
+   */
+  readonly parsed?: {
+    readonly ast: ProgramNode;
+    readonly analysis: ModuleScopeAnalysis;
+  };
 }
 
 /** 初始化器是否可能让绑定名参与命名求值（从而影响函数/类的 `.name`）。 */
@@ -120,12 +134,14 @@ export function mangleModuleBindings(
   source: string,
   options: MangleOptions,
 ): string {
-  const { ast } = new AcornParserAdapter().parse(source, {
-    sourceType: options.sourceType ?? "module",
-    ecmaVersion: options.ecmaVersion ?? "latest",
-    preserveComments: false,
-  });
-  const analysis = analyzeModuleScope(ast);
+  const ast =
+    options.parsed?.ast ??
+    new AcornParserAdapter().parse(source, {
+      sourceType: options.sourceType ?? "module",
+      ecmaVersion: options.ecmaVersion ?? "latest",
+      preserveComments: false,
+    }).ast;
+  const analysis = options.parsed?.analysis ?? analyzeModuleScope(ast);
 
   // 改名后直接 `eval("原始名")` 会解析不到对应绑定；模块里出现 eval 引用时
   // 保守地整体跳过改名，保证运行时语义不变。
