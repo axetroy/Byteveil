@@ -22,4 +22,5 @@
 - `obfuscate()` 在 `candidates` 为空（无可虚拟化目标）时提前返回，直接推送 `BYV102` 并返回原始源码，避免无谓的宿主作用域分析与编译。在 `selection: "annotated"` 模式下且无 `@virtualize` 标注时，从 ~0.57 ms 降至 ~0.037 ms/次（约 15.6×）。
 - 字节码序列化器 `ByteWriter` 用 `Uint8Array` 动态扩容替代 `number[]` + `push()`，避免频繁 push 与 `toUint8Array` 时的二次遍历复制；`encodeCode` 直接分配 `Uint8Array` 替代临时数组。
 - IR 优化器 `simplifyBlock` 使用 ping-pong 两个数组交替复用，避免每轮 while 循环都分配新的 `IRInstruction[]`，对大函数的多轮指令融合有收益。
+- `obfuscate()` 中 `analyzeHostScopes` 在单次 AST 遍历内同时收集全部函数节点与宿主作用域信息，无需再单独调用 `collectFunctions` 遍历 AST，省掉一次完整的源码树遍历。
 - 不改变产物语义与对外行为；缓存与 AST 复用仅影响构建速度，不影响虚拟化结果。

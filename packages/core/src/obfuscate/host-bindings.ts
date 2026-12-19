@@ -261,6 +261,8 @@ export interface HostScopeAnalysis {
    * 产物在同一模块里注入的辅助变量会遮蔽同名的全局，所以命名时要一并避开。
    */
   readonly globalReferences: ReadonlySet<string>;
+  /** 本次遍历发现的全部函数节点（源码顺序），供调用方推导编译候选。 */
+  readonly functions: readonly FunctionLikeNode[];
   /** 目标所在位置确实可见的宿主绑定（不含模块顶层）。 */
   visibleAt(target: Node): ReadonlySet<string>;
 }
@@ -275,16 +277,17 @@ function functionScopeOf(scope: HostScope): HostScope {
 }
 
 /**
- * 单次遍历整个 AST，同时算出：顶层声明、全部声明、每个目标位置可见的绑定。
+ * 单次遍历整个 AST，同时算出：顶层声明、全部声明、每个函数位置可见的绑定、
+ * 以及全部函数节点列表。
  *
  * 合并成一次是因为三者需要同一套作用域信息：分别遍历时会各写一份「跳过位置
  * 字段」的递归，还容易对 `var` 提升、`for` 头部声明这类细节给出不一致的结论。
  * 名字先声明、后统一求并集，所以声明写在引用之后也能正确命中。
+ *
+ * 调用方无需再单独调用 {@link collectFunctions} 遍历 AST：本函数已在同一遍历
+ * 中收集全部函数节点，并通过 {@link visibleAt} 提供每个函数位置的可见绑定。
  */
-export function analyzeHostScopes(
-  ast: ProgramNode,
-  targets: readonly Node[],
-): HostScopeAnalysis {
+export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
   const moduleScope: HostScope = {
     parent: null,
     isFunction: true,
@@ -293,9 +296,11 @@ export function analyzeHostScopes(
   const declared = new Set<string>();
   const imported = new Set<string>();
   const referenced = new Set<string>();
-  const targetNodes = new Set<Node>(targets);
-  const chainByTarget = new Map<Node, HostScope>();
+  /** 函数节点 → 其定义所在的作用域链，供 visibleAt 查询。 */
+  const chainByNode = new Map<Node, HostScope>();
   const visibleCache = new Map<HostScope, Set<string>>();
+  /** 本次遍历发现的全部函数节点（按遇到顺序，后续按 start 排序）。 */
+  const allFunctions: FunctionLikeNode[] = [];
 
   const addPattern = (
     value: unknown,
@@ -320,6 +325,10 @@ export function analyzeHostScopes(
   });
 
   const visitFunction = (node: FunctionLikeNode, scope: HostScope): void => {
+    // 记录函数节点，供调用方推导编译候选（省去单独调用 collectFunctions 遍历 AST）。
+    allFunctions.push(node);
+    // 记录该函数定义所在的作用域链，供 visibleAt 查询。
+    chainByNode.set(node, scope);
     const inner: HostScope = {
       parent: scope,
       isFunction: true,
@@ -345,7 +354,6 @@ export function analyzeHostScopes(
   };
 
   const visit = (node: Node, scope: HostScope): void => {
-    if (targetNodes.has(node)) chainByTarget.set(node, scope);
     switch (node.type) {
       case "FunctionDeclaration": {
         addPattern(field(node, "id"), scope);
@@ -469,8 +477,9 @@ export function analyzeHostScopes(
     imported,
     declared,
     globalReferences,
+    functions: allFunctions.sort((a, b) => a.start - b.start),
     visibleAt(target: Node) {
-      return visibleFrom(chainByTarget.get(target) ?? null);
+      return visibleFrom(chainByNode.get(target) ?? null);
     },
   };
 }

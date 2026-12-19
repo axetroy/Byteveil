@@ -614,7 +614,12 @@ export function obfuscate(
     ast = parsed.ast;
     comments = parsed.comments;
   }
-  const functions = collectFunctions(ast!);
+
+  // 一次遍历拿到全部宿主声明信息：顶层名、全部声明名、每个函数位置可见的绑定、
+  // 以及全部函数节点列表。analyzeHostScopes 在同一遍历中已收集全部函数节点，
+  // 无需再单独调用 collectFunctions 遍历 AST。
+  const hostScopes = analyzeHostScopes(ast!);
+  const functions = hostScopes.functions;
   const annotated = functions.filter(
     (fn) => resolveDirective(fn, comments!, source) === "virtualize",
   );
@@ -643,9 +648,6 @@ export function obfuscate(
     };
   }
 
-  // 一次遍历拿到全部宿主声明信息：顶层名（桥接与辅助变量命名）、全部声明名
-  // （诊断）、以及每个目标位置真正可见的宿主绑定（拒绝判定）。
-  const hostScopes = analyzeHostScopes(ast!, candidates);
   // 顶层声明名：编译期判定 `delete name`、以及桥接用，不能混入别的名字。
   const hostBindingNames = hostScopes.topLevel;
   // 命名避让集合：辅助变量与运行时变量都在用户模块里声明，同名的全局引用会被
