@@ -27,6 +27,9 @@ export abstract class StatementBuilder extends ClassBuilder {
    */
   compileBlock(statements: unknown): void {
     if (!Array.isArray(statements)) return;
+    // 每次进入块都会创建新的词法环境：块内直接声明的 let / const / using /
+    // class 重新回到未初始化状态（循环体下一轮读取旧值必须抛 ReferenceError）。
+    this.emitBlockTdz(statements);
     const hasUsing = statements.some((statement) => {
       const node = asNode(statement);
       return node !== undefined && this.isUsingDeclaration(node);
@@ -51,7 +54,7 @@ export abstract class StatementBuilder extends ClassBuilder {
     const disposeThunk = () => this.compileDisposals(resources);
 
     // try 体：异常处理器指向 rethrow 块（释放后重抛）。
-    this.setHandler(this.current, rethrowBlock.id);
+    this.beginProtectedBlock(rethrowBlock.id);
     this.handlerStack.push(rethrowBlock.id);
     this.finallyStack.push({
       thunk: disposeThunk,
@@ -445,7 +448,8 @@ export abstract class StatementBuilder extends ClassBuilder {
     const handlerId = hasCatch ? catchBlock!.id : rethrowBlock.id;
 
     // try 体：起始块标记为 handler，并在编译期间压栈（嵌套块自动继承）。
-    this.setHandler(this.current, handlerId);
+    // 切块保证 try 之前的语句不落入本处理器范围。
+    this.beginProtectedBlock(handlerId);
     if (hasCatch && hasFinally) {
       // catch 块只接普通异常；完成信号（如生成器 return）需直达 rethrow 清理块。
       this.current.finallyHandler = rethrowBlock.id;
@@ -679,6 +683,8 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.emitLoopFreshBindings(left);
     this.emit({ op: "load-local", binding: keyTemp });
     this.assignLoopTarget(left, left.type === "VariableDeclaration");
+    // 循环体块内被闭包捕获的 let/const 每轮换新 Cell（与 while / for 一致）。
+    this.emitFreshBindings(this.blockFreshBindings(body));
     this.breakStack.push(exitBlock.id);
     this.continueStack.push(updateBlock.id);
     this.compileStatement(body);
@@ -890,6 +896,8 @@ export abstract class StatementBuilder extends ClassBuilder {
       this.emitLoopFreshBindings(left);
       this.emit({ op: "load-local", binding: valueTemp });
       this.assignLoopTarget(left, left.type === "VariableDeclaration");
+      // 循环体块内被闭包捕获的 let/const 每轮换新 Cell（与 while / for 一致）。
+      this.emitFreshBindings(this.blockFreshBindings(body));
       this.compileStatement(body);
     };
     if (isUsingLoop) {
@@ -1004,6 +1012,21 @@ export abstract class StatementBuilder extends ClassBuilder {
     const tmp = this.newTemp();
     this.compileExpression(discriminant);
     this.emit({ op: "store-local", binding: tmp });
+
+    // switch 的 CaseBlock 只有一个词法环境（各 case 共享）：判别式在环境外求值，
+    // 进入 CaseBlock 后直接声明的 let/const/class 先重置 TDZ；被捕获的绑定换新
+    // Cell，保证每次进入 switch 创建的闭包各自持有本轮绑定。
+    const caseStatements = caseList.flatMap((c) => {
+      const list = field(c, "consequent");
+      return Array.isArray(list) ? list : [];
+    });
+    const lexical = this.blockLexicalBindings(caseStatements);
+    this.emitFreshBindings(
+      lexical.filter((id) => this.analyzed.bindings.get(id)?.captured),
+    );
+    for (const binding of lexical) {
+      this.emit({ op: "mark-tdz", binding });
+    }
 
     const exitBlock = this.newBlock();
     const caseBlocks = caseList.map(() => this.newBlock());

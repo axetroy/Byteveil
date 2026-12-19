@@ -572,6 +572,64 @@ export abstract class PatternBuilder extends BuilderBase {
   }
 
   /**
+   * 收集语句列表中**直接声明**的 let / const / using / class 绑定。
+   *
+   * 用于块每次动态进入时重置 TDZ：JS 每次进入块都创建新的词法环境，
+   * 循环体 / switch 块内的声明在下一轮迭代中重新回到未初始化状态。
+   */
+  blockLexicalBindings(statements: unknown): BindingId[] {
+    const out: BindingId[] = [];
+    const seen = new Set<BindingId>();
+    const add = (binding: BindingId) => {
+      if (!seen.has(binding)) {
+        seen.add(binding);
+        out.push(binding);
+      }
+    };
+    const addTarget = (id: Node | undefined) => {
+      if (!id) return;
+      const pattern = this.analyzed.declarationPatterns.get(id);
+      if (pattern) {
+        this.collectPatternBindings(pattern, add);
+        return;
+      }
+      const ref = this.analyzed.references.get(id);
+      if (ref && (ref.depth === undefined || ref.depth === 0)) add(ref.binding);
+    };
+    for (const raw of Array.isArray(statements) ? statements : []) {
+      const node = asNode(raw);
+      if (!node) continue;
+      if (node.type === "VariableDeclaration") {
+        const kind = field(node, "kind");
+        if (
+          kind !== "let" &&
+          kind !== "const" &&
+          kind !== "using" &&
+          kind !== "await using"
+        ) {
+          continue;
+        }
+        const declarations = field(node, "declarations");
+        for (const declaration of Array.isArray(declarations)
+          ? declarations
+          : []) {
+          addTarget(asNode(field(asNode(declaration)!, "id")));
+        }
+      } else if (node.type === "ClassDeclaration") {
+        addTarget(asNode(field(node, "id")));
+      }
+    }
+    return out;
+  }
+
+  /** 进入块级词法作用域：其直接声明的词法绑定重新进入 TDZ。 */
+  emitBlockTdz(statements: unknown): void {
+    for (const binding of this.blockLexicalBindings(statements)) {
+      this.emit({ op: "mark-tdz", binding });
+    }
+  }
+
+  /**
    * 收集循环体块内直接声明、且被嵌套函数捕获的 let/const 绑定。
    *
    * JS 语义：每次进入块都创建新的 Environment Record，块内的 `let x` 每轮
@@ -602,7 +660,14 @@ export abstract class PatternBuilder extends BuilderBase {
         }
         case "VariableDeclaration": {
           const kind = field(node, "kind");
-          if (kind !== "let" && kind !== "const") return;
+          if (
+            kind !== "let" &&
+            kind !== "const" &&
+            kind !== "using" &&
+            kind !== "await using"
+          ) {
+            return;
+          }
           const decls = field(node, "declarations");
           if (Array.isArray(decls)) {
             for (const d of decls) {
@@ -615,11 +680,15 @@ export abstract class PatternBuilder extends BuilderBase {
           }
           return;
         }
-        // 嵌套函数 / 类有独立帧，不扫描其内部声明。
+        case "ClassDeclaration": {
+          const id = asNode(field(node, "id"));
+          if (id) add(id);
+          return;
+        }
+        // 嵌套函数 / 类表达式有独立帧，不扫描其内部声明。
         case "FunctionDeclaration":
         case "FunctionExpression":
         case "ArrowFunctionExpression":
-        case "ClassDeclaration":
         case "ClassExpression":
           return;
         default:

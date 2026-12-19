@@ -69,4 +69,30 @@ describe("块级作用域（let / const）", () => {
     const src = `function f() { return typeof Object; }`;
     expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
   });
+
+  it("循环体块内 let/const 每轮重新进入 TDZ", () => {
+    const sources = [
+      // for / while / for-of / for-in / switch：第二次进入同一块时声明尚未初始化。
+      `function f() { let t = 1; for (let i = 0; i < 2; i++) { const x = [t ? i : x]; t = 0; } return 1; }`,
+      `function f() { let t = 1; let i = 0; while (i++ < 2) { let x = t ? i : x; t = 0; } return 1; }`,
+      `function f() { let t = 1; for (const k of [1, 2]) { const x = [t ? k : x]; t = 0; } return 1; }`,
+      `function f() { let t = 1; for (const k in { a: 1, b: 2 }) { let x = t ? k : x; t = 0; } return 1; }`,
+      `function f() { let t = 1; for (let i = 0; i < 2; i++) { switch (i) { case 0: case 1: let x = t ? i : x; t = 0; } } return 1; }`,
+    ];
+    for (const src of sources) {
+      expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
+      expect(outcome(src, "f").error).toBe("ReferenceError");
+    }
+  });
+
+  it("for-of / for-in / switch 内被捕获的块级声明各自持有本轮绑定", () => {
+    const sources = [
+      `function f() { const out = []; for (const k of [1, 2, 3]) { let x = k * 10; out.push(() => x); } return out.map((fn) => fn()).join(","); }`,
+      `function f() { const out = []; for (const k in { a: 1, b: 2, c: 3 }) { let x = k; out.push(() => x); } return out.map((fn) => fn()).join(","); }`,
+      `function f() { const out = []; for (let i = 0; i < 3; i++) { switch (i) { case 0: case 1: case 2: let x = i; out.push(() => x); break; } } return out.map((fn) => fn()).join(","); }`,
+    ];
+    for (const src of sources) {
+      expect(outcome(src, "f")).toEqual(nativeOutcome(src, "f"));
+    }
+  });
 });

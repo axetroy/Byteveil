@@ -52,6 +52,14 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      # 差分模糊测试：固定 seed 保证可复现，失败时输出 caseSeed 与收缩后的源码。
+      # 多组 seed 覆盖不同随机程序结构；需要先有上面的 Build 产物。
+      - name: Differential fuzz
+        run: |
+          for seed in 1 2 3 4 5; do
+            pnpm run test:fuzz --seed "$seed" --iterations 1000
+          done
+
   test262:
     name: Test262 (no-regression gate)
     needs: [test]

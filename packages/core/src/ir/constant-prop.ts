@@ -88,6 +88,21 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.binding;
     case "accum-local-index-local":
       return instruction.target;
+    case "inc-cmp-local":
+    case "inc-cmp-local-prop-const":
+      return instruction.first;
+    case "accum-local-mul":
+    case "accum-prop-const-local":
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod":
+    case "accum-prop-local-local":
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod":
+      return instruction.target;
     default:
       return undefined;
   }
@@ -376,11 +391,44 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "accum-local":
         case "cmp-branch":
         case "cmp-local-prop-const":
+        case "inc-cmp-local":
+        case "inc-cmp-local-prop-const":
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);
           break;
         case "accum-const-local":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
+          break;
+        case "get-property-local-dynamic":
+          if (isTemp(instruction.target)) reads.add(instruction.target);
+          if (isTemp(instruction.key)) reads.add(instruction.key);
+          break;
+        case "accum-local-mul":
+          for (const binding of [
+            instruction.target,
+            instruction.first,
+            instruction.second,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-prop-const-local":
+        case "accum-prop-const-local-sub":
+        case "accum-prop-const-local-mul":
+        case "accum-prop-const-local-div":
+        case "accum-prop-const-local-mod":
+          if (isTemp(instruction.target)) reads.add(instruction.target);
+          break;
+        case "accum-prop-local-local":
+        case "accum-prop-local-local-sub":
+        case "accum-prop-local-local-mul":
+        case "accum-prop-local-local-div":
+        case "accum-prop-local-local-mod":
+          if (isTemp(instruction.target)) reads.add(instruction.target);
+          if (isTemp(instruction.source)) reads.add(instruction.source);
+          break;
+        case "accum-up-local":
+          if (isTemp(instruction.source)) reads.add(instruction.source);
           break;
         case "iterator-next":
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);

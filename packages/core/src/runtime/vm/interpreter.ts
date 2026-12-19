@@ -807,10 +807,14 @@ OP_HANDLERS[13] = (ctx) => {
   }
 };
 
+// MARK_TEMPORAL_DEAD_ZONE：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
+// 同时重置 initialized：重复进入同一词法作用域（循环体 / switch 块）时，
+// 块级声明在新一轮迭代里重新处于未初始化状态。
 OP_HANDLERS[14] = (ctx) => {
   {
-    // MARK_TEMPORAL_DEAD_ZONE：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
-    resolveCell(ctx.frame, 0, ctx.r.readOperand()).tdz = true;
+    const cell = resolveCell(ctx.frame, 0, ctx.r.readOperand());
+    cell.tdz = true;
+    cell.initialized = false;
   }
 };
 

@@ -7,6 +7,7 @@
 | 目录 / 文件      | 说明                                                          |
 | ---------------- | ------------------------------------------------------------- |
 | `differential/`  | 差分测试：对比“原生 JS 执行”与“VM 执行”的返回值、异常与副作用 |
+| `fuzz/`          | 差分模糊测试：随机生成程序并对比原生与 VM 的执行结果          |
 | `integration/`   | 跨包集成测试：构建产物在 Node 中的运行与打包器集成            |
 | `fixtures/`      | 测试用的源码片段与 fixture 文件                               |
 | `test262/`       | Test262 只读 git submodule，用于 CI 语法层差分诊断（非门禁）  |
@@ -21,6 +22,9 @@ pnpm run test
 
 # 带覆盖率
 pnpm run test:coverage
+
+# 差分模糊测试（需先 pnpm run build；固定 seed 可复现，默认 200 次迭代）
+pnpm run test:fuzz --seed 1 --iterations 1000
 
 # 仅跑 Test262 诊断（需要先 --init 子模块，非门禁，退出码始终 0）
 node tests/test262/runner.mjs --report test262-report.json

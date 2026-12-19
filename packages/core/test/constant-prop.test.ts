@@ -57,6 +57,16 @@ describe("常量传播", () => {
     }
   });
 
+  it("负零与正零在常量池中保持可区分", () => {
+    const source = `function f() {
+      const zero = 0;
+      const negZero = '-2' * 0;
+      return Object.is(negZero, zero) ? 1 : 2;
+    }`;
+    expect(runVM(source, "f")).toBe(2);
+    expect(runVM(source, "f")).toBe(native(source, "f"));
+  });
+
   it("循环体内的常量读取同样被传播", () => {
     const source = `function f(n) {
       const STEP = 3;

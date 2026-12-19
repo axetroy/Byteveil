@@ -64,20 +64,62 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target],
         uses: [instruction.target, instruction.base, instruction.index],
       };
+    case "accum-local-mul":
+      return {
+        defs: [instruction.target],
+        uses: [instruction.target, instruction.first, instruction.second],
+      };
+    case "accum-prop-const-local":
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod":
+      // target 是对象槽，读取属性后写回同一槽。
+      return { defs: [instruction.target], uses: [instruction.target] };
+    case "accum-prop-local-local":
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod":
+      // target 是对象槽（读写），source 是右操作数槽（只读）。
+      return {
+        defs: [instruction.target],
+        uses: [instruction.target, instruction.source],
+      };
+    case "accum-up-local":
+      // binding 是父函数上值，不参与本帧槽位；只有 source 是本帧局部槽。
+      return { defs: [], uses: [instruction.source] };
+    case "accum-up-up":
+      // 两个操作数都是父函数上值，不涉及本帧槽位。
+      return undefined;
     case "copy-local":
       return { defs: [instruction.target], uses: [instruction.source] };
     case "load-local":
     case "load-local-optional":
     case "get-property-local-const":
       return { defs: [], uses: [instruction.binding] };
+    case "get-property-local-dynamic":
+      return {
+        defs: [],
+        uses: [instruction.target, instruction.key],
+      };
     case "load-local2":
     case "add-locals":
     case "sub-locals":
     case "mul-locals":
+    case "div-locals":
+    case "mod-locals":
     case "cmp-branch":
     case "cmp-local-prop-const":
       return {
         defs: [],
+        uses: [instruction.first, instruction.second],
+      };
+    case "inc-cmp-local":
+    case "inc-cmp-local-prop-const":
+      // first 先自增（读改写），再与 second 比较（只读）。
+      return {
+        defs: [instruction.first],
         uses: [instruction.first, instruction.second],
       };
     case "iterator-next":
@@ -211,10 +253,20 @@ function rewriteInstruction(
   remap: (id: BindingId) => BindingId,
 ): IRInstruction {
   switch (instruction.op) {
+    case "load-local":
+    case "load-local-optional":
+    case "get-property-local-const":
     case "store-local":
     case "store-const-local":
     case "get-property-const-local":
     case "inc-local":
+    case "accum-const-local":
+    case "declare-global-lex":
+    case "mark-const":
+    case "refresh-binding":
+    case "mark-tdz":
+    case "init-binding":
+    case "init-fn-name":
       return { ...instruction, binding: remap(instruction.binding) };
     case "get-property-local-const-store":
       return {
@@ -222,79 +274,75 @@ function rewriteInstruction(
         target: remap(instruction.target),
         source: remap(instruction.source),
       };
-    case "load-local":
-    case "load-local-optional":
-    case "get-property-local-const":
-      return { ...instruction, binding: remap(instruction.binding) };
+    case "get-property-local-dynamic":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        key: remap(instruction.key),
+      };
     case "copy-local":
       return {
-        op: "copy-local",
+        ...instruction,
         source: remap(instruction.source),
         target: remap(instruction.target),
       };
     case "load-local2":
-      return {
-        op: "load-local2",
-        first: remap(instruction.first),
-        second: remap(instruction.second),
-      };
-    case "iterator-next":
-      return {
-        op: "iterator-next",
-        iterator: remap(instruction.iterator),
-        next: remap(instruction.next),
-      };
-    case "cmp-branch":
-      return {
-        op: "cmp-branch",
-        operator: instruction.operator,
-        first: remap(instruction.first),
-        second: remap(instruction.second),
-        target: instruction.target,
-      };
-    case "cmp-local-prop-const":
-      return {
-        op: "cmp-local-prop-const",
-        operator: instruction.operator,
-        first: remap(instruction.first),
-        second: remap(instruction.second),
-        key: instruction.key,
-        target: instruction.target,
-      };
     case "add-locals":
-      return {
-        op: "add-locals",
-        first: remap(instruction.first),
-        second: remap(instruction.second),
-      };
+    case "sub-locals":
+    case "mul-locals":
+    case "div-locals":
+    case "mod-locals":
     case "accum-local":
+    case "cmp-branch":
+    case "cmp-local-prop-const":
+    case "inc-cmp-local":
+    case "inc-cmp-local-prop-const":
       return {
-        op: "accum-local",
-        operator: instruction.operator,
+        ...instruction,
         first: remap(instruction.first),
         second: remap(instruction.second),
       };
-    case "accum-const-local":
-      return { ...instruction, binding: remap(instruction.binding) };
     case "accum-local-index-local":
       return {
-        op: "accum-local-index-local",
-        operator: instruction.operator,
+        ...instruction,
         target: remap(instruction.target),
         base: remap(instruction.base),
         index: remap(instruction.index),
       };
-    case "sub-locals":
+    case "accum-local-mul":
       return {
-        op: "sub-locals",
+        ...instruction,
+        target: remap(instruction.target),
         first: remap(instruction.first),
         second: remap(instruction.second),
       };
-    case "mul-locals":
+    case "accum-prop-const-local":
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod":
+      return { ...instruction, target: remap(instruction.target) };
+    case "accum-prop-local-local":
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod":
       return {
-        op: "mul-locals",
-        first: remap(instruction.first),
-        second: remap(instruction.second),
+        ...instruction,
+        target: remap(instruction.target),
+        source: remap(instruction.source),
+      };
+    case "accum-up-local":
+      // binding 是父函数上值，不参与本帧槽位折叠；source 是本帧局部槽。
+      return { ...instruction, source: remap(instruction.source) };
+    case "accum-up-up":
+      // 两个操作数都是父函数上值，不涉及本帧槽位。
+      return instruction;
+    case "iterator-next":
+      return {
+        ...instruction,
+        iterator: remap(instruction.iterator),
+        next: remap(instruction.next),
       };
     default:
       return instruction;

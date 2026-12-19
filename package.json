@@ -20,6 +20,7 @@
     "test:coverage": "vitest run --coverage --isolate",
     "test:262": "node tests/test262/runner.mjs",
     "test:262:vm": "node tests/test262/runner.mjs --mode vm",
+    "test:fuzz": "node tests/fuzz/runner.mjs",
     "bench": "node benchmarks/bench.mjs",
     "bench:suite": "node benchmarks/bench-suite.mjs",
     "bench:save-baseline": "node benchmarks/bench-suite.mjs --save-baseline benchmarks/baseline.json",

@@ -14,3 +14,4 @@ docs/.vitepress/theme/components/runtime-inline.js
 .kilo/
 .kilo2/
 .workbuddy/
+tests/.tmp/

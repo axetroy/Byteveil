@@ -126,7 +126,11 @@ export class BytecodeBuilder {
 
   /** 加入常量池（按值去重），返回常量索引。 */
   addConstant(value: Constant): number {
-    const key = `${typeof value}:${String(value)}`;
+    // `String(-0)` 与 `String(0)` 同为 "0"，必须显式区分，否则常量池去重会把
+    // `-0` 合并成 `+0`，导致 `1 / -0 === -Infinity` 等符号语义丢失。
+    const key = Object.is(value, -0)
+      ? "number:-0"
+      : `${typeof value}:${String(value)}`;
     const existing = this.constantKeys.get(key);
     if (existing !== undefined) return existing;
     const index = this.constants.length;

@@ -118,6 +118,22 @@ export abstract class BuilderBase {
     this.handlerKinds.set(id, "finally");
   }
 
+  /**
+   * 开启异常受保护区域。
+   *
+   * 当前块可能已经含有受保护语句之前的指令：直接给它挂 handler 会把这些
+   * 指令也纳入捕获范围（例如 `try` 之前未声明全局的读取会被 catch 吞掉）。
+   * 因此块内已有指令时先切到新块，保证 handler 只覆盖受保护部分。
+   */
+  beginProtectedBlock(handlerId: BlockId): void {
+    if (this.current.instructions.length > 0) {
+      const protectedBlock = this.newBlock();
+      this.terminate({ op: "jump", target: protectedBlock.id });
+      this.start(protectedBlock.id);
+    }
+    this.setHandler(this.current, handlerId);
+  }
+
   /** 设置块的异常处理器，并同步记录处理器类型。 */
   setHandler(block: BasicBlock, handler: BlockId | undefined): void {
     block.handler = handler;
