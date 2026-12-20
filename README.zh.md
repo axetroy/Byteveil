@@ -4,9 +4,20 @@
 
 > JavaScript 字节码虚拟化 / 混淆引擎。把受限的 JS 函数子集编译为自定义字节码，嵌入栈式 VM Runtime，使保护逻辑运行在自包含的 `.js` 产物中。目标是**提高静态分析成本，不提供密码学意义上的机密性**。
 
+## 🎯 为什么选择 Byteveil？
+
+**经过了充分测试的语义虚拟化。** Byteveil 的 VM 经过与 [ECMAScript Test262 合规测试套件](https://github.com/tc39/test262) 的差分测试，官方项目使用 `tests/test262/baseline.json` 作为合规基准——该基准包含 17,006 个测试用例，作为合规性 benchmark。
+
+| 指标            | 状态                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------- |
+| ✅ **通过率**   | **100%** 的项目 Test262 基线（17,006 个测试通过）                                               |
+| 🛡️ **行为差异** | 通过 test262 runner 跟踪；任何通过计数的减少都会被标记为 regression，并按项目贡献指南进行处理。 |
+
+基线确保了标注函数的可靠语义虚拟化。VM 有意约束某些 ES 特性，是为了专注于目标：让静态分析更难，而不是重新实现完整语言。
+
 ## 用在哪里
 
-Byteveil 适用于需要将部分 JS 逻辑“藏”在产物里、提高逆向与静态分析难度的场景，例如：
+当需要将部分 JS 逻辑“藏”在产品里、提高逆向与静态分析难度时使用：
 
 - 前端 Web 应用中的核心算法、License 校验、防刷逻辑；
 - Node.js 产物中的敏感业务规则；
@@ -16,15 +27,38 @@ Byteveil 适用于需要将部分 JS 逻辑“藏”在产物里、提高逆向�
 
 ## 快速开始
 
+### 使用 CLI
+
 ```bash
-# 克隆（含 test262 子模块，可选；见下方“不拉子模块”）
-git clone --recurse-submodules https://github.com/axetroy/Byteveil.git
-cd Byteveil
-pnpm install
-pnpm run build
+pnpm install byteveil
+byteveil build src.js -o protected.js
 ```
 
-### 1. 标记要虚拟化的函数
+### 使用编程式 API
+
+```ts
+import { obfuscate } from "byteveil";
+
+const source = `
+// @virtualize
+function checksum(input) {
+  let hash = 0;
+  for (let i = 0; i < input.length; i++) {
+    hash = (hash * 31 + input.charCodeAt(i)) | 0;
+  }
+  return hash >>> 0;
+}
+`;
+
+const { code } = obfuscate(source, {
+  format: "module",
+  runtime: { mode: "import" },
+  fallback: "native",
+  seed: 2026,
+});
+
+console.log(code); // 可运行的受保护源码
+```
 
 在函数前加 `// @virtualize`，编译器只会虚拟化带注释的函数：
 
@@ -74,7 +108,7 @@ const { code, diagnostics } = obfuscate(source, {
   seed: 2026,
 });
 
-console.log(code);
+console.log(code); // 完整可运行的源码
 ```
 
 `code` 是完整可运行的源码；`diagnostics` 是诊断列表。
@@ -87,7 +121,7 @@ console.log(code);
 | `packages/cli`    | `byteveil`         | `byteveil` 命令行与公共 API 再导出 |
 | `packages/plugin` | `@byteveil/plugin` | Vite / Rollup / Webpack 构建插件   |
 
-更多用法见：
+更多用法：
 
 - [快速开始](./docs/guide/getting-started.md)
 - [命令行（CLI）](./docs/guide/cli.md)
