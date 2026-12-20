@@ -2846,6 +2846,108 @@ function step(vm: ExecState): boolean {
           c258.initialized = true;
           break;
         }
+        case 259: {
+          // CMP_LESS_THAN_LOCAL_CONST_SHORT：slot < 常量 为假时短跳转。
+          let first259Idx: number;
+          if (r.operandWidth === 2) {
+            const pos259a = r.pos;
+            r.pos = pos259a + 2;
+            first259Idx = r.bytes[pos259a]! | (r.bytes[pos259a + 1]! << 8);
+          } else {
+            first259Idx = r.readOperand();
+          }
+          const const259Idx = r.readOperand();
+          const cell259 = frame.environment[first259Idx]!;
+          if (!cell259.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const value259 = module.constants[const259Idx] as number;
+          const pos259 = r.pos;
+          r.pos = pos259 + 1;
+          const rel259 = (r.bytes[pos259]! << 24) >> 24;
+          if (!((cell259.value as number) < value259)) {
+            r.pos = r.pos + rel259;
+          }
+          break;
+        }
+        case 260: {
+          // CMP_LESS_THAN_LOCAL_CONST：slot < 常量 为假时绝对跳转。
+          let first260Idx: number;
+          if (r.operandWidth === 2) {
+            const pos260a = r.pos;
+            r.pos = pos260a + 2;
+            first260Idx = r.bytes[pos260a]! | (r.bytes[pos260a + 1]! << 8);
+          } else {
+            first260Idx = r.readOperand();
+          }
+          const const260Idx = r.readOperand();
+          const cell260 = frame.environment[first260Idx]!;
+          if (!cell260.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const value260 = module.constants[const260Idx] as number;
+          const target260 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((cell260.value as number) < value260)) {
+            r.pos = target260;
+          }
+          break;
+        }
+        case 261: {
+          // CMP_LESS_EQUAL_LOCAL_CONST_SHORT：slot <= 常量 为假时短跳转。
+          let first261Idx: number;
+          if (r.operandWidth === 2) {
+            const pos261a = r.pos;
+            r.pos = pos261a + 2;
+            first261Idx = r.bytes[pos261a]! | (r.bytes[pos261a + 1]! << 8);
+          } else {
+            first261Idx = r.readOperand();
+          }
+          const const261Idx = r.readOperand();
+          const cell261 = frame.environment[first261Idx]!;
+          if (!cell261.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const value261 = module.constants[const261Idx] as number;
+          const pos261 = r.pos;
+          r.pos = pos261 + 1;
+          const rel261 = (r.bytes[pos261]! << 24) >> 24;
+          if (!((cell261.value as number) <= value261)) {
+            r.pos = r.pos + rel261;
+          }
+          break;
+        }
+        case 262: {
+          // CMP_LESS_EQUAL_LOCAL_CONST：slot <= 常量 为假时绝对跳转。
+          let first262Idx: number;
+          if (r.operandWidth === 2) {
+            const pos262a = r.pos;
+            r.pos = pos262a + 2;
+            first262Idx = r.bytes[pos262a]! | (r.bytes[pos262a + 1]! << 8);
+          } else {
+            first262Idx = r.readOperand();
+          }
+          const const262Idx = r.readOperand();
+          const cell262 = frame.environment[first262Idx]!;
+          if (!cell262.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const value262 = module.constants[const262Idx] as number;
+          const target262 =
+            module.targetWidth === 2 ? r.readU16() : r.readU32();
+          if (!((cell262.value as number) <= value262)) {
+            r.pos = target262;
+          }
+          break;
+        }
         case 3: {
           frame.stack[frame.sp] = frame.stack[frame.sp - 1];
           frame.sp++;

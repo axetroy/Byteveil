@@ -946,6 +946,49 @@ function fuseCompareBranch(blocks: BasicBlock[]): BasicBlock[] {
 }
 
 /**
+ * `load-local a; push-const k; binary op` + `branch`
+ * → `cmp-local-const a k` + `jump then`。
+ *
+ * 这是 `cmp-branch` 的常量版：`if (n <= 1)` 这类「槽位 vs 常量」的条件原本是
+ * 「读槽 + 压常量 + 比较 + 条件跳转」四次分发。只匹配 `load-local; push-const;
+ * binary` 且运算符为 `<` / `<=` 的形状——常量在右、槽位在左；`push-const` 在前
+ * 或比较结果被使用时都不匹配。比较本身不在 `FUSABLE` 里，所以 `push-const;
+ * binary` 不会被提前融成 `binary-const`，到这里仍是原始三条指令。
+ */
+function fuseCompareConstBranch(blocks: BasicBlock[]): BasicBlock[] {
+  return blocks.map((block) => {
+    const term = block.terminator;
+    if (term.op !== "branch") return block;
+    const count = block.instructions.length;
+    const compare = block.instructions[count - 1];
+    const constant = block.instructions[count - 2];
+    const load = block.instructions[count - 3];
+    if (
+      compare?.op !== "binary" ||
+      (compare.operator !== "<" && compare.operator !== "<=") ||
+      constant?.op !== "push-const" ||
+      load?.op !== "load-local"
+    ) {
+      return block;
+    }
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, count - 3),
+        {
+          op: "cmp-local-const",
+          operator: compare.operator,
+          first: load.binding,
+          value: constant.value,
+          target: term.else,
+        },
+      ],
+      terminator: { op: "jump", target: term.then },
+    };
+  });
+}
+
+/**
  * `load-local2 a b; get-property-const key; binary op` + `branch`
  * → `cmp-local-prop-const a b key` + `jump then`。
  *
@@ -1174,6 +1217,7 @@ export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
   );
   blocks = simplifyTerminators(blocks);
   blocks = fuseCompareBranch(blocks);
+  blocks = fuseCompareConstBranch(blocks);
   blocks = fuseComparePropertyBranch(blocks);
   blocks = fuseLoopBackEdge(blocks);
   blocks = fuseLoopBackEdgeLocal(blocks);

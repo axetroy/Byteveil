@@ -46,6 +46,10 @@ export const LAYOUT_SLOT2_CONST_TARGET_I8 = 13;
 export const LAYOUT_SLOT_CONST = 14;
 /** 两个 u16 槽位 + 一个 u16 常量池下标（slot, slot, const）。 */
 export const LAYOUT_SLOT2_CONST = 15;
+/** 一个 u16 槽位 + 一个 u16 常量池下标 + 绝对跳转目标。 */
+export const LAYOUT_SLOT_CONST_TARGET = 16;
+/** 一个 u16 槽位 + 一个 u16 常量池下标 + i8 相对跳转。 */
+export const LAYOUT_SLOT_CONST_TARGET_I8 = 17;
 /** 空闲编号（编号空间里未使用的槽，`isOpcode` 判否）。 */
 export const LAYOUT_INVALID = 0xffff;
 
@@ -315,6 +319,10 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 256 STORE_CONST_LOCAL                      */ LAYOUT_SLOT_CONST,
   /* 257 GET_PROPERTY_CONST_LOCAL               */ LAYOUT_SLOT_CONST,
   /* 258 GET_PROPERTY_LOCAL_CONST_STORE         */ LAYOUT_SLOT2_CONST,
+  /* 259 CMP_LESS_THAN_LOCAL_CONST_SHORT        */ LAYOUT_SLOT_CONST_TARGET_I8,
+  /* 260 CMP_LESS_THAN_LOCAL_CONST              */ LAYOUT_SLOT_CONST_TARGET,
+  /* 261 CMP_LESS_EQUAL_LOCAL_CONST_SHORT       */ LAYOUT_SLOT_CONST_TARGET_I8,
+  /* 262 CMP_LESS_EQUAL_LOCAL_CONST             */ LAYOUT_SLOT_CONST_TARGET,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */
@@ -383,6 +391,10 @@ export function layoutSize(
       return opcodeBytes + 3 * operandWidth + targetWidth;
     case LAYOUT_SLOT2_CONST_TARGET_I8:
       return opcodeBytes + 3 * operandWidth + 1;
+    case LAYOUT_SLOT_CONST_TARGET:
+      return opcodeBytes + 2 * operandWidth + targetWidth;
+    case LAYOUT_SLOT_CONST_TARGET_I8:
+      return opcodeBytes + 2 * operandWidth + 1;
     default:
       return -1;
   }
@@ -401,6 +413,8 @@ export function targetOffset(layout: number, operandWidth: number): number {
       return 1;
     case LAYOUT_SLOT2_TARGET:
     case LAYOUT_SLOT2_TARGET_I8:
+    case LAYOUT_SLOT_CONST_TARGET:
+    case LAYOUT_SLOT_CONST_TARGET_I8:
       return 1 + 2 * operandWidth;
     case LAYOUT_SLOT2_CONST_TARGET:
     case LAYOUT_SLOT2_CONST_TARGET_I8:
@@ -415,7 +429,8 @@ export function isShortTarget(layout: number): boolean {
   return (
     layout === LAYOUT_TARGET_I8 ||
     layout === LAYOUT_SLOT2_TARGET_I8 ||
-    layout === LAYOUT_SLOT2_CONST_TARGET_I8
+    layout === LAYOUT_SLOT2_CONST_TARGET_I8 ||
+    layout === LAYOUT_SLOT_CONST_TARGET_I8
   );
 }
 
@@ -431,6 +446,8 @@ export function operandCount(layout: number): number {
     case LAYOUT_SLOT2_TARGET:
     case LAYOUT_SLOT2_TARGET_I8:
     case LAYOUT_SLOT_CONST:
+    case LAYOUT_SLOT_CONST_TARGET:
+    case LAYOUT_SLOT_CONST_TARGET_I8:
       return 2;
     case LAYOUT_SLOT3:
     case LAYOUT_SLOT2_CONST_TARGET:

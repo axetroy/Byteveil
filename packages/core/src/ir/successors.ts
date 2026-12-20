@@ -16,6 +16,7 @@ export function instructionTargets(block: BasicBlock): BlockId[] {
   if (last !== undefined) {
     if (last.op === "cmp-branch") return [last.target];
     if (last.op === "cmp-local-prop-const") return [last.target];
+    if (last.op === "cmp-local-const") return [last.target];
     if (last.op === "inc-cmp-local-prop-const") return [last.target];
     if (last.op === "inc-cmp-local") return [last.target];
   }

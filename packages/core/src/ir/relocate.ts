@@ -104,6 +104,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
       return [instruction.first, instruction.second];
+    case "cmp-local-const":
+      return [instruction.first];
     case "copy-local":
       return [instruction.source, instruction.target];
     case "accum-local-index-local":
@@ -339,6 +341,11 @@ export function remapInstruction(
         ...instruction,
         first: mapBinding(instruction.first),
         second: mapBinding(instruction.second),
+      };
+    case "cmp-local-const":
+      return {
+        ...instruction,
+        first: mapBinding(instruction.first),
       };
     case "copy-local":
       return {

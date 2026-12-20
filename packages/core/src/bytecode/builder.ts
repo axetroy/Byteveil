@@ -410,6 +410,34 @@ export class BytecodeBuilder {
     return this;
   }
   /**
+   * 槽位与常量比较 + 为假短跳转：`[op][slot][constIndex][rel i8]`。
+   *
+   * 字节形状与 cmpLocalsShort 相同（两个 u16 操作数后跟 i8），但第二个操作数是
+   * 常量池下标；越界时由 build() 按 opcodePos 升格为长跳转。
+   */
+  cmpLocalConstShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    constIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(first);
+    this.emitOperand(constIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0); // 占位 1 字节，build() 时回填相对偏移
+    return this;
+  }
+  /**
    * 属性比较 + 为假短跳转：`[op][first][second][keyIndex][rel i8]`。
    * 与 cmpLocalsShort 一样显式给出 opcodePos（操作数有三个）。
    */

@@ -86,9 +86,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "cmp-branch":
     case "cmp-local-prop-const":
+    case "cmp-local-const":
     case "inc-cmp-local-prop-const":
     case "inc-cmp-local":
-      return 0; // 直接读槽位/属性比较，不经过操作数栈
+      return 0; // 直接读槽位/属性/常量比较，不经过操作数栈
     case "declare-global-var":
       return 0; // 仅在全局对象上创建/收紧属性，不影响操作数栈
     case "declare-global-lex":
@@ -308,6 +309,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.second, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的属性条件跳转`);
       }
+      if (instruction.op === "cmp-local-const") {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        requireBlock(instruction.target, `块 ${block.id} 的常量条件跳转`);
+      }
       if (instruction.op === "mark-const") {
         assertBinding(instruction.binding, `块 ${block.id}`);
       }
@@ -407,7 +412,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     const last = block.instructions[block.instructions.length - 1];
     if (
       last !== undefined &&
-      (last.op === "cmp-branch" || last.op === "cmp-local-prop-const")
+      (last.op === "cmp-branch" ||
+        last.op === "cmp-local-prop-const" ||
+        last.op === "cmp-local-const")
     ) {
       propagate(last.target, depth);
     }
@@ -534,6 +541,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             // 条件跳转同样是一次读取：两侧槽位都必须已定义。
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
+          case "cmp-local-const":
+            // 槽位-常量条件跳转读取单个槽位。
+            if (!current.has(ins.first)) {
+              issues.push({ block: b.id, binding: ins.first });
             }
             break;
           case "inc-cmp-local-prop-const":

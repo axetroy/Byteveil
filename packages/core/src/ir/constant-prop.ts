@@ -396,6 +396,9 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);
           break;
+        case "cmp-local-const":
+          if (isTemp(instruction.first)) reads.add(instruction.first);
+          break;
         case "accum-const-local":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           break;

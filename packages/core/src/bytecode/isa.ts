@@ -30,6 +30,8 @@ import {
   LAYOUT_NONE,
   LAYOUT_SLOT,
   LAYOUT_SLOT_CONST,
+  LAYOUT_SLOT_CONST_TARGET,
+  LAYOUT_SLOT_CONST_TARGET_I8,
   LAYOUT_SLOT2,
   LAYOUT_SLOT2_CONST,
   LAYOUT_SLOT2_CONST_TARGET,
@@ -743,6 +745,21 @@ export const OP = {
    * 运行时顺序与展开一致：读对象槽（TDZ）→ 读常量键 → 属性读取 → 检查目标槽的 constant / fnNameBinding / tdz → 写回。
    */
   GET_PROPERTY_LOCAL_CONST_STORE: 258,
+  /**
+   * 槽位与常量比较 + 「为假则短跳转」：`[op][slot][constIndex][rel i8]`。
+   *
+   * 由 `load-local a; push-const k; binary <` + `branch` 融合而来（`if (n < 10)`
+   * 这类「局部变量 vs 常量」的条件）。展开形态是 LOAD_LOCAL + PUSH_CONST +
+   * 比较 + JUMP_IF_FALSE_SHORT 四次分发，融合后一次分发。读取顺序照搬展开：
+   * 读槽（TDZ 检查）→ 取常量 → 比较（可能触发用户 valueOf）→ 为假跳转。
+   *
+   * 目前只覆盖 `<` 与 `<=`（S 级热点形态）；越界时由 build() 升格为不带后缀的
+   * 绝对跳转形态。
+   */
+  CMP_LESS_THAN_LOCAL_CONST_SHORT: 259,
+  CMP_LESS_THAN_LOCAL_CONST: 260,
+  CMP_LESS_EQUAL_LOCAL_CONST_SHORT: 261,
+  CMP_LESS_EQUAL_LOCAL_CONST: 262,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -796,6 +813,10 @@ export function layoutLabel(layout: number): string {
       return "slot,slot,const,target";
     case LAYOUT_SLOT2_CONST_TARGET_I8:
       return "slot,slot,const,target:i8";
+    case LAYOUT_SLOT_CONST_TARGET:
+      return "slot,const,target";
+    case LAYOUT_SLOT_CONST_TARGET_I8:
+      return "slot,const,target:i8";
     case LAYOUT_SLOT_CONST:
       return "slot,const";
     case LAYOUT_SLOT2_CONST:

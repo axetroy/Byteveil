@@ -262,6 +262,22 @@ export type IRInstruction =
       readonly target: BlockId;
     }
   /**
+   * 槽位与常量比较 + 「为假则跳转」：`first < value` 或 `first <= value` 为假时
+   * 跳到 `target`，为真时落到终结符指定的块。
+   *
+   * 由 `load-local a; push-const k; binary op` + `branch` 融合而来（`if (n <= 1)`
+   * 这类「局部变量 vs 阈值」的固定形状）。与 `cmp-branch` 同样是一条**带出边**
+   * 的指令；语义与展开形态逐项一致：读槽（TDZ 检查）→ 取常量 → 比较（可能触发
+   * 用户 valueOf）→ 为假跳转。
+   */
+  | {
+      readonly op: "cmp-local-const";
+      readonly operator: "<" | "<=";
+      readonly first: BindingId;
+      readonly value: Constant;
+      readonly target: BlockId;
+    }
+  /**
    * 回边融合：`slot += 1` 后立即与 `second[key]` 比较，为假则跳转。
    *
    * 由块末的 `inc-local`（delta = 1）与紧接块内**唯一**的

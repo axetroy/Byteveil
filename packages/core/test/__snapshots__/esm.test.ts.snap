@@ -14,7 +14,7 @@ function __bv_bridge(g, key, read, write) {
 }
 __bv_bridge(__bv_globals, "helper", function () { return helper; }, function (__bv_value) { helper = __bv_value; });
 var __bv_opts={globals:__bv_globals};
-var __byteveil=createRuntime("QlZCQw8ABAAAAAAABgIFES5MTQMJAWYJBmhkbnNhdwgCAQEBAQQAEEAAAAACAQEABAEDAgU=", __bv_opts);
+var __byteveil=createRuntime("QlZCQxAABAAAAAAABgIFES5MTQMJAWYJBmhkbnNhdwgCAQEBAQQAEEAAAAACAQEABAEDAgU=", __bv_opts);
 
 
       import { helper } from "./h.js";
@@ -36,7 +36,7 @@ function __bv_bridge(g, key, read, write) {
 }
 __bv_bridge(__bv_globals, "helper", function () { return helper; }, function (__bv_value) { helper = __bv_value; });
 var __bv_opts={globals:__bv_globals};
-var __byteveil=createRuntime("QlZCQw8ABAAAAAAABQIFEUxNAgkBZgkGaGRuc2F3AQEBAQQADUAAAAACAQEAAwEE", __bv_opts);
+var __byteveil=createRuntime("QlZCQxAABAAAAAAABQIFEUxNAgkBZgkGaGRuc2F3AQEBAQQADUAAAAACAQEAAwEE", __bv_opts);
 
 import { helper } from "./h.js";
 /* @virtualize */
@@ -45,7 +45,7 @@ function f(x) { return __byteveil.call(0, Array.prototype.slice.call(arguments),
 
 exports[`ESM 模块边界 > 保留 export 声明 1`] = `
 "/* byteveil:v1 */
-var __byteveil=createRuntime("QlZCQw8ABAAAAAAAAwUuTQIJAWYIAgEBAQEEAAhAAAAAAAEBAg==");
+var __byteveil=createRuntime("QlZCQxAABAAAAAAAAwUuTQIJAWYIAgEBAQEEAAhAAAAAAAEBAg==");
 
 /* @virtualize */
 export function f(x) { return __byteveil.call(0, Array.prototype.slice.call(arguments), this); }"

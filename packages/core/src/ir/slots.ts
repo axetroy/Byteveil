@@ -115,6 +115,8 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [],
         uses: [instruction.first, instruction.second],
       };
+    case "cmp-local-const":
+      return { defs: [], uses: [instruction.first] };
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
       // first 先自增（读改写），再与 second 比较（只读）。
@@ -301,6 +303,11 @@ function rewriteInstruction(
         ...instruction,
         first: remap(instruction.first),
         second: remap(instruction.second),
+      };
+    case "cmp-local-const":
+      return {
+        ...instruction,
+        first: remap(instruction.first),
       };
     case "accum-local-index-local":
       return {
