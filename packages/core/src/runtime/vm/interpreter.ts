@@ -149,38 +149,58 @@ function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
   return base[key];
 }
 
+/** 属性比较的操作符编号：用数值分派取代字符串逐项比较。 */
+const CMP_LT = 0;
+const CMP_GT = 1;
+const CMP_LE = 2;
+const CMP_GE = 3;
+const CMP_SE = 4;
+const CMP_SNE = 5;
+const CMP_EQ = 6;
+const CMP_NE = 7;
+
 /**
  * 属性比较 + 条件跳转的公共实现：读两个槽（TDZ）→ 读常量键属性（含 getter /
  * 私有校验）→ 用 JS 原生运算符比较。返回 true 表示比较为真（不跳转）。
+ *
+ * 该函数未被 V8 内联进 step（内联预算），所以把字符串 switch 换成数值、
+ * 并给普通键加一条键控读取快路径，缩小函数体并避免每次走 readIndexValue
+ * 的私有键 / 基对象检查。
  */
 function compareLocalProp(
   frame: VMFrame,
   first: Cell,
   second: Cell,
   key: PropertyKey,
-  operator: string,
+  operator: number,
 ): boolean {
   if (!first.initialized || !second.initialized) {
     throw new ReferenceError(
       "Byteveil VM: cannot access binding before initialization",
     );
   }
-  const prop = readIndexValue(frame, second.value, key);
+  const base = second.value;
+  // 快路径：非私有字符串键、非 null/undefined 基对象，直接键控读取即可；
+  // `base[key]` 与 readIndexValue 的 ToObject + 原始值 receiver 语义逐位等价。
+  const prop =
+    typeof key === "string" && !key.startsWith("__bvP") && base != null
+      ? (base as Record<PropertyKey, Value>)[key]
+      : readIndexValue(frame, base, key);
   const l = first.value;
   switch (operator) {
-    case "<":
+    case CMP_LT:
       return (l as number) < (prop as number);
-    case ">":
+    case CMP_GT:
       return (l as number) > (prop as number);
-    case "<=":
+    case CMP_LE:
       return (l as number) <= (prop as number);
-    case ">=":
+    case CMP_GE:
       return (l as number) >= (prop as number);
-    case "===":
+    case CMP_SE:
       return l === prop;
-    case "!==":
+    case CMP_SNE:
       return l !== prop;
-    case "==":
+    case CMP_EQ:
       return l == prop;
     default:
       return l != prop;
@@ -1040,16 +1060,20 @@ OP_HANDLERS[36] = (ctx) => {
     if (source171 !== null && source171 !== undefined) {
       const from171 = Object(source171);
       const keys171 = Reflect.ownKeys(from171);
+      // 排除名多时建 Set 做 O(1) 判定：原先对每个自有键线性扫描全部排除名，
+      // 剩余解构属性一多就退化成 O(K×E)。只在排除名超过小阈值时才付建表成本。
+      // Set 只用于「是否排除」判定，不影响下面先 ownKeys、再按序 gopd/Get 的陷阱顺序。
+      const excludedSet =
+        excluded171.length > 4 ? new Set<PropertyKey>(excluded171) : undefined;
       for (let i = 0; i < keys171.length; i++) {
         const key171 = keys171[i]!;
-        let excluded128Flag = false;
-        for (let j = 0; j < excluded171.length; j++) {
-          if (excluded171[j] === key171) {
-            excluded128Flag = true;
-            break;
-          }
+        if (
+          excludedSet !== undefined
+            ? excludedSet.has(key171)
+            : excluded171.includes(key171)
+        ) {
+          continue;
         }
-        if (excluded128Flag) continue;
         const desc171 = Reflect.getOwnPropertyDescriptor(from171, key171);
         if (desc171 === undefined || desc171.enumerable !== true) continue;
         // Get + CreateDataProperty：绕过 target 原型上的 setter，按数据属性写入。
@@ -3540,7 +3564,7 @@ function step(vm: ExecState): boolean {
           const pos1115 = r.pos;
           r.pos = pos1115 + 1;
           const rel1115 = (r.bytes[pos1115]! << 24) >> 24;
-          if (!compareLocalProp(frame, cell1115, second1115, key1115, "<")) {
+          if (!compareLocalProp(frame, cell1115, second1115, key1115, CMP_LT)) {
             r.pos = r.pos + rel1115;
           }
           break;
@@ -3579,7 +3603,7 @@ function step(vm: ExecState): boolean {
           const key1116 = module.constants[r.readOperand()] as PropertyKey;
           const target1116 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, cell1116, second1116, key1116, "<")) {
+          if (!compareLocalProp(frame, cell1116, second1116, key1116, CMP_LT)) {
             r.pos = target1116;
           }
           break;
@@ -3617,7 +3641,7 @@ function step(vm: ExecState): boolean {
           const pos17 = r.pos;
           r.pos = pos17 + 1;
           const rel17 = (r.bytes[pos17]! << 24) >> 24;
-          if (!compareLocalProp(frame, cell17, second17, key17, "<=")) {
+          if (!compareLocalProp(frame, cell17, second17, key17, CMP_LE)) {
             r.pos = r.pos + rel17;
           }
           break;
@@ -3654,7 +3678,7 @@ function step(vm: ExecState): boolean {
           const key131 = module.constants[r.readOperand()] as PropertyKey;
           const target131 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, cell131, second131, key131, "<=")) {
+          if (!compareLocalProp(frame, cell131, second131, key131, CMP_LE)) {
             r.pos = target131;
           }
           break;
@@ -5094,7 +5118,7 @@ function step(vm: ExecState): boolean {
           const pos195 = r.pos;
           r.pos = pos195 + 1;
           const rel195 = (r.bytes[pos195]! << 24) >> 24;
-          if (!compareLocalProp(frame, f195, s195, k195, "<"))
+          if (!compareLocalProp(frame, f195, s195, k195, CMP_LT))
             r.pos = r.pos + rel195;
           break;
         }
@@ -5116,7 +5140,7 @@ function step(vm: ExecState): boolean {
           const k196 = module.constants[r.readOperand()] as PropertyKey;
           const target196 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f196, s196, k196, "<"))
+          if (!compareLocalProp(frame, f196, s196, k196, CMP_LT))
             r.pos = target196;
           break;
         }
@@ -5140,7 +5164,7 @@ function step(vm: ExecState): boolean {
           const pos1129 = r.pos;
           r.pos = pos1129 + 1;
           const rel1129 = (r.bytes[pos1129]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1129, s1129, k1129, ">"))
+          if (!compareLocalProp(frame, f1129, s1129, k1129, CMP_GT))
             r.pos = r.pos + rel1129;
           break;
         }
@@ -5162,7 +5186,7 @@ function step(vm: ExecState): boolean {
           const k197 = module.constants[r.readOperand()] as PropertyKey;
           const target197 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f197, s197, k197, ">"))
+          if (!compareLocalProp(frame, f197, s197, k197, CMP_GT))
             r.pos = target197;
           break;
         }
@@ -5186,7 +5210,7 @@ function step(vm: ExecState): boolean {
           const pos198 = r.pos;
           r.pos = pos198 + 1;
           const rel198 = (r.bytes[pos198]! << 24) >> 24;
-          if (!compareLocalProp(frame, f198, s198, k198, "<="))
+          if (!compareLocalProp(frame, f198, s198, k198, CMP_LE))
             r.pos = r.pos + rel198;
           break;
         }
@@ -5208,7 +5232,7 @@ function step(vm: ExecState): boolean {
           const k118 = module.constants[r.readOperand()] as PropertyKey;
           const target118 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f118, s118, k118, "<="))
+          if (!compareLocalProp(frame, f118, s118, k118, CMP_LE))
             r.pos = target118;
           break;
         }
@@ -5232,7 +5256,7 @@ function step(vm: ExecState): boolean {
           const pos199 = r.pos;
           r.pos = pos199 + 1;
           const rel199 = (r.bytes[pos199]! << 24) >> 24;
-          if (!compareLocalProp(frame, f199, s199, k199, ">="))
+          if (!compareLocalProp(frame, f199, s199, k199, CMP_GE))
             r.pos = r.pos + rel199;
           break;
         }
@@ -5254,7 +5278,7 @@ function step(vm: ExecState): boolean {
           const k1100 = module.constants[r.readOperand()] as PropertyKey;
           const target1100 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1100, s1100, k1100, ">="))
+          if (!compareLocalProp(frame, f1100, s1100, k1100, CMP_GE))
             r.pos = target1100;
           break;
         }
@@ -5278,7 +5302,7 @@ function step(vm: ExecState): boolean {
           const pos1101 = r.pos;
           r.pos = pos1101 + 1;
           const rel1101 = (r.bytes[pos1101]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1101, s1101, k1101, "==="))
+          if (!compareLocalProp(frame, f1101, s1101, k1101, CMP_SE))
             r.pos = r.pos + rel1101;
           break;
         }
@@ -5300,7 +5324,7 @@ function step(vm: ExecState): boolean {
           const k1120 = module.constants[r.readOperand()] as PropertyKey;
           const target1120 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1120, s1120, k1120, "==="))
+          if (!compareLocalProp(frame, f1120, s1120, k1120, CMP_SE))
             r.pos = target1120;
           break;
         }
@@ -5324,7 +5348,7 @@ function step(vm: ExecState): boolean {
           const pos1121 = r.pos;
           r.pos = pos1121 + 1;
           const rel1121 = (r.bytes[pos1121]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1121, s1121, k1121, "!=="))
+          if (!compareLocalProp(frame, f1121, s1121, k1121, CMP_SNE))
             r.pos = r.pos + rel1121;
           break;
         }
@@ -5346,7 +5370,7 @@ function step(vm: ExecState): boolean {
           const k1122 = module.constants[r.readOperand()] as PropertyKey;
           const target1122 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1122, s1122, k1122, "!=="))
+          if (!compareLocalProp(frame, f1122, s1122, k1122, CMP_SNE))
             r.pos = target1122;
           break;
         }
@@ -5370,7 +5394,7 @@ function step(vm: ExecState): boolean {
           const pos1111 = r.pos;
           r.pos = pos1111 + 1;
           const rel1111 = (r.bytes[pos1111]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1111, s1111, k1111, "=="))
+          if (!compareLocalProp(frame, f1111, s1111, k1111, CMP_EQ))
             r.pos = r.pos + rel1111;
           break;
         }
@@ -5392,7 +5416,7 @@ function step(vm: ExecState): boolean {
           const k1112 = module.constants[r.readOperand()] as PropertyKey;
           const target1112 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1112, s1112, k1112, "=="))
+          if (!compareLocalProp(frame, f1112, s1112, k1112, CMP_EQ))
             r.pos = target1112;
           break;
         }
@@ -5416,7 +5440,7 @@ function step(vm: ExecState): boolean {
           const pos1113 = r.pos;
           r.pos = pos1113 + 1;
           const rel1113 = (r.bytes[pos1113]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1113, s1113, k1113, "!="))
+          if (!compareLocalProp(frame, f1113, s1113, k1113, CMP_NE))
             r.pos = r.pos + rel1113;
           break;
         }
@@ -5438,7 +5462,7 @@ function step(vm: ExecState): boolean {
           const k1123 = module.constants[r.readOperand()] as PropertyKey;
           const target1123 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1123, s1123, k1123, "!="))
+          if (!compareLocalProp(frame, f1123, s1123, k1123, CMP_NE))
             r.pos = target1123;
           break;
         }
