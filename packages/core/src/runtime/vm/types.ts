@@ -225,6 +225,12 @@ export interface CreateRuntimeOptions {
   importFn?: ImportFn;
   /** 覆盖 / 扩展特性处理器（按逻辑 Opcode 索引）；同名项覆盖内建实现。 */
   featureHandlers?: Record<number, OpcodeHandler>;
+  /**
+   * 本运行时支持的逻辑 Opcode 白名单。传入后会在创建期扫描模块，
+   * 发现白名单外的 Opcode 立即报错，而不是等到执行时才抛 invalid opcode。
+   * 不传则保持完整运行时的现有行为。
+   */
+  supportedOpcodes?: Iterable<number>;
 }
 
 /** 供 Cell 复用的类型（环境单元）。 */

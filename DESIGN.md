@@ -1710,12 +1710,16 @@ Build B:
 同名声明给出 `BYV107` 警告。默认 CLI `build` 输出
 `format=module` 并写入运行时 import，产物可被打包器直接消费。
 
-`obfuscate` 返回 `{ code, diagnostics }`，不再计算或返回特性集合。运行时只有一个入口：
+`obfuscate` 返回 `{ code, diagnostics, usedOpcodes }`，其中 `usedOpcodes` 是本次产物实际
+使用的逻辑 Opcode 并集；不再计算或返回特性集合。运行时默认只有一个入口：
 
 - `byteveil/runtime`：核心解释器 + 全部语法特性（`@byteveil/core/runtime` 等价）。
 
-构建插件统一插入该入口；`runtimeSpecifier` 可替换为自定义运行时模块。按实际 Opcode
-并集裁剪解释器分支（去掉未用的 `case`）是后续工作。
+构建插件统一插入该入口；`runtimeSpecifier` 可替换为自定义运行时模块。`createRuntime()`
+的可选 `supportedOpcodes` 白名单会在创建期拒绝白名单外的字节码，而不是等到执行时
+才抛 invalid opcode。`scripts/generate-runtime.mjs` 是可按 `usedOpcodes` 生成精简解释器的
+构建期原型（剔除未用的 `case` 与 `OP_HANDLERS` 分支，实测 113 KB → 46 KB）；默认产物
+尚未接入该生成器，接入前需要先定跨文件共享 chunk 的策略。
 
 `AWAIT` / `YIELD` / `YIELD_DELEGATE` / `DISPOSE` 依赖 `run` 生成器的 `yield`，
 无法移出核心解释器，暂不拆分（需“双解释器”才能彻底剔除 async/generator）。

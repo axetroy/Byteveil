@@ -7,7 +7,7 @@
 
 import { ScopeAnalyzer } from "./analysis/scope.js";
 import type { BindingId } from "./analysis/binding.js";
-import { assertSupportedAst } from "./frontend/ast/check.js";
+import { assertSupportedAndNoDynamicCode } from "./analysis/dynamic-code.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
 import { compileFunctionIRs } from "./bytecode/compiler.js";
 import type { BytecodeModule } from "./bytecode/container.js";
@@ -106,7 +106,9 @@ function lowerFunction(
   // 先在解析器边界确认整棵子树（含嵌套闭包）都是编译器认识的节点类型：
   // 不支持的语法在这里就以 BYV105 报出准确区间，而不是等 IR builder 走到
   // 那一句才抛 `unsupported expression`。
-  assertSupportedAst(fn);
+  // 一次遍历同时完成「不支持语法」与「动态代码检查」；原先分别在
+  // assertSupportedAst 与 ScopeAnalyzer.analyze 里各扫一遍同一棵子树。
+  assertSupportedAndNoDynamicCode(fn);
 
   const analyzer = new ScopeAnalyzer();
   const root = analyzer.analyze(fn, strictContext, globalCode);

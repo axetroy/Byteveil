@@ -139,6 +139,7 @@ export function assertNoDynamicCode(fn: FunctionLikeNode): void {
 export function assertSupportedAndNoDynamicCode(fn: FunctionLikeNode): void {
   let firstUnsupported:
     { type: string; start: number; end: number } | undefined;
+  let firstDynamic: { name: "eval" | "Function"; start: number } | undefined;
 
   const scan = (
     node: Node,
@@ -157,22 +158,28 @@ export function assertSupportedAndNoDynamicCode(fn: FunctionLikeNode): void {
       };
     }
 
-    // 2. 检查动态代码引用
-    if (node.type === "Identifier") {
+    // 2. 记录第一处动态代码引用，但把抛出留到遍历结束后。
+    //    原先两次独立遍历的顺序是「先 BYV105、后 BYV103」；合并后立即抛会
+    //    在「不支持语法 + eval 同时存在」时翻转诊断优先级。只记第一个也
+    //    保持了原先的错误定位。
+    if (
+      node.type === "Identifier" &&
+      firstDynamic === undefined &&
+      !isNamePosition(node, parent, key)
+    ) {
       const name = String(field(node, "name"));
-      if (name !== "eval" && name !== "Function") {
-        // 继续子树遍历
-      } else if (isNamePosition(node, parent, key)) {
-        // 名字位置，非引用
-      } else if (name === "Function" && !isCallTarget(parent, key)) {
-        // 只读引用，非调用
-      } else {
-        throw new DynamicCodeError(name, Number(field(node, "start")) || 0);
+      // `Function` 只在不加载调用 / 构造时可执行：`Function.prototype`、
+      // `typeof Function` 这类只读引用交给运行期守卫兜底。
+      if (
+        name === "eval" ||
+        (name === "Function" && isCallTarget(parent, key))
+      ) {
+        firstDynamic = { name, start: Number(field(node, "start")) || 0 };
       }
     }
 
-    // 如果已经发现不支持的节点，后续子树仍需遍历以发现可能的 DynamicCodeError，
-    // 但不再更新 firstUnsupported（只报第一个）
+    // 即使已经发现不支持节点或动态代码，仍要走完整棵树：前者只报第一个，
+    // 后者要等遍历结束后按原优先级抛出。
     for (const [childKey, value] of Object.entries(
       node as unknown as Record<string, unknown>,
     )) {
@@ -190,7 +197,7 @@ export function assertSupportedAndNoDynamicCode(fn: FunctionLikeNode): void {
   };
   scan(fn as unknown as Node, undefined, undefined);
 
-  // 遍历结束后，若发现不支持的节点，抛出 BYV105
+  // 按原顺序抛出：先 BYV105（不支持语法），再 BYV103（动态代码）。
   if (firstUnsupported !== undefined) {
     const diagnostic = error(
       "BYV105",
@@ -198,5 +205,8 @@ export function assertSupportedAndNoDynamicCode(fn: FunctionLikeNode): void {
       { start: firstUnsupported.start, end: firstUnsupported.end },
     );
     throw new ByteveilError(diagnostic.message, [diagnostic]);
+  }
+  if (firstDynamic !== undefined) {
+    throw new DynamicCodeError(firstDynamic.name, firstDynamic.start);
   }
 }

@@ -6,6 +6,8 @@
 import { decode } from "../../bytecode/decoder.js";
 import { decodeBase64 } from "../../bytecode/base64.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
+import { BytecodeFormatError } from "../../bytecode/reader.js";
+import { instructionSize } from "../../bytecode/opcodes.js";
 import { createBareArray } from "../bare-array.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import type {
@@ -757,6 +759,28 @@ export class Runtime {
   }
 }
 
+/**
+ * 仅用数值层布局扫描模块实际用到的逻辑 Opcode。
+ *
+ * 不复用 `bytecode/transform.ts` 的 collectUsedOpcodes：那个模块会引入 isa.ts
+ * 的语义层字符串，破坏「运行时零字符串」的边界门禁。
+ */
+function collectRuntimeOpcodes(module: BytecodeModule): Set<number> {
+  const used = new Set<number>();
+  const code = module.code;
+  let pos = 0;
+  while (pos < code.length) {
+    const op = code[pos]! | (code[pos + 1]! << 8);
+    used.add(op);
+    const size = instructionSize(op, module.targetWidth, module.operandWidth);
+    if (size <= 0) {
+      throw new BytecodeFormatError(`invalid opcode layout: ${op}`);
+    }
+    pos += size;
+  }
+  return used;
+}
+
 const ByteveilRuntime = {
   create: function (
     input: Uint8Array | string,
@@ -764,9 +788,22 @@ const ByteveilRuntime = {
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
+    supportedOpcodes?: Iterable<number>,
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
     const m = decode(typeof input === "string" ? decodeBase64(input) : input);
+    // 精简运行时可能只保留部分 Opcode；创建期就拒绝白名单外的字节码，避免
+    // 执行到一半才在 default 分支抛 invalid opcode。
+    if (supportedOpcodes !== undefined) {
+      const allowed = new Set(supportedOpcodes);
+      for (const op of collectRuntimeOpcodes(m)) {
+        if (!allowed.has(op)) {
+          throw new BytecodeFormatError(
+            `bytecode uses opcode ${op} that this runtime does not support`,
+          );
+        }
+      }
+    }
     const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
@@ -809,5 +846,6 @@ export function createRuntime(
     options.importMeta ?? {},
     options.importFn,
     options.featureHandlers,
+    options.supportedOpcodes,
   );
 }

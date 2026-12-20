@@ -11,7 +11,6 @@
 
 import { type FunctionLikeNode } from "../frontend/parser/ast-types.js";
 import { fnNameBindingIds } from "./binding.js";
-import { assertNoDynamicCode } from "./dynamic-code.js";
 import type { AnalyzedFunction } from "./scope/types.js";
 import { StatementScope } from "./scope/statements.js";
 
@@ -32,8 +31,8 @@ export class ScopeAnalyzer extends StatementScope {
     strictContext = false,
     globalCode = false,
   ): AnalyzedFunction {
-    // 动态代码整体不支持：在任何分析前拒绝，避免编译出语义错误的代码。
-    assertNoDynamicCode(fn);
+    // 动态代码检查已由编译入口的 assertSupportedAndNoDynamicCode 完成，
+    // 与「不支持语法」共用一次遍历；这里不再重复扫描整棵函数子树。
     // 绑定编号在每次分析中从 0 重新分配；清空上一轮的 NFE 集合，避免优化器
     // 把复用编号的普通绑定误判为 NFE 名称绑定。
     fnNameBindingIds.clear();

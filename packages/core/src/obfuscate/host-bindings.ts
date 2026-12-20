@@ -185,6 +185,27 @@ export function buildHostBridge(
 }
 
 /**
+ * 只读自引用的轻量桥接：目标函数名被自身递归引用时，不需要 getter/setter
+ * 的完整样板——只需一个不可配置的 getter即可保持「读取当前绑定值」与
+ * `delete name` 返回 false 的原生语义。
+ *
+ * 仅用于编译期已证明「未写入」的自引用场景；其余绑定仍走 {@link buildHostBridge}。
+ */
+export function buildReadonlyHostGlobals(
+  globalsVar: string,
+  names: readonly string[],
+): string {
+  if (names.length === 0) return "";
+  const defs = names
+    .map(
+      (name) =>
+        `Object.defineProperty(${globalsVar}, ${JSON.stringify(name)}, { get: function () { return ${name}; }, configurable: false });`,
+    )
+    .join("\n");
+  return `var ${globalsVar} = Object.create(globalThis);\n${defs}\n`;
+}
+
+/**
  * 递归收集绑定模式中的标识符（支持解构模式）。
  *
  * 只收集绑定名：默认值、计算键里的表达式由遍历当引用处理。

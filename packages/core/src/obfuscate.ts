@@ -7,7 +7,7 @@
  */
 
 import { resolveDirective } from "./frontend/ast/directives.js";
-import { collectFunctions } from "./frontend/ast/visitor.js";
+import { collectFunctions, walk } from "./frontend/ast/visitor.js";
 import {
   analyzeModuleScope,
   type ModuleScopeAnalysis,
@@ -36,6 +36,7 @@ import {
   analyzeHostScopes,
   buildHostBridge,
   buildLegacyGlobalsInit,
+  buildReadonlyHostGlobals,
   type HostBridgeTdz,
 } from "./obfuscate/host-bindings.js";
 import { mangleModuleBindings } from "./obfuscate/mangle.js";
@@ -60,6 +61,7 @@ import {
   field,
   type CommentNode,
   type FunctionLikeNode,
+  type Node,
   type ParseOptions,
   type ProgramNode,
   type SourceType,
@@ -210,6 +212,51 @@ export interface ObfuscateResult {
    * `BYV103` 命中动态代码，`BYV104` 目标已包含在外层虚拟化范围内。
    */
   readonly diagnostics: Diagnostic[];
+  /**
+   * 本次产物实际使用的逻辑 Opcode 并集。调用方可据此生成只包含所需分支的
+   * 精简运行时；默认产物不依赖此字段，因此不影响现有行为。
+   */
+  readonly usedOpcodes: ReadonlySet<number>;
+}
+
+/**
+ * 收集源码中作为赋值 / 更新 / delete 目标出现的标识符名。
+ *
+ * 只用于判断自引用函数名是否只读：确认未写入后，才能用轻量 getter-only 桥接
+ * 取代完整的 accessor 样板。解构写入会把整个左侧模式一起标记，保持保守。
+ */
+function collectWrittenNames(ast: ProgramNode): Set<string> {
+  const written = new Set<string>();
+  const mark = (node: Node): void => {
+    walk(node, (child) => {
+      if (child.type === "Identifier") {
+        written.add(String(field(child, "name")));
+      }
+    });
+  };
+  walk(ast, (node, parent) => {
+    if (!parent) return;
+    if (
+      (parent.type === "AssignmentExpression" ||
+        parent.type === "ForInStatement" ||
+        parent.type === "ForOfStatement") &&
+      field(parent, "left") === node
+    ) {
+      mark(node);
+    } else if (
+      parent.type === "UpdateExpression" &&
+      field(parent, "argument") === node
+    ) {
+      mark(node);
+    } else if (
+      parent.type === "UnaryExpression" &&
+      field(parent, "operator") === "delete" &&
+      field(parent, "argument") === node
+    ) {
+      mark(node);
+    }
+  });
+  return written;
 }
 
 /** 取原始源码中的形参列表文本。 */
@@ -264,6 +311,8 @@ interface TargetBuild {
   readonly usesImportFn: boolean;
   /** 该目标未解析的标识符名，供产物层判断哪些名字要桥接。 */
   readonly unresolved: ReadonlySet<string>;
+  /** 该目标字节码实际使用的逻辑 Opcode，供调用方生成精简运行时。 */
+  readonly opcodes: ReadonlySet<number>;
 }
 
 /** 为目标函数编译字节码并生成包装器 + 运行时初始化行。 */
@@ -327,6 +376,7 @@ function buildTarget(
     usesImportMeta: used.has(OP.LOAD_IMPORT_META),
     usesImportFn: used.has(OP.DYNAMIC_IMPORT),
     unresolved,
+    opcodes: used,
   };
 }
 
@@ -461,6 +511,7 @@ function buildAggregate(
       usesImportMeta: used.has(OP.LOAD_IMPORT_META),
       usesImportFn: used.has(OP.DYNAMIC_IMPORT),
       unresolved,
+      opcodes: used,
     };
   });
 }
@@ -645,6 +696,7 @@ export function obfuscate(
             : "没有可虚拟化的函数，已回退为原生代码",
         ),
       ],
+      usedOpcodes: new Set<number>(),
     };
   }
 
@@ -814,7 +866,7 @@ export function obfuscate(
         ),
       );
     }
-    return { code: source, diagnostics };
+    return { code: source, diagnostics, usedOpcodes: new Set<number>() };
   }
 
   const bridgedNames = new Set<string>();
@@ -898,18 +950,36 @@ export function obfuscate(
     hostBindingMode === "bridge" ? bridgeNames : [...hostScopes.imported];
   const globalsVar =
     globalsNames.length > 0 ? reserveName("__bv_globals", usedNames) : "";
+  const bridgeSeed = resolveSeed(options);
+  // 自引用函数名（递归）的桥接只被读取。此时完整 accessor 样板里的 setter、
+  // try/catch 与长诊断字符串都是纯体积开销，用不可配置的 getter 即可同时保持
+  // 「读到当前绑定值」和 `delete name` 返回 false 的原生语义。
+  // 要求全部桥接名都是目标函数名、未被写入、无 TDZ、且未启用键名编码。
+  const selfNames = new Set(builds.map((b) => b.name));
+  const lightweightBridge =
+    hostBindingMode === "bridge" &&
+    bridgeNames.length > 0 &&
+    bridgeNames.every((name) => selfNames.has(name)) &&
+    moduleBodyTdz === undefined &&
+    bridgeSeed === 0 &&
+    (() => {
+      const written = collectWrittenNames(ast!);
+      return bridgeNames.every((name) => !written.has(name));
+    })();
   const globalsInit =
     globalsVar === ""
       ? ""
       : hostBindingMode === "bridge"
-        ? buildHostBridge(
-            globalsVar,
-            globalsNames,
-            reserveName("__bv_bridge", usedNames),
-            moduleBodyTdz,
-            resolveSeed(options),
-            format === "module",
-          )
+        ? lightweightBridge
+          ? buildReadonlyHostGlobals(globalsVar, globalsNames)
+          : buildHostBridge(
+              globalsVar,
+              globalsNames,
+              reserveName("__bv_bridge", usedNames),
+              moduleBodyTdz,
+              bridgeSeed,
+              format === "module",
+            )
         : buildLegacyGlobalsInit(globalsVar, globalsNames);
   const runtimeOptions: string[] = [];
   if (globalsInit) runtimeOptions.push(`globals:${globalsVar}`);
@@ -979,5 +1049,10 @@ export function obfuscate(
   diagnostics.unshift(
     info("BYV100", `已虚拟化 ${builds.length} 个函数 (${format})`),
   );
-  return { code, diagnostics };
+  // 汇总所有目标的 Opcode 并集：按模块粒度生成精简运行时时需要，默认路径不读它。
+  const usedOpcodes = new Set<number>();
+  for (const build of builds) {
+    for (const op of build.opcodes) usedOpcodes.add(op);
+  }
+  return { code, diagnostics, usedOpcodes };
 }
