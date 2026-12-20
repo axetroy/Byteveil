@@ -418,13 +418,6 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     }
   }
 
-  /** 读取隐式全局（globalThis[name]）。 */
-  emitReadGlobal(name: string): void {
-    this.emit({ op: "load-global", name: "globalThis" });
-    this.emit({ op: "push-const", value: name });
-    this.emit({ op: "get-property" });
-  }
-
   /**
    * 写入隐式全局并把值留在栈顶作为表达式结果。
    *

@@ -17,16 +17,6 @@ export function toBytecodeLiteral(bytes: Uint8Array): string {
   return JSON.stringify(encodeBase64(bytes));
 }
 
-/** 把字节数组编码为 `new Uint8Array([...])` 字面量（分块避免超大行）。 */
-export function toUint8ArrayLiteral(bytes: Uint8Array): string {
-  const chunk = 0x1000;
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += chunk) {
-    parts.push(bytes.subarray(i, i + chunk).join(","));
-  }
-  return `new Uint8Array([${parts.join(",")}])`;
-}
-
 /**
  * 产物头部标记：生成的代码从这里开始。
  *

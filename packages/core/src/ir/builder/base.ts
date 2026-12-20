@@ -66,6 +66,31 @@ export abstract class BuilderBase {
    * 因此把推断名提前带给 compileClass。
    */
   protected classNameInfer?: string;
+  /**
+   * 绑定 → 引用节点列表的惰性索引，范围覆盖当前 analyzed 函数及其所有嵌套函数。
+   * 判断函数声明是否被引用时，原本每个声明都要全树扫一遍 references（O(F×R)）；
+   * 这里一次建索引，之后每次只查该绑定自己的引用列表。
+   */
+  private referenceIndex?: Map<BindingId, Node[]>;
+
+  protected getReferenceIndex(): Map<BindingId, Node[]> {
+    if (this.referenceIndex) return this.referenceIndex;
+    const index = new Map<BindingId, Node[]>();
+    const stack: AnalyzedFunction[] = [this.analyzed];
+    while (stack.length > 0) {
+      const analyzed = stack.pop()!;
+      for (const [refNode, resolved] of analyzed.references) {
+        if (resolved === null) continue;
+        const list = index.get(resolved.binding);
+        if (list) list.push(refNode);
+        else index.set(resolved.binding, [refNode]);
+      }
+      for (const child of analyzed.children) stack.push(child);
+    }
+    this.referenceIndex = index;
+    return index;
+  }
+
   /** 数组解构元素提前求值的成员引用：pattern → 已求值的 obj / key / value 槽。 */
   protected readonly preparedMemberRefs = new Map<
     ParamPattern,

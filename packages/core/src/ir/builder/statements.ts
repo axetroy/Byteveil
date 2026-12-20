@@ -7,7 +7,6 @@
 
 import { asNode, field, type Node } from "../../frontend/parser/ast-types.js";
 import { asStatement, assertNever } from "../../frontend/ast/nodes.js";
-import type { AnalyzedFunction } from "../../analysis/scope.js";
 import { type BlockId } from "../nodes.js";
 import { ClassBuilder } from "./classes.js";
 import type { UsingResource } from "./types.js";
@@ -141,22 +140,15 @@ export abstract class StatementBuilder extends ClassBuilder {
     ) {
       return false;
     }
-    // 引用可能出现在本函数或任意嵌套函数里：遍历整棵分析树，只要存在声明
-    // 标识符以外的引用就保留。赋值目标也会登记 references（虽然不算读取），
-    // 因此 `g += 1` 之类的复合赋值同样不会被误判为无引用。
-    const stack: AnalyzedFunction[] = [this.analyzed];
-    while (stack.length > 0) {
-      const analyzed = stack.pop()!;
-      for (const [refNode, resolved] of analyzed.references) {
-        if (
-          refNode !== idNode &&
-          resolved !== null &&
-          resolved.binding === binding.id
-        ) {
-          return false;
-        }
+    // 引用可能出现在本函数或任意嵌套函数里：只要存在声明标识符以外的引用就
+    // 保留。赋值目标也会登记 references（虽然不算读取），因此 `g += 1` 之类的
+    // 复合赋值同样不会被误判为无引用。引用索引覆盖整棵分析树，按绑定直接取
+    // 候选列表，避免对每个声明都全树扫描。
+    const refs = this.getReferenceIndex().get(binding.id);
+    if (refs) {
+      for (const refNode of refs) {
+        if (refNode !== idNode) return false;
       }
-      for (const child of analyzed.children) stack.push(child);
     }
     return true;
   }
@@ -1032,8 +1024,13 @@ export abstract class StatementBuilder extends ClassBuilder {
     const caseBlocks = caseList.map(() => this.newBlock());
     const defaultOrExit = this.newBlock();
 
+    // 构造时就带上原下标，避免后面每次比较都做一次 indexOf 线性查找。
     const testCases = caseList
-      .map((c) => ({ c, test: asNode(field(c, "test")) }))
+      .map((c, caseIndex) => ({
+        c,
+        caseIndex,
+        test: asNode(field(c, "test")),
+      }))
       .filter((x) => x.test);
     const defaultIdx = caseList.findIndex(
       (c) => asNode(field(c, "test")) === undefined,
@@ -1044,7 +1041,7 @@ export abstract class StatementBuilder extends ClassBuilder {
     for (let i = 0; i < testCases.length; i++) {
       if (nextCheck !== null) this.start(nextCheck);
       const tc = testCases[i]!;
-      const caseIndex = caseList.indexOf(tc.c);
+      const caseIndex = tc.caseIndex;
       this.emit({ op: "load-local", binding: tmp });
       this.compileExpression(tc.test!);
       this.emit({ op: "binary", operator: "===" });

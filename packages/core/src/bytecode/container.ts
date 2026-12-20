@@ -86,14 +86,3 @@ export interface BytecodeModule {
   readonly exceptions: readonly ExceptionEntry[];
   readonly code: Uint8Array;
 }
-
-/** Runtime 特性标志位（用于后续按需裁剪 Runtime）。 */
-export interface RuntimeFeatures {
-  arithmetic: boolean;
-  propertyAccess: boolean;
-  hostCalls: boolean;
-  vmCalls: boolean;
-  exceptions: boolean;
-  closures: boolean;
-  async: boolean;
-}

@@ -58,7 +58,6 @@ export type {
   BytecodeModule,
   Constant,
   FunctionEntry,
-  RuntimeFeatures,
 } from "./bytecode/container.js";
 
 export { BytecodeReader, BytecodeFormatError } from "./bytecode/reader.js";
@@ -88,7 +87,6 @@ export {
   PRODUCT_MARKER,
   RUNTIME_MARKER,
   toBytecodeLiteral,
-  toUint8ArrayLiteral,
 } from "./backend/output/bundle.js";
 export type { OutputFormat } from "./backend/output/bundle.js";
 export {
