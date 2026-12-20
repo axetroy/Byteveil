@@ -7,7 +7,7 @@
  */
 
 import { resolveDirective } from "./frontend/ast/directives.js";
-import { collectFunctions, walk } from "./frontend/ast/visitor.js";
+import { collectFunctions } from "./frontend/ast/visitor.js";
 import {
   analyzeModuleScope,
   type ModuleScopeAnalysis,
@@ -61,7 +61,6 @@ import {
   field,
   type CommentNode,
   type FunctionLikeNode,
-  type Node,
   type ParseOptions,
   type ProgramNode,
   type SourceType,
@@ -217,46 +216,6 @@ export interface ObfuscateResult {
    * 精简运行时；默认产物不依赖此字段，因此不影响现有行为。
    */
   readonly usedOpcodes: ReadonlySet<number>;
-}
-
-/**
- * 收集源码中作为赋值 / 更新 / delete 目标出现的标识符名。
- *
- * 只用于判断自引用函数名是否只读：确认未写入后，才能用轻量 getter-only 桥接
- * 取代完整的 accessor 样板。解构写入会把整个左侧模式一起标记，保持保守。
- */
-function collectWrittenNames(ast: ProgramNode): Set<string> {
-  const written = new Set<string>();
-  const mark = (node: Node): void => {
-    walk(node, (child) => {
-      if (child.type === "Identifier") {
-        written.add(String(field(child, "name")));
-      }
-    });
-  };
-  walk(ast, (node, parent) => {
-    if (!parent) return;
-    if (
-      (parent.type === "AssignmentExpression" ||
-        parent.type === "ForInStatement" ||
-        parent.type === "ForOfStatement") &&
-      field(parent, "left") === node
-    ) {
-      mark(node);
-    } else if (
-      parent.type === "UpdateExpression" &&
-      field(parent, "argument") === node
-    ) {
-      mark(node);
-    } else if (
-      parent.type === "UnaryExpression" &&
-      field(parent, "operator") === "delete" &&
-      field(parent, "argument") === node
-    ) {
-      mark(node);
-    }
-  });
-  return written;
 }
 
 /** 取原始源码中的形参列表文本。 */
@@ -962,10 +921,7 @@ export function obfuscate(
     bridgeNames.every((name) => selfNames.has(name)) &&
     moduleBodyTdz === undefined &&
     bridgeSeed === 0 &&
-    (() => {
-      const written = collectWrittenNames(ast!);
-      return bridgeNames.every((name) => !written.has(name));
-    })();
+    bridgeNames.every((name) => !hostScopes.written.has(name));
   const globalsInit =
     globalsVar === ""
       ? ""

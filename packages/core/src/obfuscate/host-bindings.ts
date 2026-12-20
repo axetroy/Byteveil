@@ -284,6 +284,8 @@ export interface HostScopeAnalysis {
   readonly globalReferences: ReadonlySet<string>;
   /** 本次遍历发现的全部函数节点（源码顺序），供调用方推导编译候选。 */
   readonly functions: readonly FunctionLikeNode[];
+  /** 源码中作为赋值 / 更新 / delete 目标出现的名字（与其余信息同一次遍历收集）。 */
+  readonly written: ReadonlySet<string>;
   /** 目标所在位置确实可见的宿主绑定（不含模块顶层）。 */
   visibleAt(target: Node): ReadonlySet<string>;
 }
@@ -322,6 +324,35 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
   const visibleCache = new Map<HostScope, Set<string>>();
   /** 本次遍历发现的全部函数节点（按遇到顺序，后续按 start 排序）。 */
   const allFunctions: FunctionLikeNode[] = [];
+  /** 作为赋值 / 更新 / delete 目标出现的名字，供自引用名能否走轻量桥接判定。 */
+  const written = new Set<string>();
+
+  const markWritten = (value: unknown): void => {
+    const node = asNode(value);
+    if (!node) return;
+    const names = new Set<string>();
+    collectBindingNames(node, names);
+    for (const name of names) written.add(name);
+  };
+
+  /** 在既有遍历里顺带记录写入目标，不再为这一判定单独走一遍整棵树。 */
+  const markWrittenTargets = (node: Node): void => {
+    switch (node.type) {
+      case "AssignmentExpression":
+      case "ForInStatement":
+      case "ForOfStatement":
+        markWritten(field(node, "left"));
+        break;
+      case "UpdateExpression":
+        markWritten(field(node, "argument"));
+        break;
+      case "UnaryExpression":
+        if (field(node, "operator") === "delete") {
+          markWritten(field(node, "argument"));
+        }
+        break;
+    }
+  };
 
   const addPattern = (
     value: unknown,
@@ -375,6 +406,7 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
   };
 
   const visit = (node: Node, scope: HostScope): void => {
+    markWrittenTargets(node);
     switch (node.type) {
       case "FunctionDeclaration": {
         addPattern(field(node, "id"), scope);
@@ -499,6 +531,7 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
     declared,
     globalReferences,
     functions: allFunctions.sort((a, b) => a.start - b.start),
+    written,
     visibleAt(target: Node) {
       return visibleFrom(chainByNode.get(target) ?? null);
     },
