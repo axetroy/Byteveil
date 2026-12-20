@@ -34,6 +34,27 @@ function mulberry32(seed: number): () => number {
  */
 const opcodeMapCache = new Map<string, OpcodeMap>();
 
+/**
+ * 按模块实际使用的 opcode 生成紧凑物理映射：数组下标即物理字节，值为逻辑编号。
+ *
+ * 复用 `createOpcodeMap(seed)` 的随机序给并集排序，使同一 seed 得到同一份
+ * remap，避免产物因遍历顺序变化而抖动；seed 为 0 时退化为逻辑升序。
+ * 这样每个字节都能落到 0..255，而不必为 259 个逻辑编号预留 u16。
+ */
+export function createCompactOpcodeOrder(
+  used: Iterable<number>,
+  seed: number,
+): number[] {
+  const order = Array.from(new Set(used));
+  if (seed !== 0) {
+    const map = createOpcodeMap(seed);
+    order.sort((a, b) => map.logicalToPhysical[a]! - map.logicalToPhysical[b]!);
+  } else {
+    order.sort((a, b) => a - b);
+  }
+  return order;
+}
+
 /** 由种子生成物理 Opcode 映射（默认覆盖全部逻辑 Opcode）。 */
 export function createOpcodeMap(
   seed: number,

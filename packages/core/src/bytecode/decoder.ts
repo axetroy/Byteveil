@@ -78,8 +78,33 @@ function decodeCode(
   code: Uint8Array,
   targetWidth: TargetWidth,
   operandWidth: OperandWidth,
-  map?: OpcodeMap,
+  order: readonly number[] | undefined,
+  map: OpcodeMap | undefined,
 ): Uint8Array {
+  // v15 紧凑编码：物理 opcode 占 1 字节，映射表在载荷头部。
+  if (order !== undefined) {
+    const out: number[] = [];
+    let pos = 0;
+    while (pos < code.length) {
+      const physical = code[pos]!;
+      const logical = order[physical];
+      if (logical === undefined || !isOpcode(logical)) {
+        throw new BytecodeFormatError(
+          `invalid physical opcode ${physical} @ ${pos}`,
+        );
+      }
+      const size = instructionSize(logical, targetWidth, operandWidth);
+      if (size < 1) {
+        throw new BytecodeFormatError(`invalid opcode layout @ ${pos}`);
+      }
+      out.push(logical & 0xff, (logical >>> 8) & 0xff);
+      // 物理码的操作数紧跟 1 字节 opcode，共 size-2 字节；逻辑码补回 u16 opcode。
+      for (let i = 1; i < size - 1; i++) out.push(code[pos + i]!);
+      pos += size - 1;
+    }
+    return Uint8Array.from(out);
+  }
+
   if (!map) return code;
   const out: number[] = [];
   let pos = 0;
@@ -118,16 +143,18 @@ export function decode(bytes: Uint8Array): BytecodeModule {
   }
 
   const featureFlags = reader.readVarUint();
-  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）。
+  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）；
+  // 位 2：物理 opcode 宽度（0 = u16 + 种子映射，1 = u8 + 载荷内并集 remap）。
   const widths = reader.readU8();
-  if ((widths & ~3) !== 0) {
+  if ((widths & ~7) !== 0) {
     throw new BytecodeFormatError(`unsupported width flags: ${widths}`);
   }
   const targetWidth: TargetWidth = (widths & 1) === 0 ? 2 : 4;
   const operandWidth: OperandWidth = (widths & 2) === 0 ? 1 : 2;
+  const opcodeWidth: 1 | 2 = (widths & 4) === 0 ? 2 : 1;
   const seed = reader.readU32();
   const map: OpcodeMap | undefined =
-    seed !== 0 ? createOpcodeMap(seed) : undefined;
+    opcodeWidth === 2 && seed !== 0 ? createOpcodeMap(seed) : undefined;
 
   // 载荷可能被 LZSS 压缩：0 = 原始，1 = 压缩（随后 u32 原始长度）。
   const compression = reader.readU8();
@@ -148,10 +175,11 @@ export function decode(bytes: Uint8Array): BytecodeModule {
 
   const payloadReader = new BytecodeReader(payload, 0, payload.length);
   payloadReader.operandWidth = operandWidth;
-  const { constants, functions, exceptions, code } = decodePayload(
+  const { constants, functions, exceptions, code, opcodeOrder } = decodePayload(
     payloadReader,
     targetWidth,
     operandWidth,
+    opcodeWidth,
     map,
     seed,
   );
@@ -161,6 +189,8 @@ export function decode(bytes: Uint8Array): BytecodeModule {
     featureFlags,
     targetWidth,
     operandWidth,
+    opcodeWidth,
+    opcodeOrder,
     seed,
     constants,
     functions,
@@ -174,6 +204,7 @@ function decodePayload(
   reader: BytecodeReader,
   targetWidth: TargetWidth,
   operandWidth: OperandWidth,
+  opcodeWidth: 1 | 2,
   map: OpcodeMap | undefined,
   seed = 0,
 ): {
@@ -181,7 +212,29 @@ function decodePayload(
   functions: FunctionEntry[];
   exceptions: ExceptionEntry[];
   code: Uint8Array;
+  opcodeOrder: readonly number[] | undefined;
 } {
+  // 载荷开头是物理 opcode → 逻辑编号的映射；u16 编码时为空表。
+  const orderCount = reader.readVarUint();
+  if (orderCount > 256) {
+    throw new BytecodeFormatError(`opcode map too large: ${orderCount}`);
+  }
+  const opcodeOrder: number[] | undefined =
+    opcodeWidth === 1 ? new Array<number>(orderCount) : undefined;
+  if (opcodeOrder !== undefined) {
+    for (let i = 0; i < opcodeOrder.length; i++) {
+      const logical = reader.readVarUint();
+      if (!isOpcode(logical)) {
+        throw new BytecodeFormatError(
+          `invalid logical opcode ${logical} in map @ ${i}`,
+        );
+      }
+      opcodeOrder[i] = logical;
+    }
+  } else if (orderCount !== 0) {
+    throw new BytecodeFormatError("unexpected opcode map for u16 encoding");
+  }
+
   const constantCount = reader.readVarUint();
   if (constantCount > MAX_ENTRIES) {
     throw new BytecodeFormatError(`constant pool too large: ${constantCount}`);
@@ -237,10 +290,11 @@ function decodePayload(
     reader.readBytes(reader.remaining()),
     targetWidth,
     operandWidth,
+    opcodeOrder,
     map,
   );
 
-  return { constants, functions, exceptions, code };
+  return { constants, functions, exceptions, code, opcodeOrder };
 }
 
 /**

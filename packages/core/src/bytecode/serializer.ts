@@ -15,7 +15,7 @@ import {
 } from "./container.js";
 import { instructionSize } from "./opcodes.js";
 import { compressLZ } from "./compress.js";
-import { createOpcodeMap } from "./opcode-map.js";
+import { createCompactOpcodeOrder, createOpcodeMap } from "./opcode-map.js";
 import type { OpcodeMap } from "./opcode-map.js";
 
 /** 常量池条目的类型标签。 */
@@ -178,22 +178,74 @@ function writeConstant(writer: ByteWriter, value: Constant, seed = 0): void {
   }
 }
 
-/** 将逻辑代码翻译为物理代码（仅翻译 Opcode 字节，操作数原样保留）。 */
+/** 扫描逻辑代码里实际出现的 Opcode；指令非法时直接拒绝序列化。 */
+function collectCodeOpcodes(
+  code: Uint8Array,
+  targetWidth: TargetWidth,
+  operandWidth: OperandWidth,
+): number[] {
+  const used: number[] = [];
+  let pos = 0;
+  while (pos < code.length) {
+    const op = code[pos]! | (code[pos + 1]! << 8);
+    const size = instructionSize(op, targetWidth, operandWidth);
+    if (size < 1) {
+      throw new Error(`serialization error: invalid opcode ${op}`);
+    }
+    used.push(op);
+    pos += size;
+  }
+  return used;
+}
+
+/**
+ * 将逻辑代码翻译为物理代码（仅翻译 Opcode 字节，操作数原样保留）。
+ *
+ * `order` 非空时走 v15 的紧凑编码：物理 opcode 是单个字节，值为其在并集里的
+ * 下标；否则沿用 v14 的 u16 + 种子随机映射。
+ */
 function encodeCode(
   code: Uint8Array,
   targetWidth: TargetWidth,
   operandWidth: OperandWidth,
-  map?: OpcodeMap,
+  order: readonly number[] | undefined,
+  map: OpcodeMap | undefined,
 ): Uint8Array {
-  if (!map) return code;
+  if (order === undefined) {
+    if (!map) return code;
+    const out: number[] = [];
+    let pos = 0;
+    while (pos < code.length) {
+      const op = code[pos]! | (code[pos + 1]! << 8);
+      const size = instructionSize(op, targetWidth, operandWidth);
+      if (size < 1) {
+        throw new Error(`serialization error: invalid opcode ${op}`);
+      }
+      const physical = map.logicalToPhysical[op]!;
+      out.push(physical & 0xff, (physical >>> 8) & 0xff);
+      for (let i = 2; i < size; i++) out.push(code[pos + i]!);
+      pos += size;
+    }
+    return Uint8Array.from(out);
+  }
+
+  const logicalToPhysical = new Map<number, number>();
+  order.forEach((logical, physical) => {
+    logicalToPhysical.set(logical, physical);
+  });
   const out: number[] = [];
   let pos = 0;
   while (pos < code.length) {
     const op = code[pos]! | (code[pos + 1]! << 8);
     const size = instructionSize(op, targetWidth, operandWidth);
-    if (size < 0) throw new Error(`serialization error: invalid opcode ${op}`);
-    const physical = map.logicalToPhysical[op]!;
-    out.push(physical & 0xff, (physical >>> 8) & 0xff);
+    if (size < 1) {
+      throw new Error(`serialization error: invalid opcode ${op}`);
+    }
+    const physical = logicalToPhysical.get(op);
+    if (physical === undefined) {
+      throw new Error(`serialization error: opcode ${op} not in compact map`);
+    }
+    out.push(physical);
     for (let i = 2; i < size; i++) out.push(code[pos + i]!);
     pos += size;
   }
@@ -211,8 +263,16 @@ function writePayload(
   writer: ByteWriter,
   module: BytecodeModule,
   map: OpcodeMap | undefined,
+  order: readonly number[] | undefined,
   seed = 0,
 ): void {
+  // 紧凑映射放在载荷最前面：下标即序列化后的物理字节，值为逻辑编号。
+  // 放在压缩载荷内部，随其余元数据一起被 LZSS 压缩。
+  writer.varUint(order?.length ?? 0);
+  if (order !== undefined) {
+    for (const logical of order) writer.varUint(logical);
+  }
+
   writer.varUint(module.constants.length);
   for (const constant of module.constants)
     writeConstant(writer, constant, seed);
@@ -240,7 +300,13 @@ function writePayload(
   }
 
   writer.bytes(
-    encodeCode(module.code, module.targetWidth, module.operandWidth, map),
+    encodeCode(
+      module.code,
+      module.targetWidth,
+      module.operandWidth,
+      order,
+      map,
+    ),
   );
 }
 
@@ -250,20 +316,40 @@ export function serialize(
   options: SerializeOptions = {},
 ): Uint8Array {
   const writer = new ByteWriter();
+  // 默认启用紧凑编码；调用方可显式指定 opcodeWidth: 2 退回旧的 u16 映射。
+  let opcodeWidth: 1 | 2 = module.opcodeWidth ?? 1;
+  let order = module.opcodeOrder;
+  if (order === undefined && opcodeWidth === 1) {
+    order = createCompactOpcodeOrder(
+      collectCodeOpcodes(module.code, module.targetWidth, module.operandWidth),
+      module.seed,
+    );
+    // 超过单字节可表示的范围时静默回退，避免产物无法解码。
+    if (order.length > 256) {
+      order = undefined;
+      opcodeWidth = 2;
+    }
+  }
+  if (opcodeWidth === 2) order = undefined;
   const map: OpcodeMap | undefined =
-    module.seed !== 0 ? createOpcodeMap(module.seed) : undefined;
+    opcodeWidth === 2 && module.seed !== 0
+      ? createOpcodeMap(module.seed)
+      : undefined;
 
   for (const byte of MAGIC) writer.u8(byte);
   writer.u8(module.version);
   writer.varUint(module.featureFlags);
-  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）。
+  // 位 0：跳转宽度（0 = u16，1 = u32）；位 1：操作数宽度（0 = u8，1 = u16）；
+  // 位 2：物理 opcode 宽度（0 = u16，1 = u8 + 载荷内并集 remap 表）。
   writer.u8(
-    (module.targetWidth === 2 ? 0 : 1) | (module.operandWidth === 1 ? 0 : 2),
+    (module.targetWidth === 2 ? 0 : 1) |
+      (module.operandWidth === 1 ? 0 : 2) |
+      (opcodeWidth === 1 ? 4 : 0),
   );
   writer.u32(module.seed >>> 0);
 
   const payloadWriter = new ByteWriter();
-  writePayload(payloadWriter, module, map, module.seed);
+  writePayload(payloadWriter, module, map, order, module.seed);
   const payload = payloadWriter.toUint8Array();
 
   // compression: 0 = 原始载荷，1 = LZSS（随后跟 u32 原始长度）。

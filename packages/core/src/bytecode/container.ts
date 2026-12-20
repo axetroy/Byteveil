@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 14;
+export const FORMAT_VERSION = 15;
 
 /** 跳转目标操作数的位宽：代码段可容纳 u16 绝对偏移时用 2，否则回退 4。 */
 export type TargetWidth = 2 | 4;
@@ -69,6 +69,16 @@ export interface BytecodeModule {
   readonly targetWidth: TargetWidth;
   /** 非跳转操作数位宽（1 或 2 字节）。 */
   readonly operandWidth: OperandWidth;
+  /**
+   * 序列化时 Opcode 的物理位宽（1 或 2）。v15 起默认 1：按模块实际出现的
+   * opcode 连续 remap；解码后 `code` 始终还原为逻辑 u16，故老工具链无感。
+   */
+  readonly opcodeWidth?: 1 | 2;
+  /**
+   * 物理字节 → 逻辑编号的映射表，下标即序列化后的 opcode 字节。
+   * 只在 `opcodeWidth === 1` 时非空；解码器回填它，以便再次序列化时保持同一映射。
+   */
+  readonly opcodeOrder?: readonly number[];
   /** Opcode 随机化种子：0 表示逻辑编号未随机化，非 0 时运行时会据此还原映射。 */
   readonly seed: number;
   readonly constants: readonly Constant[];
