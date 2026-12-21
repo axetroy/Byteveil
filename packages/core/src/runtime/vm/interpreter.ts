@@ -2637,6 +2637,7 @@ function upvalueAccumulateUpvalue(
 function step(vm: ExecState): boolean {
   const module = vm.module;
   const frames = vm.frames;
+  const constants = module.constants;
   let frame = frames[frames.length - 1]!;
   let r = frame.reader;
   while (frames.length > 0) {
@@ -2692,10 +2693,10 @@ function step(vm: ExecState): boolean {
       switch (op) {
         case 1: {
           const idx = r.readOperand();
-          if (idx >= module.constants.length) {
+          if (idx >= constants.length) {
             throw new Error("constant index out of range");
           }
-          frame.stack[frame.sp++] = module.constants[idx];
+          frame.stack[frame.sp++] = constants[idx];
           break;
         }
         case 2: {
@@ -2777,7 +2778,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          c256.value = module.constants[constIdx256];
+          c256.value = constants[constIdx256];
           c256.initialized = true;
           break;
         }
@@ -2787,7 +2788,7 @@ function step(vm: ExecState): boolean {
           // 栈效应：-1（弹出对象，不压入任何值）。
           const slot257 = r.readOperand();
           const keyIdx257 = r.readOperand();
-          const key257 = module.constants[keyIdx257] as PropertyKey;
+          const key257 = constants[keyIdx257] as PropertyKey;
           const obj257 = stPop(frame);
           // 与 GET_PROPERTY_CONST 共用属性读取语义（null 检查 / 私有成员品牌校验 / 原始值 receiver）。
           const val257 = readIndexValue(frame, obj257, key257);
@@ -2817,7 +2818,7 @@ function step(vm: ExecState): boolean {
           const target258 = r.readOperand();
           const source258 = r.readOperand();
           const keyIdx258 = r.readOperand();
-          const key258 = module.constants[keyIdx258] as PropertyKey;
+          const key258 = constants[keyIdx258] as PropertyKey;
           const srcCell258 = frame.environment[source258]!;
           // 与 LOAD_LOCAL 一致：任何未初始化绑定读取都抛 ReferenceError。
           if (!srcCell258.initialized) {
@@ -2863,7 +2864,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const value259 = module.constants[const259Idx] as number;
+          const value259 = constants[const259Idx] as number;
           const pos259 = r.pos;
           r.pos = pos259 + 1;
           const rel259 = (r.bytes[pos259]! << 24) >> 24;
@@ -2889,7 +2890,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const value260 = module.constants[const260Idx] as number;
+          const value260 = constants[const260Idx] as number;
           const target260 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!((cell260.value as number) < value260)) {
@@ -2914,7 +2915,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const value261 = module.constants[const261Idx] as number;
+          const value261 = constants[const261Idx] as number;
           const pos261 = r.pos;
           r.pos = pos261 + 1;
           const rel261 = (r.bytes[pos261]! << 24) >> 24;
@@ -2940,7 +2941,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const value262 = module.constants[const262Idx] as number;
+          const value262 = constants[const262Idx] as number;
           const target262 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!((cell262.value as number) <= value262)) {
@@ -3662,7 +3663,7 @@ function step(vm: ExecState): boolean {
             cell1115.initialized = true;
           }
           const second1115 = frame.environment[r.readOperand()]!;
-          const key1115 = module.constants[r.readOperand()] as PropertyKey;
+          const key1115 = constants[r.readOperand()] as PropertyKey;
           const pos1115 = r.pos;
           r.pos = pos1115 + 1;
           const rel1115 = (r.bytes[pos1115]! << 24) >> 24;
@@ -3702,7 +3703,7 @@ function step(vm: ExecState): boolean {
             cell1116.initialized = true;
           }
           const second1116 = frame.environment[r.readOperand()]!;
-          const key1116 = module.constants[r.readOperand()] as PropertyKey;
+          const key1116 = constants[r.readOperand()] as PropertyKey;
           const target1116 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, cell1116, second1116, key1116, CMP_LT)) {
@@ -3739,7 +3740,7 @@ function step(vm: ExecState): boolean {
             cell17.initialized = true;
           }
           const second17 = frame.environment[r.readOperand()]!;
-          const key17 = module.constants[r.readOperand()] as PropertyKey;
+          const key17 = constants[r.readOperand()] as PropertyKey;
           const pos17 = r.pos;
           r.pos = pos17 + 1;
           const rel17 = (r.bytes[pos17]! << 24) >> 24;
@@ -3777,7 +3778,7 @@ function step(vm: ExecState): boolean {
             cell131.initialized = true;
           }
           const second131 = frame.environment[r.readOperand()]!;
-          const key131 = module.constants[r.readOperand()] as PropertyKey;
+          const key131 = constants[r.readOperand()] as PropertyKey;
           const target131 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, cell131, second131, key131, CMP_LE)) {
@@ -4526,8 +4527,7 @@ function step(vm: ExecState): boolean {
             );
           }
           const next1128 =
-            (cell1128.value as number) +
-            (module.constants[r.readOperand()] as number);
+            (cell1128.value as number) + (constants[r.readOperand()] as number);
           if (cell1128.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -4555,8 +4555,7 @@ function step(vm: ExecState): boolean {
             );
           }
           const next193 =
-            (cell193.value as number) -
-            (module.constants[r.readOperand()] as number);
+            (cell193.value as number) - (constants[r.readOperand()] as number);
           if (cell193.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -4584,8 +4583,7 @@ function step(vm: ExecState): boolean {
             );
           }
           const next194 =
-            (cell194.value as number) *
-            (module.constants[r.readOperand()] as number);
+            (cell194.value as number) * (constants[r.readOperand()] as number);
           if (cell194.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -4613,8 +4611,7 @@ function step(vm: ExecState): boolean {
             );
           }
           const next128 =
-            (cell128.value as number) /
-            (module.constants[r.readOperand()] as number);
+            (cell128.value as number) / (constants[r.readOperand()] as number);
           if (cell128.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -4642,8 +4639,7 @@ function step(vm: ExecState): boolean {
             );
           }
           const next1106 =
-            (cell1106.value as number) %
-            (module.constants[r.readOperand()] as number);
+            (cell1106.value as number) % (constants[r.readOperand()] as number);
           if (cell1106.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -4683,8 +4679,8 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const key213 = module.constants[keyIdx213] as PropertyKey;
-          const constVal213 = module.constants[constIdx213] as number;
+          const key213 = constants[keyIdx213] as PropertyKey;
+          const constVal213 = constants[constIdx213] as number;
           const curVal213 = (obj213.value as Record<string | number, unknown>)[
             key213 as string | number
           ] as number;
@@ -4722,7 +4718,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          const key214 = module.constants[keyIdx214] as PropertyKey;
+          const key214 = constants[keyIdx214] as PropertyKey;
           const localCell214 = frame.environment[localIdx214]!;
           if (!localCell214.initialized) {
             throw new ReferenceError(
@@ -4808,7 +4804,7 @@ function step(vm: ExecState): boolean {
           // 显式标注为 Value：否则 null/undefined 检查会把类型收窄成 `{}`，
           // 后面的键控读取过不了类型检查。
           const gpObj1107: Value = gpCell1107.value;
-          const gpKey1107 = module.constants[r.readOperand()] as PropertyKey;
+          const gpKey1107 = constants[r.readOperand()] as PropertyKey;
           if (gpObj1107 === null || gpObj1107 === undefined) {
             throw new TypeError("cannot read property of " + gpObj1107);
           }
@@ -5216,7 +5212,7 @@ function step(vm: ExecState): boolean {
           }
           const f195 = frame.environment[f195Idx]!;
           const s195 = frame.environment[s195Idx]!;
-          const k195 = module.constants[r.readOperand()] as PropertyKey;
+          const k195 = constants[r.readOperand()] as PropertyKey;
           const pos195 = r.pos;
           r.pos = pos195 + 1;
           const rel195 = (r.bytes[pos195]! << 24) >> 24;
@@ -5239,7 +5235,7 @@ function step(vm: ExecState): boolean {
           }
           const f196 = frame.environment[f196Idx]!;
           const s196 = frame.environment[s196Idx]!;
-          const k196 = module.constants[r.readOperand()] as PropertyKey;
+          const k196 = constants[r.readOperand()] as PropertyKey;
           const target196 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f196, s196, k196, CMP_LT))
@@ -5262,7 +5258,7 @@ function step(vm: ExecState): boolean {
           }
           const f1129 = frame.environment[f1129Idx]!;
           const s1129 = frame.environment[s1129Idx]!;
-          const k1129 = module.constants[r.readOperand()] as PropertyKey;
+          const k1129 = constants[r.readOperand()] as PropertyKey;
           const pos1129 = r.pos;
           r.pos = pos1129 + 1;
           const rel1129 = (r.bytes[pos1129]! << 24) >> 24;
@@ -5285,7 +5281,7 @@ function step(vm: ExecState): boolean {
           }
           const f197 = frame.environment[f197Idx]!;
           const s197 = frame.environment[s197Idx]!;
-          const k197 = module.constants[r.readOperand()] as PropertyKey;
+          const k197 = constants[r.readOperand()] as PropertyKey;
           const target197 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f197, s197, k197, CMP_GT))
@@ -5308,7 +5304,7 @@ function step(vm: ExecState): boolean {
           }
           const f198 = frame.environment[f198Idx]!;
           const s198 = frame.environment[s198Idx]!;
-          const k198 = module.constants[r.readOperand()] as PropertyKey;
+          const k198 = constants[r.readOperand()] as PropertyKey;
           const pos198 = r.pos;
           r.pos = pos198 + 1;
           const rel198 = (r.bytes[pos198]! << 24) >> 24;
@@ -5331,7 +5327,7 @@ function step(vm: ExecState): boolean {
           }
           const f118 = frame.environment[f118Idx]!;
           const s118 = frame.environment[s118Idx]!;
-          const k118 = module.constants[r.readOperand()] as PropertyKey;
+          const k118 = constants[r.readOperand()] as PropertyKey;
           const target118 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f118, s118, k118, CMP_LE))
@@ -5354,7 +5350,7 @@ function step(vm: ExecState): boolean {
           }
           const f199 = frame.environment[f199Idx]!;
           const s199 = frame.environment[s199Idx]!;
-          const k199 = module.constants[r.readOperand()] as PropertyKey;
+          const k199 = constants[r.readOperand()] as PropertyKey;
           const pos199 = r.pos;
           r.pos = pos199 + 1;
           const rel199 = (r.bytes[pos199]! << 24) >> 24;
@@ -5377,7 +5373,7 @@ function step(vm: ExecState): boolean {
           }
           const f1100 = frame.environment[f1100Idx]!;
           const s1100 = frame.environment[s1100Idx]!;
-          const k1100 = module.constants[r.readOperand()] as PropertyKey;
+          const k1100 = constants[r.readOperand()] as PropertyKey;
           const target1100 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f1100, s1100, k1100, CMP_GE))
@@ -5400,7 +5396,7 @@ function step(vm: ExecState): boolean {
           }
           const f1101 = frame.environment[f1101Idx]!;
           const s1101 = frame.environment[s1101Idx]!;
-          const k1101 = module.constants[r.readOperand()] as PropertyKey;
+          const k1101 = constants[r.readOperand()] as PropertyKey;
           const pos1101 = r.pos;
           r.pos = pos1101 + 1;
           const rel1101 = (r.bytes[pos1101]! << 24) >> 24;
@@ -5423,7 +5419,7 @@ function step(vm: ExecState): boolean {
           }
           const f1120 = frame.environment[f1120Idx]!;
           const s1120 = frame.environment[s1120Idx]!;
-          const k1120 = module.constants[r.readOperand()] as PropertyKey;
+          const k1120 = constants[r.readOperand()] as PropertyKey;
           const target1120 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f1120, s1120, k1120, CMP_SE))
@@ -5446,7 +5442,7 @@ function step(vm: ExecState): boolean {
           }
           const f1121 = frame.environment[f1121Idx]!;
           const s1121 = frame.environment[s1121Idx]!;
-          const k1121 = module.constants[r.readOperand()] as PropertyKey;
+          const k1121 = constants[r.readOperand()] as PropertyKey;
           const pos1121 = r.pos;
           r.pos = pos1121 + 1;
           const rel1121 = (r.bytes[pos1121]! << 24) >> 24;
@@ -5469,7 +5465,7 @@ function step(vm: ExecState): boolean {
           }
           const f1122 = frame.environment[f1122Idx]!;
           const s1122 = frame.environment[s1122Idx]!;
-          const k1122 = module.constants[r.readOperand()] as PropertyKey;
+          const k1122 = constants[r.readOperand()] as PropertyKey;
           const target1122 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f1122, s1122, k1122, CMP_SNE))
@@ -5492,7 +5488,7 @@ function step(vm: ExecState): boolean {
           }
           const f1111 = frame.environment[f1111Idx]!;
           const s1111 = frame.environment[s1111Idx]!;
-          const k1111 = module.constants[r.readOperand()] as PropertyKey;
+          const k1111 = constants[r.readOperand()] as PropertyKey;
           const pos1111 = r.pos;
           r.pos = pos1111 + 1;
           const rel1111 = (r.bytes[pos1111]! << 24) >> 24;
@@ -5515,7 +5511,7 @@ function step(vm: ExecState): boolean {
           }
           const f1112 = frame.environment[f1112Idx]!;
           const s1112 = frame.environment[s1112Idx]!;
-          const k1112 = module.constants[r.readOperand()] as PropertyKey;
+          const k1112 = constants[r.readOperand()] as PropertyKey;
           const target1112 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f1112, s1112, k1112, CMP_EQ))
@@ -5538,7 +5534,7 @@ function step(vm: ExecState): boolean {
           }
           const f1113 = frame.environment[f1113Idx]!;
           const s1113 = frame.environment[s1113Idx]!;
-          const k1113 = module.constants[r.readOperand()] as PropertyKey;
+          const k1113 = constants[r.readOperand()] as PropertyKey;
           const pos1113 = r.pos;
           r.pos = pos1113 + 1;
           const rel1113 = (r.bytes[pos1113]! << 24) >> 24;
@@ -5561,7 +5557,7 @@ function step(vm: ExecState): boolean {
           }
           const f1123 = frame.environment[f1123Idx]!;
           const s1123 = frame.environment[s1123Idx]!;
-          const k1123 = module.constants[r.readOperand()] as PropertyKey;
+          const k1123 = constants[r.readOperand()] as PropertyKey;
           const target1123 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (!compareLocalProp(frame, f1123, s1123, k1123, CMP_NE))
@@ -5610,7 +5606,7 @@ function step(vm: ExecState): boolean {
         }
         case 17: {
           const ni5 = r.readOperand();
-          const gname5 = module.constants[ni5];
+          const gname5 = constants[ni5];
           if (typeof gname5 !== "string") {
             throw new Error("invalid global name index");
           }

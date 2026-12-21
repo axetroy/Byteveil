@@ -122,6 +122,271 @@ const scenarios = [
     fn: "forOfSum",
     args: [Array.from({ length: 100 }, (_, i) => i)],
   },
+  // 更多语法场景：for-in / for-of 解构、自定义迭代器、生成器、switch、
+  // 标签 break、do-while、finally、模板字符串、正则、可选链等。
+  {
+    name: "for-in-keys",
+    src: `function forInKeys(obj) {
+  let n = 0;
+  for (const k in obj) {
+    if (typeof obj[k] === "number") n += 1;
+  }
+  return n;
+}`,
+    fn: "forInKeys",
+    args: [{ a: 1, b: "x", c: 2, d: true, e: 3 }],
+  },
+  {
+    name: "for-of-destructure",
+    src: `function forOfPairs(pairs) {
+  let s = 0;
+  for (const [a, b] of pairs) {
+    s += a * b;
+  }
+  return s;
+}`,
+    fn: "forOfPairs",
+    args: [[[1, 2], [3, 4], [5, 6]]],
+  },
+  {
+    name: "generator-sum",
+    src: `function generatorSum(n) {
+  function* naturals(m) {
+    for (let i = 0; i < m; i++) {
+      yield i;
+    }
+  }
+  let s = 0;
+  for (const x of naturals(n)) {
+    s += x;
+  }
+  return s;
+}`,
+    fn: "generatorSum",
+    args: [50],
+  },
+  {
+    name: "custom-iterator",
+    src: `function customIteratorSum(n) {
+  const it = {
+    [Symbol.iterator]() {
+      let i = 0;
+      return {
+        next() {
+          if (i < n) return { value: i++, done: false };
+          return { value: undefined, done: true };
+        },
+      };
+    },
+  };
+  let s = 0;
+  for (const x of it) {
+    s += x;
+  }
+  return s;
+}`,
+    fn: "customIteratorSum",
+    args: [40],
+  },
+  {
+    name: "switch-dispatch",
+    src: `function switchLoop(n) {
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    switch (i % 5) {
+      case 0:
+        acc += 1;
+        break;
+      case 1:
+        acc += 2;
+        break;
+      case 2:
+        acc += 3;
+        break;
+      case 3:
+        acc += 5;
+        break;
+      default:
+        acc += 8;
+    }
+  }
+  return acc;
+}`,
+    fn: "switchLoop",
+    args: [200],
+  },
+  {
+    name: "labeled-break",
+    src: `function labeledSearch(matrix, target) {
+  outer: for (let i = 0; i < matrix.length; i++) {
+    for (let j = 0; j < matrix[i].length; j++) {
+      if (matrix[i][j] === target) {
+        return i * 100 + j;
+      }
+      if (matrix[i][j] < 0) {
+        break outer;
+      }
+    }
+  }
+  return -1;
+}`,
+    fn: "labeledSearch",
+    args: [
+      Array.from({ length: 10 }, (_, i) =>
+        Array.from({ length: 10 }, (_, j) => i * 10 + j),
+      ),
+      37,
+    ],
+  },
+  {
+    name: "do-while-sum",
+    src: `function doWhileSum(n) {
+  let s = 0;
+  let i = 0;
+  do {
+    s += i;
+    i++;
+  } while (i < n);
+  return s;
+}`,
+    fn: "doWhileSum",
+    args: [200],
+  },
+  {
+    name: "try-finally",
+    src: `function tryFinallySum(n) {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    try {
+      s += i;
+    } finally {
+      s += 1;
+    }
+  }
+  return s;
+}`,
+    fn: "tryFinallySum",
+    args: [100],
+  },
+  {
+    name: "template-string",
+    src: `function templateLabels(n) {
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    out += "item:" + i + ";";
+  }
+  return out.length;
+}`,
+    fn: "templateLabels",
+    args: [60],
+  },
+  {
+    name: "regex-match",
+    src: `function regexCount(texts) {
+  const re = /[0-9]+/g;
+  let count = 0;
+  for (let i = 0; i < texts.length; i++) {
+    const m = texts[i].match(re);
+    if (m !== null) {
+      count += m.length;
+    }
+  }
+  return count;
+}`,
+    fn: "regexCount",
+    args: [Array.from({ length: 40 }, (_, i) => "x".repeat(i % 5) + String(i))],
+  },
+  {
+    name: "optional-chain",
+    src: `function optionalChain(objs) {
+  let s = 0;
+  for (let i = 0; i < objs.length; i++) {
+    s += objs[i]?.a ?? 0;
+    s += objs[i]?.b?.c ?? 1;
+  }
+  return s;
+}`,
+    fn: "optionalChain",
+    args: [[null, { a: 1, b: { c: 2 } }, undefined, { a: 3 }, { b: null }]],
+  },
+  // class 类：基础实例字段/方法、继承 super、私有字段与 getter
+  {
+    name: "class-basic",
+    src: `function classBasic(n) {
+  class Point {
+    constructor(x, y) {
+      this.x = x;
+      this.y = y;
+    }
+    add(other) {
+      return new Point(this.x + other.x, this.y + other.y);
+    }
+    manhattan() {
+      return Math.abs(this.x) + Math.abs(this.y);
+    }
+  }
+  let p = new Point(0, 0);
+  for (let i = 0; i < n; i++) {
+    p = p.add(new Point(i, 1));
+  }
+  return p.manhattan();
+}`,
+    fn: "classBasic",
+    args: [30],
+  },
+  {
+    name: "class-inherit",
+    src: `function classInherit(n) {
+  class Shape {
+    constructor(x) {
+      this.x = x;
+    }
+    area() {
+      return this.x * this.x;
+    }
+  }
+  class Square extends Shape {
+    constructor(x) {
+      super(x);
+      this.label = "sq";
+    }
+    describe() {
+      return this.label + ":" + this.area();
+    }
+  }
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const q = new Square(i % 10);
+    s += q.area() + q.describe().length;
+  }
+  return s;
+}`,
+    fn: "classInherit",
+    args: [30],
+  },
+  {
+    name: "class-private",
+    src: `function classPrivate(n) {
+  class Counter {
+    #count = 0;
+    increment() {
+      this.#count += 1;
+      return this.#count;
+    }
+    get value() {
+      return this.#count;
+    }
+  }
+  const c = new Counter();
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    s += c.increment();
+  }
+  return s + c.value;
+}`,
+    fn: "classPrivate",
+    args: [30],
+  },
 ];
 
 /** 预热迭代（不计时），让 JIT 与 GC 进入稳态。 */
@@ -367,3 +632,5 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
+
+
