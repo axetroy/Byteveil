@@ -1,5 +1,127 @@
 # byteveil
 
+## 0.6.0
+
+### Minor Changes
+
+- 076ff24: 新增指令融合：槽位与常量比较 + 条件跳转（`<` / `<=`）
+
+  - 将 `if (n <= 1)` 这类「局部变量 vs 常量阈值」的读槽 + 压常量 + 比较 + 条件跳转四条分发融合为 `CMP_LESS_THAN_LOCAL_CONST(_SHORT)` / `CMP_LESS_EQUAL_LOCAL_CONST(_SHORT)`（opcode 259-262）
+  - 保持展开语义与抛错顺序：读槽 TDZ 检查在前，比较可触发用户 `valueOf`，为假才跳转
+  - 新增 `LAYOUT_SLOT_CONST_TARGET(_I8)` 布局，常量池重排按常量操作数位置回填
+  - 字节码格式版本提升至 16（新增逻辑 opcode 259-262），旧版本产物不再被新解码器接受（破坏点）
+
+- e27f963: 字节码改用按并集 remap 的单字节 Opcode 编码，缩小产物体积
+
+  - 序列化时只收集模块实际使用的 Opcode，连续映射到单字节物理编号；典型函数只用 10–30 个 Opcode，代码段长度约减半
+  - 映射表随载荷写入容器，种子决定映射顺序，解码后仍还原为逻辑编号，运行时与工具链行为不变
+  - 新增格式版本 15，旧版本字节码不再被解码器接受（破坏点）
+  - 显式指定 `opcodeWidth: 2` 仍可走旧的 u16 + 种子映射编码
+
+- 43f930b: 混淆模式下顶层函数声明也参与改名，宿主桥接不再输出 `\\uXXXX` 转义
+
+  - 被虚拟化函数引用、但自身未虚拟化的函数声明改名为 `_$xxxx` 不透明标识符
+  - 桥接键与读写回调均为普通 ASCII，产物更短、可读性更好
+  - 通过 `Object.defineProperty` 恢复 `.name`，保持 `Function.prototype.name` 的可观察语义
+  - `export function` 保持原名，避免改变对外的导出契约
+
+- 7ef1050: 新增产物 Opcode 并集与精简运行时支持，并压缩递归函数的宿主桥接
+
+  - `obfuscate()` 现在返回 `usedOpcodes`（本次产物实际使用的逻辑 Opcode 并集），
+    供构建期按模块生成精简运行时；`createRuntime()` 新增可选 `supportedOpcodes`
+    白名单，在创建期拒绝白名单外的字节码，而不是等执行到中途才失败。默认运行时
+    行为不变。
+  - 自引用函数名（递归）的宿主桥接改为只读的 getter-only 形态，省去完整 accessor
+    样板；这类产物体积实测减少约 53%，同时保持 `delete name` 返回 false 的原生语义。
+  - 编译期把「不支持语法」与「动态代码」两次 AST 遍历合并为一次；源码补丁改为
+    升序一次 join，避免大量编辑时的重复前缀拷贝。
+  - 新增构建期原型 `scripts/generate-runtime.mjs`：按 Opcode 并集生成精简运行时，
+    实测 113 KB → 46 KB（gzip 20.7 KB → 12.9 KB），递归产物可据此运行在自包含文件中。
+
+- 725404d: 字节码 Opcode 固定为 2 字节编码，移除 1 字节 opcode 兼容路径
+
+  - Opcode 自身固定占 2 字节（小端），不再通过 `opcodeWidth` 字段或 widthFlags bit 2 可配置
+  - 容器头部移除 `opcodeWidth` 字段，宽度标志位仅保留 bit 0（跳转宽度）与 bit 1（操作数宽度）
+  - 编码器、解码器、反汇编器、常量池重排与运行时解释器均按固定 2 字节读写 Opcode
+  - `FORMAT_VERSION` 提升至 13，旧版本产物（含 1 字节 opcode 产物）不再被新解码器接受
+
+- dd9f1fd: 新增指令融合：`push-const k; store-local a` → `STORE_CONST_LOCAL a k`
+
+  - 将局部变量常量赋值（`x = 1`、`x = 5`）的 PUSH_CONST + STORE_LOCAL 两条指令融合为一条 STORE_CONST_LOCAL（opcode 256）
+  - 每处节省 2 字节与 1 次指令分发，提升 VM 运行时性能
+
+  新增指令融合：`get-property-const k; store-local a` → `GET_PROPERTY_CONST_LOCAL a k`
+
+  - 将对象常量键属性读取 + 写入局部变量（`x = obj.prop`）的 GET_PROPERTY_CONST + STORE_LOCAL 两条指令融合为一条 GET_PROPERTY_CONST_LOCAL（opcode 257）
+  - 每处节省 3 字节与 1 次指令分发
+
+  新增指令融合：`load-local obj; get-property-const k; store-local a` → `GET_PROPERTY_LOCAL_CONST_STORE a obj k`
+
+  - 将局部对象的常量键属性读取 + 写入局部变量（`x = obj.prop` 的局部接收者形状）的 LOAD_LOCAL + GET_PROPERTY_CONST + STORE_LOCAL 三条指令融合为一条 GET_PROPERTY_LOCAL_CONST_STORE（opcode 258）
+  - 每处节省 4 字节与 2 次指令分发
+
+  - 字节码格式版本提升至 14（新增逻辑 opcode 256-258），旧版本产物不再被新解码器接受
+  - 修复常量池扰动未回填混合布局指令中常量索引的问题
+
+### Patch Changes
+
+- 15f49c7: 修复块级作用域 TDZ 重置、负零常量池去重等差分语义问题
+
+  - 块级 let / const / using / class 在每次进入块（循环体、switch CaseBlock）时重新进入未初始化状态，修复第二轮迭代读到上一轮残留值而不抛 ReferenceError
+  - for-of / for-in / switch 内被闭包捕获的块级声明每轮换新单元，闭包正确捕获各自那轮的值
+  - 常量池去重区分 `-0` 与 `+0`，修复 `'-2' * 0` 等折叠结果丢失负零符号
+  - 槽位复用与常量传播补齐累加、自增比较与属性累加指令的读写集合，避免临时槽活跃性误判
+  - 修复 try / using 作用域异常处理器把 try 之前的指令纳入捕获范围的问题
+
+- 2d1b1dd: 优化编译器流水线，降低大型项目逐文件处理开销
+
+  - 复用 probe 阶段的 AST 与作用域分析，不再对同一份源码重复解析
+  - 缓存 inline 运行时校验结果与 opcode 映射，避免每个文件重复解析上百 KB 运行时
+  - 将指令注释查找与宿主绑定收集从线性扫描改为二分定位
+  - 常量传播热路径改用 switch 与局部变量，减少临时对象分配
+  - 不改变产物语义与对外行为；万文件基准下 seed 模式编译时间下降约 37%，inline 模式下降约 99%，常量传播微优化再降约 8%
+
+- b3f26e4: 优化构建插件 transform 性能与核心编译分析阶段，并新增 `runtimeMode` 选项
+
+  **plugin（`@byteveil/plugin`、`byteveil`）：**
+
+  - `transformSource` 新增按「源码 + 模块路径 + 生效选项」内容哈希的结果缓存，命中时直接复用上次 transform 结果，跳过 acorn 解析与 `obfuscate()` 编译。对 watch / HMR / 重复构建下同一文件的反复 transform 有显著收益；缓存命中后平均耗时从 ~12.5 ms 降至 ~0.007 ms（约 1890×）。
+  - 合并对源码的多次全文线性扫描为一次组合正则遍历（`scanCodeMarkers`），一次同时识别产物标记、运行时标记、`@virtualize-file`、`@virtualize` 四个标记，对超大文件扫描开销降低约 75%（4 次扫描 → 1 次）。
+  - 超过 64 KB 且判定为无需编译的大文件，不再计算缓存 key、不写入缓存，直接返回 `null`，避免对一次性大文件做无效的 md5 哈希。300 个不同 50 KB 大文件（缓存永不命中）的平均 transform 耗时约 0.25 ms/次。
+  - 已含产物标记或运行时标记的文件不再进入缓存，每次只需一次快速标记扫描，避免缓存被永远-null 的条目污染。
+  - `transformSource` 在最早期即按默认 `exclude`（含 `/node_modules/`）拦截路径：`node_modules` 下的文件不扫描标记、不计算缓存 key、不进缓存，直接返回 `null`。500 个不同 `node_modules` 文件的平均 transform 耗时约 **0.0004 ms/次**，确保插件不作用于 `node_modules` 下的任何文件。
+  - 新增 `runtimeMode` 选项（`"import"` 默认 / `"inline"`），用于切换运行时输出方式。当前 `"inline"` 尚未内置已 bundle 的运行时源码，选用会抛出引导性错误，建议暂使用默认的 `"import"` 模式，或直接调用 `@byteveil/core` 的 `obfuscate()` 并自行传入运行时源码。
+  - 修复 `ByteveilPluginOptions` 重复定义与未解决的合并冲突，移除未使用导入，代码可正常类型检查与编译。
+
+  **core（`@byteveil/core`）：**
+
+  - `obfuscate()` 中 probe 阶段已 parse 过源码时，若 `mangleModuleBindings` 未修改 source（即无顶层绑定需改名），复用 probe 的 AST 与 comments，跳过重复的 acorn 解析；仅在 source 确实被改写时才重新 parse。
+  - `obfuscate()` 在 `candidates` 为空（无可虚拟化目标）时提前返回，直接推送 `BYV102` 并返回原始源码，避免无谓的宿主作用域分析与编译。在 `selection: "annotated"` 模式下且无 `@virtualize` 标注时，从 ~0.57 ms 降至 ~0.037 ms/次（约 15.6×）。
+  - 字节码序列化器 `ByteWriter` 用 `Uint8Array` 动态扩容替代 `number[]` + `push()`，避免频繁 push 与 `toUint8Array` 时的二次遍历复制；`encodeCode` 直接分配 `Uint8Array` 替代临时数组。
+  - IR 优化器 `simplifyBlock` 使用 ping-pong 两个数组交替复用，避免每轮 while 循环都分配新的 `IRInstruction[]`，对大函数的多轮指令融合有收益。
+  - `obfuscate()` 中 `analyzeHostScopes` 在单次 AST 遍历内同时收集全部函数节点与宿主作用域信息，无需再单独调用 `collectFunctions` 遍历 AST，省掉一次完整的源码树遍历。
+  - `ScopeAnalyzer.analyze` 中 `assertSupportedAst` 与 `assertNoDynamicCode` 合并为一次 AST 遍历（`assertSupportedAndNoDynamicCode`），避免对同一函数子树重复走访两次。
+  - 不改变产物语义与对外行为；缓存与 AST 复用仅影响构建速度，不影响虚拟化结果。
+
+- 3dab8a0: 优化运行时两个热路径，降低属性比较与剩余解构的开销
+
+  - 属性比较 + 跳转指令改用数值分派操作符，并为普通字符串键加上键控读取快路径，避免每次调用未被 V8 内联的辅助函数
+  - `COPY_DATA_PROPERTIES_EXCLUDED` 在排除名较多时改用 Set 判定，消除每个键线性扫描全部排除名的 O(K×E) 开销
+  - 语义不变；微基准下排除名从 4 增到 128 的调用耗时下降约 28%
+
+- Updated dependencies [15f49c7]
+- Updated dependencies [076ff24]
+- Updated dependencies [e27f963]
+- Updated dependencies [43f930b]
+- Updated dependencies [7ef1050]
+- Updated dependencies [725404d]
+- Updated dependencies [2d1b1dd]
+- Updated dependencies [b3f26e4]
+- Updated dependencies [7d49340]
+- Updated dependencies [3dab8a0]
+- Updated dependencies [dd9f1fd]
+  - @byteveil/core@0.6.0
+
 ## 0.5.1
 
 ### Patch Changes
