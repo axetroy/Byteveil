@@ -146,7 +146,13 @@ const scenarios = [
   return s;
 }`,
     fn: "forOfPairs",
-    args: [[[1, 2], [3, 4], [5, 6]]],
+    args: [
+      [
+        [1, 2],
+        [3, 4],
+        [5, 6],
+      ],
+    ],
   },
   {
     name: "generator-sum",
@@ -779,5 +785,3 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
-
-
