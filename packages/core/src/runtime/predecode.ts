@@ -1,12 +1,11 @@
 /**
- * 加载期预解码：把 u8 紧凑操作数展开为 u16。
+ * 加载期预解码：把指令流展开为对齐的 `Uint16Array` 指令字。
  *
- * 序列化产物为减小体积，操作数常按 1 字节编码（operandWidth=1）；解释器主循环
- * 里大量内联热路径都只在 operandWidth===2 时走「直读字节数组」快路径，否则只能
- * 调用 `readOperand()` / `readU8()`。运行时创建时一次性做这项预解码后，模块
- * 的 operandWidth 恒为 2，所有热路径都走内联直读分支。短跳转仍保持 i8 相对形态，
- * 展开后若偏移超出 i8 范围则整体回退原始字节码。字节码格式与序列化保持不变，
- * 只影响内存中的执行形态。
+ * 序列化产物为减小体积，操作数常按 1 字节编码（operandWidth=1），短跳转使用
+ * i8 相对偏移。加载期一次性把操作数展开为 u16、把 `_SHORT` 跳转升格为绝对
+ * 跳转型，使每条指令长度都是偶数、每个 u16 操作数都落在偶数字节位置。随后
+ * 同一段内存同时以 `Uint16Array` 视图（words）提供给解释器读取，执行期不再
+ * 逐字节拼装 `readU16`。字节码格式与序列化保持不变，只影响内存中的执行形态。
  */
 
 import type {
@@ -43,15 +42,12 @@ function writeTarget(
   value: number,
   targetWidth: TargetWidth,
 ): void {
-  if (targetWidth === 2) {
-    out[pos] = value & 0xff;
-    out[pos + 1] = (value >>> 8) & 0xff;
-    return;
-  }
   out[pos] = value & 0xff;
   out[pos + 1] = (value >>> 8) & 0xff;
-  out[pos + 2] = (value >>> 16) & 0xff;
-  out[pos + 3] = (value >>> 24) & 0xff;
+  if (targetWidth === 4) {
+    out[pos + 2] = (value >>> 16) & 0xff;
+    out[pos + 3] = (value >>> 24) & 0xff;
+  }
 }
 
 function readTarget(
@@ -69,17 +65,40 @@ function readTarget(
   );
 }
 
-/** 把模块预解码为固定 u16 操作数的形态（短跳转保持短形态）；已是 u16 时原样返回。 */
+/** 短跳转 opcode → 对应绝对跳转 opcode（按 ISA 编号）。 */
+function longJumpOpcode(op: number): number {
+  if (op === 74) return 66; // JUMP_SHORT → JUMP
+  if (op === 75) return 67; // JUMP_IF_FALSE_SHORT → JUMP_IF_FALSE
+  // 其余 `_SHORT` 指令均在 ISA 中紧邻其长形态（短编号 + 1）。
+  return op + 1;
+}
+
+function readOperand(code: Uint8Array, pos: number, width: 1 | 2): number {
+  return width === 1 ? code[pos]! : readU16(code, pos);
+}
+
+/**
+ * 把模块预解码为 u16 操作数 + 对齐指令字流形态。
+ *
+ * 已是预解码结果（带 words）时原样返回。遇到非法布局或无法重映射的目标时
+ * 整体回退原始模块，避免产生半改写的代码段。
+ */
 export function predecodeModule(module: BytecodeModule): BytecodeModule {
-  if (module.operandWidth !== 1) return module;
+  if (module.words !== undefined) return module;
   const targetWidth = module.targetWidth;
+  const sourceWidth = module.operandWidth;
   const code = module.code;
 
   // 第一遍：确定每条旧指令的位置映射与新编码长度。
   const starts = new Map<number, number>();
   interface Planned {
     readonly oldStart: number;
+    readonly oldOp: number;
     readonly oldLayout: number;
+    readonly newOp: number;
+    readonly newLayout: number;
+    readonly oldSize: number;
+    readonly newSize: number;
   }
   const planned: Planned[] = [];
   let oldPos = 0;
@@ -89,73 +108,69 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     const oldOp = readU16(code, oldPos);
     const oldLayout = opcodeLayout(oldOp);
     if (oldLayout === LAYOUT_INVALID) return module;
-    const oldSize = layoutSize(oldLayout, targetWidth, 1);
+    const oldSize = layoutSize(oldLayout, targetWidth, sourceWidth);
     if (oldSize <= 0) return module;
-    // 保持原 opcode（短跳转仍用短跳转）；展开操作数后若短跳转偏移越界，
-    // 则整体放弃预解码，退回原始字节码，避免部分重写。
-    const newSize = layoutSize(oldLayout, targetWidth, 2);
+    const newOp = isShortTarget(oldLayout) ? longJumpOpcode(oldOp) : oldOp;
+    const newLayout = opcodeLayout(newOp);
+    if (newLayout === LAYOUT_INVALID) return module;
+    const newSize = layoutSize(newLayout, targetWidth, 2);
     if (newSize <= 0) return module;
     starts.set(oldPos, newPos);
-    planned.push({ oldStart: oldPos, oldLayout });
+    planned.push({
+      oldStart: oldPos,
+      oldOp,
+      oldLayout,
+      newOp,
+      newLayout,
+      oldSize,
+      newSize,
+    });
     oldPos += oldSize;
     newPos += newSize;
   }
   starts.set(oldPos, newPos);
+  if (newPos % 2 !== 0) return module;
 
-  // 第二遍：生成新代码段并重映射绝对 / 相对跳转目标。
+  // 第二遍：生成新的对齐代码段并重映射所有跳转目标。
   const out = new Uint8Array(newPos);
   for (const item of planned) {
-    const { oldStart, oldLayout } = item;
-    const oldSize = layoutSize(oldLayout, targetWidth, 1);
-    const newSize = layoutSize(oldLayout, targetWidth, 2);
+    const { oldStart, oldLayout, newOp, newLayout, oldSize, newSize } = item;
     const newStart = starts.get(oldStart)!;
-    writeU16(out, newStart, readU16(code, oldStart));
+    writeU16(out, newStart, newOp);
     let cursor = newStart + 2;
     let oldCursor = oldStart + 2;
+    const n = operandCount(oldLayout);
+    for (let i = 0; i < n; i++) {
+      writeU16(out, cursor, readOperand(code, oldCursor, sourceWidth));
+      cursor += 2;
+      oldCursor += sourceWidth;
+    }
     if (isShortTarget(oldLayout)) {
-      const n = operandCount(oldLayout);
-      for (let i = 0; i < n; i++) {
-        writeU16(out, cursor, code[oldCursor]!);
-        cursor += 2;
-        oldCursor += 1;
-      }
       const rel = (code[oldCursor]! << 24) >> 24;
       const oldTarget = oldStart + oldSize + rel;
-      const newTarget = starts.get(oldTarget);
-      if (newTarget === undefined) return module;
-      const newRel = newTarget - (newStart + newSize);
-      if (newRel < -128 || newRel > 127) return module;
-      out[cursor] = newRel & 0xff;
-      continue;
-    }
-    if (oldLayout === LAYOUT_CTOR) {
-      for (let i = 0; i < 4; i++) out[cursor + i] = code[oldCursor + i]!;
-      continue;
-    }
-    if (
-      oldLayout === LAYOUT_TARGET ||
-      oldLayout === LAYOUT_SLOT2_TARGET ||
-      oldLayout === LAYOUT_SLOT_CONST_TARGET ||
-      oldLayout === LAYOUT_SLOT2_CONST_TARGET
-    ) {
-      const n = operandCount(oldLayout);
-      for (let i = 0; i < n; i++) {
-        writeU16(out, cursor, code[oldCursor]!);
-        cursor += 2;
-        oldCursor += 1;
-      }
-      const oldTarget = readTarget(code, oldCursor, targetWidth);
       const newTarget = starts.get(oldTarget);
       if (newTarget === undefined) return module;
       writeTarget(out, cursor, newTarget, targetWidth);
       continue;
     }
-    const n = operandCount(oldLayout);
-    for (let i = 0; i < n; i++) {
-      writeU16(out, cursor, code[oldCursor]!);
-      cursor += 2;
-      oldCursor += 1;
+    if (oldLayout === LAYOUT_CTOR) {
+      // CTOR 操作数是 u32，新旧形态一致，直接复制 4 字节。
+      for (let i = 0; i < 4; i++) out[cursor + i] = code[oldCursor + i]!;
+      continue;
     }
+    if (
+      newLayout === LAYOUT_TARGET ||
+      newLayout === LAYOUT_SLOT2_TARGET ||
+      newLayout === LAYOUT_SLOT_CONST_TARGET ||
+      newLayout === LAYOUT_SLOT2_CONST_TARGET
+    ) {
+      const oldTarget = readTarget(code, oldCursor, targetWidth);
+      const newTarget = starts.get(oldTarget);
+      if (newTarget === undefined) return module;
+      writeTarget(out, cursor, newTarget, targetWidth);
+    }
+    // 非跳转操作数已逐个写入；newSize 与 cursor 对齐由布局保证。
+    void newSize;
   }
 
   // 重映射函数表、异常表与生成器 bodyOffset。
@@ -189,11 +204,15 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     exceptions.push({ ...ex, start, end, handler });
   }
 
+  // words 与 code 共享同一块 ArrayBuffer：解释器按指令字直接读取 u16。
+  const words = new Uint16Array(out.buffer, out.byteOffset, out.length >> 1);
   return {
     ...module,
     operandWidth: 2,
     functions,
     exceptions,
     code: out,
+    opcodeOrder: undefined,
+    words,
   };
 }

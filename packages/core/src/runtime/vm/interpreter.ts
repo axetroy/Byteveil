@@ -1886,6 +1886,7 @@ export function pushFrame(
     module.code,
     fn.codeOffset + (startOverride || 0),
     fn.codeOffset + (endOverride || fn.codeLength),
+    module.words,
   );
   reader.operandWidth = module.operandWidth;
   // frames 是裸数组（见 createBareArray）：下标写入不会被原型链拦截，且元素

@@ -325,15 +325,17 @@ export function validateModule(module: BytecodeModule): void {
       }
       const jumpAt = targetOffset(layout, module.operandWidth);
       if (jumpAt >= 0) {
+        // targetOffset 返回相对操作数起点的 1 基位置，换算成指令内字节偏移。
+        const at = pos + 1 + jumpAt;
         // 短跳转是 i8 相对「操作数结束位置」；绝对跳转按模块的 targetWidth 读。
         const u = isShortTarget(layout)
-          ? pos + jumpAt + 2 + ((code[pos + jumpAt]! << 24) >> 24)
+          ? at + 1 + ((code[at]! << 24) >> 24)
           : module.targetWidth === 2
-            ? code[pos + jumpAt]! | (code[pos + jumpAt + 1]! << 8)
-            : (code[pos + jumpAt]! |
-                (code[pos + jumpAt + 1]! << 8) |
-                (code[pos + jumpAt + 2]! << 16) |
-                (code[pos + jumpAt + 3]! << 24)) >>>
+            ? code[at]! | (code[at + 1]! << 8)
+            : (code[at]! |
+                (code[at + 1]! << 8) |
+                (code[at + 2]! << 16) |
+                (code[at + 3]! << 24)) >>>
               0;
         if (u < fn.codeOffset || u > end) {
           throw new BytecodeFormatError(

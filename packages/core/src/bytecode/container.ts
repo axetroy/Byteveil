@@ -85,4 +85,9 @@ export interface BytecodeModule {
   readonly functions: readonly FunctionEntry[];
   readonly exceptions: readonly ExceptionEntry[];
   readonly code: Uint8Array;
+  /**
+   * 预解码后的 u16 指令字视图（与 `code` 共享底层 buffer）。
+   * 仅运行时创建时生成，不参与序列化。
+   */
+  readonly words?: Uint16Array;
 }

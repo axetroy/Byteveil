@@ -126,14 +126,16 @@ describe("加载期预解码", () => {
 
     const predecoded = predecodeModule(module);
     expect(predecoded.operandWidth).toBe(2);
-    expect(predecoded.code.length).toBe(3 + loads * 4 + 2);
-    // 跳转指令本身仍保留短跳转 opcode，偏移按新布局重算为 loads * 4。
-    expect(predecoded.code[0]).toBe(OP.JUMP_SHORT & 0xff);
-    expect(predecoded.code[1]).toBe((OP.JUMP_SHORT >>> 8) & 0xff);
-    expect(predecoded.code[2]).toBe(loads * 4);
+    expect(predecoded.code.length).toBe(4 + loads * 4 + 2);
+    // 短跳转升格为绝对跳转，目标为新的字节偏移 loads * 4 + 4。
+    expect(predecoded.code[0]).toBe(OP.JUMP & 0xff);
+    expect(predecoded.code[1]).toBe((OP.JUMP >>> 8) & 0xff);
+    expect(predecoded.code[2]).toBe((loads * 4 + 4) & 0xff);
+    expect(predecoded.code[3]).toBe(((loads * 4 + 4) >>> 8) & 0xff);
+    expect(predecoded.words).toBeInstanceOf(Uint16Array);
   });
 
-  it("短跳转展开后越界时整体回退原始模块", () => {
+  it("短跳转展开后超出 i8 范围仍升格为绝对跳转", () => {
     // 40 条 LOAD_LOCAL：旧跨度 120 字节（i8 可表示），新跨度 160 字节（越界）。
     const loads = 40;
     const code = new Uint8Array(3 + loads * 3 + 2);
@@ -169,9 +171,11 @@ describe("加载期预解码", () => {
     };
 
     const predecoded = predecodeModule(module);
-    expect(predecoded).toBe(module);
-    expect(predecoded.operandWidth).toBe(1);
-    expect(predecoded.code).toBe(code);
+    expect(predecoded.operandWidth).toBe(2);
+    expect(predecoded.code.length).toBe(4 + loads * 4 + 2);
+    expect(predecoded.code[0]).toBe(OP.JUMP & 0xff);
+    expect(predecoded.words).toBeInstanceOf(Uint16Array);
+    expect(executeFunction(predecoded, 0, { args: [] })).toBeUndefined();
   });
 
   it("重映射 targetWidth=4 的绝对跳转目标", () => {
@@ -220,12 +224,15 @@ describe("加载期预解码", () => {
     expect(predecoded.code[15]).toBe((OP.RETURN >>> 8) & 0xff);
   });
 
-  it("已是宽度 2 的模块原样返回", () => {
-    const { module } = compile("function f(a){ return a + 1; }", {
+  it("宽度 2 模块也会生成对齐指令字视图，且重复预解码幂等", () => {
+    const parts = Array.from({ length: 300 }, (_, i) => `"k${i}"`).join(",");
+    const { module } = compile(`function f(){ return [${parts}].length; }`, {
       functionName: "f",
     });
-    const width2: BytecodeModule = { ...module, operandWidth: 2 };
-    const predecoded = predecodeModule(width2);
-    expect(predecoded).toBe(width2);
+    expect(module.operandWidth).toBe(2);
+    const predecoded = predecodeModule(module);
+    expect(predecoded.words).toBeInstanceOf(Uint16Array);
+    expect(predecodeModule(predecoded)).toBe(predecoded);
+    expect(executeFunction(predecoded, 0, { args: [] })).toBe(300);
   });
 });

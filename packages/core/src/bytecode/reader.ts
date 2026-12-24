@@ -27,6 +27,8 @@ export class BytecodeReader {
   end: number;
   /** 操作数位宽（1 或 2 字节），由容器头部声明。 */
   operandWidth: 1 | 2 = 2;
+  /** 预解码后的 u16 指令字视图；对齐的 u16 读取直接走下表，跳过逐字节拼装。 */
+  words: Uint16Array | undefined;
 
   /**
    * 按位宽读取操作数的单态入口。
@@ -36,13 +38,28 @@ export class BytecodeReader {
    * 设置 `operandWidth` 后必须同步更新本字段（见 createExecState / decoder）。
    */
   readOperand(): number {
-    return this.operandWidth === 1 ? this.readU8() : this.readU16();
+    if (this.operandWidth === 1) return this.readU8();
+    const pos = this.pos;
+    const words = this.words;
+    if (words !== undefined && (pos & 1) === 0) {
+      if (pos + 1 >= this.end) this.fail(2);
+      this.pos = pos + 2;
+      return words[pos >>> 1]!;
+    }
+    return this.readU16();
   }
 
   /**
    * 读取 opcode：始终读取 2 字节小端无符号整数，返回逻辑编号。
    */
   readOpcode(): number {
+    const pos = this.pos;
+    const words = this.words;
+    if (words !== undefined && (pos & 1) === 0) {
+      if (pos + 1 >= this.end) this.fail(2);
+      this.pos = pos + 2;
+      return words[pos >>> 1]!;
+    }
     return this.readU16();
   }
 
@@ -55,7 +72,9 @@ export class BytecodeReader {
     readonly bytes: Uint8Array,
     readonly start: number,
     end: number,
+    words?: Uint16Array,
   ) {
+    this.words = words;
     if (start < 0 || end < start || end > bytes.length) {
       throw new BytecodeFormatError(
         `非法的读取区间: start=${start}, end=${end}, length=${bytes.length}`,
@@ -93,6 +112,11 @@ export class BytecodeReader {
   readU16(): number {
     const pos = this.pos;
     if (pos + 1 >= this.end) this.fail(2);
+    const words = this.words;
+    if (words !== undefined && (pos & 1) === 0) {
+      this.pos = pos + 2;
+      return words[pos >>> 1]!;
+    }
     const bytes = this.bytes;
     this.pos = pos + 2;
     return bytes[pos]! | (bytes[pos + 1]! << 8);

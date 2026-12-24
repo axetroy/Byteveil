@@ -826,16 +826,15 @@ const ByteveilRuntime = {
     supportedOpcodes?: Iterable<number>,
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
-    // 加载期预解码：把 u8 操作数展开为 u16，短跳转保持相对形态并在越界时整体
-    // 回退；热路径统一走 operandWidth=2 的内联直读快路径（不改变序列化格式）。
-    const m = predecodeModule(
-      decode(typeof input === "string" ? decodeBase64(input) : input),
+    const decoded = decode(
+      typeof input === "string" ? decodeBase64(input) : input,
     );
     // 精简运行时可能只保留部分 Opcode；创建期就拒绝白名单外的字节码，避免
-    // 执行到一半才在 default 分支抛 invalid opcode。
+    // 执行到一半才在 default 分支抛 invalid opcode。白名单按序列化形态校验，
+    // 预解码把短跳转升格为长跳转不改变语义，不要求调用方额外列出长形态。
     if (supportedOpcodes !== undefined) {
       const allowed = new Set(supportedOpcodes);
-      for (const op of collectRuntimeOpcodes(m)) {
+      for (const op of collectRuntimeOpcodes(decoded)) {
         if (!allowed.has(op)) {
           throw new BytecodeFormatError(
             `bytecode uses opcode ${op} that this runtime does not support`,
@@ -843,6 +842,9 @@ const ByteveilRuntime = {
         }
       }
     }
+    // 加载期预解码：把操作数展开为 u16 并把短跳转升格为绝对跳转，生成对齐的
+    // Uint16Array 指令字视图；热路径直接按指令字读取（不改变序列化格式）。
+    const m = predecodeModule(decoded);
     const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
