@@ -150,6 +150,13 @@ export type IRInstruction =
       readonly binding: BindingId;
     }
   | { readonly op: "make-closure"; readonly function: number }
+  /**
+   * 单属性计算键方法字面量超指令：栈 [key, home] → [object]。
+   *
+   * 一次完成键 ToPropertyKey、方法句柄创建与最终命名，以及 `{ [key]: method }`
+   * 对象拼装，避免多条指令分派与临时槽往返。
+   */
+  | { readonly op: "make-object-method"; readonly function: number }
   /** 创建方法句柄；带 nameKey 时直接按运行时键推导最终名称。 */
   | {
       readonly op: "make-method";

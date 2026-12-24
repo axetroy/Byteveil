@@ -1096,6 +1096,11 @@ export class BytecodeBuilder {
     this.emitOperand(prefix);
     return this;
   }
+  makeObjectMethod(functionId: number): this {
+    this.emit(OP.MAKE_OBJECT_METHOD);
+    this.emitOperand(functionId);
+    return this;
+  }
   loadHome(): this {
     this.emit(OP.LOAD_HOME_OBJECT);
     return this;

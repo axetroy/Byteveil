@@ -218,4 +218,31 @@ describe("静态键方法名的紧凑编码", () => {
     );
     expectVM(`function f(){ var o = { "x-y": 5 }; return o["x-y"]; }`, "f", 5);
   });
+
+  it("单属性计算键方法对象字面量使用超指令", () => {
+    const src = `function f(k){
+      var s = Symbol("s");
+      var proto = { base: function(){ return 3; } };
+      var o1 = { [k](){ return 1; } };
+      var o2 = { [s](){ return super.base(); } };
+      Object.setPrototypeOf(o2, proto);
+      var o3 = { ["__proto__"](){ return 4; } };
+      return [
+        o1[k].name,
+        o1[k](),
+        o2[s].name,
+        o2[s](),
+        Object.prototype.hasOwnProperty.call(o3, "__proto__"),
+        Object.getPrototypeOf(o3) === Object.prototype,
+      ];
+    }`;
+    expectVM(src, "f", ["m", 1, "[s]", 3, true, true], ["m"]);
+    const { module } = compile(
+      `function f(k){ return { [k](){ return 1; } }; }`,
+      { functionName: "f", sourceType: "script" },
+    );
+    const asm = disassemble(module);
+    expect(asm).toContain("MAKE_OBJECT_METHOD");
+    expect(asm).not.toContain("MAKE_NAMED_METHOD");
+  });
 });

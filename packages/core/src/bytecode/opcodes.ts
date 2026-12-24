@@ -380,6 +380,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 313 MAKE_NAMED_METHOD                    */ LAYOUT_SLOT3,
   /* 314 SPREAD_TO_ARRAY                      */ LAYOUT_NONE,
   /* 315 SPREAD_APPEND                        */ LAYOUT_NONE,
+  /* 316 MAKE_OBJECT_METHOD                  */ LAYOUT_SLOT,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

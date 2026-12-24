@@ -1941,6 +1941,30 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       this.emit({ op: "make-object", count: props.length });
       return;
     }
+    // 单属性计算键方法字面量 `{ [key]() {} }`：折叠为一条超指令，一次完成键转换、
+    // 方法命名创建与对象拼装（如 using 资源对象的热路径形态）。
+    if (rawProps.length === 1) {
+      const only = asNode(rawProps[0]);
+      const valueNode =
+        only?.type === "Property" ? asNode(field(only, "value")) : undefined;
+      if (
+        only?.type === "Property" &&
+        field(only, "computed") === true &&
+        String(field(only, "kind")) === "init" &&
+        field(only, "method") === true &&
+        valueNode?.type === "FunctionExpression"
+      ) {
+        const fnId = this.compileFunctionExpression(valueNode);
+        this.compileExpression(asNode(field(only, "key"))!);
+        if (functionContainsSuper(valueNode as FunctionLikeNode)) {
+          this.emit({ op: "load-dynamic-home" });
+        } else {
+          this.emit({ op: "push-undefined" });
+        }
+        this.emit({ op: "make-object-method", function: fnId });
+        return;
+      }
+    }
     // 含计算键 / 方法 / 匿名函数的数据属性字面量：仍可先按序求值键值对，
     // 再交给 MAKE_OBJECT 用计算键字面量一次成型，避开逐属性 defineProperty。
     // 访问器、不可扁平化的展开、非计算的 __proto__ 保留下面的通用路径。

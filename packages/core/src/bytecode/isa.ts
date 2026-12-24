@@ -987,6 +987,11 @@ export const OP = {
   SPREAD_TO_ARRAY: 314,
   /** 展开并追加到裸数组：栈 [target, iterable] → []，不分配中间数组。 */
   SPREAD_APPEND: 315,
+  /**
+   * 单属性计算键方法字面量：栈 [key, home] → [object]。
+   * 操作数为 functionId，按键推导最终方法名并创建 `{ [key]: method }`。
+   */
+  MAKE_OBJECT_METHOD: 316,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

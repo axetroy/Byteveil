@@ -110,6 +110,8 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return instruction.nameKey === undefined
         ? undefined
         : { defs: [], uses: [instruction.nameKey] };
+    case "make-object-method":
+      return undefined;
     case "get-property-local-dynamic":
       return {
         defs: [],

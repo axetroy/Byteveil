@@ -172,6 +172,7 @@ export function instructionFunction(
   switch (instruction.op) {
     case "make-closure":
     case "make-method":
+    case "make-object-method":
     case "make-accessor":
       return instruction.function === NO_NAME
         ? undefined

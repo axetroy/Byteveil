@@ -59,6 +59,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "make-method":
       return 0;
+    case "make-object-method":
+      return -1; // 弹出 key 与 home，压入单属性对象
     case "spread-to-array":
       return 0; // 弹出可迭代对象，压入展开后的数组
     case "spread-append":

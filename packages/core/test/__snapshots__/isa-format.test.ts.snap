@@ -316,5 +316,6 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 312 SHIFT_RIGHT_UNSIGNED_CONST const
 313 MAKE_NAMED_METHOD slot,slot,slot
 314 SPREAD_TO_ARRAY none
-315 SPREAD_APPEND none"
+315 SPREAD_APPEND none
+316 MAKE_OBJECT_METHOD slot"
 `;

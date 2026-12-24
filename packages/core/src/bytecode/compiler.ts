@@ -445,6 +445,9 @@ function emitInstruction(
         builder.makeMethod(instruction.function);
       }
       return;
+    case "make-object-method":
+      builder.makeObjectMethod(instruction.function);
+      return;
     case "load-home":
       builder.loadHome();
       return;

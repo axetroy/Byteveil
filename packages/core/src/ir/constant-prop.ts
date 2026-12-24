@@ -428,6 +428,8 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             reads.add(instruction.nameKey);
           }
           break;
+        case "make-object-method":
+          break;
         case "load-local2":
         case "add-locals":
         case "sub-locals":

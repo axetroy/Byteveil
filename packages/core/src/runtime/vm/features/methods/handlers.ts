@@ -121,6 +121,29 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       ),
     );
   },
+  // MAKE_OBJECT_METHOD：单属性计算键方法字面量 `{ [key]() {} }`。
+  // 栈 [key, home] → [object]；一次完成键转换、命名方法创建与对象拼装。
+  316: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const fnId = r.readOperand();
+    let home = stPop(frame);
+    const rawKey = stPop(frame);
+    if (home === rt.__byteveilDynamicHome) {
+      home = function (thisArg: Value) {
+        return Object.getPrototypeOf(thisArg);
+      };
+      home.__byteveilDynamicHome = true;
+    }
+    const key = toPropertyKey(rawKey);
+    const method = rt.makeMethod(
+      fnId,
+      frame.environment,
+      home,
+      undefined,
+      functionNameFromKey(key, 0),
+    );
+    stPush(frame, { [key]: method });
+  },
   // GET_PROTOTYPE：取对象的原型。
   28: (ctx) => {
     const { frame } = ctx;
