@@ -6002,6 +6002,438 @@ function step(vm: ExecState): boolean {
           }
           break;
         }
+        // ── 超级指令（Super-instructions） ──
+        // 将高频指令序列合并为单条指令，减少 switch 分发开销。
+        case 279: {
+          // LOAD_CONST_TO_ACC_AND_STORE：acc = constants[k]; local[slot] = acc。
+          // 合并 LOAD_CONST_TO_ACC + STORE_ACC_TO_LOCAL。
+          let slot279: number, constIdx279: number;
+          if (r.operandWidth === 2) {
+            const pos279a = r.pos;
+            r.pos = pos279a + 2;
+            slot279 = r.bytes[pos279a]! | (r.bytes[pos279a + 1]! << 8);
+            const pos279b = r.pos;
+            r.pos = pos279b + 2;
+            constIdx279 = r.bytes[pos279b]! | (r.bytes[pos279b + 1]! << 8);
+          } else {
+            slot279 = r.readOperand();
+            constIdx279 = r.readOperand();
+          }
+          acc = constants[constIdx279];
+          const c279 = frame.environment[slot279]!;
+          if (c279.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (c279.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (c279.tdz === true && !c279.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          c279.value = acc;
+          c279.initialized = true;
+          break;
+        }
+        case 280: {
+          // ADD_LOCAL_TO_ACC_AND_STORE：acc = local[a]; acc += local[b]; local[a] = acc。
+          let slotA280: number, slotB280: number;
+          if (r.operandWidth === 2) {
+            const pos280a = r.pos;
+            r.pos = pos280a + 2;
+            slotA280 = r.bytes[pos280a]! | (r.bytes[pos280a + 1]! << 8);
+            const pos280b = r.pos;
+            r.pos = pos280b + 2;
+            slotB280 = r.bytes[pos280b]! | (r.bytes[pos280b + 1]! << 8);
+          } else {
+            slotA280 = r.readOperand();
+            slotB280 = r.readOperand();
+          }
+          const cellA280 = frame.environment[slotA280]!;
+          const cellB280 = frame.environment[slotB280]!;
+          if (!cellA280.initialized || !cellB280.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cellA280.value as number) + (cellB280.value as number);
+          if (cellA280.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cellA280.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cellA280.tdz === true && !cellA280.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cellA280.value = acc;
+          cellA280.initialized = true;
+          break;
+        }
+        case 281: {
+          // SUB_LOCAL_TO_ACC_AND_STORE：acc = local[a]; acc -= local[b]; local[a] = acc。
+          let slotA281: number, slotB281: number;
+          if (r.operandWidth === 2) {
+            const pos281a = r.pos;
+            r.pos = pos281a + 2;
+            slotA281 = r.bytes[pos281a]! | (r.bytes[pos281a + 1]! << 8);
+            const pos281b = r.pos;
+            r.pos = pos281b + 2;
+            slotB281 = r.bytes[pos281b]! | (r.bytes[pos281b + 1]! << 8);
+          } else {
+            slotA281 = r.readOperand();
+            slotB281 = r.readOperand();
+          }
+          const cellA281 = frame.environment[slotA281]!;
+          const cellB281 = frame.environment[slotB281]!;
+          if (!cellA281.initialized || !cellB281.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cellA281.value as number) - (cellB281.value as number);
+          if (cellA281.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cellA281.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cellA281.tdz === true && !cellA281.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cellA281.value = acc;
+          cellA281.initialized = true;
+          break;
+        }
+        case 282: {
+          // MUL_LOCAL_TO_ACC_AND_STORE：acc = local[a]; acc *= local[b]; local[a] = acc。
+          let slotA282: number, slotB282: number;
+          if (r.operandWidth === 2) {
+            const pos282a = r.pos;
+            r.pos = pos282a + 2;
+            slotA282 = r.bytes[pos282a]! | (r.bytes[pos282a + 1]! << 8);
+            const pos282b = r.pos;
+            r.pos = pos282b + 2;
+            slotB282 = r.bytes[pos282b]! | (r.bytes[pos282b + 1]! << 8);
+          } else {
+            slotA282 = r.readOperand();
+            slotB282 = r.readOperand();
+          }
+          const cellA282 = frame.environment[slotA282]!;
+          const cellB282 = frame.environment[slotB282]!;
+          if (!cellA282.initialized || !cellB282.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cellA282.value as number) * (cellB282.value as number);
+          if (cellA282.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cellA282.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cellA282.tdz === true && !cellA282.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cellA282.value = acc;
+          cellA282.initialized = true;
+          break;
+        }
+        case 283: {
+          // DIV_LOCAL_TO_ACC_AND_STORE：acc = local[a]; acc /= local[b]; local[a] = acc。
+          let slotA283: number, slotB283: number;
+          if (r.operandWidth === 2) {
+            const pos283a = r.pos;
+            r.pos = pos283a + 2;
+            slotA283 = r.bytes[pos283a]! | (r.bytes[pos283a + 1]! << 8);
+            const pos283b = r.pos;
+            r.pos = pos283b + 2;
+            slotB283 = r.bytes[pos283b]! | (r.bytes[pos283b + 1]! << 8);
+          } else {
+            slotA283 = r.readOperand();
+            slotB283 = r.readOperand();
+          }
+          const cellA283 = frame.environment[slotA283]!;
+          const cellB283 = frame.environment[slotB283]!;
+          if (!cellA283.initialized || !cellB283.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cellA283.value as number) / (cellB283.value as number);
+          if (cellA283.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cellA283.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cellA283.tdz === true && !cellA283.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cellA283.value = acc;
+          cellA283.initialized = true;
+          break;
+        }
+        case 284: {
+          // MOD_LOCAL_TO_ACC_AND_STORE：acc = local[a]; acc %= local[b]; local[a] = acc。
+          let slotA284: number, slotB284: number;
+          if (r.operandWidth === 2) {
+            const pos284a = r.pos;
+            r.pos = pos284a + 2;
+            slotA284 = r.bytes[pos284a]! | (r.bytes[pos284a + 1]! << 8);
+            const pos284b = r.pos;
+            r.pos = pos284b + 2;
+            slotB284 = r.bytes[pos284b]! | (r.bytes[pos284b + 1]! << 8);
+          } else {
+            slotA284 = r.readOperand();
+            slotB284 = r.readOperand();
+          }
+          const cellA284 = frame.environment[slotA284]!;
+          const cellB284 = frame.environment[slotB284]!;
+          if (!cellA284.initialized || !cellB284.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cellA284.value as number) % (cellB284.value as number);
+          if (cellA284.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cellA284.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cellA284.tdz === true && !cellA284.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cellA284.value = acc;
+          cellA284.initialized = true;
+          break;
+        }
+        case 285: {
+          // ADD_CONST_TO_ACC_AND_STORE：acc = local[slot]; acc += constants[k]; local[slot] = acc。
+          let slot285: number, constIdx285: number;
+          if (r.operandWidth === 2) {
+            const pos285a = r.pos;
+            r.pos = pos285a + 2;
+            slot285 = r.bytes[pos285a]! | (r.bytes[pos285a + 1]! << 8);
+            const pos285b = r.pos;
+            r.pos = pos285b + 2;
+            constIdx285 = r.bytes[pos285b]! | (r.bytes[pos285b + 1]! << 8);
+          } else {
+            slot285 = r.readOperand();
+            constIdx285 = r.readOperand();
+          }
+          const cell285 = frame.environment[slot285]!;
+          if (!cell285.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cell285.value as number) + (constants[constIdx285] as number);
+          if (cell285.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell285.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell285.tdz === true && !cell285.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell285.value = acc;
+          cell285.initialized = true;
+          break;
+        }
+        case 286: {
+          // SUB_CONST_TO_ACC_AND_STORE：acc = local[slot]; acc -= constants[k]; local[slot] = acc。
+          let slot286: number, constIdx286: number;
+          if (r.operandWidth === 2) {
+            const pos286a = r.pos;
+            r.pos = pos286a + 2;
+            slot286 = r.bytes[pos286a]! | (r.bytes[pos286a + 1]! << 8);
+            const pos286b = r.pos;
+            r.pos = pos286b + 2;
+            constIdx286 = r.bytes[pos286b]! | (r.bytes[pos286b + 1]! << 8);
+          } else {
+            slot286 = r.readOperand();
+            constIdx286 = r.readOperand();
+          }
+          const cell286 = frame.environment[slot286]!;
+          if (!cell286.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cell286.value as number) - (constants[constIdx286] as number);
+          if (cell286.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell286.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell286.tdz === true && !cell286.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell286.value = acc;
+          cell286.initialized = true;
+          break;
+        }
+        case 287: {
+          // MUL_CONST_TO_ACC_AND_STORE：acc = local[slot]; acc *= constants[k]; local[slot] = acc。
+          let slot287: number, constIdx287: number;
+          if (r.operandWidth === 2) {
+            const pos287a = r.pos;
+            r.pos = pos287a + 2;
+            slot287 = r.bytes[pos287a]! | (r.bytes[pos287a + 1]! << 8);
+            const pos287b = r.pos;
+            r.pos = pos287b + 2;
+            constIdx287 = r.bytes[pos287b]! | (r.bytes[pos287b + 1]! << 8);
+          } else {
+            slot287 = r.readOperand();
+            constIdx287 = r.readOperand();
+          }
+          const cell287 = frame.environment[slot287]!;
+          if (!cell287.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cell287.value as number) * (constants[constIdx287] as number);
+          if (cell287.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell287.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell287.tdz === true && !cell287.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell287.value = acc;
+          cell287.initialized = true;
+          break;
+        }
+        case 288: {
+          // DIV_CONST_TO_ACC_AND_STORE：acc = local[slot]; acc /= constants[k]; local[slot] = acc。
+          let slot288: number, constIdx288: number;
+          if (r.operandWidth === 2) {
+            const pos288a = r.pos;
+            r.pos = pos288a + 2;
+            slot288 = r.bytes[pos288a]! | (r.bytes[pos288a + 1]! << 8);
+            const pos288b = r.pos;
+            r.pos = pos288b + 2;
+            constIdx288 = r.bytes[pos288b]! | (r.bytes[pos288b + 1]! << 8);
+          } else {
+            slot288 = r.readOperand();
+            constIdx288 = r.readOperand();
+          }
+          const cell288 = frame.environment[slot288]!;
+          if (!cell288.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cell288.value as number) / (constants[constIdx288] as number);
+          if (cell288.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell288.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell288.tdz === true && !cell288.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell288.value = acc;
+          cell288.initialized = true;
+          break;
+        }
+        case 289: {
+          // MOD_CONST_TO_ACC_AND_STORE：acc = local[slot]; acc %= constants[k]; local[slot] = acc。
+          let slot289: number, constIdx289: number;
+          if (r.operandWidth === 2) {
+            const pos289a = r.pos;
+            r.pos = pos289a + 2;
+            slot289 = r.bytes[pos289a]! | (r.bytes[pos289a + 1]! << 8);
+            const pos289b = r.pos;
+            r.pos = pos289b + 2;
+            constIdx289 = r.bytes[pos289b]! | (r.bytes[pos289b + 1]! << 8);
+          } else {
+            slot289 = r.readOperand();
+            constIdx289 = r.readOperand();
+          }
+          const cell289 = frame.environment[slot289]!;
+          if (!cell289.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (cell289.value as number) % (constants[constIdx289] as number);
+          if (cell289.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cell289.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cell289.tdz === true && !cell289.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cell289.value = acc;
+          cell289.initialized = true;
+          break;
+        }
         default: {
           vm.frame = frame;
           vm.r = r;

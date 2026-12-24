@@ -339,6 +339,20 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 276 PUSH_ACC                               */ LAYOUT_NONE,
   /* 277 POP_TO_ACC                             */ LAYOUT_NONE,
   /* 278 RETURN_ACC                             */ LAYOUT_NONE,
+  // ── 超级指令（Super-instructions / Macro-opcodes） ──
+  // 将高频指令序列合并为单条指令，减少 switch 分发开销。
+  // 布局均为 SLOT2 或 SLOT_CONST，与现有指令编码长度一致，不增加体积。
+  /* 279 LOAD_CONST_TO_ACC_AND_STORE            */ LAYOUT_SLOT_CONST,
+  /* 280 ADD_LOCAL_TO_ACC_AND_STORE             */ LAYOUT_SLOT2,
+  /* 281 SUB_LOCAL_TO_ACC_AND_STORE             */ LAYOUT_SLOT2,
+  /* 282 MUL_LOCAL_TO_ACC_AND_STORE             */ LAYOUT_SLOT2,
+  /* 283 DIV_LOCAL_TO_ACC_AND_STORE             */ LAYOUT_SLOT2,
+  /* 284 MOD_LOCAL_TO_ACC_AND_STORE             */ LAYOUT_SLOT2,
+  /* 285 ADD_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
+  /* 286 SUB_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
+  /* 287 MUL_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
+  /* 288 DIV_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
+  /* 289 MOD_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

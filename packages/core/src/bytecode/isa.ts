@@ -829,6 +829,39 @@ export const OP = {
    * 直接返回累加器值：与 `PUSH_ACC; RETURN` 等价，但省一次栈操作与分发。
    */
   RETURN_ACC: 278,
+  // ── 超级指令（Super-instructions / Macro-opcodes） ──
+  // 将高频指令序列合并为单条指令，减少 switch 分发开销。每条超级指令都
+  // 对应编译器中出现频率最高的指令序列，合并后省去中间状态的保存与
+  // 额外的一次 switch 分发。字节长度与原序列一致，不增加产物体积。
+  /**
+   * 超级指令：`acc = constants[k]; local[slot] = acc`。
+   *
+   * 合并 `LOAD_CONST_TO_ACC` + `STORE_ACC_TO_LOCAL`（`store-const-local` 的固定形状）。
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  LOAD_CONST_TO_ACC_AND_STORE: 279,
+  /**
+   * 超级指令：`acc = local[a]; acc OP= local[b]; local[a] = acc`。
+   *
+   * 合并 `LOAD_LOCAL_TO_ACC` + `<OP>_TO_ACC_LOCAL` + `STORE_ACC_TO_LOCAL`（`accum-local` 的固定形状）。
+   * 操作数：u16 槽位 a + u16 槽位 b。
+   */
+  ADD_LOCAL_TO_ACC_AND_STORE: 280,
+  SUB_LOCAL_TO_ACC_AND_STORE: 281,
+  MUL_LOCAL_TO_ACC_AND_STORE: 282,
+  DIV_LOCAL_TO_ACC_AND_STORE: 283,
+  MOD_LOCAL_TO_ACC_AND_STORE: 284,
+  /**
+   * 超级指令：`acc = local[slot]; acc OP= constants[k]; local[slot] = acc`。
+   *
+   * 合并 `LOAD_LOCAL_TO_ACC` + `<OP>_TO_ACC_CONST` + `STORE_ACC_TO_LOCAL`（`accum-const-local` 的固定形状）。
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  ADD_CONST_TO_ACC_AND_STORE: 285,
+  SUB_CONST_TO_ACC_AND_STORE: 286,
+  MUL_CONST_TO_ACC_AND_STORE: 287,
+  DIV_CONST_TO_ACC_AND_STORE: 288,
+  MOD_CONST_TO_ACC_AND_STORE: 289,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

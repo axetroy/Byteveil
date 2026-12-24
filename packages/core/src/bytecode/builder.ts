@@ -391,6 +391,79 @@ export class BytecodeBuilder {
     return this;
   }
 
+  // ── 超级指令（Super-instructions） ──
+  // 将高频指令序列合并为单条指令，减少 switch 分发开销。
+
+  /** 超级指令：`acc = constants[k]; local[slot] = acc`（合并 LOAD_CONST_TO_ACC + STORE_ACC_TO_LOCAL）。 */
+  loadConstToAccAndStore(slot: number, constIndex: number): this {
+    this.emit(OP.LOAD_CONST_TO_ACC_AND_STORE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：`acc = local[a]; acc OP= local[b]; local[a] = acc`（合并 LOAD_LOCAL_TO_ACC + <OP>_TO_ACC_LOCAL + STORE_ACC_TO_LOCAL）。 */
+  addLocalToAccAndStore(slotA: number, slotB: number): this {
+    this.emit(OP.ADD_LOCAL_TO_ACC_AND_STORE);
+    this.emitOperand(slotA);
+    this.emitOperand(slotB);
+    return this;
+  }
+  subLocalToAccAndStore(slotA: number, slotB: number): this {
+    this.emit(OP.SUB_LOCAL_TO_ACC_AND_STORE);
+    this.emitOperand(slotA);
+    this.emitOperand(slotB);
+    return this;
+  }
+  mulLocalToAccAndStore(slotA: number, slotB: number): this {
+    this.emit(OP.MUL_LOCAL_TO_ACC_AND_STORE);
+    this.emitOperand(slotA);
+    this.emitOperand(slotB);
+    return this;
+  }
+  divLocalToAccAndStore(slotA: number, slotB: number): this {
+    this.emit(OP.DIV_LOCAL_TO_ACC_AND_STORE);
+    this.emitOperand(slotA);
+    this.emitOperand(slotB);
+    return this;
+  }
+  modLocalToAccAndStore(slotA: number, slotB: number): this {
+    this.emit(OP.MOD_LOCAL_TO_ACC_AND_STORE);
+    this.emitOperand(slotA);
+    this.emitOperand(slotB);
+    return this;
+  }
+  /** 超级指令：`acc = local[slot]; acc OP= constants[k]; local[slot] = acc`（合并 LOAD_LOCAL_TO_ACC + <OP>_TO_ACC_CONST + STORE_ACC_TO_LOCAL）。 */
+  addConstToAccAndStore(slot: number, constIndex: number): this {
+    this.emit(OP.ADD_CONST_TO_ACC_AND_STORE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  subConstToAccAndStore(slot: number, constIndex: number): this {
+    this.emit(OP.SUB_CONST_TO_ACC_AND_STORE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  mulConstToAccAndStore(slot: number, constIndex: number): this {
+    this.emit(OP.MUL_CONST_TO_ACC_AND_STORE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  divConstToAccAndStore(slot: number, constIndex: number): this {
+    this.emit(OP.DIV_CONST_TO_ACC_AND_STORE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  modConstToAccAndStore(slot: number, constIndex: number): this {
+    this.emit(OP.MOD_CONST_TO_ACC_AND_STORE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+
   /** 从栈顶对象读常量键属性并写入局部槽：`slot = stack[top].value[key]`（`get-property-const; store-local` 的融合形式）。 */
   getPropConstLocal(slot: number, constIndex: number): this {
     this.emit(OP.GET_PROPERTY_CONST_LOCAL);

@@ -348,10 +348,12 @@ function emitInstruction(
       builder.storeLocal(requireSlot(slotOf, instruction.binding));
       return;
     case "store-const-local":
-      // `slot = constant` 改为累加器序列：`acc = const; slot = acc`，
-      // 避免常量值经操作数栈，acc 由 V8 寄存器化。
-      builder.loadConstToAcc(builder.addConstant(instruction.value));
-      builder.storeAccToLocal(requireSlot(slotOf, instruction.binding));
+      // 窥孔优化：`slot = constant` 合并为单条超级指令 LOAD_CONST_TO_ACC_AND_STORE，
+      // 省去 LOAD_CONST_TO_ACC + STORE_ACC_TO_LOCAL 两次分发。
+      builder.loadConstToAccAndStore(
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.value),
+      );
       return;
     case "get-property-const-local":
       builder.getPropConstLocal(
@@ -505,49 +507,79 @@ function emitInstruction(
       );
       return;
     case "accum-local": {
-      // `first = first op second`：
-      // - 算术运算符（+ - * / %）改为累加器序列：
-      //   `acc = first; acc OP= second; first = acc`。
-      // - 位运算符保留旧融合指令，不动累加器。
+      // 窥孔优化：`first = first op second` 合并为单条超级指令
+      // *LocalToAccAndStore，省去 LOAD_LOCAL_TO_ACC + <OP>_TO_ACC_LOCAL +
+      // STORE_ACC_TO_LOCAL 三次分发。位运算符保留旧融合指令。
       const firstSlot = requireSlot(slotOf, instruction.first);
       const accLocalOp =
         ACCUM_TO_ACC_LOCAL_OPCODE[instruction.operator as ArithAccumOperator];
+      const secondSlot = requireSlot(slotOf, instruction.second);
       if (accLocalOp !== undefined) {
-        builder.loadLocalToAcc(firstSlot);
-        builder.emitAccToAccLocal(
-          accLocalOp,
-          requireSlot(slotOf, instruction.second),
-        );
-        builder.storeAccToLocal(firstSlot);
+        switch (accLocalOp) {
+          case OP.ADD_TO_ACC_LOCAL:
+            builder.addLocalToAccAndStore(firstSlot, secondSlot);
+            break;
+          case OP.SUB_TO_ACC_LOCAL:
+            builder.subLocalToAccAndStore(firstSlot, secondSlot);
+            break;
+          case OP.MUL_TO_ACC_LOCAL:
+            builder.mulLocalToAccAndStore(firstSlot, secondSlot);
+            break;
+          case OP.DIV_TO_ACC_LOCAL:
+            builder.divLocalToAccAndStore(firstSlot, secondSlot);
+            break;
+          case OP.MOD_TO_ACC_LOCAL:
+            builder.modLocalToAccAndStore(firstSlot, secondSlot);
+            break;
+          default:
+            builder.loadLocalToAcc(firstSlot);
+            builder.emitAccToAccLocal(accLocalOp, secondSlot);
+            builder.storeAccToLocal(firstSlot);
+        }
       } else {
         builder.accumLocals(
           ACCUM_OPCODE[instruction.operator],
           firstSlot,
-          requireSlot(slotOf, instruction.second),
+          secondSlot,
         );
       }
       return;
     }
     case "accum-const-local": {
-      // `slot = slot op constant`：
-      // - 算术运算符改为累加器序列：
-      //   `acc = slot; acc OP= const; slot = acc`。
-      // - 位运算符保留旧融合指令。
+      // 窥孔优化：`slot = slot op constant` 合并为单条超级指令
+      // *ConstToAccAndStore，省去 LOAD_LOCAL_TO_ACC + <OP>_TO_ACC_CONST +
+      // STORE_ACC_TO_LOCAL 三次分发。位运算符保留旧融合指令。
       const slot = requireSlot(slotOf, instruction.binding);
+      const constIndex = builder.addConstant(instruction.value);
       const accConstOp =
         ACCUM_TO_ACC_CONST_OPCODE[instruction.operator as ArithAccumOperator];
       if (accConstOp !== undefined) {
-        builder.loadLocalToAcc(slot);
-        builder.emitAccToAccConst(
-          accConstOp,
-          builder.addConstant(instruction.value),
-        );
-        builder.storeAccToLocal(slot);
+        switch (accConstOp) {
+          case OP.ADD_TO_ACC_CONST:
+            builder.addConstToAccAndStore(slot, constIndex);
+            break;
+          case OP.SUB_TO_ACC_CONST:
+            builder.subConstToAccAndStore(slot, constIndex);
+            break;
+          case OP.MUL_TO_ACC_CONST:
+            builder.mulConstToAccAndStore(slot, constIndex);
+            break;
+          case OP.DIV_TO_ACC_CONST:
+            builder.divConstToAccAndStore(slot, constIndex);
+            break;
+          case OP.MOD_TO_ACC_CONST:
+            builder.modConstToAccAndStore(slot, constIndex);
+            break;
+          default:
+            builder.loadLocalToAcc(slot);
+            builder.emitAccToAccConst(accConstOp, constIndex);
+            builder.storeAccToLocal(slot);
+        }
       } else {
         builder.accumLocals(
           ACCUM_CONST_OPCODE[instruction.operator],
           slot,
-          builder.addConstant(instruction.value),
+          constIndex,
         );
       }
       return;
