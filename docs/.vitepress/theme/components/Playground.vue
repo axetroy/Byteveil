@@ -94,6 +94,11 @@ const labels = computed(() =>
         diffTitle: "原生 vs VM 对比",
         diffNative: "原生执行",
         diffVm: "VM 执行",
+        diffInit: "运行时初始化",
+        diffExec: "执行",
+        diffRatio: "慢率（执行）",
+        diffTimingNote:
+          "慢率只按执行阶段计算；运行时初始化在真实接入时每个受保护模块只做一次，小示例若计入初始化，倍率会明显偏高。",
         diffTime: "耗时",
         diffLines: "行",
         diffMatch: "一致",
@@ -171,6 +176,11 @@ const labels = computed(() =>
         diffTitle: "Native vs VM Comparison",
         diffNative: "Native Execution",
         diffVm: "VM Execution",
+        diffInit: "Runtime init",
+        diffExec: "Execution",
+        diffRatio: "Slowdown (exec)",
+        diffTimingNote:
+          "Slowdown compares execution only; runtime init runs once per protected module in real use, so including it would inflate small examples.",
         diffTime: "Time",
         diffLines: "lines",
         diffMatch: "Match",
@@ -528,9 +538,11 @@ interface StackFrame {
 }
 
 const stackFrames = ref<StackFrame[]>([]);
-const nativeLogs = ref<string[]>([]);
 const nativeTime = ref(0);
 const vmTime = ref(0);
+const vmInitTime = ref(0);
+const vmExecTime = ref(0);
+const hasMeasured = ref(false);
 const bytecodeHex = ref("");
 const bytecodeDisasm = ref("");
 const sizeBreakdown = ref<SizePart[]>([]);
@@ -573,8 +585,43 @@ function formatValue(value: unknown): string {
   }
 }
 
+/** 一次执行中拆分出的两个 VM 阶段耗时（单次均值，单位 ms）。 */
+interface PhaseTimes {
+  initMs: number;
+  execMs: number;
+}
+
+interface MeasureResult extends PhaseTimes {
+  time: number;
+  logs: string[];
+}
+
+/** 右侧对比面板一次完整测量得到的计时数据；测量期间保留旧值，完成后一次性提交。 */
+interface CompareTiming {
+  nativeTime: number;
+  vmTime: number;
+  vmInitTime: number;
+  vmExecTime: number;
+  measureNativeRuns: number;
+  measureVmRuns: number;
+  hasMeasured: boolean;
+}
+
+/** 采样期间把日志写入局部数组，避免海量重复执行触发响应式更新。 */
+let captureLogs: string[] | null = null;
+
 function appendLog(prefix: string, args: unknown[]): void {
-  logs.value.push(prefix + args.map(formatValue).join(" "));
+  const sink = captureLogs ?? logs.value;
+  sink.push(prefix + args.map(formatValue).join(" "));
+}
+
+/** 仅在需要等待异步结果时才产生 Promise，避免同步代码被微任务开销污染计时。 */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as PromiseLike<unknown>).then === "function"
+  );
 }
 
 interface PlaygroundRuntimeGlobals {
@@ -583,7 +630,12 @@ interface PlaygroundRuntimeGlobals {
 }
 
 /** 在隔离的作用域里执行产物，并注入完整运行时与 console 收集器。 */
-async function execute(code: string, format: "iife" | "module"): Promise<void> {
+function execute(
+  code: string,
+  format: "iife" | "module",
+  quiet: boolean,
+  phases?: PhaseTimes,
+): void | Promise<void> {
   if (!createRuntimeFn) throw new Error(t.value.loadFailed);
   const sandboxConsole = {
     log: (...args: unknown[]) => appendLog("", args),
@@ -593,32 +645,58 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     error: (...args: unknown[]) => appendLog("[error] ", args),
   };
 
-  /** 包装 createRuntime，在 VM 调用边界记录调用栈帧（仅 Playground 演示用）。 */
-  // 必须把 options 原样传下去：产物靠它拿到宿主绑定桥接用的 globals 对象。
-  const tracedCreateRuntime = (
-    bytes: Uint8Array,
-    options?: Record<string, unknown>,
-  ) => {
+  // 采样阶段关闭调用栈追踪：它只是 Playground 的演示插桩，
+  // 每次 VM 调用额外推送两条响应式记录，会污染慢率测量。
+  const traceStack = !quiet;
+
+  /**
+   * 包装 createRuntime：把运行时初始化（解码/反序列化/建 Runtime）与
+   * 字节码解释执行（rt.call）分开计时，同时按需记录调用栈帧。
+   * 必须把 options 原样传下去：产物靠它拿到宿主绑定桥接用的 globals 对象。
+   */
+  const runtimeFactory: CreateRuntimeFn = (bytes, options) => {
+    const initStart = phases ? performance.now() : 0;
     const rt = createRuntimeFn!(bytes, options);
+    if (phases) phases.initMs += performance.now() - initStart;
     const originalCall = rt.call.bind(rt);
     rt.call = (id: number, args: unknown[], thisArg?: unknown) => {
-      const name = `f${id}`;
-      stackFrames.value.push({
-        id,
-        name,
-        args: args.slice(),
-        event: "enter",
-        time: Date.now(),
-      });
+      if (traceStack) {
+        stackFrames.value.push({
+          id,
+          name: `f${id}`,
+          args: args.slice(),
+          event: "enter",
+          time: Date.now(),
+        });
+      }
+      const execStart = phases ? performance.now() : 0;
       const ret = originalCall(id, args, thisArg);
-      stackFrames.value.push({
-        id,
-        name,
-        args: [],
-        event: "exit",
-        returnValue: ret,
-        time: Date.now(),
-      });
+      if (phases) {
+        // 异步函数要等 Promise 落定才算执行结束，否则 async 示例的耗时全被漏掉。
+        if (isThenable(ret)) {
+          return Promise.resolve(ret).then(
+            (value) => {
+              phases.execMs += performance.now() - execStart;
+              return value;
+            },
+            (err: unknown) => {
+              phases.execMs += performance.now() - execStart;
+              throw err;
+            },
+          );
+        }
+        phases.execMs += performance.now() - execStart;
+      }
+      if (traceStack) {
+        stackFrames.value.push({
+          id,
+          name: `f${id}`,
+          args: [],
+          event: "exit",
+          returnValue: ret,
+          time: Date.now(),
+        });
+      }
       return ret;
     };
     return rt;
@@ -629,6 +707,9 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     // 否则虚拟化函数内部的 console 会绕过沙箱收集器。
     const previousGlobalConsole = globalThis.console;
     (globalThis as any).console = sandboxConsole;
+    const restore = () => {
+      globalThis.console = previousGlobalConsole;
+    };
     try {
       // 支持产物中的顶层 await：将 IIFE 改为 async，并等待其完成。
       // 产物末尾是 `})();`，这里要把它当表达式求值，先去掉结尾分号——
@@ -639,11 +720,19 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
       const run = new Function(
         "createRuntime",
         "console",
-        "return (async () => { return await (" + asyncCode + "); })();",
+        "return (" + asyncCode + ");",
       );
-      await run(tracedCreateRuntime, sandboxConsole);
-    } finally {
-      globalThis.console = previousGlobalConsole;
+      const pending = run(runtimeFactory, sandboxConsole);
+      if (isThenable(pending)) {
+        return Promise.resolve(pending).then(restore, (err: unknown) => {
+          restore();
+          throw err;
+        });
+      }
+      restore();
+    } catch (err) {
+      restore();
+      throw err;
     }
     return;
   }
@@ -654,7 +743,7 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
   const previousRuntime = scope.__byteveilPlaygroundRuntime;
   const previousConsole = scope.__byteveilPlaygroundConsole;
   const previousGlobalConsole = globalThis.console;
-  scope.__byteveilPlaygroundRuntime = tracedCreateRuntime;
+  scope.__byteveilPlaygroundRuntime = runtimeFactory;
   scope.__byteveilPlaygroundConsole = sandboxConsole;
   (globalThis as any).console = sandboxConsole;
 
@@ -667,9 +756,7 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     { type: "text/javascript" },
   );
   const url = URL.createObjectURL(blob);
-  try {
-    await import(/* @vite-ignore */ url);
-  } finally {
+  const restore = () => {
     URL.revokeObjectURL(url);
     globalThis.console = previousGlobalConsole;
     if (previousRuntime === undefined) {
@@ -682,7 +769,11 @@ async function execute(code: string, format: "iife" | "module"): Promise<void> {
     } else {
       scope.__byteveilPlaygroundConsole = previousConsole;
     }
-  }
+  };
+  return import(/* @vite-ignore */ url).then(restore, (err: unknown) => {
+    restore();
+    throw err;
+  });
 }
 
 /** 编译源码为 IR，并反汇编为可读文本。失败时记录错误但不中断主流程。 */
@@ -792,8 +883,6 @@ function scheduleAutoRun(): void {
 async function run(): Promise<void> {
   if (!ready.value) return;
   busy.value = true;
-  error.value = "";
-  logs.value = [];
   diagnostics.value = [];
   copied.value = false;
   irText.value = "";
@@ -820,25 +909,16 @@ async function run(): Promise<void> {
     // 执行阶段单独容错：运行失败（例如 ESM 示例里相对 import 无法在 Blob 模块中解析）
     // 只记录错误，不清空或覆盖已经成功生成的产物。
     try {
-      // 执行虚拟化产物
-      const vmResult = await runVMExecution(result.code);
-
-      // 执行原生代码对比
-      const nativeResult = await runNativeExecution();
-
-      // 构建结构化 diff 数据
-      buildDiffData(nativeResult.logs, vmResult.logs);
-
-      // 恢复 VM logs 显示（P0 的 console 输出）
-      logs.value = vmResult.logs;
+      const { vmResult, nativeResult, timing } = await measureExecutions(
+        result.code,
+      );
+      // 整次测量结束后一次性替换右侧两块，运行中不出现「—」或指标卡闪烁。
+      applyCompareResult(nativeResult, vmResult, timing);
     } catch (err) {
       error.value =
         err instanceof Error ? (err.stack ?? err.message) : String(err);
       // 清掉可能残留的上次运行结果，让错误提示出现在运行输出栏。
-      logs.value = [];
-      nativeLogs.value = [];
-      vmOutput.value = "";
-      nativeOutput.value = "";
+      clearCompareResult();
     }
 
     // 配置变更后同步到 URL
@@ -848,6 +928,7 @@ async function run(): Promise<void> {
     const errMsg =
       err instanceof Error ? (err.stack ?? err.message) : String(err);
     error.value = errMsg;
+    clearCompareResult();
     output.value = `// 编译失败:\n// ${errMsg}`;
     // 自动切换到输出面板，让用户立即看到错误
     activeTab.value = "output";
@@ -882,19 +963,87 @@ async function compileProduct() {
   });
 }
 
-/** 执行虚拟化产物，返回执行时间和日志。 */
-async function runVMExecution(code: string) {
-  const vmStart = performance.now();
-  await execute(code, moduleBody.value ? "module" : outputFormat.value);
-  const vmEnd = performance.now();
-  vmTime.value = vmEnd - vmStart;
-  return { time: vmTime.value, logs: [...logs.value] };
+/**
+ * 计时采样参数。
+ * 浏览器可能把 performance.now() 降精度到 100µs 甚至 1ms，原生单次执行常读到 0；
+ * 因此两侧各自独立批量执行，让每侧累计耗时都远超时钟精度，再除以各自次数求单次均值。
+ */
+const MEASURE_TARGET_MS = 20;
+const MEASURE_NATIVE_BUDGET_MS = 120;
+const MEASURE_VM_BUDGET_MS = 500;
+const MEASURE_MAX_NATIVE_RUNS = 20_000;
+const MEASURE_MAX_VM_RUNS = 2_000;
+
+const measureNativeRuns = ref(1);
+const measureVmRuns = ref(1);
+
+/** 在指定日志接收器下执行回调，兼容同步与异步返回。 */
+function withCapture<T>(sink: string[] | null, fn: () => T): T {
+  const previous = captureLogs;
+  captureLogs = sink;
+  const restore = () => {
+    captureLogs = previous;
+  };
+  try {
+    const result = fn();
+    if (isThenable(result)) {
+      return result.then(
+        (value) => {
+          restore();
+          return value;
+        },
+        (err: unknown) => {
+          restore();
+          throw err;
+        },
+      ) as T;
+    }
+    restore();
+    return result;
+  } catch (err) {
+    restore();
+    throw err;
+  }
 }
 
-/** 执行原生代码对比，返回执行时间和日志。 */
-async function runNativeExecution() {
-  nativeLogs.value = [];
+/** 执行虚拟化产物；quiet 模式跳过响应式写入与调用栈插桩，专用于批量计时。 */
+function runVMExecution(
+  code: string,
+  format: "iife" | "module",
+  quiet: boolean,
+): MeasureResult | Promise<MeasureResult> {
+  const captured: string[] = [];
+  const phases: PhaseTimes = { initMs: 0, execMs: 0 };
+  // 每次执行都写局部缓冲；显示数据统一在测量完成后由 applyCompareResult 提交。
+  const vmStart = performance.now();
+  const makeResult = (time: number): MeasureResult => ({
+    time,
+    initMs: phases.initMs,
+    execMs: phases.execMs,
+    logs: [...captured],
+  });
+  return withCapture(captured, () => {
+    const pending = execute(code, format, quiet, phases);
+    if (isThenable(pending)) {
+      return pending.then(() => makeResult(performance.now() - vmStart));
+    }
+    return makeResult(performance.now() - vmStart);
+  });
+}
+
+/** 执行原生代码对比；仅含顶层 await 或模块语法时才走异步路径。 */
+function runNativeExecution(
+  quiet: boolean,
+): MeasureResult | Promise<MeasureResult> {
+  const captured: string[] = [];
+  const sink = captured;
   const nativeStart = performance.now();
+  const makeResult = (time: number): MeasureResult => ({
+    time,
+    initMs: 0,
+    execMs: 0,
+    logs: [...sink],
+  });
   try {
     // 只剥离独占一行的指令注释（与编译器 obfuscate.ts 的正则一致）。
     // 旧正则 `/\/\/\s*@virtualize\s*/g` 会把 `// @virtualize-file` 截成 `-file`，
@@ -904,16 +1053,13 @@ async function runNativeExecution() {
       "",
     );
     const nativeConsole = {
-      log: (...args: unknown[]) =>
-        nativeLogs.value.push(args.map(formatValue).join(" ")),
-      info: (...args: unknown[]) =>
-        nativeLogs.value.push(args.map(formatValue).join(" ")),
-      debug: (...args: unknown[]) =>
-        nativeLogs.value.push(args.map(formatValue).join(" ")),
+      log: (...args: unknown[]) => sink.push(args.map(formatValue).join(" ")),
+      info: (...args: unknown[]) => sink.push(args.map(formatValue).join(" ")),
+      debug: (...args: unknown[]) => sink.push(args.map(formatValue).join(" ")),
       warn: (...args: unknown[]) =>
-        nativeLogs.value.push("[warn] " + args.map(formatValue).join(" ")),
+        sink.push("[warn] " + args.map(formatValue).join(" ")),
       error: (...args: unknown[]) =>
-        nativeLogs.value.push("[error] " + args.map(formatValue).join(" ")),
+        sink.push("[error] " + args.map(formatValue).join(" ")),
     };
     if (/^\s*(?:import|export)\b/m.test(nativeSource)) {
       // 含 import/export 的模块不能交给 new Function，改用 Blob 模块执行。
@@ -930,38 +1076,204 @@ async function runNativeExecution() {
         { type: "text/javascript" },
       );
       const url = URL.createObjectURL(blob);
-      try {
-        await import(/* @vite-ignore */ url);
-      } finally {
-        URL.revokeObjectURL(url);
-        globalThis.console = previousGlobalConsole;
-        if (previousConsole === undefined) {
-          delete scope.__byteveilPlaygroundConsole;
-        } else {
-          scope.__byteveilPlaygroundConsole = previousConsole;
-        }
-      }
-    } else {
-      const runNative = new Function(
+      return import(/* @vite-ignore */ url).then(
+        () => {
+          URL.revokeObjectURL(url);
+          globalThis.console = previousGlobalConsole;
+          if (previousConsole === undefined) {
+            delete scope.__byteveilPlaygroundConsole;
+          } else {
+            scope.__byteveilPlaygroundConsole = previousConsole;
+          }
+          return makeResult(performance.now() - nativeStart);
+        },
+        (err: unknown) => {
+          URL.revokeObjectURL(url);
+          globalThis.console = previousGlobalConsole;
+          if (previousConsole === undefined) {
+            delete scope.__byteveilPlaygroundConsole;
+          } else {
+            scope.__byteveilPlaygroundConsole = previousConsole;
+          }
+          sink.push(
+            `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+          );
+          return makeResult(0);
+        },
+      );
+    }
+    // 同步编译优先：避免 async 包装给极短原生代码引入额外的 Promise 微任务开销。
+    // 源码含顶层 await 时同步构造会抛 SyntaxError，再回退到 async 包装。
+    let runNative: (console: typeof nativeConsole) => unknown;
+    try {
+      runNative = new Function("console", nativeSource) as typeof runNative;
+    } catch {
+      runNative = new Function(
         "console",
         "return (async () => { " + nativeSource + " })();",
-      );
-      await runNative(nativeConsole);
+      ) as typeof runNative;
     }
-    const nativeEnd = performance.now();
-    nativeTime.value = nativeEnd - nativeStart;
+    const pending = runNative(nativeConsole);
+    const finish = () => makeResult(performance.now() - nativeStart);
+    if (isThenable(pending)) return Promise.resolve(pending).then(finish);
+    return finish();
   } catch (err) {
-    nativeLogs.value.push(
+    sink.push(
       `Error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
     );
+    return makeResult(0);
   }
-  return { time: nativeTime.value, logs: [...nativeLogs.value] };
 }
 
-/** 把原生日志与 VM 日志分别写入右侧对比面板。 */
-function buildDiffData(nativeLogs: string[], vmLogs: string[]) {
-  nativeOutput.value = nativeLogs.join("\n");
-  vmOutput.value = vmLogs.join("\n");
+/**
+ * 单侧自适应批量计时：整批只取一次起止时间，避免逐次取整放大误差。
+ * 先用递增的小批量探测单次耗时，再按目标时长与上限确定最终批次数。
+ */
+async function measureSide(
+  runOnce: (quiet: boolean) => MeasureResult | Promise<MeasureResult>,
+  targetMs: number,
+  budgetMs: number,
+  maxRuns: number,
+): Promise<{
+  runs: number;
+  totalMs: number;
+  initMs: number;
+  execMs: number;
+  result: MeasureResult;
+}> {
+  let unitMs = 0;
+  let probe = 1;
+  while (probe <= maxRuns) {
+    const start = performance.now();
+    for (let i = 0; i < probe; i++) {
+      const r = runOnce(true);
+      if (isThenable(r)) await r;
+    }
+    const elapsed = performance.now() - start;
+    if (elapsed > 0) {
+      unitMs = elapsed / probe;
+      break;
+    }
+    probe = Math.min(maxRuns, probe * 8);
+  }
+  if (unitMs <= 0) {
+    const r = runOnce(true);
+    const last = isThenable(r) ? await r : r;
+    return {
+      runs: 0,
+      totalMs: 0,
+      initMs: last.initMs,
+      execMs: last.execMs,
+      result: last,
+    };
+  }
+  const byTarget = Math.ceil(targetMs / unitMs);
+  const byBudget = Math.floor(budgetMs / unitMs);
+  const runs = Math.min(maxRuns, Math.max(1, Math.min(byTarget, byBudget)));
+  const start = performance.now();
+  let last: MeasureResult = { time: 0, initMs: 0, execMs: 0, logs: [] };
+  let initTotal = 0;
+  let execTotal = 0;
+  for (let i = 0; i < runs; i++) {
+    const r = runOnce(true);
+    last = isThenable(r) ? await r : r;
+    initTotal += last.initMs;
+    execTotal += last.execMs;
+  }
+  return {
+    runs,
+    totalMs: performance.now() - start,
+    initMs: initTotal / runs,
+    execMs: execTotal / runs,
+    result: last,
+  };
+}
+
+/**
+ * 分别测量 VM 与原生代码：各自选择足够大的批次数，使两侧耗时都可精确测量。
+ * VM 侧额外拆出运行时初始化与字节码执行两项，慢率只按执行阶段计算，
+ * 避免一次性初始化成本把小示例的倍率放大到几百倍。
+ */
+async function measureExecutions(code: string) {
+  const format = moduleBody.value ? "module" : outputFormat.value;
+  // 首轮非采样执行：用于错误检测与保留最终的日志/调用栈展示。
+  const vmFirst = await runVMExecution(code, format, false);
+  const nativeFirst = await runNativeExecution(false);
+  const nativeFailed = nativeFirst.logs.some((line) =>
+    line.startsWith("Error:"),
+  );
+
+  if (nativeFailed) {
+    return {
+      vmResult: vmFirst,
+      nativeResult: nativeFirst,
+      timing: {
+        nativeTime: 0,
+        vmTime: vmFirst.time,
+        vmInitTime: vmFirst.initMs,
+        vmExecTime: vmFirst.execMs,
+        measureNativeRuns: 1,
+        measureVmRuns: 1,
+        hasMeasured: true,
+      },
+    };
+  }
+
+  const vmSide = await measureSide(
+    (quiet) => runVMExecution(code, format, quiet),
+    MEASURE_TARGET_MS,
+    MEASURE_VM_BUDGET_MS,
+    MEASURE_MAX_VM_RUNS,
+  );
+  const nativeSide = await measureSide(
+    (quiet) => runNativeExecution(quiet),
+    MEASURE_TARGET_MS,
+    MEASURE_NATIVE_BUDGET_MS,
+    MEASURE_MAX_NATIVE_RUNS,
+  );
+
+  return {
+    vmResult: vmFirst,
+    nativeResult: nativeFirst,
+    timing: {
+      nativeTime:
+        nativeSide.runs > 0 ? nativeSide.totalMs / nativeSide.runs : 0,
+      vmTime: vmSide.runs > 0 ? vmSide.totalMs / vmSide.runs : 0,
+      vmInitTime: vmSide.initMs,
+      vmExecTime: vmSide.execMs,
+      measureNativeRuns: nativeSide.runs,
+      measureVmRuns: vmSide.runs,
+      hasMeasured: nativeSide.runs > 0 && vmSide.runs > 0,
+    },
+  };
+}
+
+/** 一次性提交整次测量结果，避免采样期间反复清空或改写右侧面板。 */
+function applyCompareResult(
+  nativeResult: MeasureResult,
+  vmResult: MeasureResult,
+  timing: CompareTiming,
+): void {
+  nativeOutput.value = nativeResult.logs.join("\n");
+  vmOutput.value = vmResult.logs.join("\n");
+  nativeTime.value = timing.nativeTime;
+  vmTime.value = timing.vmTime;
+  vmInitTime.value = timing.vmInitTime;
+  vmExecTime.value = timing.vmExecTime;
+  measureNativeRuns.value = timing.measureNativeRuns;
+  measureVmRuns.value = timing.measureVmRuns;
+  hasMeasured.value = timing.hasMeasured;
+  // 下方运行输出栏同步替换，同样不出现先清空再填充的中间态。
+  logs.value = vmResult.logs;
+  error.value = "";
+}
+
+/** 出错时清空对比面板，让错误信息出现在输出栏。 */
+function clearCompareResult(): void {
+  nativeOutput.value = "";
+  vmOutput.value = "";
+  logs.value = [];
+  hasMeasured.value = false;
 }
 
 /** 生成字节码十六进制和反汇编显示。
@@ -1043,11 +1355,46 @@ const sizeRatio = computed(() => {
   return outputSize.value / displayedSourceSize.value;
 });
 
-/** VM 执行耗时相对于原生耗时的倍数。 */
-const timeRatio = computed(() => {
-  if (!vmTime.value || !nativeTime.value) return 0;
-  return vmTime.value / nativeTime.value;
-});
+/** 仅按执行阶段计算的慢率；原生耗时或 VM 执行耗时不可测时返回 null。 */
+const execTimeRatio = computed(() =>
+  vmExecTime.value > 0 && nativeTime.value > 0
+    ? vmExecTime.value / nativeTime.value
+    : null,
+);
+
+/**
+ * 格式化单次耗时：按 ns / µs / ms 自适应，避免极短代码显示成 0.00 ms 或 0.0 µs。
+ * 批量计时后单次均值可以低于时钟分辨率，用更小单位保住有效数字。
+ */
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms)) return "—";
+  if (ms <= 0) return "< 1 ns";
+  if (ms < 0.0001) return `${(ms * 1e6).toFixed(0)} ns`;
+  if (ms < 1) return `${(ms * 1000).toFixed(ms < 0.01 ? 2 : 1)} µs`;
+  if (ms < 100) return `${ms.toFixed(2)} ms`;
+  return `${ms.toFixed(1)} ms`;
+}
+
+/** 格式化慢率：无有效比值时显示破折号，不展示误导性的 0×。 */
+function formatRatio(ratio: number | null): string {
+  if (ratio === null || !Number.isFinite(ratio)) return "—";
+  if (ratio < 1) return `${ratio.toFixed(2)}×`;
+  if (ratio < 10) return `${ratio.toFixed(1)}×`;
+  return `${Math.round(ratio)}×`;
+}
+
+const measureHint = computed(() =>
+  isZh.value
+    ? `原生 ${measureNativeRuns.value.toLocaleString()} 次 / VM ${measureVmRuns.value.toLocaleString()} 次自适应批量平均，消除时钟分辨率误差`
+    : `Adaptive batch average: native ${measureNativeRuns.value.toLocaleString()} runs / VM ${measureVmRuns.value.toLocaleString()} runs, beating timer resolution`,
+);
+
+/** VM 面板的总耗时提示：把两项之和与总耗时一起说明。 */
+const vmMeasureHint = computed(() =>
+  isZh.value
+    ? `单次总耗时 ${formatDuration(vmTime.value)}（初始化 + 执行）；${measureHint.value}`
+    : `Total per run ${formatDuration(vmTime.value)} (init + execution); ${measureHint.value}`,
+);
 
 async function copyOutput(): Promise<void> {
   let text: string;
@@ -1127,7 +1474,6 @@ function reset(): void {
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
-  nativeLogs.value = [];
   error.value = "";
   copied.value = false;
   stackFrames.value = [];
@@ -1136,6 +1482,9 @@ function reset(): void {
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
+  vmInitTime.value = 0;
+  vmExecTime.value = 0;
+  hasMeasured.value = false;
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
@@ -1159,7 +1508,6 @@ function loadExample(name: string): void {
   compiledSourceSize.value = 0;
   logs.value = [];
   diagnostics.value = [];
-  nativeLogs.value = [];
   error.value = "";
   copied.value = false;
   stackFrames.value = [];
@@ -1168,6 +1516,9 @@ function loadExample(name: string): void {
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
+  vmInitTime.value = 0;
+  vmExecTime.value = 0;
+  hasMeasured.value = false;
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
@@ -1521,7 +1872,9 @@ onMounted(() => {
         <section class="bv-pg-pane bv-pg-pane-native">
           <header>
             {{ t.diffNative }}
-            <span class="bv-pg-times">{{ nativeTime.toFixed(2) }} ms</span>
+            <span class="bv-pg-times" :title="measureHint">{{
+              hasMeasured ? formatDuration(nativeTime) : "—"
+            }}</span>
           </header>
           <pre
             class="bv-pg-code bv-pg-console"
@@ -1534,10 +1887,27 @@ onMounted(() => {
         <section class="bv-pg-pane bv-pg-pane-vm">
           <header>
             {{ t.diffVm }}
-            <span class="bv-pg-times"
-              >{{ vmTime.toFixed(2) }} ms ({{ timeRatio.toFixed(2) }})×</span
-            >
+            <span class="bv-pg-times" :title="vmMeasureHint">{{
+              hasMeasured ? formatDuration(vmTime) : "—"
+            }}</span>
           </header>
+          <div v-if="hasMeasured" class="bv-pg-metrics">
+            <div class="bv-pg-metric">
+              <span>{{ t.diffInit }}</span>
+              <strong>{{ formatDuration(vmInitTime) }}</strong>
+            </div>
+            <div class="bv-pg-metric">
+              <span>{{ t.diffExec }}</span>
+              <strong>{{ formatDuration(vmExecTime) }}</strong>
+            </div>
+            <div class="bv-pg-metric is-ratio">
+              <span>{{ t.diffRatio }}</span>
+              <strong>{{ formatRatio(execTimeRatio) }}</strong>
+            </div>
+          </div>
+          <p v-if="hasMeasured" class="bv-pg-metrics-note">
+            {{ t.diffTimingNote }}
+          </p>
           <pre
             class="bv-pg-code bv-pg-console"
           ><code v-if="vmOutput">{{ vmOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
@@ -1638,6 +2008,57 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+.bv-pg-times {
+  white-space: nowrap;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--vp-c-text-2);
+}
+
+/* VM 耗时拆分为「运行时初始化 / 执行」两项，慢率只按执行阶段算。 */
+.bv-pg-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.bv-pg-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 88px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background: var(--vp-c-bg-soft);
+}
+
+.bv-pg-metric span {
+  color: var(--vp-c-text-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.bv-pg-metric strong {
+  color: var(--vp-c-text-1);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bv-pg-metric.is-ratio strong {
+  color: var(--vp-c-brand-1);
+}
+
+.bv-pg-metrics-note {
+  margin: 6px 12px 4px;
+  color: var(--vp-c-text-3);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .bv-pg-tabs {
