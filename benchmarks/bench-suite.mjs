@@ -387,6 +387,153 @@ const scenarios = [
     fn: "classPrivate",
     args: [30],
   },
+  // 位运算：& | ^ >> >>> ~，覆盖数值栈在纯整数负载下的表现。
+  {
+    name: "bitwise-ops",
+    src: `function bitwiseOps(n) {
+  let r = 0;
+  for (let i = 0; i < n; i++) {
+    r = ((r & i) | (i ^ 1)) >>> 1;
+    r = r ^ (i & 3);
+  }
+  return r;
+}`,
+    fn: "bitwiseOps",
+    args: [500],
+  },
+  // 指数运算符 **
+  {
+    name: "exponentiation",
+    src: `function exponentiation(n) {
+  let r = 1;
+  for (let i = 0; i < n; i++) {
+    r = 2 ** i;
+  }
+  return r;
+}`,
+    fn: "exponentiation",
+    args: [20],
+  },
+  // 默认参数
+  {
+    name: "default-params",
+    src: `function defaultParams(a, b = 10, c = 20) {
+  return a + b + c;
+}`,
+    fn: "defaultParams",
+    args: [5],
+  },
+  // rest 参数
+  {
+    name: "rest-params",
+    src: `function restParams(...args) {
+  let s = 0;
+  for (let i = 0; i < args.length; i++) s += args[i];
+  return s;
+}`,
+    fn: "restParams",
+    args: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+  },
+  // 解构参数（对象 + 数组解构）
+  {
+    name: "destructuring-param",
+    src: `function destructuringParam({a, b}, [c, d]) {
+  return a + b + c + d;
+}`,
+    fn: "destructuringParam",
+    args: [{ a: 1, b: 2 }, [3, 4]],
+  },
+  // 箭头函数（闭包捕获）
+  {
+    name: "arrow-fn",
+    src: `function arrowFn(n) {
+  const f = (x) => x * 2;
+  let s = 0;
+  for (let i = 0; i < n; i++) s += f(i);
+  return s;
+}`,
+    fn: "arrowFn",
+    args: [500],
+  },
+  // BigInt 运算
+  {
+    name: "bigint-ops",
+    src: `function bigintOps(n) {
+  let r = 0n;
+  for (let i = 0n; i < BigInt(n); i++) {
+    r += i;
+  }
+  return Number(r);
+}`,
+    fn: "bigintOps",
+    args: [100],
+  },
+  // 对象展开 {...}
+  {
+    name: "object-spread",
+    src: `function objectSpread(n) {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const obj = { ...{ a: i, b: i + 1 } };
+    s += obj.a + obj.b;
+  }
+  return s;
+}`,
+    fn: "objectSpread",
+    args: [500],
+  },
+  // 数组展开 [...]
+  {
+    name: "array-spread",
+    src: `function arraySpread(n) {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const arr = [...[i, i + 1, i + 2]];
+    s += arr[0] + arr[1] + arr[2];
+  }
+  return s;
+}`,
+    fn: "arraySpread",
+    args: [500],
+  },
+  // using 显式资源管理
+  {
+    name: "using-resource",
+    src: `function usingResource(n) {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    using res = { [Symbol.dispose]() {} };
+    s += i;
+  }
+  return s;
+}`,
+    fn: "usingResource",
+    args: [500],
+  },
+  // arguments 对象
+  {
+    name: "arguments-obj",
+    src: `function argumentsObj() {
+  let s = 0;
+  for (let i = 0; i < arguments.length; i++) s += arguments[i];
+  return s;
+}`,
+    fn: "argumentsObj",
+    args: [1, 2, 3, 4, 5],
+  },
+  // 空值合并 ??
+  {
+    name: "nullish-coalescing",
+    src: `function nullishCoalescing(a, b) {
+  let s = 0;
+  for (let i = 0; i < 100; i++) {
+    s += (a ?? b);
+  }
+  return s;
+}`,
+    fn: "nullishCoalescing",
+    args: [null, 42],
+  },
 ];
 
 /** 预热迭代（不计时），让 JIT 与 GC 进入稳态。 */
