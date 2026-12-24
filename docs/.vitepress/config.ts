@@ -78,6 +78,7 @@ const englishThemeConfig = {
     },
     { text: "Playground", link: "/en/playground" },
     { text: "Syntax", link: "/en/guide/supported-syntax" },
+    { text: "Benchmark", link: "/en/guide/benchmark" },
   ],
   sidebar: {
     "/en/guide/": [
@@ -92,6 +93,7 @@ const englishThemeConfig = {
           { text: "Glossary", link: "/en/guide/glossary" },
           { text: "FAQ", link: "/en/guide/faq" },
           { text: "Architecture", link: "/en/guide/architecture" },
+          { text: "Benchmark", link: "/en/guide/benchmark" },
         ],
       },
     ],
@@ -162,6 +164,7 @@ export default defineConfig({
       },
       { text: "Playground", link: "/playground" },
       { text: "语法支持", link: "/guide/supported-syntax" },
+      { text: "性能基准", link: "/guide/benchmark" },
     ],
     sidebar: {
       "/guide/": [
@@ -176,6 +179,7 @@ export default defineConfig({
             { text: "名词解释", link: "/guide/glossary" },
             { text: "常见问题（FAQ）", link: "/guide/faq" },
             { text: "架构概览", link: "/guide/architecture" },
+            { text: "性能基准", link: "/guide/benchmark" },
           ],
         },
       ],
