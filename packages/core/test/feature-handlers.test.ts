@@ -174,6 +174,17 @@ describe("methodsFeatureHandlers", () => {
     ).toBe(true);
   });
 
+  it("313：MAKE_NAMED_METHOD 读取未初始化键绑定时抛 ReferenceError", () => {
+    const frame = makeFrame({
+      environment: [
+        { value: "x", initialized: false },
+      ] as unknown as VMFrame["environment"],
+    });
+    expect(() => methodsFeatureHandlers[313]!(makeCtx(frame))).toThrow(
+      ReferenceError,
+    );
+  });
+
   it("100：MAKE_ACCESSOR 支持普通与动态 home", () => {
     const calls: unknown[][] = [];
     const dynamicMarker = {};

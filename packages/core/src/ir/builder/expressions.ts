@@ -1607,16 +1607,6 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         return;
       }
     }
-    if (!args.some((arg) => asNode(arg)?.type === "SpreadElement")) {
-      // 无展开：先按序求值，再一次性构造数组，避免临时槽与裸数组收尾。
-      for (const arg of args) {
-        const node = asNode(arg);
-        if (node) this.compileExpression(node);
-        else this.emit({ op: "push-undefined" });
-      }
-      this.emit({ op: "make-array", count: args.length });
-      return;
-    }
     const arr = this.newTemp();
     // 内部构建期用裸数组（原型链截断）：逐元素写入直接下标赋值即可，
     // 不会触发原型链上的数字 setter / 只读属性；完成后恢复为普通数组。
