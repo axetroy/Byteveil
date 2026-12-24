@@ -60,6 +60,30 @@ jobs:
             pnpm run test:fuzz --seed "$seed" --iterations 1000
           done
 
+      # 基准测试：仅在 main 分支 push 时运行，结果写入 benchmarks/history.json
+      # 供文档站点渲染性能趋势图表。
+      - name: Benchmark & update history
+        if: github.ref == 'refs/heads/main'
+        run: |
+          pnpm run build
+          pnpm run bench:save-baseline
+          node scripts/bench-history.mjs
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+
+      - name: Commit benchmark history
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add benchmarks/history.json benchmarks/baseline.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore(bench): update benchmark history"
+            git push
+          fi
+
   test262:
     name: Test262 (no-regression gate)
     needs: [test]
