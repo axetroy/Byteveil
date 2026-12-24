@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { compile, createRuntime, serialize } from "@byteveil/core";
+
 import { methodsFeatureHandlers } from "../src/runtime/vm/features/methods/handlers.js";
 import {
   resourceHandlers,
@@ -281,6 +283,29 @@ describe("methodsFeatureHandlers", () => {
     push(frame3, target3, 42);
     methodsFeatureHandlers[33]!(makeCtx(frame3));
     expect(Object.getPrototypeOf(target3)).toBe(Object.prototype);
+  });
+});
+
+describe("运行时合并分发表", () => {
+  it("自定义 featureHandlers 可覆盖特性 Opcode 并收到统一上下文", () => {
+    const { module } = compile(
+      `function f() { using x = { [Symbol.dispose]() {} }; return 7; }`,
+      { functionName: "f", sourceType: "script" },
+    );
+    let seen = 0;
+    let sawReader = false;
+    const rt = createRuntime(serialize(module), {
+      featureHandlers: {
+        130: (ctx) => {
+          seen++;
+          sawReader = typeof ctx.reader.readOperand === "function";
+          resourceHandlers[130]!(ctx);
+        },
+      },
+    });
+    expect(rt.call(0, [], undefined)).toBe(7);
+    expect(seen).toBe(1);
+    expect(sawReader).toBe(true);
   });
 });
 

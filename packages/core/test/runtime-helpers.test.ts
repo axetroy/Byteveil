@@ -370,6 +370,17 @@ describe("toNumeric", () => {
     ).toBe(3n);
   });
 
+  it("Symbol.toPrimitive 不可调用时抛 TypeError（GetMethod 语义）", () => {
+    expect(() =>
+      toNumeric({
+        [Symbol.toPrimitive]: 1,
+        valueOf() {
+          return 5;
+        },
+      }),
+    ).toThrow("Symbol.toPrimitive is not a function");
+  });
+
   it("Symbol.toPrimitive 返回对象时抛 TypeError", () => {
     expect(() =>
       toNumeric({

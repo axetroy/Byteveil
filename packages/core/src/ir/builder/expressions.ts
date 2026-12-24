@@ -1598,6 +1598,25 @@ export abstract class ExpressionBuilder extends PatternBuilder {
 
   /** 把参数列表编译为一个数组（栈顶），支持其中含 SpreadElement。 */
   compileArgumentArray(args: unknown[]): void {
+    if (args.length === 1) {
+      const only = asNode(args[0]);
+      if (only?.type === "SpreadElement") {
+        // 单个展开直接交给宿主原生展开，结果就是普通数组，无需裸数组收尾。
+        this.compileExpression(asNode(field(only, "argument"))!);
+        this.emit({ op: "spread-to-array" });
+        return;
+      }
+    }
+    if (!args.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+      // 无展开：先按序求值，再一次性构造数组，避免临时槽与裸数组收尾。
+      for (const arg of args) {
+        const node = asNode(arg);
+        if (node) this.compileExpression(node);
+        else this.emit({ op: "push-undefined" });
+      }
+      this.emit({ op: "make-array", count: args.length });
+      return;
+    }
     const arr = this.newTemp();
     // 内部构建期用裸数组（原型链截断）：逐元素写入直接下标赋值即可，
     // 不会触发原型链上的数字 setter / 只读属性；完成后恢复为普通数组。
@@ -1606,37 +1625,11 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     for (const arg of args) {
       const node = asNode(arg);
       if (node?.type === "SpreadElement") {
-        // 用与 for-of 相同的快速迭代路径展开：ITERATOR_OPEN 在内建数组上压入
-        // 内部快速迭代器，ITERATOR_NEXT 直接按下标取值并一次给出 value / done，
-        // 省掉逐元素 next() 调用、结果对象分配与两次属性读取。
+        // 原生展开到普通数组后直接追加到裸目标；一次指令完成整个展开，
+        // 消除逐元素字节码循环与迭代器协议反射开销。
+        this.emit({ op: "load-local", binding: arr });
         this.compileExpression(asNode(field(node, "argument"))!);
-        const iterTemp = this.newTemp();
-        const nextTemp = this.newTemp();
-        this.emit({ op: "iterator-open" });
-        this.emit({ op: "store-local", binding: iterTemp });
-        // GetIterator 只读取一次 next；后续迭代复用该引用（规范语义）。
-        this.emit({ op: "load-local", binding: iterTemp });
-        this.emit({ op: "push-const", value: "next" });
-        this.emit({ op: "get-property" });
-        this.emit({ op: "store-local", binding: nextTemp });
-        const loopBlock = this.newBlock();
-        const endBlock = this.newBlock();
-        this.terminate({ op: "jump", target: loopBlock.id });
-        // 每次迭代只执行 SPREAD_NEXT 与一条条件跳转：未完成时元素已在指令内
-        // 按 CreateDataProperty 追加到目标数组，只压入 done 布尔值。
-        this.start(loopBlock.id);
-        this.emit({
-          op: "spread-next",
-          iterator: iterTemp,
-          next: nextTemp,
-          target: arr,
-        });
-        this.terminate({
-          op: "branch",
-          then: endBlock.id,
-          else: loopBlock.id,
-        });
-        this.start(endBlock.id);
+        this.emit({ op: "spread-append" });
       } else {
         this.emit({ op: "load-local", binding: arr });
         if (node) this.compileExpression(node);
@@ -1988,6 +1981,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         }
         const valueNode = asNode(field(p, "value"));
         const isMethod = field(p, "method") === true;
+        let methodNamed = false;
         if (valueNode && isMethod && valueNode.type === "FunctionExpression") {
           const fnId = this.compileFunctionExpression(valueNode);
           if (functionContainsSuper(valueNode as FunctionLikeNode)) {
@@ -1995,13 +1989,22 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           } else {
             this.emit({ op: "push-undefined" });
           }
-          this.emit({ op: "make-method", function: fnId });
+          if (computed) {
+            this.emit({
+              op: "make-method",
+              function: fnId,
+              nameKey: keyBinding!,
+            });
+            methodNamed = true;
+          } else {
+            this.emit({ op: "make-method", function: fnId });
+          }
         } else if (valueNode) {
           this.compileExpression(valueNode);
         } else {
           this.emit({ op: "push-undefined" });
         }
-        if (valueNode && isAnonymousFunctionLike(valueNode)) {
+        if (valueNode && isAnonymousFunctionLike(valueNode) && !methodNamed) {
           if (computed) {
             this.emitSetFunctionNameFromKey(keyBinding!);
           } else {
@@ -2117,13 +2120,15 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         }
         const valueNode = asNode(field(prop, "value"));
         const isMethod = field(prop, "method") === true;
+        const isComputed = field(prop, "computed") === true;
         const forceDefine =
           staticKeyName !== undefined &&
           staticKeyName !== "__proto__" &&
           accessorKeys.has(staticKeyName);
-        if (field(prop, "computed") === true || forceDefine) {
+        if (isComputed || forceDefine) {
           // 计算属性：用 Object.defineProperty 创建自有属性，避免触发 __proto__ 设置器等。
           // 先编译值并存入临时槽。
+          let methodNamed = false;
           if (
             valueNode &&
             isMethod &&
@@ -2139,13 +2144,17 @@ export abstract class ExpressionBuilder extends PatternBuilder {
               // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
               this.emit({ op: "push-undefined" });
             }
-            // 方法简写始终创建非构造器句柄（无自有 prototype）；
-            // 是否为它获取动态 home 取决于是否使用 super。
-            this.emit({ op: "make-method", function: fnId });
+            // 计算键方法创建时直接带最终名称，非计算键保留原有改名路径。
+            if (isComputed) {
+              this.emit({ op: "make-method", function: fnId, nameKey: key });
+              methodNamed = true;
+            } else {
+              this.emit({ op: "make-method", function: fnId });
+            }
           } else if (valueNode) {
             this.compileExpression(valueNode);
           }
-          if (valueNode && isAnonymousFunctionLike(valueNode)) {
+          if (valueNode && isAnonymousFunctionLike(valueNode) && !methodNamed) {
             this.emitSetFunctionNameFromKey(key);
           }
           // 先收起值，再按 [obj, key, value] 顺序压栈交给专用指令，

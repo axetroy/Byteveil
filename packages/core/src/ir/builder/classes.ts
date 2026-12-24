@@ -157,17 +157,28 @@ export abstract class ClassBuilder extends ExpressionBuilder {
 
     // 4. 实例方法：home = superProto，挂到原型上。
     for (const method of info.methods) {
+      const computedKey =
+        method.computedIndex !== undefined
+          ? info.computedKeys[method.computedIndex]!.binding
+          : undefined;
       this.emitDefineClassMethod(
         protoTemp,
         () => this.emitKeyName(info, method.name, method.computedIndex),
         () => {
           this.emit({ op: "load-local", binding: superProtoTemp });
-          this.emit({ op: "make-method", function: method.id });
+          if (computedKey !== undefined) {
+            this.emit({
+              op: "make-method",
+              function: method.id,
+              nameKey: computedKey,
+            });
+          } else {
+            this.emit({ op: "make-method", function: method.id });
+          }
           // 方法句柄品牌：实例方法取声明类原型，用于私有品牌检查。
           this.emit({ op: "load-local", binding: protoTemp });
           this.emit({ op: "set-handle-brand" });
         },
-        method.computedIndex !== undefined,
       );
     }
 
@@ -283,17 +294,28 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     const staticHomeTemp = this.newTemp();
     this.emit({ op: "store-local", binding: staticHomeTemp });
     for (const method of info.staticMethods) {
+      const computedKey =
+        method.computedIndex !== undefined
+          ? info.computedKeys[method.computedIndex]!.binding
+          : undefined;
       this.emitDefineClassMethod(
         classTemp,
         () => this.emitKeyName(info, method.name, method.computedIndex),
         () => {
           this.emit({ op: "load-local", binding: staticHomeTemp });
-          this.emit({ op: "make-method", function: method.id });
+          if (computedKey !== undefined) {
+            this.emit({
+              op: "make-method",
+              function: method.id,
+              nameKey: computedKey,
+            });
+          } else {
+            this.emit({ op: "make-method", function: method.id });
+          }
           // 静态方法品牌为类句柄。
           this.emit({ op: "load-local", binding: classTemp });
           this.emit({ op: "set-handle-brand" });
         },
-        method.computedIndex !== undefined,
       );
     }
 
@@ -421,15 +443,12 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     target: BindingId,
     emitKey: () => void,
     emitValue: () => void,
-    inferName = false,
   ): void {
     emitKey();
     const keyTemp = this.newTemp();
     this.emit({ op: "store-local", binding: keyTemp });
 
     emitValue();
-    // 计算方法名的类方法：按运行时键推导 name（Symbol 键需要运行时描述）。
-    if (inferName) this.emitSetFunctionNameFromKey(keyTemp);
     const valueTemp = this.newTemp();
     this.emit({ op: "store-local", binding: valueTemp });
 
@@ -484,10 +503,22 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     this.emit({ op: "store-local", binding: desc });
     this.emit({ op: "load-local", binding: desc });
     this.emit({ op: "push-const", value: kind });
+    let accessorNamed = false;
     if (home !== undefined) {
       // 访问器需要 home（父原型/父类）以支持 super。
       this.emit({ op: "load-local", binding: home });
-      this.emit({ op: "make-accessor", function: fnId });
+      if (keyBinding !== undefined) {
+        // 计算键访问器创建时直接带 `get `/`set ` 名称。
+        this.emit({
+          op: "make-method",
+          function: fnId,
+          nameKey: keyBinding,
+          namePrefix: kind,
+        });
+        accessorNamed = true;
+      } else {
+        this.emit({ op: "make-accessor", function: fnId });
+      }
     } else {
       this.emit({ op: "make-closure", function: fnId });
     }
@@ -496,8 +527,8 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       this.emit({ op: "load-local", binding: brandBinding });
       this.emit({ op: "set-handle-brand" });
     }
-    // 计算键的访问器：按运行时键推导 `get `/`set ` 名称。
-    if (keyBinding !== undefined) {
+    // 非命名创建路径按运行时键推导 `get `/`set ` 名称。
+    if (keyBinding !== undefined && !accessorNamed) {
       this.emitSetFunctionNameFromKey(keyBinding, kind);
     }
     this.emit({ op: "set-property" });

@@ -8,6 +8,7 @@
 import type { BytecodeReader } from "../../bytecode/reader.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
+import type { Runtime } from "./runtime.js";
 
 /** VM 动态值：栈 / 局部 / this / 参数等。解释器本质是动态类型。 */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -145,12 +146,13 @@ export interface RuntimeApi extends RuntimeLike {
   privMap(pid: number): WeakMap<object, Record<number, PrivateSlot>>;
   /** 静态私有字段槽。 */
   privStatic: Value[];
-  /** 创建方法句柄（带 home，供 super 解析）。 */
+  /** 创建方法句柄（带 home，供 super 解析）；可带最终名称，免去后续改名。 */
   makeMethod(
     fid: number,
     env: EnvironmentRecord | undefined,
     home?: object,
     brand?: Value,
+    nameOverride?: string,
   ): FunctionHandle;
   /** 创建函数句柄。 */
   makeFunction(
@@ -165,11 +167,13 @@ export interface RuntimeApi extends RuntimeLike {
 
 /** 解释器执行上下文：供未内联在核心 switch 中的特性处理器使用。 */
 export interface OpcodeContext {
-  rt: RuntimeApi;
+  rt: Runtime;
   frame: VMFrame;
   reader: BytecodeReader;
   module: BytecodeModule;
   frames: VMFrame[];
+  /** 核心表驱动处理器写回返回值；返回 "return" 时由执行循环读取。 */
+  returnValue?: Value;
   /**
    * 发起挂起：记录续点与交付值，处理器返回 "suspend" 后 step 停止本轮执行。
    * 这让特性（如 yield*）无需把自己的状态机塞进核心 switch。
@@ -182,8 +186,8 @@ export interface OpcodeContext {
   resumeState?: unknown;
 }
 
-/** 单个 Opcode 的特性处理器。返回 "suspend" 表示已发起挂起。 */
-export type OpcodeHandler = (ctx: OpcodeContext) => void | "suspend";
+/** 单个 Opcode 的处理器。返回 "suspend" 表示挂起，"return" 表示整个 VM 返回。 */
+export type OpcodeHandler = (ctx: OpcodeContext) => void | "suspend" | "return";
 
 /**
  * 挂起点的恢复钩子。

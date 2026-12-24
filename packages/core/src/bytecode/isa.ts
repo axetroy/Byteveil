@@ -974,6 +974,19 @@ export const OP = {
   SHIFT_RIGHT_CONST: 311,
   /** 栈顶无符号右移常量：`x >>> constants[k]`。 */
   SHIFT_RIGHT_UNSIGNED_CONST: 312,
+  /**
+   * 按计算键创建方法句柄：栈 [home] → [method]。
+   * 操作数为 functionId、键槽位、前缀码（0 普通 / 1 get / 2 set），创建时
+   * 直接写入最终 name，省去 MAKE_METHOD 后再改名的开销。
+   */
+  MAKE_NAMED_METHOD: 313,
+  /**
+   * 原生展开为普通数组：栈 [iterable] → [array]。
+   * 直接调用宿主展开语法，保留自定义迭代器、空洞与异常关闭语义。
+   */
+  SPREAD_TO_ARRAY: 314,
+  /** 展开并追加到裸数组：栈 [target, iterable] → []，不分配中间数组。 */
+  SPREAD_APPEND: 315,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

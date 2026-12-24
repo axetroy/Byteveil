@@ -59,6 +59,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "make-method":
       return 0;
+    case "spread-to-array":
+      return 0; // 弹出可迭代对象，压入展开后的数组
+    case "spread-append":
+      return -2; // 弹出 [target, iterable]，追加后无栈结果
     case "make-derived-class":
       return -1;
     case "get-proto":
@@ -306,6 +310,12 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       if (instruction.op === "set-function-name-key") {
         assertBinding(instruction.key, `块 ${block.id}`);
       }
+      if (
+        instruction.op === "make-method" &&
+        instruction.nameKey !== undefined
+      ) {
+        assertBinding(instruction.nameKey, `块 ${block.id}`);
+      }
       if (instruction.op === "inc-local") {
         assertBinding(instruction.binding, `块 ${block.id}`);
       }
@@ -550,6 +560,11 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "set-function-name-key":
             if (!current.has(ins.key)) {
               issues.push({ block: b.id, binding: ins.key });
+            }
+            break;
+          case "make-method":
+            if (ins.nameKey !== undefined && !current.has(ins.nameKey)) {
+              issues.push({ block: b.id, binding: ins.nameKey });
             }
             break;
           case "load-local2":

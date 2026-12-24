@@ -24,7 +24,13 @@ import type {
   VMFrame,
 } from "./types.js";
 
-import { pushFrame, makeGeneratorObject, run, runSync } from "./interpreter.js";
+import {
+  CORE_OPCODE_HANDLERS,
+  pushFrame,
+  makeGeneratorObject,
+  run,
+  runSync,
+} from "./interpreter.js";
 import { ensureResourceManagementGlobals } from "./realm.js";
 import { classesFeature } from "./features/classes/index.js";
 import { delegationFeature } from "./features/delegation/index.js";
@@ -279,6 +285,8 @@ export class Runtime {
   privMaps: WeakMap<object, Record<number, PrivateSlot>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
+  /** 核心 + 特性 + 用户覆盖合并后的单表，执行循环直接按 opcode 索引。 */
+  opcodeHandlers: (OpcodeHandler | undefined)[] = [];
   /** 挂起续点 → 恢复钩子，由结构化特性注入；核心续点仍由解释器直接处理。 */
   resumeSites: Record<number, ResumeHandler> = {};
   readonly __byteveilDynamicHome: symbol;
@@ -328,7 +336,8 @@ export class Runtime {
     this.nameToFunc = Object.create(null) as Record<string, number>;
     this.privMaps = [];
     this.privStatic = [];
-    // 全部特性一次性装配；用户传入的 featureHandlers 覆盖表优先级最高。
+    // 全部特性一次性装配；用户传入的 featureHandlers 覆盖特性实现，
+    // 但核心内联处理器仍保持原有优先级（与原两次查表语义一致）。
     const merged: Record<number, OpcodeHandler> = {};
     for (const feature of ALL_FEATURES) {
       Object.assign(merged, feature.handlers);
@@ -338,6 +347,18 @@ export class Runtime {
     }
     Object.assign(merged, featureHandlers);
     this.featureHandlers = merged;
+    // 合并为单一密集分发表：热路径不再先查核心表再回退特性表。
+    const table: (OpcodeHandler | undefined)[] = [];
+    for (let i = 0; i < CORE_OPCODE_HANDLERS.length; i++) {
+      table[i] = CORE_OPCODE_HANDLERS[i];
+    }
+    for (const key of Object.keys(merged)) {
+      const op = Number(key);
+      if (CORE_OPCODE_HANDLERS[op] === undefined) {
+        table[op] = merged[op];
+      }
+    }
+    this.opcodeHandlers = table;
     // 用于对象字面量访问器中 super 的动态 home 解析。
     this.__byteveilDynamicHome = Symbol("byteveil.dynamic.home");
     // 复用宿主的 %GeneratorFunction% / %AsyncFunction% 内建原型，使 VM 内
@@ -492,10 +513,18 @@ export class Runtime {
     env?: EnvironmentRecord,
     home?: object,
     brand?: Value,
+    nameOverride?: string,
   ): FunctionHandle {
     // 方法句柄复用真实函数包装，但以“方法简写”创建：方法是非构造器且没有
     // prototype，与原生 class / 对象方法一致（`'prototype' in method === false`）。
-    const fn: FunctionHandle = this.makeFunction(fid, env, home, brand, true);
+    const fn: FunctionHandle = this.makeFunction(
+      fid,
+      env,
+      home,
+      brand,
+      true,
+      nameOverride,
+    );
     fn.__byteveilMethod = true;
     return fn;
   }
@@ -551,6 +580,7 @@ export class Runtime {
     home?: object,
     brand?: Value,
     asMethod = false,
+    nameOverride?: string,
   ): FunctionHandle {
     const rt = this;
     const meta = this.module.functions[fid];
@@ -561,9 +591,11 @@ export class Runtime {
     const isAsyncFn = (flags & 1) !== 0;
     const nonConstructor = (flags & 8) !== 0 || isAsyncFn || isGeneratorFn;
     const nm =
-      meta !== undefined && meta.nameIndex !== NO_NAME
-        ? String(this.module.constants[meta.nameIndex])
-        : "";
+      nameOverride !== undefined
+        ? nameOverride
+        : meta !== undefined && meta.nameIndex !== NO_NAME
+          ? String(this.module.constants[meta.nameIndex])
+          : "";
     const arity = meta === undefined ? 0 : meta.length;
     // 统一入口：按 metadata 走帧。严格函数保留 this 原样；非严格函数模拟 sloppy
     // this 绑定（null/undefined → 全局对象，原始值 → 装箱对象）。

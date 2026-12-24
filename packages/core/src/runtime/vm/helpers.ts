@@ -435,8 +435,6 @@ export function makeArgumentsObject(
   });
 }
 
-// 按 ToPropertyKey 转换：Symbol 保留，其余交给宿主 defineProperty 做
-// ToPrimitive(hint string) 与字符串化，完整保留规范抛错语义。
 /** ToPrimitive(value, string)：优先 Symbol.toPrimitive，其次 toString / valueOf。 */
 function toPrimitiveString(value: Value): Value {
   const exotic = (value as { [Symbol.toPrimitive]?: unknown })[
@@ -496,12 +494,30 @@ export function toPropertyKey(value: Value): PropertyKey {
   return String(value);
 }
 
+/** 由属性键推导 SetFunctionName 名称：Symbol 取 [description]，访问器加前缀。 */
+export function functionNameFromKey(key: Value, prefix: number): string {
+  let name: string;
+  if (typeof key === "symbol") {
+    const desc = key.description;
+    name = desc === undefined ? "" : "[" + desc + "]";
+  } else {
+    name = String(key);
+  }
+  if (prefix === 1) name = "get " + name;
+  else if (prefix === 2) name = "set " + name;
+  return name;
+}
+
 /** ToPrimitive(value, number)：优先 Symbol.toPrimitive，其次 valueOf / toString。 */
 function toPrimitiveNumber(value: Value): Value {
   const exotic = (value as { [Symbol.toPrimitive]?: unknown })[
     Symbol.toPrimitive
   ];
-  if (typeof exotic === "function") {
+  if (exotic !== undefined && exotic !== null) {
+    // GetMethod 语义：非 null/undefined 的 Symbol.toPrimitive 必须可调用，否则抛错。
+    if (typeof exotic !== "function") {
+      throw new TypeError("Symbol.toPrimitive is not a function");
+    }
     return assertPrimitive(callHost(exotic, value, ["number"]));
   }
   const obj = value as Record<string, unknown>;

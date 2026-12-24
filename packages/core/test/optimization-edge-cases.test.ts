@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compile } from "@byteveil/core";
+import { compile, disassemble } from "@byteveil/core";
 
 import { expectVM, expectVMMatchesNative, expectVMThrows } from "./helpers.js";
 
@@ -364,6 +364,134 @@ describe("set-function-name-key / copy-data-to / 数组展开新指令", () => {
         }
       }`;
     expectVMMatchesNative(src, "f", []);
+  });
+});
+
+describe("计算键方法直接命名与原生展开指令", () => {
+  it("对象 / 类的计算键方法与访问器创建时即带最终名称", () => {
+    const src = `
+      function f(k) {
+        const s = Symbol("s");
+        const proto = { base() { return this.v; } };
+        const o = {
+          __proto__: proto,
+          v: 1,
+          [k]() { return 2; },
+          [s]() { return super.base() + 10; },
+        };
+        class C {
+          v = 4;
+          [k]() { return this.v; }
+          static [s]() { return 5; }
+          get [k]() { return 6; }
+        }
+        const c = new C();
+        return [
+          o[k].name,
+          o[s].name,
+          o[k](),
+          o[s](),
+          "prototype" in o[k],
+          C.prototype[k].name,
+          C[s].name,
+          c[k],
+          Object.getOwnPropertyDescriptor(C.prototype, k).get.name,
+        ];
+      }`;
+    expectVMMatchesNative(src, "f", ["m"]);
+    const { module } = compile(
+      `function f(k) { const o = { [k]() { return 1; } }; class C { get [k]() { return 2; } } return [o, C]; }`,
+      { functionName: "f", sourceType: "script" },
+    );
+    const asm = disassemble(module);
+    expect(asm).toContain("MAKE_NAMED_METHOD");
+    expect(asm).not.toContain("SET_FUNCTION_NAME_KEY");
+  });
+
+  it("计算键方法求值顺序与 TDZ 仍正确", () => {
+    const tdz = `function f() { const o = { [k]() { return 1; } }; let k = "a"; return o; }`;
+    expectVMThrows(tdz, "f", "ReferenceError");
+    const order = `
+      function f() {
+        const log = [];
+        const o = {
+          [log.push("k1") && "m"]() {},
+          [log.push("k2") && "m"]() {},
+        };
+        return [log.join(","), o.m.name];
+      }`;
+    expectVMMatchesNative(order, "f");
+  });
+
+  it("单个展开使用原生展开指令，不再走裸数组与逐元素循环", () => {
+    const src = `
+      function f(a) {
+        const g = (x, y) => x + y;
+        return [[...a], g(...a), new Array(...a).length];
+      }`;
+    expectVMMatchesNative(src, "f", [[1, 2]]);
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    const asm = disassemble(module);
+    expect(asm).toContain("SPREAD_TO_ARRAY");
+    expect(asm).not.toContain("SPREAD_NEXT");
+    expect(asm).not.toContain("FINALIZE_ARRAY");
+  });
+
+  it("混合多段展开使用 SPREAD_APPEND 并保持迭代协议语义", () => {
+    const src = `
+      function f(a) {
+        const log = [];
+        const iterable = {
+          get [Symbol.iterator]() {
+            log.push("get-iter");
+            let i = 0;
+            return function () {
+              return {
+                next() {
+                  return i < 2 ? { done: false, value: ++i } : { done: true };
+                },
+                return() { log.push("closed"); return {}; },
+              };
+            };
+          },
+        };
+        const orig = Array.prototype[Symbol.iterator];
+        Array.prototype[Symbol.iterator] = function* () { yield 8; };
+        try {
+          const arr = [...a, ...iterable, 3];
+          let thrown = "";
+          try {
+            const bad = [...a, ...{
+              [Symbol.iterator]() {
+                return {
+                  next() {
+                    return {
+                      done: false,
+                      get value() { throw new Error("boom"); },
+                    };
+                  },
+                  return() { log.push("throwing-close"); return {}; },
+                };
+              },
+            }];
+            void bad;
+          } catch (e) { thrown = e.message; }
+          return [arr.join(","), thrown, log.join(",")];
+        } finally {
+          Array.prototype[Symbol.iterator] = orig;
+        }
+      }`;
+    expectVMMatchesNative(src, "f", [[1, 2]]);
+    const { module } = compile(`function f(a, b) { return [...a, ...b, 9]; }`, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    const asm = disassemble(module);
+    expect(asm).toContain("SPREAD_APPEND");
+    expect(asm).not.toContain("SPREAD_NEXT");
   });
 });
 

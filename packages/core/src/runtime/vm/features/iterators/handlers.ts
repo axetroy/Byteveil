@@ -44,20 +44,18 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   120: (ctx) => {
     const { frame } = ctx;
     const v120 = stPop(frame);
-    if (Array.isArray(v120)) {
-      const m120 = v120[Symbol.iterator];
-      if (m120 === ARRAY_ITERATOR) {
-        stPush(frame, {
-          [FAST_ITER]: true,
-          arr: v120,
-          idx: 0,
-        } satisfies FastIter);
-        return;
-      }
-      stPush(frame, Reflect.apply(m120, v120, []));
+    const isArray120 = Array.isArray(v120);
+    const m120 = isArray120
+      ? v120[Symbol.iterator]
+      : Reflect.get(Object(v120), Symbol.iterator);
+    if (isArray120 && m120 === ARRAY_ITERATOR) {
+      stPush(frame, {
+        [FAST_ITER]: true,
+        arr: v120,
+        idx: 0,
+      } satisfies FastIter);
       return;
     }
-    const m120 = Reflect.get(Object(v120), Symbol.iterator);
     stPush(frame, Reflect.apply(m120, v120, []));
   },
   // ITERATOR_STEP：调用迭代器的 next()。
@@ -151,33 +149,18 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   125: (ctx) => {
     const { frame } = ctx;
     const iterable = stPop(frame);
-    if (Array.isArray(iterable)) {
-      const method = iterable[Symbol.iterator];
-      if (method === ARRAY_ITERATOR) {
-        stPush(frame, {
-          [FAST_ITER]: true,
-          arr: iterable,
-          idx: 0,
-        } satisfies FastIter);
-        return;
-      }
-      if (method === undefined || method === null) {
-        throw new TypeError("Byteveil VM: value is not iterable");
-      }
-      if (typeof method !== "function") {
-        throw new TypeError("Byteveil VM: iterator method is not callable");
-      }
-      const fastIter = Reflect.apply(method, iterable, []);
-      if (
-        fastIter === null ||
-        (typeof fastIter !== "object" && typeof fastIter !== "function")
-      ) {
-        throw new TypeError("Byteveil VM: iterator must be an object");
-      }
-      stPush(frame, fastIter);
+    const isArray125 = Array.isArray(iterable);
+    const method = isArray125
+      ? iterable[Symbol.iterator]
+      : Reflect.get(Object(iterable), Symbol.iterator);
+    if (isArray125 && method === ARRAY_ITERATOR) {
+      stPush(frame, {
+        [FAST_ITER]: true,
+        arr: iterable,
+        idx: 0,
+      } satisfies FastIter);
       return;
     }
-    const method = Reflect.get(Object(iterable), Symbol.iterator);
     if (method === undefined || method === null) {
       throw new TypeError("Byteveil VM: value is not iterable");
     }

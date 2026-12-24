@@ -8,7 +8,7 @@ import type { BytecodeModule } from "../../bytecode/container.js";
 import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import type { Cell } from "../frame.js";
-import type { OpcodeContext, Value, VMFrame } from "./types.js";
+import type { OpcodeContext, OpcodeHandler, Value, VMFrame } from "./types.js";
 import { CLASS_META } from "./types.js";
 import {
   ReturnSignal,
@@ -27,6 +27,7 @@ import {
   isGenerator,
   isHandle,
   forInKeys,
+  functionNameFromKey,
   getPrivateMember,
   readPrivateElementFromBrand,
   makeArgumentsObject,
@@ -142,18 +143,9 @@ function applyFunctionName(fn: Value, name: string): void {
   }
 }
 
-/** 由属性键推导 SetFunctionName 名称：Symbol 取 [description]，访问器加前缀。 */
-function functionNameFromKey(key: Value, prefix: number): string {
-  let name: string;
-  if (typeof key === "symbol") {
-    const desc = key.description;
-    name = desc === undefined ? "" : "[" + desc + "]";
-  } else {
-    name = String(key);
-  }
-  if (prefix === 1) name = "get " + name;
-  else if (prefix === 2) name = "set " + name;
-  return name;
+/** 原生展开构造宿主数组，保留自定义迭代器、空洞与异常关闭语义。 */
+function spreadToArray(iterable: Value): Value[] {
+  return [...iterable];
 }
 
 /**
@@ -397,27 +389,11 @@ function throwPendingSuperErrorIfAny(frame: VMFrame): void {
   );
 }
 
-/**
- * 表驱动 Opcode 分发上下文。每次 while 循环迭代开始时刷新 frame / reader，
- * 使所有 Opcode 处理器共享同一套状态，避免在 switch 分支中重复读取。
- */
-interface OpDispatchContext {
-  rt: Runtime;
-  frame: VMFrame;
-  r: BytecodeReader;
-  module: BytecodeModule;
-  frames: VMFrame[];
-  /** 由 RETURN（op 21/23）处理器设置，表示要从 run() 返回的值。 */
-  returnValue: Value | undefined;
-}
+/** 按 opcode 索引的核心处理器表。未定义的索引留空，由原 switch / 特性表覆盖。 */
+const OP_HANDLERS: (OpcodeHandler | undefined)[] = [];
 
-/** Opcode 处理器：返回 undefined 表示正常完成（继续下一次 while 迭代），
- * 返回 'return' 表示从 run() 返回 ctx.returnValue。 */
-type OpDispatchHandler = (ctx: OpDispatchContext) => void | "return";
-
-/** 按 opcode 索引的处理器表。未定义的索引留空，由原来的 switch 兜底
- *（涉及 yield 的 opcode 42/61/71 以及 default feature handler）。 */
-const OP_HANDLERS: (OpDispatchHandler | undefined)[] = [];
+/** 导出给 Runtime 合并成单一密集分发表，避免每次分发做两次表查找。 */
+export const CORE_OPCODE_HANDLERS = OP_HANDLERS;
 
 // ── 表驱动 Opcode 处理器 ──
 // 按 opcode 索引，由 run()/runSync() 的 default 分支调用。
@@ -434,7 +410,7 @@ OP_HANDLERS[0] = (_ctx) => {};
 OP_HANDLERS[20] = (ctx) => {
   {
     // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
-    const n166 = ctx.module.constants[ctx.r.readOperand()];
+    const n166 = ctx.module.constants[ctx.reader.readOperand()];
     if (typeof n166 !== "string") {
       throw new Error("invalid global name index");
     }
@@ -451,7 +427,7 @@ OP_HANDLERS[20] = (ctx) => {
 // 除全局属性外，还要看 realm 的全局词法环境（宿主脚本声明的顶层 let / const
 // 不在全局对象上），否则严格模式赋值会把这类绑定误判为未声明。
 OP_HANDLERS[22] = (ctx) => {
-  const name144 = ctx.module.constants[ctx.r.readOperand()];
+  const name144 = ctx.module.constants[ctx.reader.readOperand()];
   if (typeof name144 !== "string") {
     throw new Error("invalid global name index");
   }
@@ -470,7 +446,7 @@ OP_HANDLERS[22] = (ctx) => {
 // 绑定）时引用基是环境记录而不是全局属性，[[Delete]] 返回 false；属性删除会错成
 // true 并留下绑定。其余名字才对全局对象做真正的属性删除。
 OP_HANDLERS[198] = (ctx) => {
-  const name = ctx.module.constants[ctx.r.readOperand()];
+  const name = ctx.module.constants[ctx.reader.readOperand()];
   if (typeof name !== "string") {
     throw new Error("invalid global name index");
   }
@@ -502,7 +478,7 @@ OP_HANDLERS[198] = (ctx) => {
 // 词法环境里有同名绑定，就写入那个绑定。宿主脚本（如 Test262 harness）的顶层
 // let / const 只存在于全局词法环境，按规范赋值必须更新它而不是新建全局属性。
 OP_HANDLERS[23] = (ctx) => {
-  const name145 = ctx.module.constants[ctx.r.readOperand()];
+  const name145 = ctx.module.constants[ctx.reader.readOperand()];
   if (typeof name145 !== "string") {
     throw new Error("invalid global name index");
   }
@@ -637,7 +613,7 @@ function declareGlobalVar(rt: Runtime, name: string): void {
 // DECLARE_GLOBAL_VAR：全局代码的顶层 var / 函数声明（不可配置绑定）。
 OP_HANDLERS[19] = (ctx) => {
   {
-    const n142 = ctx.module.constants[ctx.r.readOperand()];
+    const n142 = ctx.module.constants[ctx.reader.readOperand()];
     if (typeof n142 !== "string") {
       throw new Error("invalid global name index");
     }
@@ -690,8 +666,8 @@ OP_HANDLERS[18] = (ctx) => {
  */
 OP_HANDLERS[21] = (ctx) => {
   {
-    const n173 = ctx.module.constants[ctx.r.readOperand()];
-    const slot173 = ctx.r.readOperand();
+    const n173 = ctx.module.constants[ctx.reader.readOperand()];
+    const slot173 = ctx.reader.readOperand();
     if (typeof n173 !== "string") {
       throw new Error("invalid global name index");
     }
@@ -753,7 +729,7 @@ OP_HANDLERS[13] = (ctx) => {
     // REFRESH_BINDING：为 let/const 循环变量换一个新 Cell，并让当前帧
     // 指向一张新的环境记录；此前创建的闭包仍持有旧记录，从而各自捕获
     // 本轮迭代的绑定值（for-of / for-in 的 per-iteration binding）。
-    const idx = ctx.r.readOperand();
+    const idx = ctx.reader.readOperand();
     const oldEnv = ctx.frame.environment;
     const oldCell = oldEnv[idx];
     // 环境记录是裸数组（见 createBareArray），没有 slice 可用，手动复制；
@@ -776,7 +752,8 @@ OP_HANDLERS[78] = (ctx) => {
   throw stPop(ctx.frame);
 };
 
-OP_HANDLERS[79] = (_ctx) => {
+OP_HANDLERS[79] = (ctx) => {
+  ctx.returnValue = undefined;
   return "return";
 };
 
@@ -830,8 +807,8 @@ OP_HANDLERS[45] = (ctx) => {
 
 OP_HANDLERS[10] = (ctx) => {
   {
-    const d10 = ctx.r.readOperand();
-    const s10 = ctx.r.readOperand();
+    const d10 = ctx.reader.readOperand();
+    const s10 = ctx.reader.readOperand();
     const c10 = resolveCell(ctx.frame, d10, s10);
     if (!c10.initialized) {
       throw new ReferenceError(
@@ -844,8 +821,8 @@ OP_HANDLERS[10] = (ctx) => {
 
 OP_HANDLERS[11] = (ctx) => {
   {
-    const d11 = ctx.r.readOperand();
-    const s11 = ctx.r.readOperand();
+    const d11 = ctx.reader.readOperand();
+    const s11 = ctx.reader.readOperand();
     const c11 = resolveCell(ctx.frame, d11, s11);
     if (c11.constant === true) {
       throw new TypeError("Assignment to constant variable");
@@ -871,7 +848,7 @@ OP_HANDLERS[11] = (ctx) => {
 
 OP_HANDLERS[83] = (ctx) => {
   {
-    const f83 = ctx.r.readOperand();
+    const f83 = ctx.reader.readOperand();
     const isArrow83 = (ctx.module.functions[f83]!.flags & 8) !== 0;
     const handle83 = ctx.rt.makeFunction(
       f83,
@@ -912,7 +889,7 @@ OP_HANDLERS[83] = (ctx) => {
 // Object.assign 再 delete 的方式实现（Proxy 上陷阱次数与顺序都会错）。
 OP_HANDLERS[36] = (ctx) => {
   {
-    const count171 = ctx.r.readOperand();
+    const count171 = ctx.reader.readOperand();
     const excluded171 = stTakeTop(ctx.frame, count171);
     const source171 = stPop(ctx.frame);
     const target171: Record<PropertyKey, Value> = {};
@@ -950,7 +927,7 @@ OP_HANDLERS[36] = (ctx) => {
 
 OP_HANDLERS[84] = (ctx) => {
   {
-    const rs = ctx.r.readOperand();
+    const rs = ctx.reader.readOperand();
     // args 可能不是真数组（≤4 个是字面量数组，更多是裸数组，见 stTakeTop），
     // 先转成真数组再切。
     const args = toIterableArgs(ctx.frame.args);
@@ -960,7 +937,7 @@ OP_HANDLERS[84] = (ctx) => {
 
 OP_HANDLERS[105] = (ctx) => {
   {
-    const cc = ctx.r.readOperand();
+    const cc = ctx.reader.readOperand();
     const cargs = stTakeTop(ctx.frame, cc);
     const ccallee = stPop(ctx.frame);
     if (isClassHandle(ccallee)) {
@@ -1064,7 +1041,7 @@ OP_HANDLERS[97] = (ctx) => {
 
 OP_HANDLERS[98] = (ctx) => {
   {
-    const a98 = ctx.r.readOperand();
+    const a98 = ctx.reader.readOperand();
     const v98 = stTakeTop(ctx.frame, a98);
     stPush(ctx.frame, ctx.rt.importFn(v98[0], v98[1]));
   }
@@ -1072,7 +1049,7 @@ OP_HANDLERS[98] = (ctx) => {
 
 OP_HANDLERS[96] = (ctx) => {
   {
-    const scargc = ctx.r.readOperand();
+    const scargc = ctx.reader.readOperand();
     const scargv = stTakeTop(ctx.frame, scargc);
     const stackedCallee = stPop(ctx.frame);
     let scthis = stPop(ctx.frame);
@@ -1194,14 +1171,14 @@ function templateStore(rt: Runtime): Map<number, Value> {
 
 OP_HANDLERS[85] = (ctx) => {
   {
-    const site139 = ctx.r.readOperand();
+    const site139 = ctx.reader.readOperand();
     stPush(ctx.frame, templateStore(ctx.rt).get(site139));
   }
 };
 
 OP_HANDLERS[86] = (ctx) => {
   {
-    const site140 = ctx.r.readOperand();
+    const site140 = ctx.reader.readOperand();
     const tmpl140 = stPop(ctx.frame);
     templateStore(ctx.rt).set(site140, tmpl140);
     stPush(ctx.frame, tmpl140);
@@ -1226,7 +1203,7 @@ OP_HANDLERS[87] = (ctx) => {
 
 OP_HANDLERS[46] = (ctx) => {
   {
-    const i46 = ctx.r.readOperand();
+    const i46 = ctx.reader.readOperand();
     const l46 = stPop(ctx.frame);
     stPush(ctx.frame, l46 + (ctx.module.constants[i46] as number));
   }
@@ -1234,7 +1211,7 @@ OP_HANDLERS[46] = (ctx) => {
 
 OP_HANDLERS[47] = (ctx) => {
   {
-    const i47 = ctx.r.readOperand();
+    const i47 = ctx.reader.readOperand();
     const l47 = stPop(ctx.frame);
     stPush(ctx.frame, l47 - (ctx.module.constants[i47] as number));
   }
@@ -1242,7 +1219,7 @@ OP_HANDLERS[47] = (ctx) => {
 
 OP_HANDLERS[48] = (ctx) => {
   {
-    const i48 = ctx.r.readOperand();
+    const i48 = ctx.reader.readOperand();
     const l48 = stPop(ctx.frame);
     stPush(ctx.frame, l48 * (ctx.module.constants[i48] as number));
   }
@@ -1250,7 +1227,7 @@ OP_HANDLERS[48] = (ctx) => {
 
 OP_HANDLERS[49] = (ctx) => {
   {
-    const i49 = ctx.r.readOperand();
+    const i49 = ctx.reader.readOperand();
     const l49 = stPop(ctx.frame);
     stPush(ctx.frame, l49 / (ctx.module.constants[i49] as number));
   }
@@ -1258,7 +1235,7 @@ OP_HANDLERS[49] = (ctx) => {
 
 OP_HANDLERS[50] = (ctx) => {
   {
-    const i50 = ctx.r.readOperand();
+    const i50 = ctx.reader.readOperand();
     const l50 = stPop(ctx.frame);
     stPush(ctx.frame, l50 % (ctx.module.constants[i50] as number));
   }
@@ -1393,7 +1370,7 @@ OP_HANDLERS[32] = (ctx) => {
 OP_HANDLERS[16] = (ctx) => {
   {
     // INIT_FUNCTION_NAME：将当前函数句柄写入名称绑定槽并标记 fnNameBinding。
-    const slot13 = ctx.r.readOperand();
+    const slot13 = ctx.reader.readOperand();
     const c13 = resolveCell(ctx.frame, 0, slot13);
     c13.value = ctx.frame.callee;
     c13.initialized = true;
@@ -1978,7 +1955,7 @@ const RESUME_VALUE = 1;
 // 自己解释，核心不定义这些常量。
 
 /** 解释器执行状态：一次 run / runSync 调用一份，跨挂起存活。 */
-interface ExecState extends OpDispatchContext {
+interface ExecState extends OpcodeContext {
   /** 上一轮挂起后是否已被恢复；恢复指令在下一条 Opcode 分发之前消费。 */
   hasResume: boolean;
   resumeIsThrow: boolean;
@@ -1987,41 +1964,6 @@ interface ExecState extends OpDispatchContext {
   site: number;
   /** 挂起时原样交给生成器对象协议的值（裸值为 await，标记对象为 yield 变体）。 */
   suspValue: Value;
-  /** 挂起续点的特性私有状态，由各特性的 resumeSite 自己解释。 */
-  resumeState?: unknown;
-  /** 特性处理器复用的上下文对象，避免每条特性 Opcode 分配。惰性创建。 */
-  featureCtx?: OpcodeContext;
-}
-
-/**
- * 建特性处理器上下文：只有真正分发到特性 Opcode / 恢复钩子时才需要，
- * 因此不在 {@link createExecState} 里无条件创建（它带一个闭包与一对访问器，
- * 而绝大多数同步执行根本不触碰特性）。
- *
- * 调用点写成 `vm.featureCtx ?? createFeatureCtx(vm)`，让热路径只付一次分支：
- * 特性 Opcode 可能每步都执行（如 ITERATOR_NEXT），把「是否已创建」的判断塞进
- * 函数里调用反而更慢（实测 for-of 场景 +15%）。
- */
-function createFeatureCtx(vm: ExecState): OpcodeContext {
-  const ctx: OpcodeContext = {
-    rt: vm.rt,
-    frame: vm.frame,
-    reader: vm.r,
-    module: vm.module,
-    frames: vm.frames,
-    suspend: (site, value) => {
-      vm.site = site;
-      vm.suspValue = value;
-    },
-    get resumeState() {
-      return vm.resumeState;
-    },
-    set resumeState(state: unknown) {
-      vm.resumeState = state;
-    },
-  };
-  vm.featureCtx = ctx;
-  return ctx;
 }
 
 /** 按 run / runSync 的参数建一份执行状态（含首个帧的压栈）。 */
@@ -2058,18 +2000,25 @@ function createExecState(
       callee,
     );
   }
+  const topFrame = frames.length > 0 ? frames[frames.length - 1]! : undefined;
   const vm: ExecState = {
     rt,
     module,
     frames,
-    frame: undefined as unknown as VMFrame,
-    r: undefined as unknown as BytecodeReader,
+    frame: topFrame as VMFrame,
+    reader: topFrame
+      ? topFrame.reader
+      : (undefined as unknown as BytecodeReader),
     returnValue: undefined,
     hasResume: false,
     resumeIsThrow: false,
     resumeValue: undefined,
     site: RESUME_NONE,
     suspValue: undefined,
+    suspend(site, value) {
+      this.site = site;
+      this.suspValue = value;
+    },
   };
   return vm;
 }
@@ -2494,7 +2443,10 @@ function step(vm: ExecState): boolean {
     if (frames[frames.length - 1] !== frame) {
       frame = frames[frames.length - 1]!;
       r = frame.reader;
-      // 跨帧切换（CALL 返回 / 异常退帧 / 帧结束落入）：从目标帧恢复累加器。
+      // 跨帧切换时同步处理器上下文，后续分发无需逐条写回。
+      vm.frame = frame;
+      vm.reader = r;
+      // 从目标帧恢复累加器。
       acc = frame.acc ?? 0;
     }
     // 生成器在 body 起点挂起由 PAUSE 指令表达（见 case 190）：主循环不再
@@ -2527,10 +2479,9 @@ function step(vm: ExecState): boolean {
         // 特性自带恢复钩子时优先交由它补完语义，核心只保留通用续点。
         const resume = vm.rt.resumeSites[site];
         if (resume !== undefined) {
-          const ctx = vm.featureCtx ?? createFeatureCtx(vm);
-          ctx.frame = frame;
-          ctx.reader = frame.reader;
-          if (resume(ctx, isThrow, value)) return false;
+          vm.frame = frame;
+          vm.reader = r;
+          if (resume(vm, isThrow, value)) return false;
         } else {
           // RESUME_VALUE：await / yield 的恢复值回到操作数栈，异常与完成
           // 信号照常抛给下面的异常分发。
@@ -5670,28 +5621,24 @@ function step(vm: ExecState): boolean {
             );
           } else {
             const globals5 = vm.rt.globals as Record<string, Value>;
-            if (Object.hasOwn(globals5, gname5)) {
-              // 桥接自有属性（getter 的 receiver 是 globals 本身）。
-              frame.stack[frame.sp++] = globals5[gname5];
+            if (gname5 in globals5) {
+              // 保持与规范一致的探测顺序：in → 自有属性判定 → Reflect.get。
+              // 不能直接读 globalReceiver：自定义 globals 可能是 Proxy，跳过 get 陷阱
+              // 会改变可观察语义。
+              const receiver5 = Object.hasOwn(globals5, gname5)
+                ? globals5
+                : vm.rt.globalReceiver;
+              frame.stack[frame.sp++] = Reflect.get(
+                globals5,
+                gname5,
+                receiver5,
+              );
             } else {
-              const receiver5 = vm.rt.globalReceiver as Record<string, Value>;
-              if (gname5 in receiver5) {
-                // 原型链上的宿主全局（如 Symbol / Math）：直接键控读取，
-                // 省掉每次的 hasOwn + Reflect.get 包装调用。
-                frame.stack[frame.sp++] = receiver5[gname5];
-              } else if (gname5 in globals5) {
-                frame.stack[frame.sp++] = Reflect.get(
-                  globals5,
-                  gname5,
-                  receiver5,
-                );
-              } else {
-                const lx5 = readHostLexical(gname5);
-                if (lx5 === LEXICAL_NOT_FOUND) {
-                  throw new ReferenceError(gname5 + " is not defined");
-                }
-                frame.stack[frame.sp++] = lx5 as Value;
+              const lx5 = readHostLexical(gname5);
+              if (lx5 === LEXICAL_NOT_FOUND) {
+                throw new ReferenceError(gname5 + " is not defined");
               }
+              frame.stack[frame.sp++] = lx5 as Value;
             }
           }
           break;
@@ -5760,10 +5707,26 @@ function step(vm: ExecState): boolean {
           Object.setPrototypeOf(arr302, Array.prototype);
           break;
         }
+        case 314: {
+          // SPREAD_TO_ARRAY：宿主原生展开，避免逐元素字节码分发与裸数组收尾。
+          const iterable314 = stPop(frame);
+          frame.stack[frame.sp++] = spreadToArray(iterable314);
+          break;
+        }
+        case 315: {
+          // SPREAD_APPEND：原生展开到临时数组后直接下标写入裸目标数组。
+          const iterable315 = stPop(frame);
+          const target315 = stPop(frame) as unknown[];
+          const items315 = spreadToArray(iterable315);
+          for (let i = 0; i < items315.length; i++) {
+            target315[target315.length] = items315[i];
+          }
+          break;
+        }
         case 76: {
           // CALL：调用句柄 / 宿主函数。原先走 OP_HANDLERS 表，而那张表的调用点
           // 是极端多态的（一百来个处理器共用一个 `handler(vm)` 调用点），V8 无
-          // 法内联，每次调用还要写回 vm.frame / vm.r / vm.frames 三个字段。
+          // 法内联；跨帧时才同步 vm.frame / vm.reader，避免每次调用写回。
           // CALL 与 RETURN 递归场景里占指令数的一半以上，内联后 fib 快约 10%。
           const argc76 = r.readOperand();
           const argv76 = stTakeTop(frame, argc76);
@@ -6884,31 +6847,15 @@ function step(vm: ExecState): boolean {
           break;
         }
         default: {
-          const handler = OP_HANDLERS[op];
-          if (handler !== undefined) {
-            vm.frame = frame;
-            vm.r = r;
-            vm.frames = frames;
-            vm.returnValue = undefined;
-            if (handler(vm) === "return") return true;
-          } else {
-            // 特性 Opcode 只用 ctx，不必每步写回 vm 的四个状态字段；
-            // 只有真正挂起时才需要把当前帧状态落回 vm。
-            const fh = vm.rt.featureHandlers?.[op];
-            if (fh !== undefined) {
-              const ctx = vm.featureCtx ?? createFeatureCtx(vm);
-              ctx.frame = frame;
-              ctx.reader = r;
-              if (fh(ctx) === "suspend") {
-                vm.frame = frame;
-                vm.r = r;
-                vm.frames = frames;
-                return false;
-              }
-              break;
-            }
+          // 核心与特性处理器已合并为单一密集表：一次索引读取即可分发；
+          // frame / reader / frames 在跨帧时已同步到 vm 本体，无需逐条写回。
+          const handler = vm.rt.opcodeHandlers[op];
+          if (handler === undefined) {
             throw new Error("invalid opcode: " + op);
           }
+          const result = handler(vm);
+          if (result === "return") return true;
+          if (result === "suspend") return false;
           break;
         }
       }

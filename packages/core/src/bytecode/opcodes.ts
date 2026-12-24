@@ -377,6 +377,9 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 310 SHIFT_LEFT_CONST                     */ LAYOUT_CONST,
   /* 311 SHIFT_RIGHT_CONST                    */ LAYOUT_CONST,
   /* 312 SHIFT_RIGHT_UNSIGNED_CONST           */ LAYOUT_CONST,
+  /* 313 MAKE_NAMED_METHOD                    */ LAYOUT_SLOT3,
+  /* 314 SPREAD_TO_ARRAY                      */ LAYOUT_NONE,
+  /* 315 SPREAD_APPEND                        */ LAYOUT_NONE,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

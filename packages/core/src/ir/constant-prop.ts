@@ -420,6 +420,14 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "set-function-name-key":
           if (isTemp(instruction.key)) reads.add(instruction.key);
           break;
+        case "make-method":
+          if (
+            instruction.nameKey !== undefined &&
+            isTemp(instruction.nameKey)
+          ) {
+            reads.add(instruction.nameKey);
+          }
+          break;
         case "load-local2":
         case "add-locals":
         case "sub-locals":

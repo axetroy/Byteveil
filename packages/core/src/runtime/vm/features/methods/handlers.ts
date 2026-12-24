@@ -8,7 +8,13 @@
  * 只是压入一个标记，亦留在核心。
  */
 
-import { isClassHandle, stPop, stPush, toPropertyKey } from "../../helpers.js";
+import {
+  functionNameFromKey,
+  isClassHandle,
+  stPop,
+  stPush,
+  toPropertyKey,
+} from "../../helpers.js";
 import type { OpcodeHandler, Value } from "../../types.js";
 
 /** Opcode → 处理器（对应核心解释器 switch 中移除的方法相关分支）。 */
@@ -83,6 +89,37 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
       home94.__byteveilDynamicHome = true;
     }
     stPush(frame, rt.makeMethod(f94, frame.environment, home94));
+  },
+  // MAKE_NAMED_METHOD：计算键方法创建时直接带最终名称，省去创建后再改名。
+  // 操作数：functionId、键槽位、前缀码（0 普通 / 1 get / 2 set）。
+  313: (ctx) => {
+    const { rt, frame, reader: r } = ctx;
+    const fnId = r.readOperand();
+    const keySlot = r.readOperand();
+    const prefix = r.readOperand();
+    const keyCell = frame.environment[keySlot]!;
+    if (!keyCell.initialized) {
+      throw new ReferenceError(
+        "Byteveil VM: cannot access binding before initialization",
+      );
+    }
+    let home = stPop(frame);
+    if (home === rt.__byteveilDynamicHome) {
+      home = function (thisArg: Value) {
+        return Object.getPrototypeOf(thisArg);
+      };
+      home.__byteveilDynamicHome = true;
+    }
+    stPush(
+      frame,
+      rt.makeMethod(
+        fnId,
+        frame.environment,
+        home,
+        undefined,
+        functionNameFromKey(keyCell.value, prefix),
+      ),
+    );
   },
   // GET_PROTOTYPE：取对象的原型。
   28: (ctx) => {

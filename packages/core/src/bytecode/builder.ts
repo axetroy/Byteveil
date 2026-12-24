@@ -1017,6 +1017,16 @@ export class BytecodeBuilder {
     this.emit(OP.NEW_BARE_ARRAY);
     return this;
   }
+  /** 原生展开为普通数组：弹出可迭代对象并压入新数组。 */
+  spreadToArray(): this {
+    this.emit(OP.SPREAD_TO_ARRAY);
+    return this;
+  }
+  /** 弹出 [target, iterable]，把展开项追加到 target 裸数组。 */
+  spreadAppend(): this {
+    this.emit(OP.SPREAD_APPEND);
+    return this;
+  }
   /** 把栈顶裸数组的原型恢复为 Array.prototype。 */
   finalizeArray(): this {
     this.emit(OP.FINALIZE_ARRAY);
@@ -1077,6 +1087,13 @@ export class BytecodeBuilder {
   makeMethod(functionId: number): this {
     this.emit(OP.MAKE_METHOD);
     this.emitOperand(functionId);
+    return this;
+  }
+  makeNamedMethod(functionId: number, keySlot: number, prefix: number): this {
+    this.emit(OP.MAKE_NAMED_METHOD);
+    this.emitOperand(functionId);
+    this.emitOperand(keySlot);
+    this.emitOperand(prefix);
     return this;
   }
   loadHome(): this {

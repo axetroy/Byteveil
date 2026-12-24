@@ -136,6 +136,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target, instruction.key];
     case "set-function-name-key":
       return [instruction.key];
+    case "make-method":
+      return instruction.nameKey === undefined ? [] : [instruction.nameKey];
     case "get-property-local-const-store":
       return [instruction.target, instruction.source];
     case "iterator-next":
@@ -194,12 +196,23 @@ export function remapInstruction(
   const fnRef = instructionFunction(instruction);
   if (fnRef) {
     const next = mapFunction(fnRef.id);
-    return fnRef.field === "function"
-      ? {
-          ...(instruction as { op: "make-closure"; function: number }),
-          function: next,
-        }
-      : { ...(instruction as { op: "make-class"; ctor: number }), ctor: next };
+    if (fnRef.field === "ctor") {
+      return {
+        ...(instruction as { op: "make-class"; ctor: number }),
+        ctor: next,
+      };
+    }
+    if (instruction.op === "make-method" && instruction.nameKey !== undefined) {
+      return {
+        ...instruction,
+        function: next,
+        nameKey: mapBinding(instruction.nameKey),
+      };
+    }
+    return {
+      ...(instruction as { op: "make-closure"; function: number }),
+      function: next,
+    };
   }
   const priv = instructionPriv(instruction);
   if (priv !== undefined) {
@@ -234,6 +247,10 @@ export function remapInstruction(
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "set-function-name-key":
       return { ...instruction, key: mapBinding(instruction.key) };
+    case "make-method":
+      return instruction.nameKey === undefined
+        ? instruction
+        : { ...instruction, nameKey: mapBinding(instruction.nameKey) };
     case "load-up":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "store-up":

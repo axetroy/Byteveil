@@ -150,7 +150,13 @@ export type IRInstruction =
       readonly binding: BindingId;
     }
   | { readonly op: "make-closure"; readonly function: number }
-  | { readonly op: "make-method"; readonly function: number }
+  /** 创建方法句柄；带 nameKey 时直接按运行时键推导最终名称。 */
+  | {
+      readonly op: "make-method";
+      readonly function: number;
+      readonly nameKey?: BindingId;
+      readonly namePrefix?: "get" | "set";
+    }
   | { readonly op: "make-class"; readonly ctor: number }
   | { readonly op: "make-derived-class"; readonly ctor: number }
   | { readonly op: "construct"; readonly argc: number }
@@ -191,6 +197,10 @@ export type IRInstruction =
    * `finalize-array` 恢复为普通数组。
    */
   | { readonly op: "new-bare-array" }
+  /** 原生展开为普通数组：弹出可迭代对象，压入按规范展开的新数组。 */
+  | { readonly op: "spread-to-array" }
+  /** 展开并追加到裸数组：弹出 [target, iterable]，逐元素写入 target。 */
+  | { readonly op: "spread-append" }
   /** 恢复裸数组的原型为 Array.prototype：栈 [arr] → [arr]。 */
   | { readonly op: "finalize-array" }
   /** 弹出栈顶 count 个值，按原顺序构造稠密数组并压回。 */

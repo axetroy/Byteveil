@@ -106,6 +106,10 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return { defs: [], uses: [instruction.binding] };
     case "set-function-name-key":
       return { defs: [], uses: [instruction.key] };
+    case "make-method":
+      return instruction.nameKey === undefined
+        ? undefined
+        : { defs: [], uses: [instruction.nameKey] };
     case "get-property-local-dynamic":
       return {
         defs: [],
@@ -305,6 +309,10 @@ function rewriteInstruction(
       };
     case "set-function-name-key":
       return { ...instruction, key: remap(instruction.key) };
+    case "make-method":
+      return instruction.nameKey === undefined
+        ? instruction
+        : { ...instruction, nameKey: remap(instruction.nameKey) };
     case "copy-local":
       return {
         ...instruction,

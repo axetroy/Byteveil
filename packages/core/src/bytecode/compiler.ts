@@ -431,7 +431,19 @@ function emitInstruction(
       builder.makeDerivedClass(instruction.ctor);
       return;
     case "make-method":
-      builder.makeMethod(instruction.function);
+      if (instruction.nameKey !== undefined) {
+        builder.makeNamedMethod(
+          instruction.function,
+          requireSlot(slotOf, instruction.nameKey),
+          instruction.namePrefix === "get"
+            ? 1
+            : instruction.namePrefix === "set"
+              ? 2
+              : 0,
+        );
+      } else {
+        builder.makeMethod(instruction.function);
+      }
       return;
     case "load-home":
       builder.loadHome();
@@ -811,6 +823,12 @@ function emitInstruction(
       return;
     case "new-bare-array":
       builder.newBareArray();
+      return;
+    case "spread-to-array":
+      builder.spreadToArray();
+      return;
+    case "spread-append":
+      builder.spreadAppend();
       return;
     case "finalize-array":
       builder.finalizeArray();

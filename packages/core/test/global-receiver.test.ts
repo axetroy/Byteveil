@@ -84,6 +84,27 @@ describe("全局操作的 receiver", () => {
     });
   });
 
+  it("Proxy globals 仍完整经过 has / getOwnPropertyDescriptor / get 陷阱", () => {
+    const target = Object.create({ inherited: 7 });
+    const calls: string[] = [];
+    const globals = new Proxy(target, {
+      has(t, key) {
+        if (key === "inherited") calls.push("has");
+        return Reflect.has(t, key);
+      },
+      getOwnPropertyDescriptor(t, key) {
+        if (key === "inherited") calls.push("gopd");
+        return Reflect.getOwnPropertyDescriptor(t, key);
+      },
+      get(t, key, receiver) {
+        if (key === "inherited") calls.push("get");
+        return Reflect.get(t, key, receiver);
+      },
+    });
+    expect(run(`function f() { return inherited; }`, globals)).toBe(7);
+    expect(calls).toEqual(["has", "gopd", "get"]);
+  });
+
   it("普通全局对象保持用自身作 receiver", () => {
     const globals = {
       value: 7,
