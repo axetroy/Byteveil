@@ -90,4 +90,9 @@ export interface BytecodeModule {
    * 仅运行时创建时生成，不参与序列化。
    */
   readonly words?: Uint16Array;
+  /**
+   * 按函数编号标记是否可走扁平槽位环境（无闭包逃逸且只用到已支持的局部指令）。
+   * 仅运行时创建时生成，不参与序列化。
+   */
+  readonly flatFunctions?: readonly boolean[];
 }

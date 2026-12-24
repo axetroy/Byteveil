@@ -224,6 +224,21 @@ describe("加载期预解码", () => {
     expect(predecoded.code[15]).toBe((OP.RETURN >>> 8) & 0xff);
   });
 
+  it("无闭包逃逸的白名单函数标记为扁平槽位并可正确执行", () => {
+    const { module } = compile(
+      `function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }`,
+      { functionName: "f", sourceType: "script" },
+    );
+    const predecoded = predecodeModule(module);
+    expect(predecoded.flatFunctions?.[0]).toBe(true);
+    expect(executeFunction(predecoded, 0, { args: [10] })).toBe(45);
+    const tdz = compile(
+      `function g() { const f = () => x; return f(); let x = 1; }`,
+      { functionName: "g", sourceType: "script" },
+    ).module;
+    expect(predecodeModule(tdz).flatFunctions?.[0]).toBe(false);
+  });
+
   it("宽度 2 模块也会生成对齐指令字视图，且重复预解码幂等", () => {
     const parts = Array.from({ length: 300 }, (_, i) => `"k${i}"`).join(",");
     const { module } = compile(`function f(){ return [${parts}].length; }`, {

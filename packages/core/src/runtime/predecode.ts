@@ -204,6 +204,42 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     exceptions.push({ ...ex, start, end, handler });
   }
 
+  // 判断哪些函数可走扁平槽位：无闭包逃逸，且只使用已实现扁平语义的白名单
+  // 指令。白名单式判定宁可少优化，也不漏掉任何仍按 Cell 形态访问槽位的指令。
+  const flatAllowed = new Set([
+    2, 5, 6, 14, 15, 17, 37, 47, 66, 76, 77, 139, 140, 168, 173, 174, 189, 190,
+    193, 194, 259, 260, 261, 262, 264, 265, 280, 291, 303, 304, 305,
+  ]);
+
+  const flatFunctions: boolean[] = [];
+  for (let fid = 0; fid < functions.length; fid++) {
+    const fn = functions[fid]!;
+    // async / generator / 含嵌套函数（可能捕获环境）/ 带异常表的函数一律保持
+    // Cell 环境，避免与递归尾调用或异常路径交互。
+    let flat =
+      (fn.flags & (1 | 4 | 128)) === 0 &&
+      !exceptions.some((ex) => ex.functionId === fid);
+    if (flat) {
+      let p = fn.codeOffset;
+      const end = fn.codeOffset + fn.codeLength;
+      while (p < end) {
+        const op = readU16(out, p);
+        const layout = opcodeLayout(op);
+        const size = layoutSize(layout, targetWidth, 2);
+        if (size <= 0) {
+          flat = false;
+          break;
+        }
+        if (!flatAllowed.has(op)) {
+          flat = false;
+          break;
+        }
+        p += size;
+      }
+    }
+    flatFunctions.push(flat);
+  }
+
   // words 与 code 共享同一块 ArrayBuffer：解释器按指令字直接读取 u16。
   const words = new Uint16Array(out.buffer, out.byteOffset, out.length >> 1);
   return {
@@ -213,6 +249,7 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     exceptions,
     code: out,
     opcodeOrder: undefined,
+    flatFunctions,
     words,
   };
 }

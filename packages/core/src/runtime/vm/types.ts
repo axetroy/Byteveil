@@ -66,6 +66,8 @@ export interface VMFrame {
   functionId: number;
   reader: BytecodeReader;
   environment: EnvironmentRecord;
+  /** 为真时槽位直接存原始值（无闭包逃逸函数），省略 Cell 分配。 */
+  flatEnvironment?: boolean;
   /** 预分配的 PACKED 操作数栈（容量可增长）；有效区间为 [0, sp)。 */
   stack: Value[];
   /** 操作数栈指针：栈顶下标 + 1。 */
