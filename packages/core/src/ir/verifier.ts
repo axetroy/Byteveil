@@ -26,6 +26,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "load-this":
     case "new-object":
     case "new-array":
+    case "new-bare-array":
     case "load-up":
     case "make-closure":
     case "rest":
@@ -41,7 +42,11 @@ export function stackEffect(instruction: IRInstruction): number {
     case "array-push":
       return -2; // 弹出 arr + value
     case "set-function-name":
-      return 0; // 弹出 fn 并压回同一个 fn，仅副作用设置 name
+    case "set-function-name-key":
+    case "finalize-array":
+      return 0; // 弹出 fn / 数组并压回同一个值，仅副作用设置属性
+    case "copy-data-to":
+      return -2; // 弹出 target 与 source
     case "load-local2":
       return 2;
     case "add-locals":
@@ -104,6 +109,12 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出值写入后压回
     case "init-binding":
       return -1;
+    case "init-const-binding":
+    case "init-local-binding":
+    case "init-undefined-binding":
+      return 0;
+    case "nullish-select":
+      return -1; // 弹出 left/right，压回选中的值
     case "init-fn-name":
       return 0;
     case "check-constructor":
@@ -224,6 +235,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出可迭代对象，压入迭代器
     case "iterator-next":
       return 2; // 直接读两个槽位，压入 done 与 value
+    case "spread-next":
+      return 1; // 直接读三个槽位，只压入 done（value 已追加进目标数组）
     case "async-from-sync":
       return 0; // 弹出同步迭代器，压入 AsyncFromSyncIterator 包装
     case "iterator-close":
@@ -280,6 +293,19 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.target, `块 ${block.id}`);
         assertBinding(instruction.source, `块 ${block.id}`);
       }
+      if (
+        instruction.op === "init-const-binding" ||
+        instruction.op === "init-undefined-binding"
+      ) {
+        assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "init-local-binding") {
+        assertBinding(instruction.target, `块 ${block.id}`);
+        assertBinding(instruction.source, `块 ${block.id}`);
+      }
+      if (instruction.op === "set-function-name-key") {
+        assertBinding(instruction.key, `块 ${block.id}`);
+      }
       if (instruction.op === "inc-local") {
         assertBinding(instruction.binding, `块 ${block.id}`);
       }
@@ -327,6 +353,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       if (instruction.op === "iterator-next") {
         assertBinding(instruction.iterator, `块 ${block.id}`);
         assertBinding(instruction.next, `块 ${block.id}`);
+      }
+      if (instruction.op === "spread-next") {
+        assertBinding(instruction.iterator, `块 ${block.id}`);
+        assertBinding(instruction.next, `块 ${block.id}`);
+        assertBinding(instruction.target, `块 ${block.id}`);
       }
       if (instruction.op === "add-locals") {
         assertBinding(instruction.first, `块 ${block.id}`);
@@ -516,6 +547,11 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
+          case "set-function-name-key":
+            if (!current.has(ins.key)) {
+              issues.push({ block: b.id, binding: ins.key });
+            }
+            break;
           case "load-local2":
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
@@ -524,6 +560,11 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "iterator-next":
             // 两个槽位都只读：迭代器与循环前置块缓存下来的 next。
             for (const binding of [ins.iterator, ins.next]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
+          case "spread-next":
+            for (const binding of [ins.iterator, ins.next, ins.target]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
@@ -640,7 +681,16 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             }
             current.add(ins.target);
             break;
+          case "init-local-binding":
+            // 源槽只读（TDZ 检查），目标槽写入并标为已定义。
+            if (!current.has(ins.source)) {
+              issues.push({ block: b.id, binding: ins.source });
+            }
+            current.add(ins.target);
+            break;
           case "init-binding":
+          case "init-const-binding":
+          case "init-undefined-binding":
           case "init-fn-name":
           case "mark-const":
             current.add(ins.binding);

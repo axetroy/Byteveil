@@ -141,7 +141,7 @@ function lowerFunction(
   // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
   const optimized = rawIrs
     .map((ir) => propagateConstants(ir, captured))
-    .map(optimizeFunctionIR)
+    .map((ir) => optimizeFunctionIR(ir, captured))
     .map(shareLocalSlots);
   // 只保留从根函数沿闭包 / 类引用可达的函数；不可达函数不进入函数表与常量池。
   const irs = pruneUnreachableFunctions(optimized, root.id);

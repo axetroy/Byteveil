@@ -69,6 +69,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
   switch (instruction.op) {
     case "store-local":
     case "store-const-local":
+    case "init-const-binding":
+    case "init-undefined-binding":
       return instruction.binding;
     case "copy-local":
       return instruction.target;
@@ -82,6 +84,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "mark-tdz":
     case "mark-const":
       return instruction.binding;
+    case "init-local-binding":
+      return instruction.target;
     case "accum-local":
       return instruction.first;
     case "accum-const-local":
@@ -138,6 +142,9 @@ function keepsStackTop(instruction: IRInstruction): boolean {
     case "init-brand":
     case "check-dispose-error":
     case "super-check-this":
+    case "init-const-binding":
+    case "init-local-binding":
+    case "init-undefined-binding":
       return true;
     default:
       return false;
@@ -261,6 +268,34 @@ function transferBlock(
         pendingKnown = false;
         continue;
       }
+      case "init-const-binding": {
+        const safe = safeConstant(current.value);
+        const target = current.binding;
+        if (safe !== undefined && trackable(target)) {
+          facts.set(target, safe);
+        } else {
+          facts.delete(target);
+        }
+        continue;
+      }
+      case "init-undefined-binding": {
+        const target = current.binding;
+        if (trackable(target)) {
+          facts.set(target, undefined);
+        } else {
+          facts.delete(target);
+        }
+        continue;
+      }
+      case "init-local-binding": {
+        const source = facts.get(current.source);
+        if (source !== undefined && trackable(current.target)) {
+          facts.set(current.target, source);
+        } else {
+          facts.delete(current.target);
+        }
+        continue;
+      }
       case "store-const-local": {
         const safe = safeConstant(current.value);
         const unknown = safe === undefined && current.value !== undefined;
@@ -382,6 +417,9 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "get-property-local-const":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           break;
+        case "set-function-name-key":
+          if (isTemp(instruction.key)) reads.add(instruction.key);
+          break;
         case "load-local2":
         case "add-locals":
         case "sub-locals":
@@ -437,6 +475,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
           if (isTemp(instruction.next)) reads.add(instruction.next);
           break;
+        case "spread-next":
+          if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
+          if (isTemp(instruction.next)) reads.add(instruction.next);
+          if (isTemp(instruction.target)) reads.add(instruction.target);
+          break;
         case "accum-local-index-local":
           for (const binding of [
             instruction.target,
@@ -447,6 +490,7 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           }
           break;
         case "copy-local":
+        case "init-local-binding":
         case "get-property-local-const-store":
           if (isTemp(instruction.source)) reads.add(instruction.source);
           break;

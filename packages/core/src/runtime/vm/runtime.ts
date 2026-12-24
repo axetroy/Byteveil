@@ -8,6 +8,7 @@ import { decodeBase64 } from "../../bytecode/base64.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
 import { BytecodeFormatError } from "../../bytecode/reader.js";
 import { instructionSize } from "../../bytecode/opcodes.js";
+import { predecodeModule } from "../predecode.js";
 import { createBareArray } from "../bare-array.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import type {
@@ -322,7 +323,9 @@ export class Runtime {
     this.tasks = [];
     this.drivePromise = null;
     this.driveResolve = null;
-    this.nameToFunc = {};
+    // 空原型对象：热路径可直接用属性读取查函数名，不必每次 Object.hasOwn，
+    // 也不会把 Object.prototype 上的名字（toString 等）误判成全局函数。
+    this.nameToFunc = Object.create(null) as Record<string, number>;
     this.privMaps = [];
     this.privStatic = [];
     // 全部特性一次性装配；用户传入的 featureHandlers 覆盖表优先级最高。
@@ -791,7 +794,11 @@ const ByteveilRuntime = {
     supportedOpcodes?: Iterable<number>,
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
-    const m = decode(typeof input === "string" ? decodeBase64(input) : input);
+    // 加载期预解码：把 u8 操作数展开为 u16，短跳转保持相对形态并在越界时整体
+    // 回退；热路径统一走 operandWidth=2 的内联直读快路径（不改变序列化格式）。
+    const m = predecodeModule(
+      decode(typeof input === "string" ? decodeBase64(input) : input),
+    );
     // 精简运行时可能只保留部分 Opcode；创建期就拒绝白名单外的字节码，避免
     // 执行到一半才在 default 分支抛 invalid opcode。
     if (supportedOpcodes !== undefined) {

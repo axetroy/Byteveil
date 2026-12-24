@@ -5,7 +5,7 @@
 
 import { BytecodeReader } from "../../bytecode/reader.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
-import { createBareArray } from "../bare-array.js";
+import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import type { Cell } from "../frame.js";
 import type { OpcodeContext, Value, VMFrame } from "./types.js";
@@ -31,6 +31,7 @@ import {
   readPrivateElementFromBrand,
   makeArgumentsObject,
   createOperandStack,
+  isFastIterator,
   resolveCell,
   stPop,
   stPush,
@@ -858,7 +859,12 @@ OP_HANDLERS[34] = (ctx) => {
 // 上的索引 setter，数组自身的 length 自动推进。
 OP_HANDLERS[35] = (ctx) => {
   const value = stPop(ctx.frame);
-  const arr = stPop(ctx.frame);
+  const arr = stPop(ctx.frame) as unknown[];
+  if (Object.getPrototypeOf(arr) === BARE_ARRAY_PROTO) {
+    // 内部构建期的裸数组：原型链无数字属性，直接下标写入不触发 setter。
+    arr[arr.length] = value;
+    return;
+  }
   Object.defineProperty(Object(arr), arr.length, {
     value,
     writable: true,
@@ -885,6 +891,65 @@ OP_HANDLERS[90] = (ctx) => {
     }
   }
   stPush(ctx.frame, fn);
+};
+
+// SET_FUNCTION_NAME_KEY：由属性键槽位推导函数名并设置到栈顶函数句柄。
+// 语义同 SetFunctionName：Symbol 键取 `[description]`，其余键走内建 String()，
+// 访问器再加前缀；只覆盖无自有 name 或自动生成（writable=false）的 name。
+OP_HANDLERS[298] = (ctx) => {
+  const keySlot = ctx.r.readOperand();
+  const prefix = ctx.r.readOperand();
+  const keyCell = ctx.frame.environment[keySlot]!;
+  if (!keyCell.initialized) {
+    throw new ReferenceError(
+      "Byteveil VM: cannot access binding before initialization",
+    );
+  }
+  const key = keyCell.value;
+  let name: string;
+  if (typeof key === "symbol") {
+    const desc = key.description;
+    name = desc === undefined ? "" : "[" + desc + "]";
+  } else {
+    name = String(key);
+  }
+  if (prefix === 1) name = "get " + name;
+  else if (prefix === 2) name = "set " + name;
+  const fn = stPop(ctx.frame);
+  if (typeof fn === "function") {
+    const desc = Object.getOwnPropertyDescriptor(fn, "name");
+    if (desc === undefined || desc.writable === false) {
+      Object.defineProperty(fn, "name", {
+        value: name,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+  }
+  stPush(ctx.frame, fn);
+};
+
+// COPY_DATA_PROPERTIES_TO：把 source 的自有可枚举属性复制进 target。
+// 顺序与 CopyDataProperties 一致：先 [[OwnPropertyKeys]]，逐个取描述符，
+// 仅对可枚举键执行 Get + CreateDataProperty；null/undefined 源直接跳过。
+OP_HANDLERS[299] = (ctx) => {
+  const source = stPop(ctx.frame);
+  const target = stPop(ctx.frame) as Record<PropertyKey, Value>;
+  if (source !== null && source !== undefined) {
+    const from = Object(source);
+    const keys = Reflect.ownKeys(from);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      const desc = Reflect.getOwnPropertyDescriptor(from, key);
+      if (desc === undefined || desc.enumerable !== true) continue;
+      Object.defineProperty(target, key, {
+        value: Reflect.get(from, key),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
 };
 
 OP_HANDLERS[44] = (ctx) => {
@@ -2690,6 +2755,104 @@ function step(vm: ExecState): boolean {
           c4.value = frame.stack[sp4 - 1];
           frame.sp = sp4 - 1;
           c4.initialized = true;
+          break;
+        }
+        case 306: {
+          // NULLISH_SELECT：栈 [left, right] → [left ?? right]。
+          const sp306 = frame.sp;
+          if (sp306 < 2)
+            throw new Error("Byteveil VM: operand stack underflow");
+          const right306 = frame.stack[sp306 - 1];
+          const left306 = frame.stack[sp306 - 2];
+          frame.stack[sp306 - 2] =
+            left306 === null || left306 === undefined ? right306 : left306;
+          frame.sp = sp306 - 1;
+          break;
+        }
+        case 307: {
+          const k307 = constants[r.readOperand()];
+          const sp307 = frame.sp;
+          if (sp307 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp307 - 1] =
+            (frame.stack[sp307 - 1] as any) & (k307 as any);
+          break;
+        }
+        case 308: {
+          const k308 = constants[r.readOperand()];
+          const sp308 = frame.sp;
+          if (sp308 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp308 - 1] =
+            (frame.stack[sp308 - 1] as any) | (k308 as any);
+          break;
+        }
+        case 309: {
+          const k309 = constants[r.readOperand()];
+          const sp309 = frame.sp;
+          if (sp309 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp309 - 1] =
+            (frame.stack[sp309 - 1] as any) ^ (k309 as any);
+          break;
+        }
+        case 310: {
+          const k310 = constants[r.readOperand()];
+          const sp310 = frame.sp;
+          if (sp310 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp310 - 1] =
+            (frame.stack[sp310 - 1] as any) << (k310 as any);
+          break;
+        }
+        case 311: {
+          const k311 = constants[r.readOperand()];
+          const sp311 = frame.sp;
+          if (sp311 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp311 - 1] =
+            (frame.stack[sp311 - 1] as any) >> (k311 as any);
+          break;
+        }
+        case 312: {
+          const k312 = constants[r.readOperand()];
+          const sp312 = frame.sp;
+          if (sp312 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          frame.stack[sp312 - 1] =
+            (frame.stack[sp312 - 1] as any) >>> (k312 as any);
+          break;
+        }
+        case 303: {
+          // INIT_CONST_BINDING：声明初始化常量值，不经过操作数栈。
+          const slot3 = r.readOperand();
+          const constIdx3 = r.readOperand();
+          const cell3 = frame.environment[slot3]!;
+          cell3.value = constants[constIdx3];
+          cell3.initialized = true;
+          break;
+        }
+        case 304: {
+          // INIT_LOCAL_BINDING：先读源槽（TDZ 检查），再写目标槽并标为已初始化。
+          const target4 = r.readOperand();
+          const source4 = r.readOperand();
+          const srcCell4 = frame.environment[source4]!;
+          if (!srcCell4.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const dstCell4 = frame.environment[target4]!;
+          dstCell4.value = srcCell4.value;
+          dstCell4.initialized = true;
+          break;
+        }
+        case 305: {
+          // INIT_UNDEFINED_BINDING：声明初始化为 undefined，不经过操作数栈。
+          const slot5 = r.readOperand();
+          const cell5b = frame.environment[slot5]!;
+          cell5b.value = undefined;
+          cell5b.initialized = true;
           break;
         }
         case 24: {
@@ -5641,8 +5804,8 @@ function step(vm: ExecState): boolean {
               break;
             }
           }
-          if (vm.rt.nameToFunc && Object.hasOwn(vm.rt.nameToFunc, gname5)) {
-            const fid5 = vm.rt.nameToFunc[gname5]!;
+          const fid5 = vm.rt.nameToFunc[gname5];
+          if (fid5 !== undefined) {
             frame.stack[frame.sp++] = vm.rt.getGlobalFunction(
               fid5,
               // fid 0 是模块入口本身：它的句柄按 (fid, undefined) 缓存，
@@ -5666,6 +5829,80 @@ function step(vm: ExecState): boolean {
             }
             frame.stack[frame.sp++] = lx5 as Value;
           }
+          break;
+        }
+        case 300: {
+          // SPREAD_NEXT：展开专用迭代步，读迭代器 / next / 目标数组三个槽位。
+          // 内建数组快路径直接按下标取值并追加，不分配迭代结果对象。
+          const itSlot = r.readOperand();
+          const nxSlot = r.readOperand();
+          const tarSlot = r.readOperand();
+          const itCell = frame.environment[itSlot]!;
+          const nxCell = frame.environment[nxSlot]!;
+          const tarCell = frame.environment[tarSlot]!;
+          if (
+            !itCell.initialized ||
+            !nxCell.initialized ||
+            !tarCell.initialized
+          ) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const iterator = itCell.value;
+          let value: Value;
+          let done = false;
+          if (isFastIterator(iterator)) {
+            const idx = iterator.idx++;
+            if (idx < iterator.arr.length) value = iterator.arr[idx];
+            else done = true;
+          } else {
+            const result = Reflect.apply(
+              nxCell.value as (this: Value) => Value,
+              iterator,
+              [],
+            );
+            if (
+              result === null ||
+              (typeof result !== "object" && typeof result !== "function")
+            ) {
+              throw new TypeError("Iterator result is not an object");
+            }
+            if (Reflect.get(result, "done")) {
+              done = true;
+            } else {
+              value = Reflect.get(result, "value");
+            }
+          }
+          if (!done) {
+            const arr = tarCell.value as unknown[];
+            if (Object.getPrototypeOf(arr) === BARE_ARRAY_PROTO) {
+              // 内部构建期的裸数组：原型链无数字属性，直接下标写入。
+              arr[arr.length] = value!;
+            } else {
+              // 展开用 CreateDataProperty 追加：不能走 [[Set]]，否则 Array.prototype
+              // 上的索引 setter 会截住元素（原生展开不触发它）。
+              Object.defineProperty(Object(arr), arr.length, {
+                value: value!,
+                writable: true,
+                enumerable: true,
+                configurable: true,
+              });
+            }
+          }
+          frame.stack[frame.sp++] = done;
+          break;
+        }
+        case 301: {
+          frame.stack[frame.sp++] = createBareArray<Value>();
+          break;
+        }
+        case 302: {
+          const sp302 = frame.sp;
+          if (sp302 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          const arr302 = frame.stack[sp302 - 1] as unknown[];
+          Object.setPrototypeOf(arr302, Array.prototype);
           break;
         }
         case 76: {

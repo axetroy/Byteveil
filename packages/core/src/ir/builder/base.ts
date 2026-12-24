@@ -57,6 +57,24 @@ export abstract class BuilderBase {
     continue?: BlockId;
   }[] = [];
 
+  /**
+   * 当前函数顶层的 const 箭头函数候选：调用点内联用。
+   * 只收录「表达式体 + 简单标识符形参」的箭头函数。
+   */
+  protected inlineArrowCandidates?: Map<
+    BindingId,
+    {
+      readonly child: AnalyzedFunction;
+      readonly paramCount: number;
+      readonly declaredEnd: number;
+    }
+  >;
+  /** 内联箭头函数体编译时，AST 节点引用 → 调用方绑定 / 临时槽的覆盖表。 */
+  protected inlineReferences?: Map<
+    Node,
+    { readonly binding: BindingId; readonly depth: number }
+  >;
+
   protected prologueInstructionCount = 0;
   /**
    * NamedEvaluation 为下一个匿名类表达式推断出的名字。

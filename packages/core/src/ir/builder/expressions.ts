@@ -228,6 +228,12 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       this.emit({ op: "push-undefined" });
       return;
     }
+    // 内联箭头函数体：节点引用属于被内联的子分析，重定向到调用方绑定 / 临时槽。
+    const inline = this.inlineReferences?.get(node);
+    if (inline) {
+      this.loadBinding(inline.binding, inline.depth);
+      return;
+    }
     const ref = this.analyzed.references.get(node);
     if (
       name === "arguments" &&
@@ -240,6 +246,139 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     }
     if (!ref) this.emit({ op: "load-global", name });
     else this.loadBinding(ref.binding, ref.depth);
+  }
+
+  /**
+   * 尝试内联单表达式体箭头函数调用（仅当前函数顶层 const 声明，且调用位于
+   * 声明之后）。返回 true 表示已发射内联 IR。
+   *
+   * 支持只读表达式子集：字面量、标识符、一元/二元/逻辑/条件、成员访问。
+   * 任一节点不在子集内就放弃内联，回退普通 CALL 路径。
+   */
+  compileInlineArrowCall(
+    callNode: Node,
+    calleeNode: Node,
+    list: unknown[],
+  ): boolean {
+    const candidates = this.inlineArrowCandidates;
+    if (!candidates) return false;
+    const calleeRef = this.analyzed.references.get(calleeNode);
+    if (!calleeRef || calleeRef.depth !== 0) return false;
+    const info = candidates.get(calleeRef.binding);
+    if (!info) return false;
+    if (list.length !== info.paramCount) return false;
+    const callStart = (callNode as { start?: unknown }).start;
+    if (typeof callStart !== "number" || callStart <= info.declaredEnd) {
+      return false;
+    }
+    if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) return false;
+    const body = asNode(field(info.child.fn, "body"));
+    if (!body || body.type === "BlockStatement") return false;
+    const overrides = new Map<
+      Node,
+      { binding?: BindingId; depth?: number; paramIndex?: number }
+    >();
+    const paramBindings = info.child.params;
+    const seen = new Set<Node>();
+    const validate = (expr: Node | undefined): boolean => {
+      if (!expr) return false;
+      if (seen.has(expr)) return true;
+      seen.add(expr);
+      switch (expr.type) {
+        case "Literal":
+          return field(expr, "regex") === undefined;
+        case "Identifier": {
+          const ref = info.child.references.get(expr);
+          if (!ref) return true; // 全局名：按普通 load-global 编译
+          const paramIndex = paramBindings.indexOf(ref.binding);
+          if (paramIndex >= 0) {
+            if (ref.depth !== 0) return false;
+            overrides.set(expr, { paramIndex });
+            return true;
+          }
+          if (ref.depth >= 1) {
+            overrides.set(expr, {
+              binding: ref.binding,
+              depth: ref.depth - 1,
+            });
+            return true;
+          }
+          return false;
+        }
+        case "BinaryExpression":
+          return (
+            validate(asNode(field(expr, "left"))) &&
+            validate(asNode(field(expr, "right")))
+          );
+        case "LogicalExpression":
+          return (
+            validate(asNode(field(expr, "left"))) &&
+            validate(asNode(field(expr, "right")))
+          );
+        case "ConditionalExpression":
+          return (
+            validate(asNode(field(expr, "test"))) &&
+            validate(asNode(field(expr, "consequent"))) &&
+            validate(asNode(field(expr, "alternate")))
+          );
+        case "UnaryExpression":
+          return (
+            String(field(expr, "operator")) !== "delete" &&
+            validate(asNode(field(expr, "argument")))
+          );
+        case "MemberExpression": {
+          const propertyNode = asNode(field(expr, "property"));
+          if (
+            field(expr, "computed") !== true &&
+            propertyNode?.type === "PrivateIdentifier"
+          ) {
+            // 私有成员依赖词法类作用域解析，保守回退为普通调用。
+            return false;
+          }
+          return (
+            validate(asNode(field(expr, "object"))) &&
+            (field(expr, "computed") !== true || validate(propertyNode))
+          );
+        }
+        default:
+          return false;
+      }
+    };
+    if (!validate(body)) return false;
+
+    // 求值实参并存入临时槽：保持从左到右求值，每个实参只求值一次。
+    const argTemps: BindingId[] = [];
+    for (const arg of list) {
+      this.compileExpression(asNode(arg));
+      const tmp = this.newTemp();
+      this.emit({ op: "store-local", binding: tmp });
+      argTemps.push(tmp);
+    }
+    const resolved = new Map<
+      Node,
+      { readonly binding: BindingId; readonly depth: number }
+    >();
+    for (const [expr, entry] of overrides) {
+      if (entry.paramIndex !== undefined) {
+        resolved.set(expr, {
+          binding: argTemps[entry.paramIndex]!,
+          depth: 0,
+        });
+      } else {
+        resolved.set(expr, {
+          binding: entry.binding!,
+          depth: entry.depth!,
+        });
+      }
+    }
+    const previous = this.inlineReferences;
+    this.inlineReferences = resolved;
+    try {
+      this.compileExpression(body);
+    } finally {
+      this.inlineReferences = previous;
+    }
+    return true;
   }
 
   compileBinary(node: Node): void {
@@ -262,6 +401,18 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     });
   }
 
+  /** 无副作用平凡读取：参数槽（始终已初始化）或非正则字面量。 */
+  isTrivialPureRead(node: Node | undefined): boolean {
+    if (!node) return false;
+    if (node.type === "Literal") return field(node, "regex") === undefined;
+    if (node.type !== "Identifier") return false;
+    const name = String(field(node, "name"));
+    if (name === "undefined") return true;
+    const ref = this.analyzed.references.get(node);
+    if (!ref || ref.depth !== 0) return false;
+    return this.analyzed.bindings.get(ref.binding)?.kind === "parameter";
+  }
+
   compileLogical(node: Node): void {
     const operator = String(field(node, "operator"));
     const leftNode = asNode(field(node, "left"))!;
@@ -281,6 +432,18 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       } else {
         this.compileExpression(literal.value === null ? rightNode : leftNode);
       }
+      return;
+    }
+    // `a ?? b` 两侧都是安全的平凡读取（参数槽 / 字面量）时，先求值两侧再
+    // 单条 nullish-select 选择：右侧读取无副作用，省掉分支基本块与临时槽。
+    if (
+      operator === "??" &&
+      this.isTrivialPureRead(leftNode) &&
+      this.isTrivialPureRead(rightNode)
+    ) {
+      this.compileExpression(leftNode);
+      this.compileExpression(rightNode);
+      this.emit({ op: "nullish-select" });
       return;
     }
     const tmp = this.newTemp();
@@ -394,6 +557,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       if (
         argument.type === "Identifier" &&
         String(field(argument, "name")) !== "arguments" &&
+        !this.inlineReferences?.has(argument) &&
         !this.analyzed.references.get(argument)
       ) {
         this.emit({ op: "push-const", value: String(field(argument, "name")) });
@@ -1206,6 +1370,15 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     const args = field(node, "arguments");
     const list = Array.isArray(args) ? args : [];
 
+    // 内联顶层 const 箭头函数调用：省掉每轮 CALL 的帧构建与句柄分派。
+    if (
+      callee.type === "Identifier" &&
+      calleeNode.type === "Identifier" &&
+      this.compileInlineArrowCall(node, calleeNode, list)
+    ) {
+      return;
+    }
+
     // super(...args)：以当前 this 为接收者调用父构造（home.constructor）。
     if (callee.type === "Super") {
       this.emit({ op: "load-this" });
@@ -1426,43 +1599,43 @@ export abstract class ExpressionBuilder extends PatternBuilder {
   /** 把参数列表编译为一个数组（栈顶），支持其中含 SpreadElement。 */
   compileArgumentArray(args: unknown[]): void {
     const arr = this.newTemp();
-    this.emit({ op: "new-array", length: 0 });
+    // 内部构建期用裸数组（原型链截断）：逐元素写入直接下标赋值即可，
+    // 不会触发原型链上的数字 setter / 只读属性；完成后恢复为普通数组。
+    this.emit({ op: "new-bare-array" });
     this.emit({ op: "store-local", binding: arr });
     for (const arg of args) {
       const node = asNode(arg);
       if (node?.type === "SpreadElement") {
-        // 用迭代器协议展开：GetIterator + IteratorStep + IteratorClose。
+        // 用与 for-of 相同的快速迭代路径展开：ITERATOR_OPEN 在内建数组上压入
+        // 内部快速迭代器，ITERATOR_NEXT 直接按下标取值并一次给出 value / done，
+        // 省掉逐元素 next() 调用、结果对象分配与两次属性读取。
         this.compileExpression(asNode(field(node, "argument"))!);
         const iterTemp = this.newTemp();
-        this.emit({ op: "get-iterator" });
+        const nextTemp = this.newTemp();
+        this.emit({ op: "iterator-open" });
         this.emit({ op: "store-local", binding: iterTemp });
+        // GetIterator 只读取一次 next；后续迭代复用该引用（规范语义）。
+        this.emit({ op: "load-local", binding: iterTemp });
+        this.emit({ op: "push-const", value: "next" });
+        this.emit({ op: "get-property" });
+        this.emit({ op: "store-local", binding: nextTemp });
         const loopBlock = this.newBlock();
-        const bodyBlock = this.newBlock();
         const endBlock = this.newBlock();
         this.terminate({ op: "jump", target: loopBlock.id });
+        // 每次迭代只执行 SPREAD_NEXT 与一条条件跳转：未完成时元素已在指令内
+        // 按 CreateDataProperty 追加到目标数组，只压入 done 布尔值。
         this.start(loopBlock.id);
-        this.emit({ op: "load-local", binding: iterTemp });
-        this.emit({ op: "iterator-step" });
-        const resultTemp = this.newTemp();
-        this.emit({ op: "store-local", binding: resultTemp });
-        this.emit({ op: "load-local", binding: resultTemp });
-        this.emit({ op: "push-const", value: "done" });
-        this.emit({ op: "get-property" });
+        this.emit({
+          op: "spread-next",
+          iterator: iterTemp,
+          next: nextTemp,
+          target: arr,
+        });
         this.terminate({
           op: "branch",
           then: endBlock.id,
-          else: bodyBlock.id,
+          else: loopBlock.id,
         });
-        this.start(bodyBlock.id);
-        // 展开用 CreateDataProperty 追加：不能走 [[Set]]，否则 Array.prototype
-        // 上的索引 setter 会截住元素（原生展开不触发它）。array-push 直接定义
-        // 自有数据属性，并自动推进 length。
-        this.emit({ op: "load-local", binding: arr });
-        this.emit({ op: "load-local", binding: resultTemp });
-        this.emit({ op: "push-const", value: "value" });
-        this.emit({ op: "get-property" });
-        this.emit({ op: "array-push" });
-        this.terminate({ op: "jump", target: loopBlock.id });
         this.start(endBlock.id);
       } else {
         this.emit({ op: "load-local", binding: arr });
@@ -1472,6 +1645,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       }
     }
     this.emit({ op: "load-local", binding: arr });
+    this.emit({ op: "finalize-array" });
   }
 
   /**
@@ -1527,12 +1701,8 @@ export abstract class ExpressionBuilder extends PatternBuilder {
   }
 
   emitSetFunctionName(name: string): void {
-    const fn = this.newTemp();
-    this.emit({ op: "store-local", binding: fn });
-    const nameTemp = this.newTemp();
-    this.emit({ op: "push-const", value: name });
-    this.emit({ op: "store-local", binding: nameTemp });
-    this.emitApplyFunctionName(fn, nameTemp);
+    // 名称在编译期已确定，直接交给运行时专用指令，不展开反射调用。
+    this.emit({ op: "set-function-name", value: name });
   }
 
   /**
@@ -1543,69 +1713,12 @@ export abstract class ExpressionBuilder extends PatternBuilder {
    * 计算属性键的值只能在运行时得到，因此这里生成相应 IR。
    */
   emitSetFunctionNameFromKey(key: BindingId, prefix?: "get" | "set"): void {
+    // 键值只能在运行时得到，但名称推导与写入合并为一条指令由运行时内建完成，
+    // 不再展开 String() / Symbol.description / Object.defineProperty 等反射调用。
     const fn = this.newTemp();
     this.emit({ op: "store-local", binding: fn });
-    const nameTemp = this.newTemp();
-
-    // 默认：name = String(key)（字符串 / 数字键）。
-    this.emit({ op: "push-undefined" }); // 普通调用的 thisArg 槽
-    this.emit({ op: "load-global", name: "String" });
-    this.emit({ op: "load-local", binding: key });
-    this.emit({ op: "call", argc: 1 });
-    this.emit({ op: "store-local", binding: nameTemp });
-
-    const symBlock = this.newBlock();
-    const descBlock = this.newBlock();
-    const noDescBlock = this.newBlock();
-    const symEnd = this.newBlock();
-
-    // typeof key === "symbol" 时改走 Symbol 分支。
-    this.emit({ op: "load-local", binding: key });
-    this.emit({ op: "unary", operator: "typeof" });
-    this.emit({ op: "push-const", value: "symbol" });
-    this.emit({ op: "binary", operator: "===" });
-    this.terminate({ op: "branch", then: symBlock.id, else: symEnd.id });
-
-    this.start(symBlock.id);
-    const desc = this.newTemp();
-    this.emit({ op: "load-local", binding: key });
-    this.emit({ op: "push-const", value: "description" });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "store-local", binding: desc });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "push-undefined" });
-    this.emit({ op: "binary", operator: "===" });
-    this.terminate({
-      op: "branch",
-      then: noDescBlock.id,
-      else: descBlock.id,
-    });
-
-    // 无 description：name = ""。
-    this.start(noDescBlock.id);
-    this.emit({ op: "push-const", value: "" });
-    this.emit({ op: "store-local", binding: nameTemp });
-    this.terminate({ op: "jump", target: symEnd.id });
-
-    // 有 description：name = "[" + description + "]"。
-    this.start(descBlock.id);
-    this.emit({ op: "push-const", value: "[" });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "binary", operator: "+" });
-    this.emit({ op: "push-const", value: "]" });
-    this.emit({ op: "binary", operator: "+" });
-    this.emit({ op: "store-local", binding: nameTemp });
-    this.terminate({ op: "jump", target: symEnd.id });
-
-    this.start(symEnd.id);
-    if (prefix !== undefined) {
-      this.emit({ op: "push-const", value: `${prefix} ` });
-      this.emit({ op: "load-local", binding: nameTemp });
-      this.emit({ op: "binary", operator: "+" });
-      this.emit({ op: "store-local", binding: nameTemp });
-    }
-
-    this.emitApplyFunctionName(fn, nameTemp);
+    this.emit({ op: "load-local", binding: fn });
+    this.emit({ op: "set-function-name-key", key, prefix });
   }
 
   /**
@@ -1754,9 +1867,63 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     this.emit({ op: "load-local", binding: arr });
   }
 
+  /** 判断对象字面量是否可以安全地并进外层展开：仅静态键的纯数据属性。 */
+  isPlainSpreadLiteral(node: Node): boolean {
+    const properties = field(node, "properties");
+    if (!Array.isArray(properties)) return false;
+    for (const property of properties) {
+      const p = asNode(property);
+      if (!p || p.type !== "Property") return false;
+      if (field(p, "computed") === true) return false;
+      if (String(field(p, "kind")) !== "init") return false;
+      const keyNode = asNode(field(p, "key"));
+      if (!keyNode) return false;
+      const keyName =
+        keyNode.type === "Identifier"
+          ? String(field(keyNode, "name"))
+          : keyNode.type === "Literal"
+            ? String(field(keyNode, "value"))
+            : undefined;
+      if (keyName === undefined || keyName === "__proto__") return false;
+      // 展开 / 方法 / 匿名函数命名推断都依赖原字面量上下文，保守排除值中的
+      // 跨作用域节点；普通表达式与已命名函数可直接并入。
+      const valueNode = asNode(field(p, "value"));
+      if (valueNode && isAnonymousFunctionLike(valueNode)) return false;
+      if (field(p, "method") === true) return false;
+    }
+    return true;
+  }
+
   compileObject(node: Node): void {
     const properties = field(node, "properties");
-    const props = Array.isArray(properties) ? properties : [];
+    const rawProps = Array.isArray(properties) ? properties : [];
+    /**
+     * 展开源是纯数据属性的对象字面量时，可在编译期把属性直接并进外层字面量。
+     * 值仍按原求值顺序编译，键顺序与重复键覆盖规则和运行时复制一致；
+     * 只排除展开、计算键、访问器与 __proto__（这些有特殊的求值顺序或原型语义）。
+     */
+    const props: Node[] = [];
+    for (const property of rawProps) {
+      const p = asNode(property);
+      if (!p) continue;
+      const arg =
+        p.type === "SpreadElement" ? asNode(field(p, "argument")) : undefined;
+      if (
+        p.type === "SpreadElement" &&
+        arg?.type === "ObjectExpression" &&
+        this.isPlainSpreadLiteral(arg)
+      ) {
+        const inner = field(arg, "properties");
+        if (Array.isArray(inner)) {
+          for (const ip of inner) {
+            const ipNode = asNode(ip);
+            if (ipNode) props.push(ipNode);
+          }
+        }
+        continue;
+      }
+      props.push(p);
+    }
     // 静态键的纯数据属性：key/value 成对压栈后由 MAKE_OBJECT 一次成型。
     // 省掉每个属性的键临时槽与 define-field 往返；计算键、访问器、方法、
     // 展开、匿名函数名称推断和 __proto__ 仍需走下面的逐属性路径。
@@ -1802,15 +1969,10 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         const prop = asNode(property);
         if (!prop) continue;
         if (prop.type === "SpreadElement") {
-          // 对象展开：Object.assign(target, source)。
-          this.emit({ op: "load-global", name: "Object" });
-          this.emit({ op: "dup" });
-          this.emit({ op: "push-const", value: "assign" });
-          this.emit({ op: "get-property" });
+          // 对象展开：专用指令按 CopyDataProperties 语义复制，不再每轮查找全局 Object.assign。
           this.emit({ op: "load-local", binding: obj });
           this.compileExpression(asNode(field(prop, "argument"))!);
-          this.emit({ op: "call", argc: 2 });
-          this.emit({ op: "pop" });
+          this.emit({ op: "copy-data-to" });
           continue;
         }
         if (prop.type !== "Property") {

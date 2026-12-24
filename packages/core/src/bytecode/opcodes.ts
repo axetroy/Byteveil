@@ -362,6 +362,21 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 295 LOAD_LOCAL_DIV_CONST                   */ LAYOUT_SLOT_CONST,
   /* 296 LOAD_LOCAL_MOD_CONST                   */ LAYOUT_SLOT_CONST,
   /* 297 COPY_LOCAL_TO_ACC_AND_STORE            */ LAYOUT_SLOT2,
+  /* 298 SET_FUNCTION_NAME_KEY                 */ LAYOUT_SLOT2,
+  /* 299 COPY_DATA_PROPERTIES_TO               */ LAYOUT_NONE,
+  /* 300 SPREAD_NEXT                          */ LAYOUT_SLOT3,
+  /* 301 NEW_BARE_ARRAY                       */ LAYOUT_NONE,
+  /* 302 FINALIZE_ARRAY                       */ LAYOUT_NONE,
+  /* 303 INIT_CONST_BINDING                   */ LAYOUT_SLOT_CONST,
+  /* 304 INIT_LOCAL_BINDING                   */ LAYOUT_SLOT2,
+  /* 305 INIT_UNDEFINED_BINDING               */ LAYOUT_SLOT,
+  /* 306 NULLISH_SELECT                       */ LAYOUT_NONE,
+  /* 307 BITWISE_AND_CONST                    */ LAYOUT_CONST,
+  /* 308 BITWISE_OR_CONST                     */ LAYOUT_CONST,
+  /* 309 BITWISE_XOR_CONST                    */ LAYOUT_CONST,
+  /* 310 SHIFT_LEFT_CONST                     */ LAYOUT_CONST,
+  /* 311 SHIFT_RIGHT_CONST                    */ LAYOUT_CONST,
+  /* 312 SHIFT_RIGHT_UNSIGNED_CONST           */ LAYOUT_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

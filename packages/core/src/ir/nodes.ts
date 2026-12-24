@@ -185,6 +185,14 @@ export type IRInstruction =
   | { readonly op: "load-this" }
   | { readonly op: "new-object" }
   | { readonly op: "new-array"; readonly length: number }
+  /**
+   * 新建空裸数组（原型链截断）：供展开构造内部使用，写入元素不会触发
+   * Array.prototype / Object.prototype 上的数字属性；暴露给用户前用
+   * `finalize-array` 恢复为普通数组。
+   */
+  | { readonly op: "new-bare-array" }
+  /** 恢复裸数组的原型为 Array.prototype：栈 [arr] → [arr]。 */
+  | { readonly op: "finalize-array" }
   /** 弹出栈顶 count 个值，按原顺序构造稠密数组并压回。 */
   | { readonly op: "make-array"; readonly count: number }
   /** 弹出栈顶 count 对 key/value，构造对象并压回。 */
@@ -195,6 +203,23 @@ export type IRInstruction =
   | { readonly op: "array-push" }
   /** 设置栈顶函数句柄的 name：[fn] → [fn]，操作数为预计算的名称字符串。 */
   | { readonly op: "set-function-name"; readonly value: Constant }
+  /**
+   * 由运行时属性键推导函数名并设置到栈顶函数句柄：[fn] → [fn]。
+   *
+   * 键可以是字符串、数字或 Symbol：Symbol 取 `[description]`，其余取 ToString，
+   * 访问器再加 `get ` / `set ` 前缀。名称推导与写入全部由运行时内建完成，
+   * 不展开成全局 `Object.getOwnPropertyDescriptor` 等反射调用。
+   */
+  | {
+      readonly op: "set-function-name-key";
+      readonly key: BindingId;
+      readonly prefix?: "get" | "set";
+    }
+  /**
+   * 对象展开：栈 [target, source] → []，把 source 的自有可枚举属性复制到 target。
+   * 语义同 CopyDataProperties：CreateDataProperty 写入，不触发目标原型上的 setter。
+   */
+  | { readonly op: "copy-data-to" }
   | { readonly op: "get-property" }
   | { readonly op: "get-property-const"; readonly key: Constant }
   /**
@@ -538,12 +563,45 @@ export type IRInstruction =
   | { readonly op: "refresh-binding"; readonly binding: BindingId }
   | { readonly op: "mark-tdz"; readonly binding: BindingId }
   | { readonly op: "init-binding"; readonly binding: BindingId }
+  /** 常量声明初始化融合：`push-const; init-binding`（不经过操作数栈）。 */
+  | {
+      readonly op: "init-const-binding";
+      readonly binding: BindingId;
+      readonly value: Constant;
+    }
+  /** 局部槽声明初始化融合：`load-local; init-binding`（先读源槽 TDZ 再写目标）。 */
+  | {
+      readonly op: "init-local-binding";
+      readonly target: BindingId;
+      readonly source: BindingId;
+    }
+  /** undefined 声明初始化融合：`push-undefined; init-binding`。 */
+  | { readonly op: "init-undefined-binding"; readonly binding: BindingId }
   | { readonly op: "init-fn-name"; readonly binding: BindingId }
+  /**
+   * 空值合并选择：栈 [left, right] → [left ?? right]。
+   * 仅在两侧均为无副作用读取（参数槽 / 字面量）时由逻辑运行符 `??` 降级，
+   * 可安全地先求值右侧再选择，避免分支基本块开销。
+   */
+  | { readonly op: "nullish-select" }
   | { readonly op: "check-constructor" }
   | { readonly op: "for-in-keys" }
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }
+  /**
+   * 展开专用迭代步：栈 [] → [done]。
+   *
+   * 读三个槽位（迭代器、缓存的 next、目标数组）；未完成时把元素按
+   * CreateDataProperty 直接追加到目标数组，不再把 value 交给外层栈 / 指令。
+   * 内建数组走内部快速迭代器，一条指令完成取值与追加。
+   */
+  | {
+      readonly op: "spread-next";
+      readonly iterator: BindingId;
+      readonly next: BindingId;
+      readonly target: BindingId;
+    }
   | { readonly op: "iterator-step" }
   /**
    * `for…of` 专用的 GetIterator：弹出可迭代对象，压入迭代器。

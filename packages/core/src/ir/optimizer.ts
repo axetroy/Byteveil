@@ -12,16 +12,18 @@
  * 折叠仅在能安全复现 JS 语义时进行（对象比较、抛错情况一律跳过）。
  */
 
-import type {
-  AccumOperator,
-  ArithAccumOperator,
-  BasicBlock,
-  BinaryOperator,
-  BlockId,
-  CompareOperator,
-  FunctionIR,
-  IRInstruction,
-  Terminator,
+import type { BindingId } from "../analysis/binding.js";
+import {
+  TEMP_BINDING_BASE,
+  type AccumOperator,
+  type ArithAccumOperator,
+  type BasicBlock,
+  type BinaryOperator,
+  type BlockId,
+  type CompareOperator,
+  type FunctionIR,
+  type IRInstruction,
+  type Terminator,
 } from "./nodes.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { stackEffect } from "./verifier.js";
@@ -75,12 +77,59 @@ function simplifyBlock(
   while (changed) {
     changed = false;
     output.length = 0;
+    // 同一基本块内重复的 mark-tdz 去重：入口 prologue 已把函数级词法绑定
+    // 标记过，函数体块/循环体入口会再标记一次；只要中间没有任何可能写槽的
+    // 指令，后一次标记就是多余的。遇到其它指令即清空集合，保证不跨写指令。
+    const recentTdz = new Set<number>();
     for (let i = 0; i < input.length; i++) {
       const current = input[i]!;
       const next = input[i + 1];
       const third = input[i + 2];
       const fourth = input[i + 3];
       const fifth = input[i + 4];
+      if (current.op === "mark-tdz") {
+        if (recentTdz.has(current.binding)) {
+          changed = true;
+          continue;
+        }
+        recentTdz.add(current.binding);
+      } else if (current.op !== "mark-const") {
+        recentTdz.clear();
+      }
+
+      // 声明初始化融合：`push-const/load-local/push-undefined; init-binding`
+      // 合并成不经过操作数栈的初始化指令，减少一次分发。
+      if (next?.op === "init-binding") {
+        if (current.op === "push-const" && current.value !== undefined) {
+          output.push({
+            op: "init-const-binding",
+            binding: next.binding,
+            value: current.value,
+          });
+          i += 1;
+          changed = true;
+          continue;
+        }
+        if (current.op === "push-undefined") {
+          output.push({
+            op: "init-undefined-binding",
+            binding: next.binding,
+          });
+          i += 1;
+          changed = true;
+          continue;
+        }
+        if (current.op === "load-local") {
+          output.push({
+            op: "init-local-binding",
+            target: next.binding,
+            source: current.binding,
+          });
+          i += 1;
+          changed = true;
+          continue;
+        }
+      }
 
       // `push-const a; push-const b; binary op` → `push-const (a op b)`
       if (
@@ -118,10 +167,13 @@ function simplifyBlock(
 
       // `push-const k` + 算术 → `binary-const`（指令融合）
       // 位运算的常量形态没有对应 BINARY_CONST opcode，留给 accum-const 规则直接融合。
+      // 位运算同样有栈顶-常量形态（BITWISE_*_CONST），可省去 PUSH_CONST 一次分发。
       if (
         current.op === "push-const" &&
         next?.op === "binary" &&
-        FUSABLE.has(next.operator)
+        (FUSABLE.has(next.operator) || BIT_ACCUM.has(next.operator)) &&
+        // 位运算常量形态要求常量池支持该值（undefined 不进常量池）。
+        current.value !== undefined
       ) {
         output.push({
           op: "binary-const",
@@ -1196,8 +1248,249 @@ function removeUnreachable(ir: FunctionIR): BasicBlock[] {
   return removeUnreachableBlocks(ir.blocks, ir.entry);
 }
 
+/** 指令可能写入的本地绑定（循环不变量分析用，宁可多列不能漏）。 */
+function writtenBinding(instruction: IRInstruction): BindingId | undefined {
+  switch (instruction.op) {
+    case "store-local":
+    case "store-const-local":
+    case "init-binding":
+    case "init-const-binding":
+    case "init-undefined-binding":
+    case "mark-tdz":
+    case "mark-const":
+    case "refresh-binding":
+    case "init-fn-name":
+    case "inc-local":
+    case "accum-local":
+    case "accum-const-local":
+    case "accum-local-mul":
+    case "accum-prop-const-local":
+    case "accum-prop-const-local-sub":
+    case "accum-prop-const-local-mul":
+    case "accum-prop-const-local-div":
+    case "accum-prop-const-local-mod":
+    case "accum-prop-local-local":
+    case "accum-prop-local-local-sub":
+    case "accum-prop-local-local-mul":
+    case "accum-prop-local-local-div":
+    case "accum-prop-local-local-mod":
+    case "inc-cmp-local":
+    case "inc-cmp-local-prop-const":
+      return "binding" in instruction
+        ? instruction.binding
+        : "first" in instruction
+          ? instruction.first
+          : instruction.target;
+    case "copy-local":
+      return instruction.target;
+    case "init-local-binding":
+    case "accum-local-index-local":
+      return instruction.target;
+    case "get-property-const-local":
+      return instruction.binding;
+    case "get-property-local-const-store":
+      return instruction.target;
+    case "get-property-local-dynamic":
+      return instruction.target;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * 简单 LICM：把循环内「两侧都是未捕获参数槽、且循环内未被改写」的
+ * `load-local a; load-local b; nullish-select` 提升到循环前置块，
+ * 循环内改为读临时槽。前置块只执行一次且不在循环体内，提升无副作用。
+ */
+function hoistInvariantNullish(
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId>,
+): FunctionIR {
+  let hasNullish = false;
+  let usesArguments = false;
+  for (const b of ir.blocks) {
+    for (const ins of b.instructions) {
+      if (ins.op === "nullish-select") hasNullish = true;
+      else if (ins.op === "load-arguments") usesArguments = true;
+    }
+  }
+  if (!hasNullish) return ir;
+  // 映射 arguments 时形参单元格可被 arguments[i] 随时改写，本地写指令
+  // 分析看不出这条路径，直接跳过提升；未创建 arguments 对象时无此别名。
+  if (ir.mappedArguments && usesArguments) return ir;
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of ir.blocks) byId.set(b.id, b);
+  const preds = new Map<BlockId, BlockId[]>();
+  for (const b of ir.blocks) {
+    for (const s of blockSuccessors(b)) {
+      const list = preds.get(s);
+      if (list) list.push(b.id);
+      else preds.set(s, [b.id]);
+    }
+  }
+  const params = new Set<BindingId>(ir.params);
+  const prefix = TEMP_BINDING_BASE + ir.id * 0x10000;
+  let nextTempIndex = 0;
+  for (const id of ir.locals) {
+    if (id >= prefix && id < prefix + 0x10000) {
+      nextTempIndex = Math.max(nextTempIndex, id - prefix + 1);
+    }
+  }
+  const addedLocals: BindingId[] = [];
+  const allocateTemp = (): BindingId => {
+    const id = prefix + nextTempIndex++;
+    addedLocals.push(id);
+    return id;
+  };
+  const replaceBlocks = new Map<BlockId, IRInstruction[]>();
+  /** 各前置块末尾追加的提升指令（只存新增部分，避免与替换结果重复拼接）。 */
+  const hoistedAdds = new Map<BlockId, IRInstruction[]>();
+
+  const blocksSnapshot = [...ir.blocks];
+  for (const header of blocksSnapshot) {
+    const term = header.terminator;
+    if (term.op !== "branch") continue;
+    const bodyId = term.then;
+    if (bodyId === header.id) continue;
+    // 从循环体出发、不越过 header 可达的块；再筛出能回到 header 的块，
+    // 得到自然循环（排除 break 后继等循环外块）。
+    const reachable = new Set<BlockId>();
+    const stack = [bodyId];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (id === header.id || reachable.has(id)) continue;
+      const b = byId.get(id);
+      if (!b) continue;
+      reachable.add(id);
+      for (const s of blockSuccessors(b)) stack.push(s);
+    }
+    if (reachable.size === 0) continue;
+    const loop = new Set<BlockId>();
+    const work: BlockId[] = [];
+    for (const id of reachable) {
+      const b = byId.get(id);
+      if (b && blockSuccessors(b).includes(header.id)) work.push(id);
+    }
+    while (work.length > 0) {
+      const id = work.pop()!;
+      if (loop.has(id)) continue;
+      loop.add(id);
+      for (const pid of preds.get(id) ?? []) {
+        if (pid !== header.id && reachable.has(pid) && !loop.has(pid)) {
+          work.push(pid);
+        }
+      }
+    }
+    if (loop.size === 0) continue;
+    // 前置块必须是 header 唯一的循环外前驱，且无条件跳入 header；
+    // 循环内每个块的前驱也只能来自 header 或循环内部，确保前置块支配整个循环。
+    const headerPreds = preds.get(header.id) ?? [];
+    const external = headerPreds.filter(
+      (pid) => pid !== header.id && !loop.has(pid),
+    );
+    if (external.length !== 1) continue;
+    const preId = external[0]!;
+    const preBlock = byId.get(preId);
+    if (
+      !preBlock ||
+      preBlock.terminator.op !== "jump" ||
+      preBlock.terminator.target !== header.id
+    ) {
+      continue;
+    }
+    let singleEntry = true;
+    for (const id of loop) {
+      for (const pid of preds.get(id) ?? []) {
+        if (pid !== header.id && !loop.has(pid)) {
+          singleEntry = false;
+          break;
+        }
+      }
+      if (!singleEntry) break;
+    }
+    if (!singleEntry) continue;
+    // 循环内（含 header 条件）的写入集合：用于判断候选是否不变量。
+    const written = new Set<BindingId>();
+    for (const id of loop) {
+      const b = byId.get(id);
+      if (!b) continue;
+      for (const ins of b.instructions) {
+        const w = writtenBinding(ins);
+        if (w !== undefined) written.add(w);
+      }
+    }
+    for (const ins of header.instructions) {
+      const w = writtenBinding(ins);
+      if (w !== undefined) written.add(w);
+    }
+    for (const loopId of loop) {
+      const b = byId.get(loopId);
+      if (!b) continue;
+      const edits: IRInstruction[] = [];
+      const original = b.instructions;
+      let changedLocal = false;
+      for (let i = 0; i < original.length; i++) {
+        const cur = original[i]!;
+        const n1 = original[i + 1];
+        const n2 = original[i + 2];
+        if (
+          cur.op === "load-local" &&
+          n1?.op === "load-local" &&
+          n2?.op === "nullish-select"
+        ) {
+          const a = cur.binding;
+          const bb = n1.binding;
+          const invariant =
+            params.has(a) &&
+            params.has(bb) &&
+            !captured.has(a) &&
+            !captured.has(bb) &&
+            !written.has(a) &&
+            !written.has(bb);
+          if (invariant) {
+            let hoist = hoistedAdds.get(preId);
+            if (!hoist) {
+              hoist = [];
+              hoistedAdds.set(preId, hoist);
+            }
+            const tmp = allocateTemp();
+            hoist.push(
+              { op: "load-local", binding: a },
+              { op: "load-local", binding: bb },
+              { op: "nullish-select" },
+              { op: "store-local", binding: tmp },
+            );
+            edits.push({ op: "load-local", binding: tmp });
+            i += 2;
+            changedLocal = true;
+            continue;
+          }
+        }
+        edits.push(cur);
+      }
+      if (changedLocal) replaceBlocks.set(loopId, edits);
+    }
+  }
+  if (addedLocals.length === 0) return ir;
+  return {
+    ...ir,
+    locals: [...ir.locals, ...addedLocals],
+    blocks: ir.blocks.map((b) => {
+      const replaced = replaceBlocks.get(b.id);
+      const additions = hoistedAdds.get(b.id);
+      if (!replaced && !additions) return b;
+      const base = replaced ?? b.instructions;
+      return { ...b, instructions: additions ? [...base, ...additions] : base };
+    }),
+  };
+}
+
 /** 对单个函数 IR 做一整套精简与融合。 */
-export function optimizeFunctionIR(ir: FunctionIR): FunctionIR {
+export function optimizeFunctionIR(
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId> = new Set(),
+): FunctionIR {
+  ir = hoistInvariantNullish(ir, captured);
   // 收集不可变/受保护绑定：mark-const（const / using / 类名）与 mark-tdz
   // （let / const / using 的暂时性死区）。这些绑定作为 store-local 目标时
   // 不能折叠为 copy-local，否则会绕过运行时的写保护检查。

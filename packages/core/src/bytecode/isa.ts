@@ -914,6 +914,66 @@ export const OP = {
    * 操作数：u16 槽位 a + u16 槽位 b。
    */
   COPY_LOCAL_TO_ACC_AND_STORE: 297,
+  /**
+   * 由属性键推导函数名并设置到栈顶函数句柄：[fn] → [fn]。
+   *
+   * 操作数：键所在槽位 + 前缀码（0 无 / 1 `get ` / 2 `set `）。替代编译器展开的
+   * `String(key)` / `key.description` 分支与 `Object.getOwnPropertyDescriptor`
+   * 反射调用，名称推导与写入都由运行时内建一次完成。
+   */
+  SET_FUNCTION_NAME_KEY: 298,
+  /**
+   * 对象展开：栈 [target, source] → []，把 source 的自有可枚举属性按
+   * CreateDataProperty 写入 target（含 Symbol 键，保持规范键顺序）。
+   */
+  COPY_DATA_PROPERTIES_TO: 299,
+  /**
+   * 展开专用迭代步：读迭代器、缓存的 next 与目标数组三个槽位。
+   *
+   * 未完成时把元素按 CreateDataProperty 追加到目标数组并压入 false；完成则只压
+   * 入 true。替代 `ITERATOR_NEXT + 分支 + 取值 + ARRAY_PUSH` 的多条指令组合，
+   * 内建数组直接按下标取值，不分配迭代结果对象。
+   */
+  SPREAD_NEXT: 300,
+  /**
+   * 新建空裸数组（原型链截断）：展开构造阶段使用，元素写入不会触发
+   * Array.prototype / Object.prototype 上的数字属性。
+   */
+  NEW_BARE_ARRAY: 301,
+  /** 把栈顶裸数组的原型恢复为 Array.prototype：[arr] → [arr]。 */
+  FINALIZE_ARRAY: 302,
+  /**
+   * 声明初始化融合：`local[slot] = constants[k]` 并标为已初始化，不经过操作数栈。
+   * 等价于 `PUSH_CONST k; INIT_BINDING slot`，但少了两次分发。
+   */
+  INIT_CONST_BINDING: 303,
+  /**
+   * 声明初始化融合：先读取源槽（受 TDZ 检查），再写入目标槽并标为已初始化。
+   * 等价于 `LOAD_LOCAL source; INIT_BINDING target`，不经过操作数栈。
+   */
+  INIT_LOCAL_BINDING: 304,
+  /**
+   * 声明初始化融合：`local[slot] = undefined` 并标为已初始化，不经过操作数栈。
+   * 等价于 `PUSH_UNDEFINED; INIT_BINDING slot`。
+   */
+  INIT_UNDEFINED_BINDING: 305,
+  /**
+   * 空值合并选择：栈 [left, right] → [left ?? right]。
+   * 供两侧均为无副作用读取（参数槽 / 字面量）的 `??` 使用，省掉分支块。
+   */
+  NULLISH_SELECT: 306,
+  /** 栈顶位与常量：`x & constants[k]`（栈顶替换，不弹栈）。 */
+  BITWISE_AND_CONST: 307,
+  /** 栈顶位或常量：`x | constants[k]`。 */
+  BITWISE_OR_CONST: 308,
+  /** 栈顶位异或常量：`x ^ constants[k]`。 */
+  BITWISE_XOR_CONST: 309,
+  /** 栈顶左移常量：`x << constants[k]`。 */
+  SHIFT_LEFT_CONST: 310,
+  /** 栈顶有符号右移常量：`x >> constants[k]`。 */
+  SHIFT_RIGHT_CONST: 311,
+  /** 栈顶无符号右移常量：`x >>> constants[k]`。 */
+  SHIFT_RIGHT_UNSIGNED_CONST: 312,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

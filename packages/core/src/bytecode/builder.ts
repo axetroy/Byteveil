@@ -412,6 +412,44 @@ export class BytecodeBuilder {
     this.emitOperand(constIndex);
     return this;
   }
+  /** 空值合并选择：栈 [left, right] → [left ?? right]。 */
+  nullishSelect(): this {
+    this.emit(OP.NULLISH_SELECT);
+    return this;
+  }
+  /** 栈顶位与常量：`stack[top] &= constants[k]`。 */
+  bitAndConst(constIndex: number): this {
+    this.emit(OP.BITWISE_AND_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 栈顶位或常量：`stack[top] |= constants[k]`。 */
+  bitOrConst(constIndex: number): this {
+    this.emit(OP.BITWISE_OR_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 栈顶位异或常量：`stack[top] ^= constants[k]`。 */
+  bitXorConst(constIndex: number): this {
+    this.emit(OP.BITWISE_XOR_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  shlConst(constIndex: number): this {
+    this.emit(OP.SHIFT_LEFT_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  shrConst(constIndex: number): this {
+    this.emit(OP.SHIFT_RIGHT_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  ushrConst(constIndex: number): this {
+    this.emit(OP.SHIFT_RIGHT_UNSIGNED_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
 
   // ── 超级指令（Super-instructions） ──
   // 将高频指令序列合并为单条指令，减少 switch 分发开销。
@@ -962,6 +1000,36 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(key));
     return this;
   }
+  /** 由键槽位推导函数名并设置到栈顶函数句柄：操作数 slot + 前缀码。 */
+  setFunctionNameKey(slot: number, prefix: number): this {
+    this.emit(OP.SET_FUNCTION_NAME_KEY);
+    this.emitOperand(slot);
+    this.emitOperand(prefix);
+    return this;
+  }
+  /** 对象展开：弹出 [target, source]，把 source 的自有可枚举属性复制进 target。 */
+  copyDataTo(): this {
+    this.emit(OP.COPY_DATA_PROPERTIES_TO);
+    return this;
+  }
+  /** 新建空裸数组（原型链截断，写入元素不触发原型数字属性）。 */
+  newBareArray(): this {
+    this.emit(OP.NEW_BARE_ARRAY);
+    return this;
+  }
+  /** 把栈顶裸数组的原型恢复为 Array.prototype。 */
+  finalizeArray(): this {
+    this.emit(OP.FINALIZE_ARRAY);
+    return this;
+  }
+  /** 展开专用迭代步：迭代器、缓存的 next、目标数组三个槽位。 */
+  spreadNext(iterator: number, next: number, target: number): this {
+    this.emit(OP.SPREAD_NEXT);
+    this.emitOperand(iterator);
+    this.emitOperand(next);
+    this.emitOperand(target);
+    return this;
+  }
   typeof_(): this {
     this.emit(OP.TYPEOF);
     return this;
@@ -1144,6 +1212,26 @@ export class BytecodeBuilder {
   }
   initBinding(binding: number): this {
     this.emit(OP.INIT_BINDING);
+    this.emitOperand(binding);
+    return this;
+  }
+  /** 融合初始化：`local[slot] = constants[k]`（不经过栈）。 */
+  initConstBinding(binding: number, constIndex: number): this {
+    this.emit(OP.INIT_CONST_BINDING);
+    this.emitOperand(binding);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 融合初始化：`local[target] = local[source]`（先读源槽 TDZ）。 */
+  initLocalBinding(target: number, source: number): this {
+    this.emit(OP.INIT_LOCAL_BINDING);
+    this.emitOperand(target);
+    this.emitOperand(source);
+    return this;
+  }
+  /** 融合初始化：`local[slot] = undefined`（不经过栈）。 */
+  initUndefinedBinding(binding: number): this {
+    this.emit(OP.INIT_UNDEFINED_BINDING);
     this.emitOperand(binding);
     return this;
   }

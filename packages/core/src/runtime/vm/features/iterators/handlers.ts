@@ -7,24 +7,18 @@
  */
 
 import { ReturnSignal } from "../../completion.js";
-import { stPop, stPush } from "../../helpers.js";
+import {
+  FAST_ITER,
+  isFastIterator,
+  stPop,
+  stPush,
+  type FastIter,
+} from "../../helpers.js";
 import type { OpcodeHandler, Value, VMFrame } from "../../types.js";
 import { makeAsyncFromSyncIterator } from "./async-from-sync.js";
 
 /** 模块加载时定型的内建数组迭代器：用户篡改 Array.prototype 后不再相等。 */
 const ARRAY_ITERATOR = Array.prototype[Symbol.iterator];
-/** 快速路径标记：内部对象带此自有键，不会被用户代码观察到。 */
-const FAST_ITER = Symbol("byteveil.fastIterator");
-interface FastIter {
-  [FAST_ITER]: true;
-  arr: readonly Value[];
-  idx: number;
-}
-
-/** 快速路径判据：内部数组迭代器标记。 */
-function isFastIterator(value: Value): value is FastIter {
-  return value !== null && typeof value === "object" && FAST_ITER in value;
-}
 
 /**
  * 读一个局部槽位（当前帧，depth 0），语义与 `LOAD_LOCAL` 一致。

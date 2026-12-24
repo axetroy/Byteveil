@@ -44,8 +44,14 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "store-local":
     case "store-const-local":
     case "get-property-const-local":
+    case "init-binding":
+    case "init-const-binding":
+    case "init-undefined-binding":
       // 对象来自操作数栈顶，仅目标槽被定义。
       return { defs: [instruction.binding], uses: [] };
+    case "init-local-binding":
+      // 从源槽读取初值，写入目标槽：源为使用、目标为定义。
+      return { defs: [instruction.target], uses: [instruction.source] };
     case "get-property-local-const-store":
       // 从源槽读对象，写入目标槽：源为使用、目标为定义。
       return { defs: [instruction.target], uses: [instruction.source] };
@@ -98,6 +104,8 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "load-local-optional":
     case "get-property-local-const":
       return { defs: [], uses: [instruction.binding] };
+    case "set-function-name-key":
+      return { defs: [], uses: [instruction.key] };
     case "get-property-local-dynamic":
       return {
         defs: [],
@@ -126,6 +134,11 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       };
     case "iterator-next":
       return { defs: [], uses: [instruction.iterator, instruction.next] };
+    case "spread-next":
+      return {
+        defs: [],
+        uses: [instruction.iterator, instruction.next, instruction.target],
+      };
     default:
       return undefined;
   }
@@ -268,8 +281,16 @@ function rewriteInstruction(
     case "refresh-binding":
     case "mark-tdz":
     case "init-binding":
+    case "init-const-binding":
+    case "init-undefined-binding":
     case "init-fn-name":
       return { ...instruction, binding: remap(instruction.binding) };
+    case "init-local-binding":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        source: remap(instruction.source),
+      };
     case "get-property-local-const-store":
       return {
         ...instruction,
@@ -282,6 +303,8 @@ function rewriteInstruction(
         target: remap(instruction.target),
         key: remap(instruction.key),
       };
+    case "set-function-name-key":
+      return { ...instruction, key: remap(instruction.key) };
     case "copy-local":
       return {
         ...instruction,
@@ -350,6 +373,13 @@ function rewriteInstruction(
         ...instruction,
         iterator: remap(instruction.iterator),
         next: remap(instruction.next),
+      };
+    case "spread-next":
+      return {
+        ...instruction,
+        iterator: remap(instruction.iterator),
+        next: remap(instruction.next),
+        target: remap(instruction.target),
       };
     default:
       return instruction;

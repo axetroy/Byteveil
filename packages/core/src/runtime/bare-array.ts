@@ -19,6 +19,8 @@
 /** 原型链立即截断的 Array 子类。 */
 export class BareArray<T> extends Array<T> {}
 Object.setPrototypeOf(BareArray.prototype, null);
+/** 裸数组实例的原型：用于 O(1) 判断一个数组是否仍处于内部构建阶段。 */
+export const BARE_ARRAY_PROTO: object = BareArray.prototype;
 // 派生数组一律落成普通数组：`Array.prototype.slice.call(bare)` 会按
 // ArraySpeciesCreate 用 `constructor[@@species]` 建结果，若不指定就会返回
 // 一个没有数组方法的裸数组（`toIterableArgs(...).slice()` 会炸）。

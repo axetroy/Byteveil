@@ -88,6 +88,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "refresh-binding":
     case "mark-tdz":
     case "init-binding":
+    case "init-const-binding":
+    case "init-undefined-binding":
     case "init-fn-name":
     case "inc-local":
     case "accum-const-local":
@@ -107,6 +109,7 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "cmp-local-const":
       return [instruction.first];
     case "copy-local":
+    case "init-local-binding":
       return [instruction.source, instruction.target];
     case "accum-local-index-local":
       return [instruction.target, instruction.base, instruction.index];
@@ -131,10 +134,14 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target, instruction.source];
     case "get-property-local-dynamic":
       return [instruction.target, instruction.key];
+    case "set-function-name-key":
+      return [instruction.key];
     case "get-property-local-const-store":
       return [instruction.target, instruction.source];
     case "iterator-next":
       return [instruction.iterator, instruction.next];
+    case "spread-next":
+      return [instruction.iterator, instruction.next, instruction.target];
     default:
       return [];
   }
@@ -225,6 +232,8 @@ export function remapInstruction(
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "load-local-optional":
       return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "set-function-name-key":
+      return { ...instruction, key: mapBinding(instruction.key) };
     case "load-up":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "store-up":
@@ -238,7 +247,15 @@ export function remapInstruction(
     case "mark-tdz":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "init-binding":
+    case "init-const-binding":
+    case "init-undefined-binding":
       return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "init-local-binding":
+      return {
+        ...instruction,
+        target: mapBinding(instruction.target),
+        source: mapBinding(instruction.source),
+      };
     case "init-fn-name":
       return { ...instruction, binding: mapBinding(instruction.binding) };
     case "inc-local":
@@ -358,6 +375,13 @@ export function remapInstruction(
         op: "iterator-next",
         iterator: mapBinding(instruction.iterator),
         next: mapBinding(instruction.next),
+      };
+    case "spread-next":
+      return {
+        op: "spread-next",
+        iterator: mapBinding(instruction.iterator),
+        next: mapBinding(instruction.next),
+        target: mapBinding(instruction.target),
       };
     default:
       return instruction;

@@ -9,6 +9,7 @@
 
 import { asNode, field } from "../frontend/parser/ast-types.js";
 import type { AnalyzedFunction, ParamPattern } from "../analysis/scope.js";
+import type { BindingId } from "../analysis/binding.js";
 import { type FunctionIR } from "./nodes.js";
 import { StatementBuilder } from "./builder/statements.js";
 
@@ -180,7 +181,57 @@ export class IRBuilder extends StatementBuilder {
       this.emit({ op: "brand-check", static: privStaticFlag });
     }
     const body = asNode(field(this.fn, "body"));
+    // 预扫描顶层 const 箭头函数，为调用点内联准备候选表。
     if (body?.type === "BlockStatement") {
+      const statements = field(body, "body");
+      if (Array.isArray(statements)) {
+        const candidates = new Map<
+          BindingId,
+          {
+            readonly child: AnalyzedFunction;
+            readonly paramCount: number;
+            readonly declaredEnd: number;
+          }
+        >();
+        for (const raw of statements) {
+          const stmt = asNode(raw);
+          if (!stmt || stmt.type !== "VariableDeclaration") continue;
+          if (field(stmt, "kind") !== "const") continue;
+          const decls = field(stmt, "declarations");
+          if (!Array.isArray(decls)) continue;
+          for (const rawDecl of decls) {
+            const decl = asNode(rawDecl);
+            if (!decl) continue;
+            const id = asNode(field(decl, "id"));
+            const init = asNode(field(decl, "init"));
+            if (!id || id.type !== "Identifier" || !init) continue;
+            if (init.type !== "ArrowFunctionExpression") continue;
+            if (field(init, "async") === true) continue;
+            if (field(init, "generator") === true) continue;
+            const params = field(init, "params");
+            if (!Array.isArray(params)) continue;
+            if (params.some((p) => asNode(p)?.type !== "Identifier")) {
+              continue;
+            }
+            const initBody = asNode(field(init, "body"));
+            if (!initBody || initBody.type === "BlockStatement") continue;
+            const ref = this.analyzed.references.get(id);
+            if (!ref || ref.depth !== 0) continue;
+            const child = this.analyzed.childByNode.get(init);
+            if (!child || child.params.length !== params.length) continue;
+            const end =
+              (stmt as { end?: unknown }).end ??
+              (init as { end?: unknown }).end ??
+              0;
+            candidates.set(ref.binding, {
+              child,
+              paramCount: params.length,
+              declaredEnd: typeof end === "number" ? end : 0,
+            });
+          }
+        }
+        if (candidates.size > 0) this.inlineArrowCandidates = candidates;
+      }
       this.compileBlock(field(body, "body"));
     } else if (body) {
       // 简洁体箭头函数：表达式即返回值。

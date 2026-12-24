@@ -733,6 +733,21 @@ function emitInstruction(
     case "init-binding":
       builder.initBinding(requireSlot(slotOf, instruction.binding));
       return;
+    case "init-const-binding":
+      builder.initConstBinding(
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.value),
+      );
+      return;
+    case "init-local-binding":
+      builder.initLocalBinding(
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.source),
+      );
+      return;
+    case "init-undefined-binding":
+      builder.initUndefinedBinding(requireSlot(slotOf, instruction.binding));
+      return;
     case "init-fn-name":
       builder.initFnName(requireSlot(slotOf, instruction.binding));
       return;
@@ -763,6 +778,13 @@ function emitInstruction(
         requireSlot(slotOf, instruction.next),
       );
       return;
+    case "spread-next":
+      builder.spreadNext(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.next),
+        requireSlot(slotOf, instruction.target),
+      );
+      return;
     case "async-from-sync":
       builder.asyncFromSync();
       return;
@@ -787,6 +809,12 @@ function emitInstruction(
     case "new-array":
       builder.newArray(instruction.length);
       return;
+    case "new-bare-array":
+      builder.newBareArray();
+      return;
+    case "finalize-array":
+      builder.finalizeArray();
+      return;
     case "make-array":
       builder.makeArray(instruction.count);
       return;
@@ -801,6 +829,15 @@ function emitInstruction(
       return;
     case "set-function-name":
       builder.setFunctionName(instruction.value);
+      return;
+    case "set-function-name-key":
+      builder.setFunctionNameKey(
+        requireSlot(slotOf, instruction.key),
+        instruction.prefix === "get" ? 1 : instruction.prefix === "set" ? 2 : 0,
+      );
+      return;
+    case "copy-data-to":
+      builder.copyDataTo();
       return;
     case "get-property":
       builder.getProp();
@@ -933,6 +970,9 @@ function emitInstruction(
       emitBinaryConst(builder, instruction.operator, index);
       return;
     }
+    case "nullish-select":
+      builder.nullishSelect();
+      return;
     case "unary":
       emitUnary(builder, instruction.operator);
       return;
@@ -1070,6 +1110,24 @@ function emitBinaryConst(
       return;
     case "%":
       builder.modConst(index);
+      return;
+    case "&":
+      builder.bitAndConst(index);
+      return;
+    case "|":
+      builder.bitOrConst(index);
+      return;
+    case "^":
+      builder.bitXorConst(index);
+      return;
+    case "<<":
+      builder.shlConst(index);
+      return;
+    case ">>":
+      builder.shrConst(index);
+      return;
+    case ">>>":
+      builder.ushrConst(index);
       return;
     default:
       throw new Error(

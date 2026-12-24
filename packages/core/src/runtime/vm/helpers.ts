@@ -26,6 +26,23 @@ import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
 
 export const NO_NAME = 4294967295;
 
+/**
+ * 内部快速迭代器：标记对象，不被用户代码观察到。
+ *
+ * `ITERATOR_OPEN` / `GET_ITERATOR` 在内建数组且 Symbol.iterator 未被篡改时压入它，
+ * `ITERATOR_NEXT` / `SPREAD_NEXT` 识别后直接按下标取值，跳过 next() 调用与结果对象。
+ */
+export const FAST_ITER: symbol = Symbol("byteveil.fastIterator");
+export interface FastIter {
+  [FAST_ITER]: true;
+  arr: readonly Value[];
+  idx: number;
+}
+/** 快速路径判据：内部数组迭代器标记。 */
+export function isFastIterator(value: Value): value is FastIter {
+  return value !== null && typeof value === "object" && FAST_ITER in value;
+}
+
 // ── 操作数栈 ──
 // 帧的操作数栈用「截断原型链的数组 + 栈指针（frame.sp）+ 下标访问」表示。
 // 裸数组的定义与理由见 `runtime/bare-array.ts`（同一份实现也被环境记录复用）。
