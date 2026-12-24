@@ -54,6 +54,100 @@ const sortedHistory = computed(() => {
   });
 });
 
+/** 趋势图数据：按日期升序排列，包含 vmMs 用于绘制折线。 */
+const chartData = computed(() => {
+  if (!selectedScenario.value || history.value.length === 0) return [];
+  return history.value
+    .slice()
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    .map((h) => ({
+      date: h.date,
+      commit: h.commit,
+      vmMs: h.results[selectedScenario.value!]?.vmMs ?? 0,
+    }));
+});
+
+/** Y 轴范围，带 10% 边距。 */
+const chartBounds = computed(() => {
+  const data = chartData.value;
+  if (data.length === 0) return { min: 0, max: 100 };
+  const values = data.map((d) => d.vmMs);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = max - min;
+  const pad = range * 0.1 || max * 0.1 || 10;
+  return { min: Math.max(0, min - pad), max: max + pad };
+});
+
+/** 折线的 SVG points 字符串。 */
+const chartPoints = computed(() => {
+  const data = chartData.value;
+  if (data.length === 0) return "";
+  const bounds = chartBounds.value;
+  const range = bounds.max - bounds.min || 1;
+  const width = 800;
+  const height = 250;
+  const left = 40;
+  const right = 780;
+  const bottom = 250;
+  const top = 30;
+  const n = data.length;
+  const pts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const x = left + ((right - left) * i) / Math.max(n - 1, 1);
+    const y = bottom - ((data[i]!.vmMs - bounds.min) / range) * (bottom - top);
+    pts.push(`${x},${y}`);
+  }
+  return pts.join(" ");
+});
+
+/** X 轴标签：最多显示 8 个，均匀采样。 */
+const chartXLabels = computed(() => {
+  const data = chartData.value;
+  if (data.length === 0) return [];
+  const maxLabels = 8;
+  const labels: Array<{ commit: string; index: number }> = [];
+  const step = Math.max(1, Math.floor((data.length - 1) / (maxLabels - 1)));
+  for (let i = 0; i < data.length; i += step) {
+    labels.push({ commit: data[i]!.commit, index: i });
+  }
+  // 确保最后一个点也显示
+  if (labels[labels.length - 1]!.index !== data.length - 1) {
+    labels.push({ commit: data[data.length - 1]!.commit, index: data.length - 1 });
+  }
+  return labels;
+});
+
+/** 第 i 个点的 X 坐标。 */
+function chartX(i: number): number {
+  const data = chartData.value;
+  if (data.length === 0) return 0;
+  const width = 800;
+  const left = 40;
+  const right = 780;
+  return left + ((right - left) * i) / Math.max(data.length - 1, 1);
+}
+
+/** 给定 vmMs 的 Y 坐标。 */
+function chartY(vm: number): number {
+  const bounds = chartBounds.value;
+  const range = bounds.max - bounds.min || 1;
+  const height = 250;
+  const bottom = 250;
+  const top = 30;
+  return bottom - ((vm - bounds.min) / range) * (bottom - top);
+}
+
+/** Y 轴刻度标签（5 个）。 */
+const yAxisLabels = computed(() => {
+  const bounds = chartBounds.value;
+  const labels: number[] = [];
+  for (let n = 0; n <= 4; n++) {
+    labels.push(bounds.min + ((bounds.max - bounds.min) * n) / 4);
+  }
+  return labels;
+});
+
 function getEntryResult(entry: BenchEntry): BenchResult {
   if (!selectedScenario.value) {
     return { vmMs: 0, nativeMs: 0, slowdown: 0, bytes: 0 };
@@ -81,6 +175,10 @@ function formatBytes(v: number): string {
   const kb = v / 1024;
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function round0(v: number): number {
+  return Math.floor(v);
 }
 </script>
 
@@ -131,10 +229,79 @@ function formatBytes(v: number): string {
         </div>
       </div>
 
-      <!-- 趋势图表（简单的 SVG 折线图） -->
+      <!-- 趋势图表（SVG 折线图） -->
       <div class="chart-container">
         <h3>{{ t("VM 耗时趋势", "VM Time Trend") }}</h3>
-        <svg ref="chartSvg" class="trend-chart" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg
+          class="trend-chart"
+          viewBox="0 0 800 300"
+          preserveAspectRatio="xMidYMid meet"
+        >
+          <defs>
+            <marker
+              id="arrowhead"
+              markerWidth="10"
+              markerHeight="7"
+              refX="0"
+              refY="3.5"
+              orient="auto"
+            >
+              <polygon points="0 0, 10 3.5, 0 7" fill="#4f46e5" />
+            </marker>
+          </defs>
+          <!-- Y 轴刻度线与标签 -->
+          <g v-for="(y, n) in yAxisLabels" :key="n" class="axis-grid">
+            <line
+              :x1="40"
+              :y1="chartY(y)"
+              :x2="780"
+              :y2="chartY(y)"
+              stroke="#e5e7eb"
+              stroke-width="1"
+            />
+            <text
+              :x="30"
+              :y="chartY(y) + 3"
+              text-anchor="end"
+              font-size="10"
+              fill="#6b7280"
+            >{{ round0(y) }}</text>
+          </g>
+          <!-- 折线与数据点（有数据时显示） -->
+          <g v-if="chartData.length > 0">
+            <polyline
+              :points="chartPoints"
+              fill="none"
+              stroke="#4f46e5"
+              stroke-width="2"
+              stroke-linejoin="round"
+            />
+            <circle
+              v-for="(pt, i) in chartData"
+              :key="pt.commit"
+              :cx="chartX(i)"
+              :cy="chartY(pt.vmMs)"
+              r="3"
+              fill="#4f46e5"
+              stroke="white"
+              stroke-width="1.5"
+            />
+            <!-- X 轴提交标签（最多显示 8 个） -->
+            <text
+              v-for="(label, i) in chartXLabels"
+              :key="label.commit"
+              :x="chartX(label.index)"
+              :y="280"
+              text-anchor="middle"
+              font-size="9"
+              fill="#6b7280"
+            >{{ label.commit }}</text>
+          </g>
+          <!-- 无数据提示 -->
+          <text v-else x="400" y="150" text-anchor="middle" font-size="14" fill="#9ca3af">
+            {{ t("暂无数据", "No data yet") }}
+          </text>
+        </svg>
       </div>
 
       <!-- 历史记录表格 -->
@@ -291,6 +458,7 @@ function formatBytes(v: number): string {
   width: 100%;
   height: 250px;
   overflow: visible;
+  font-family: var(--vp-code-font-family);
 }
 
 .history-table {
