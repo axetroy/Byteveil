@@ -437,13 +437,63 @@ export function makeArgumentsObject(
 
 // 按 ToPropertyKey 转换：Symbol 保留，其余交给宿主 defineProperty 做
 // ToPrimitive(hint string) 与字符串化，完整保留规范抛错语义。
-export function toPropertyKey(value: Value): PropertyKey {
-  if (typeof value === "symbol") {
-    return value;
+/** ToPrimitive(value, string)：优先 Symbol.toPrimitive，其次 toString / valueOf。 */
+function toPrimitiveString(value: Value): Value {
+  const exotic = (value as { [Symbol.toPrimitive]?: unknown })[
+    Symbol.toPrimitive
+  ];
+  if (exotic !== undefined && exotic !== null) {
+    if (typeof exotic !== "function") {
+      throw new TypeError("Symbol.toPrimitive is not a function");
+    }
+    const result = callHost(exotic, value, ["string"]);
+    if (
+      result !== null &&
+      (typeof result === "object" || typeof result === "function")
+    ) {
+      throw new TypeError("Cannot convert object to primitive value");
+    }
+    return result;
   }
-  return Reflect.ownKeys(
-    Object.defineProperty({}, value as PropertyKey, { value: 0 }),
-  )[0] as PropertyKey;
+  const obj = value as Record<string, unknown>;
+  const toStringFn = obj["toString"];
+  if (typeof toStringFn === "function") {
+    const result = callHost(toStringFn, value, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      return result;
+    }
+  }
+  const valueOfFn = obj["valueOf"];
+  if (typeof valueOfFn === "function") {
+    const result = callHost(valueOfFn, value, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      return result;
+    }
+  }
+  throw new TypeError("Cannot convert object to primitive value");
+}
+
+/**
+ * ToPropertyKey：Symbol 直接保留，原始值走 String，对象按 string 优先求原始值。
+ * 旧实现借 `Object.defineProperty({}, value, ...)` 让引擎转换键，每次调用都会
+ * 分配对象并走属性定义慢路径；计算键频繁的场景（对象字面量 / 属性访问）开销明显。
+ */
+export function toPropertyKey(value: Value): PropertyKey {
+  if (typeof value === "symbol") return value;
+  if (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function")
+  ) {
+    const primitive = toPrimitiveString(value);
+    return typeof primitive === "symbol" ? primitive : String(primitive);
+  }
+  return String(value);
 }
 
 /** ToPrimitive(value, number)：优先 Symbol.toPrimitive，其次 valueOf / toString。 */
@@ -454,13 +504,25 @@ function toPrimitiveNumber(value: Value): Value {
   if (typeof exotic === "function") {
     return assertPrimitive(callHost(exotic, value, ["number"]));
   }
-  for (const key of ["valueOf", "toString"] as const) {
-    const fn = (value as Record<string, unknown>)[key];
-    if (typeof fn === "function") {
-      const result = callHost(fn, value, []);
-      if (result === null || typeof result !== "object") {
-        return result;
-      }
+  const obj = value as Record<string, unknown>;
+  const valueOfFn = obj["valueOf"];
+  if (typeof valueOfFn === "function") {
+    const result = callHost(valueOfFn, value, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      return result;
+    }
+  }
+  const toStringFn = obj["toString"];
+  if (typeof toStringFn === "function") {
+    const result = callHost(toStringFn, value, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      return result;
     }
   }
   throw new TypeError("Cannot convert object to primitive value");

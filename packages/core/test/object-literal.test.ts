@@ -124,7 +124,7 @@ describe("计算键数据属性的紧凑写入", () => {
     expect(module.code.length).toBeLessThan(350);
     expect(module.constants).not.toContain("defineProperty");
     expect(module.constants).not.toContain("writable");
-    expect(disassemble(module)).toContain("DEFINE_DATA_PROPERTY");
+    expect(disassemble(module)).toContain("MAKE_OBJECT 10");
   });
 
   it("symbol 计算键与求值顺序", () => {

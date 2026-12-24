@@ -5,8 +5,14 @@
  * CHECK_DISPOSE_ERROR(102) 在正常完成路径抛出折叠后的释放异常。
  */
 
-import { foldDisposeErrors, stPop, stPush } from "../../helpers.js";
+import {
+  foldDisposeErrors,
+  isClassHandle,
+  stPop,
+  stPush,
+} from "../../helpers.js";
 import type {
+  FunctionHandle,
   OpcodeContext,
   OpcodeHandler,
   ResumeHandler,
@@ -69,10 +75,27 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
     }
     let result: Value;
     try {
-      // 句柄本身就是函数：直接调用走包装入口，品牌 / home / callee 才会正确传递。
-      // 以前对句柄直接 callSync，丢了品牌与 home，dispose 方法里访问私有字段或
-      // super 会失败。
-      result = Reflect.apply(dispose, receiver, []);
+      if (
+        typeof dispose === "function" &&
+        (dispose as { __byteveilVM?: unknown }).__byteveilVM === true &&
+        !isClassHandle(dispose)
+      ) {
+        // 已知 VM 函数句柄：直接走 callSync，跳过包装器 / invoke 闭包这一层；
+        // 传入 home / brand / callee，私有字段与 super 语义保持不变。
+        const fn = dispose as FunctionHandle;
+        result = ctx.rt.callSync(
+          fn.functionId,
+          fn.environment,
+          receiver,
+          [],
+          fn.home,
+          undefined,
+          fn.brand,
+          fn,
+        );
+      } else {
+        result = Reflect.apply(dispose, receiver, []);
+      }
       if (isAsync) {
         // 异步释放：等待释放结果，reject 计入 disposeErrors。
         ctx.suspend(RESUME_DISPOSE, result);

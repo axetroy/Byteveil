@@ -366,3 +366,88 @@ describe("set-function-name-key / copy-data-to / 数组展开新指令", () => {
     expectVMMatchesNative(src, "f", []);
   });
 });
+
+describe("ToPropertyKey 与计算键对象字面量语义", () => {
+  it("对象键按 string 提示求原始值，并支持返回 Symbol", () => {
+    const src = `
+      function f() {
+        const s = Symbol("x");
+        const k1 = { [Symbol.toPrimitive](hint) { return hint === "string" ? "p" : "bad"; } };
+        const k2 = { [Symbol.toPrimitive](hint) { return hint === "string" ? s : "bad"; } };
+        const k3 = { toString() { return "ts"; }, valueOf() { return "vo"; } };
+        const k4 = { toString() { return "ts2"; }, valueOf() { return 7; } };
+        const o = { [k1]: 1, [k2]: 2, [k3]: 3, [k4]: 4 };
+        return [o.p, o[s], o.ts, o["7"]];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("toString/valueOf 返回函数或对象时继续查找并最终抛 TypeError", () => {
+    const fnResult = `
+      function f() {
+        const k = { toString() { return function () {}; }, valueOf() { return "fallback"; } };
+        return { [k]: 1 }.fallback;
+      }`;
+    expectVMMatchesNative(fnResult, "f");
+    const bad = `
+      function f() {
+        const k = { toString() { return {}; }, valueOf() { return {}; } };
+        return { [k]: 1 };
+      }`;
+    expectVMThrows(bad, "f", "TypeError");
+  });
+
+  it("Symbol.toPrimitive 非可调用时抛 TypeError", () => {
+    const src = `
+      function f() {
+        const k = { [Symbol.toPrimitive]: 1 };
+        return { [k]: 1 };
+      }`;
+    expectVMThrows(src, "f", "TypeError");
+  });
+
+  it("原始值、Symbol 包装对象与数字/布尔/BigInt 键转换正确", () => {
+    const src = `
+      function f() {
+        const s = Symbol("wrap");
+        const o = {
+          [Object(s)]: 1,
+          [1.5]: 2,
+          [true]: 3,
+          [10n]: 4
+        };
+        return [o[s], o["1.5"], o.true, o["10"]];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("计算键 __proto__ 建自有属性，访问器混合属性保留原路径", () => {
+    const src = `
+      function f() {
+        const p = { inherited: 1 };
+        const o = { ["__proto__"]: p };
+        const a = { get x() { return 1; }, [("y")]: 2 };
+        return [
+          Object.getPrototypeOf(o) === Object.prototype,
+          Object.hasOwn(o, "__proto__"),
+          o.__proto__ === p,
+          a.x,
+          a.y,
+          Object.getOwnPropertyDescriptor(a, "x").get.name
+        ];
+      }`;
+    expectVMMatchesNative(src, "f");
+  });
+
+  it("计算键只求值一次，且方法名推断与属性顺序一致", () => {
+    const src = `
+      function f() {
+        const log = [];
+        const key = { [Symbol.toPrimitive]() { log.push("k"); return "m"; } };
+        const o = { [key]() { log.push("v"); return 1; }, z: 2 };
+        return [o.m.name, o.m(), Object.keys(o).join(","), log.join("")];
+      }`;
+    expectVM(src, "f", ["m", 1, "m,z", "kv"]);
+    expectVMMatchesNative(src, "f");
+  });
+});

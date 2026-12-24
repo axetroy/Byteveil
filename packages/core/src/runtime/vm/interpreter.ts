@@ -116,6 +116,110 @@ export function resolveGlobalReceiver(
   return cachedReceiver;
 }
 
+/** SetFunctionName：只覆盖无自有 name 或自动生成（writable=false）的 name。 */
+const VM_NAME_DESC = {
+  value: "",
+  writable: false,
+  enumerable: false,
+  configurable: true,
+};
+function applyFunctionName(fn: Value, name: string): void {
+  if (typeof fn !== "function") return;
+  if ((fn as { __byteveilVM?: unknown }).__byteveilVM === true) {
+    // 编译器只在刚创建、尚未暴露给用户代码的 VM 函数句柄上发出命名指令，
+    // 其 name 必然是包装器生成的只读自动名，无需先读描述符再覆盖。
+    VM_NAME_DESC.value = name;
+    Object.defineProperty(fn, "name", VM_NAME_DESC);
+    return;
+  }
+  const desc = Object.getOwnPropertyDescriptor(fn, "name");
+  if (desc === undefined || desc.writable === false) {
+    Object.defineProperty(fn, "name", {
+      value: name,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+}
+
+/** 由属性键推导 SetFunctionName 名称：Symbol 取 [description]，访问器加前缀。 */
+function functionNameFromKey(key: Value, prefix: number): string {
+  let name: string;
+  if (typeof key === "symbol") {
+    const desc = key.description;
+    name = desc === undefined ? "" : "[" + desc + "]";
+  } else {
+    name = String(key);
+  }
+  if (prefix === 1) name = "get " + name;
+  else if (prefix === 2) name = "set " + name;
+  return name;
+}
+
+/**
+ * 按成对 key/value 建普通对象。
+ *
+ * `Object.defineProperty` 每条属性都要分配描述符并走引擎慢路径；静态对象字面量
+ * 常见只有少量属性，直接用计算键字面量一次性创建，由引擎按 CreateDataProperty
+ * 语义写入（不会触发原型 setter，也不受 `__proto__` 影响）。属性较多时保持原
+ * defineProperty 循环，控制代码体积。
+ */
+function makeObjectFromPairs(items: Value[]): Record<PropertyKey, Value> {
+  switch (items.length) {
+    case 0:
+      return {};
+    case 2:
+      return { [items[0] as PropertyKey]: items[1]! };
+    case 4:
+      return {
+        [items[0] as PropertyKey]: items[1]!,
+        [items[2] as PropertyKey]: items[3]!,
+      };
+    case 6:
+      return {
+        [items[0] as PropertyKey]: items[1]!,
+        [items[2] as PropertyKey]: items[3]!,
+        [items[4] as PropertyKey]: items[5]!,
+      };
+    case 8:
+      return {
+        [items[0] as PropertyKey]: items[1]!,
+        [items[2] as PropertyKey]: items[3]!,
+        [items[4] as PropertyKey]: items[5]!,
+        [items[6] as PropertyKey]: items[7]!,
+      };
+  }
+  const obj: Record<PropertyKey, Value> = {};
+  for (let i = 0; i < items.length; i += 2) {
+    Object.defineProperty(obj, items[i] as PropertyKey, {
+      value: items[i + 1],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  return obj;
+}
+
+/** CopyDataProperties：复制 source 的自有可枚举属性到 target。 */
+function copyDataPropertiesTo(target: Value, source: Value): void {
+  if (source === null || source === undefined) return;
+  const from = Object(source);
+  const keys = Reflect.ownKeys(from);
+  const out = Object(target) as Record<PropertyKey, Value>;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    const desc = Reflect.getOwnPropertyDescriptor(from, key);
+    if (desc === undefined || desc.enumerable !== true) continue;
+    Object.defineProperty(out, key, {
+      value: Reflect.get(from, key),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+}
+
 /**
  * `GET_PROPERTY` 的属性读取语义，供索引累加融合指令复用。
  * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
@@ -612,10 +716,6 @@ OP_HANDLERS[101] = (ctx) => {
   }
 };
 
-OP_HANDLERS[29] = (ctx) => {
-  stPush(ctx.frame, toPropertyKey(stPop(ctx.frame)));
-};
-
 OP_HANDLERS[136] = (ctx) => {
   // 先按 GetValue 顺序检查 base，再转换键：base 为 null/undefined 时抛
   // TypeError 的优先级高于 key 的 ToPropertyKey 副作用。
@@ -625,82 +725,6 @@ OP_HANDLERS[136] = (ctx) => {
     throw new TypeError("cannot read property of " + base);
   }
   stPush(ctx.frame, toPropertyKey(key));
-};
-
-OP_HANDLERS[7] = (ctx) => {
-  {
-    // COPY_LOCAL：target = source（由优化器折叠 load-local + store-local 而来）。
-    // 必须保留 store-local 的写保护语义：const / using 等不可变绑定被赋值时
-    // 抛 TypeError，否则优化会绕过运行时的常量检查。
-    const src = ctx.r.readOperand();
-    const dst = ctx.r.readOperand();
-    const srcCell = resolveCell(ctx.frame, 0, src);
-    if (!srcCell.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    const dstCell = resolveCell(ctx.frame, 0, dst);
-    if (dstCell.constant === true) {
-      throw new TypeError("Assignment to constant variable");
-    }
-    if (dstCell.fnNameBinding === true) {
-      if (ctx.frame.strict) {
-        throw new TypeError("Assignment to constant variable");
-      }
-      return;
-    }
-    if (dstCell.tdz === true && !dstCell.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
-    }
-    dstCell.value = srcCell.value;
-    dstCell.initialized = true;
-  }
-};
-
-OP_HANDLERS[31] = (ctx) => {
-  {
-    // GET_PROPERTY_CONST：以常量键取属性。
-    const idx31 = ctx.r.readOperand();
-    const key31 = ctx.module.constants[idx31] as PropertyKey;
-    const obj31 = stPop(ctx.frame);
-    if (obj31 === null || obj31 === undefined) {
-      throw new TypeError("cannot read property of " + obj31);
-    }
-    // 私有 mangled 成员（__bvP*）：品牌校验。
-    if (typeof key31 === "string" && key31.startsWith("__bvP")) {
-      const o31 = Object(obj31);
-      let owns31 = Object.prototype.hasOwnProperty.call(o31, key31);
-      let p31 = Object.getPrototypeOf(o31);
-      while (!owns31 && p31 !== null) {
-        owns31 = Object.prototype.hasOwnProperty.call(p31, key31);
-        p31 = Object.getPrototypeOf(p31);
-      }
-      if (!owns31) {
-        // return override 等情况下实例不在原型链上：按帧品牌定位声明位置。
-        const viaBrand31 = readPrivateElementFromBrand(
-          ctx.frame.brand,
-          obj31,
-          key31,
-        );
-        if (!viaBrand31.found) {
-          throw new TypeError(
-            "Byteveil VM: cannot access private member on non-instance",
-          );
-        }
-        stPush(ctx.frame, viaBrand31.value);
-        return;
-      }
-      stPush(ctx.frame, getPrivateMember(obj31, key31));
-      return;
-    }
-    // receiver 保留原始值：原始值属性访问的 getter 中 this 仍是原始值。
-    // `base[key]` 与 Reflect.get(Object(base), key, base) 等价，但可被优化成
-    // 单态键控读取（见 readIndexValue 的说明）。
-    stPush(ctx.frame, obj31[key31]);
-  }
 };
 
 OP_HANDLERS[111] = (ctx) => {
@@ -721,13 +745,6 @@ OP_HANDLERS[112] = (ctx) => {
       ctx.frame,
       Reflect.construct(csfn, csargs, ctx.frame.newTarget || csfn),
     );
-  }
-};
-
-OP_HANDLERS[12] = (ctx) => {
-  {
-    // MARK_CONSTANT_BINDING：把局部槽标记为不可变绑定。
-    resolveCell(ctx.frame, 0, ctx.r.readOperand()).constant = true;
   }
 };
 
@@ -752,26 +769,6 @@ OP_HANDLERS[13] = (ctx) => {
       fnNameBinding: oldCell?.fnNameBinding,
     };
     ctx.frame.environment = newEnv;
-  }
-};
-
-// MARK_TEMPORAL_DEAD_ZONE：把绑定标记为 let/const/class，初始化前读写抛 ReferenceError。
-// 同时重置 initialized：重复进入同一词法作用域（循环体 / switch 块）时，
-// 块级声明在新一轮迭代里重新处于未初始化状态。
-OP_HANDLERS[14] = (ctx) => {
-  {
-    const cell = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-    cell.tdz = true;
-    cell.initialized = false;
-  }
-};
-
-OP_HANDLERS[15] = (ctx) => {
-  {
-    // INIT_BINDING：声明初始化，写入并清除 TDZ。
-    const c117 = resolveCell(ctx.frame, 0, ctx.r.readOperand());
-    c117.value = stPop(ctx.frame);
-    c117.initialized = true;
   }
 };
 
@@ -803,57 +800,6 @@ OP_HANDLERS[91] = (ctx) => {
   stPush(ctx.frame, ctx.frame.thisValue);
 };
 
-OP_HANDLERS[81] = (ctx) => {
-  stPush(ctx.frame, {});
-};
-
-OP_HANDLERS[82] = (ctx) => {
-  {
-    const alen = ctx.r.readOperand();
-    stPush(ctx.frame, new Array(alen));
-  }
-};
-
-// MAKE_ARRAY：把栈顶 count 个值（已按求值顺序排列）收成稠密数组。
-// stTakeTopArray 用裸数组（或字面量）逐槽写入再恢复 Array.prototype：元素都是
-// 自有属性，不会被 Array.prototype 上的只读数字属性 / setter 拦截，且用户拿到
-// 的是真数组（带数组方法）。
-OP_HANDLERS[88] = (ctx) => {
-  const count = ctx.r.readOperand();
-  stPush(ctx.frame, stTakeTopArray(ctx.frame, count));
-};
-
-// MAKE_OBJECT：栈顶是成对的 key/value。逐对 defineProperty 创建自有属性，
-// 与对象字面量数据属性的 CreateDataProperty 语义一致，也不会触发原型 setter。
-OP_HANDLERS[89] = (ctx) => {
-  const pairs = ctx.r.readOperand();
-  const items = stTakeTop(ctx.frame, pairs * 2);
-  const obj: Record<PropertyKey, Value> = {};
-  for (let i = 0; i < items.length; i += 2) {
-    Object.defineProperty(obj, items[i], {
-      value: items[i + 1],
-      writable: true,
-      enumerable: true,
-      configurable: true,
-    });
-  }
-  stPush(ctx.frame, obj);
-};
-
-// DEFINE_DATA_PROPERTY：计算键 / 同键访问器覆盖等场景的数据属性写入。
-// 直接走内部 defineProperty，避免逐字段拼装描述符对象与被改写的全局 Object。
-OP_HANDLERS[34] = (ctx) => {
-  const value = stPop(ctx.frame);
-  const key = stPop(ctx.frame);
-  const obj = stPop(ctx.frame);
-  Object.defineProperty(Object(obj), key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
-};
-
 // ARRAY_PUSH：以 arr.length 为键把栈顶值定义为自有数据属性：[arr, value] → []。
 // 走 CreateDataProperty（数组字面量 / 展开语义）：不触发 Array.prototype
 // 上的索引 setter，数组自身的 length 自动推进。
@@ -871,85 +817,6 @@ OP_HANDLERS[35] = (ctx) => {
     enumerable: true,
     configurable: true,
   });
-};
-
-// SET_FUNCTION_NAME：栈顶函数句柄的 name 按固定描述符设置：[fn] → [fn]。
-// 与 emitApplyFunctionName 语义一致：仅当 fn 没有自有 name，或 name 的
-// writable 为 false（自动生成的匿名名）时才会覆盖；用户显式定义的
-// writable 为 true 的 name 保留不变。不设置 writable，使其默认为 false。
-OP_HANDLERS[90] = (ctx) => {
-  const name = ctx.module.constants[ctx.r.readOperand()] as string;
-  const fn = stPop(ctx.frame);
-  if (typeof fn === "function") {
-    const desc = Object.getOwnPropertyDescriptor(fn, "name");
-    if (desc === undefined || desc.writable === false) {
-      Object.defineProperty(fn, "name", {
-        value: name,
-        enumerable: false,
-        configurable: true,
-      });
-    }
-  }
-  stPush(ctx.frame, fn);
-};
-
-// SET_FUNCTION_NAME_KEY：由属性键槽位推导函数名并设置到栈顶函数句柄。
-// 语义同 SetFunctionName：Symbol 键取 `[description]`，其余键走内建 String()，
-// 访问器再加前缀；只覆盖无自有 name 或自动生成（writable=false）的 name。
-OP_HANDLERS[298] = (ctx) => {
-  const keySlot = ctx.r.readOperand();
-  const prefix = ctx.r.readOperand();
-  const keyCell = ctx.frame.environment[keySlot]!;
-  if (!keyCell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
-  }
-  const key = keyCell.value;
-  let name: string;
-  if (typeof key === "symbol") {
-    const desc = key.description;
-    name = desc === undefined ? "" : "[" + desc + "]";
-  } else {
-    name = String(key);
-  }
-  if (prefix === 1) name = "get " + name;
-  else if (prefix === 2) name = "set " + name;
-  const fn = stPop(ctx.frame);
-  if (typeof fn === "function") {
-    const desc = Object.getOwnPropertyDescriptor(fn, "name");
-    if (desc === undefined || desc.writable === false) {
-      Object.defineProperty(fn, "name", {
-        value: name,
-        enumerable: false,
-        configurable: true,
-      });
-    }
-  }
-  stPush(ctx.frame, fn);
-};
-
-// COPY_DATA_PROPERTIES_TO：把 source 的自有可枚举属性复制进 target。
-// 顺序与 CopyDataProperties 一致：先 [[OwnPropertyKeys]]，逐个取描述符，
-// 仅对可枚举键执行 Get + CreateDataProperty；null/undefined 源直接跳过。
-OP_HANDLERS[299] = (ctx) => {
-  const source = stPop(ctx.frame);
-  const target = stPop(ctx.frame) as Record<PropertyKey, Value>;
-  if (source !== null && source !== undefined) {
-    const from = Object(source);
-    const keys = Reflect.ownKeys(from);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i]!;
-      const desc = Reflect.getOwnPropertyDescriptor(from, key);
-      if (desc === undefined || desc.enumerable !== true) continue;
-      Object.defineProperty(target, key, {
-        value: Reflect.get(from, key),
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
-  }
 };
 
 OP_HANDLERS[44] = (ctx) => {
@@ -1338,17 +1205,6 @@ OP_HANDLERS[86] = (ctx) => {
     const tmpl140 = stPop(ctx.frame);
     templateStore(ctx.rt).set(site140, tmpl140);
     stPush(ctx.frame, tmpl140);
-  }
-};
-
-OP_HANDLERS[9] = (ctx) => {
-  {
-    const slot141 = ctx.r.readOperand();
-    const cell141 = ctx.frame.environment[slot141];
-    stPush(
-      ctx.frame,
-      cell141 !== undefined && cell141.initialized ? cell141.value : undefined,
-    );
   }
 };
 
@@ -5812,22 +5668,31 @@ function step(vm: ExecState): boolean {
               // 环境由入口帧自己持有，不再从调用帧借用。
               fid5 === 0 ? undefined : frame.environment,
             );
-          } else if (gname5 in vm.rt.globals) {
-            frame.stack[frame.sp++] = Reflect.get(
-              vm.rt.globals,
-              gname5,
-              resolveGlobalReceiver(
-                vm.rt.globals,
-                gname5,
-                vm.rt.globalReceiver,
-              ),
-            );
           } else {
-            const lx5 = readHostLexical(gname5);
-            if (lx5 === LEXICAL_NOT_FOUND) {
-              throw new ReferenceError(gname5 + " is not defined");
+            const globals5 = vm.rt.globals as Record<string, Value>;
+            if (Object.hasOwn(globals5, gname5)) {
+              // 桥接自有属性（getter 的 receiver 是 globals 本身）。
+              frame.stack[frame.sp++] = globals5[gname5];
+            } else {
+              const receiver5 = vm.rt.globalReceiver as Record<string, Value>;
+              if (gname5 in receiver5) {
+                // 原型链上的宿主全局（如 Symbol / Math）：直接键控读取，
+                // 省掉每次的 hasOwn + Reflect.get 包装调用。
+                frame.stack[frame.sp++] = receiver5[gname5];
+              } else if (gname5 in globals5) {
+                frame.stack[frame.sp++] = Reflect.get(
+                  globals5,
+                  gname5,
+                  receiver5,
+                );
+              } else {
+                const lx5 = readHostLexical(gname5);
+                if (lx5 === LEXICAL_NOT_FOUND) {
+                  throw new ReferenceError(gname5 + " is not defined");
+                }
+                frame.stack[frame.sp++] = lx5 as Value;
+              }
             }
-            frame.stack[frame.sp++] = lx5 as Value;
           }
           break;
         }
@@ -5875,20 +5740,10 @@ function step(vm: ExecState): boolean {
             }
           }
           if (!done) {
+            // 目标数组由编译器的 NEW_BARE_ARRAY 建立且从未暴露给用户代码，
+            // 原型链无数字属性；直接下标追加，省去每元素的 getPrototypeOf。
             const arr = tarCell.value as unknown[];
-            if (Object.getPrototypeOf(arr) === BARE_ARRAY_PROTO) {
-              // 内部构建期的裸数组：原型链无数字属性，直接下标写入。
-              arr[arr.length] = value!;
-            } else {
-              // 展开用 CreateDataProperty 追加：不能走 [[Set]]，否则 Array.prototype
-              // 上的索引 setter 会截住元素（原生展开不触发它）。
-              Object.defineProperty(Object(arr), arr.length, {
-                value: value!,
-                writable: true,
-                enumerable: true,
-                configurable: true,
-              });
-            }
+            arr[arr.length] = value!;
           }
           frame.stack[frame.sp++] = done;
           break;
@@ -6902,22 +6757,154 @@ function step(vm: ExecState): boolean {
           cellB297.initialized = true;
           break;
         }
+        case 7: {
+          // COPY_LOCAL：target = source（保持写保护 / TDZ 检查）。
+          const src7 = r.readOperand();
+          const dst7 = r.readOperand();
+          const srcCell7 = frame.environment[src7]!;
+          if (!srcCell7.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const dstCell7 = frame.environment[dst7]!;
+          if (dstCell7.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (dstCell7.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (dstCell7.tdz === true && !dstCell7.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          dstCell7.value = srcCell7.value;
+          dstCell7.initialized = true;
+          break;
+        }
+        case 9: {
+          // LOAD_LOCAL_OPTIONAL：未初始化槽位按 undefined 返回。
+          const slot9 = r.readOperand();
+          const cell9 = frame.environment[slot9];
+          frame.stack[frame.sp++] =
+            cell9 !== undefined && cell9.initialized ? cell9.value : undefined;
+          break;
+        }
+        case 12: {
+          frame.environment[r.readOperand()]!.constant = true;
+          break;
+        }
+        case 14: {
+          const cell14 = frame.environment[r.readOperand()]!;
+          cell14.tdz = true;
+          cell14.initialized = false;
+          break;
+        }
+        case 15: {
+          const cell15 = frame.environment[r.readOperand()]!;
+          cell15.value = stPop(frame);
+          cell15.initialized = true;
+          break;
+        }
+        case 29: {
+          stPush(frame, toPropertyKey(stPop(frame)));
+          break;
+        }
+        case 31: {
+          // GET_PROPERTY_CONST：常量键属性读取。
+          const key31 = constants[r.readOperand()] as PropertyKey;
+          const obj31 = stPop(frame);
+          stPush(frame, readIndexValue(frame, obj31, key31));
+          break;
+        }
+        case 34: {
+          // DEFINE_DATA_PROPERTY：[obj, key, value] → []。
+          const value34 = stPop(frame);
+          const key34 = stPop(frame);
+          const obj34 = stPop(frame);
+          Object.defineProperty(Object(obj34), key34 as PropertyKey, {
+            value: value34,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+          break;
+        }
+        case 81: {
+          stPush(frame, {});
+          break;
+        }
+        case 82: {
+          stPush(frame, new Array(r.readOperand()));
+          break;
+        }
+        case 88: {
+          const count88 = r.readOperand();
+          stPush(frame, stTakeTopArray(frame, count88));
+          break;
+        }
+        case 89: {
+          const pairs89 = r.readOperand();
+          const items89 = stTakeTop(frame, pairs89 * 2);
+          stPush(frame, makeObjectFromPairs(items89));
+          break;
+        }
+        case 90: {
+          const name90 = constants[r.readOperand()] as string;
+          const fn90 = stPop(frame);
+          applyFunctionName(fn90, name90);
+          stPush(frame, fn90);
+          break;
+        }
+        case 298: {
+          const keySlot298 = r.readOperand();
+          const prefix298 = r.readOperand();
+          const keyCell298 = frame.environment[keySlot298]!;
+          if (!keyCell298.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const fn298 = stPop(frame);
+          applyFunctionName(
+            fn298,
+            functionNameFromKey(keyCell298.value, prefix298),
+          );
+          stPush(frame, fn298);
+          break;
+        }
+        case 299: {
+          const source299 = stPop(frame);
+          const target299 = stPop(frame);
+          copyDataPropertiesTo(target299, source299);
+          break;
+        }
         default: {
-          vm.frame = frame;
-          vm.r = r;
-          vm.frames = frames;
-          vm.returnValue = undefined;
           const handler = OP_HANDLERS[op];
           if (handler !== undefined) {
+            vm.frame = frame;
+            vm.r = r;
+            vm.frames = frames;
+            vm.returnValue = undefined;
             if (handler(vm) === "return") return true;
           } else {
-            // 未内联在核心 switch 的特性 Opcode 交给可选处理器（按需组合运行时）。
+            // 特性 Opcode 只用 ctx，不必每步写回 vm 的四个状态字段；
+            // 只有真正挂起时才需要把当前帧状态落回 vm。
             const fh = vm.rt.featureHandlers?.[op];
             if (fh !== undefined) {
               const ctx = vm.featureCtx ?? createFeatureCtx(vm);
               ctx.frame = frame;
               ctx.reader = r;
-              if (fh(ctx) === "suspend") return false;
+              if (fh(ctx) === "suspend") {
+                vm.frame = frame;
+                vm.r = r;
+                vm.frames = frames;
+                return false;
+              }
               break;
             }
             throw new Error("invalid opcode: " + op);

@@ -1958,6 +1958,76 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       this.emit({ op: "make-object", count: props.length });
       return;
     }
+    // 含计算键 / 方法 / 匿名函数的数据属性字面量：仍可先按序求值键值对，
+    // 再交给 MAKE_OBJECT 用计算键字面量一次成型，避开逐属性 defineProperty。
+    // 访问器、不可扁平化的展开、非计算的 __proto__ 保留下面的通用路径。
+    const pairCompact = props.every((property) => {
+      const p = asNode(property);
+      if (!p || p.type !== "Property") return false;
+      if (String(field(p, "kind")) !== "init") return false;
+      if (field(p, "computed") === true) return true;
+      const keyNode = asNode(field(p, "key"));
+      if (!keyNode) return false;
+      const keyName =
+        keyNode.type === "Identifier"
+          ? String(field(keyNode, "name"))
+          : String(field(keyNode, "value"));
+      return keyName !== "__proto__";
+    });
+    if (pairCompact) {
+      for (const property of props) {
+        const p = asNode(property)!;
+        const computed = field(p, "computed") === true;
+        const keyNode = asNode(field(p, "key"))!;
+        let keyBinding: BindingId | undefined;
+        if (computed) {
+          this.compileExpression(keyNode);
+          this.emit({ op: "to-property-key" });
+          keyBinding = this.newTemp();
+          this.emit({ op: "store-local", binding: keyBinding });
+        }
+        const valueNode = asNode(field(p, "value"));
+        const isMethod = field(p, "method") === true;
+        if (valueNode && isMethod && valueNode.type === "FunctionExpression") {
+          const fnId = this.compileFunctionExpression(valueNode);
+          if (functionContainsSuper(valueNode as FunctionLikeNode)) {
+            this.emit({ op: "load-dynamic-home" });
+          } else {
+            this.emit({ op: "push-undefined" });
+          }
+          this.emit({ op: "make-method", function: fnId });
+        } else if (valueNode) {
+          this.compileExpression(valueNode);
+        } else {
+          this.emit({ op: "push-undefined" });
+        }
+        if (valueNode && isAnonymousFunctionLike(valueNode)) {
+          if (computed) {
+            this.emitSetFunctionNameFromKey(keyBinding!);
+          } else {
+            const keyName =
+              keyNode.type === "Identifier"
+                ? String(field(keyNode, "name"))
+                : String(field(keyNode, "value"));
+            this.emit({ op: "set-function-name", value: keyName });
+          }
+        }
+        const valTemp = this.newTemp();
+        this.emit({ op: "store-local", binding: valTemp });
+        if (computed) {
+          this.emit({ op: "load-local", binding: keyBinding! });
+        } else {
+          const key =
+            keyNode.type === "Identifier"
+              ? String(field(keyNode, "name"))
+              : (field(keyNode, "value") as never);
+          this.emit({ op: "push-const", value: key });
+        }
+        this.emit({ op: "load-local", binding: valTemp });
+      }
+      this.emit({ op: "make-object", count: props.length });
+      return;
+    }
     const obj = this.newTemp();
     this.emit({ op: "new-object" });
     this.emit({ op: "store-local", binding: obj });
