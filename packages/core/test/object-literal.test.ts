@@ -160,8 +160,8 @@ describe("计算键数据属性的紧凑写入", () => {
   });
 });
 
-describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
-  it("方法名不再生成运行时符号检查和 String() 调用", () => {
+describe("静态键方法名的紧凑编码", () => {
+  it("方法名创建时一次成型，不再生成改名指令与 String() 调用", () => {
     const methods = Array.from(
       { length: 10 },
       (_, i) => `m${i}(){return this.p${i}}`,
@@ -172,7 +172,8 @@ describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
       sourceType: "script",
     });
     expect(module.code.length).toBeLessThan(400);
-    expect(disassemble(module)).toContain("SET_FUNCTION_NAME");
+    expect(disassemble(module)).toContain("MAKE_METHOD");
+    expect(disassemble(module)).not.toContain("SET_FUNCTION_NAME");
     // 旧编码每个方法都会把 "String" 进常量池，新编码不应包含
     expect(module.constants).not.toContain("String");
     expect(module.constants).not.toContain("symbol");

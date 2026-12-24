@@ -216,8 +216,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           // 方法句柄品牌：实例私有方法取声明类原型。
           this.emit({ op: "load-local", binding: protoTemp });
           this.emit({ op: "set-handle-brand" });
-          // 私有方法名按 SetFunctionName 取 `#name`（mangled 键仅用于属性查找）。
-          this.emitSetFunctionName(`#${priv.name}`);
+          // 私有方法名已在分析期设为 `#name`，创建句柄时一次成型。
         },
       );
     }
@@ -378,7 +377,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           // 静态私有方法品牌为类句柄。
           this.emit({ op: "load-local", binding: classTemp });
           this.emit({ op: "set-handle-brand" });
-          this.emitSetFunctionName(`#${priv.name}`);
+          // 私有方法名已在分析期设为 `#name`，创建句柄时一次成型。
         },
       );
     }

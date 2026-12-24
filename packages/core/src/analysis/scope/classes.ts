@@ -246,6 +246,13 @@ export abstract class ClassScope extends PatternScope {
           true,
         );
         child.classInfo = info;
+        // 私有方法 / 访问器的最终名在分析期确定，创建句柄时一次成型。
+        if (child.name === "") {
+          child.name =
+            mKind === "get" || mKind === "set"
+              ? `${mKind} #${pName}`
+              : `#${pName}`;
+        }
         if (mKind === "get" || mKind === "set") {
           // 私有访问器：get 与 set 共享同一 privId（mangled 键），分别记录函数 id。
           let entry = info.privates.find(

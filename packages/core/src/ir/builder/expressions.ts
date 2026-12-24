@@ -1987,7 +1987,9 @@ export abstract class ExpressionBuilder extends PatternBuilder {
             });
             methodNamed = true;
           } else {
+            // 静态键方法的最终名已由分析期写入函数元数据，创建即正确，无需改名。
             this.emit({ op: "make-method", function: fnId });
+            methodNamed = true;
           }
         } else if (valueNode) {
           this.compileExpression(valueNode);
@@ -1996,8 +1998,10 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         }
         if (valueNode && isAnonymousFunctionLike(valueNode) && !methodNamed) {
           if (computed) {
+            // 计算键值只能在运行期得到，仍需按键推导函数名。
             this.emitSetFunctionNameFromKey(keyBinding!);
-          } else {
+          } else if (valueNode.type === "ClassExpression") {
+            // 匿名类表达式的推断名不在函数元数据里，仍需显式补名。
             const keyName =
               keyNode.type === "Identifier"
                 ? String(field(keyNode, "name"))
@@ -2079,12 +2083,20 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           if (needsDynamicHome) {
             // 对象字面量访问器中的 super：需动态解析 home（当前 this 的原型）。
             this.emit({ op: "load-dynamic-home" });
-            this.emit({ op: "make-accessor", function: fnId });
           } else {
-            this.emit({ op: "make-closure", function: fnId });
+            // MAKE_METHOD 会消费一个 home 值；无 super 时不需要 home。
+            this.emit({ op: "push-undefined" });
           }
-          if (isAnonymousFunctionLike(valueNode)) {
-            this.emitSetFunctionNameFromKey(key, kind as "get" | "set");
+          // 访问器创建即带最终名：计算键按运行期键推导，静态键取分析期元数据名。
+          if (staticKeyName === undefined) {
+            this.emit({
+              op: "make-method",
+              function: fnId,
+              nameKey: key,
+              namePrefix: kind as "get" | "set",
+            });
+          } else {
+            this.emit({ op: "make-method", function: fnId });
           }
           this.emit({ op: "set-property" });
           this.emit({ op: "dup" });
@@ -2134,18 +2146,22 @@ export abstract class ExpressionBuilder extends PatternBuilder {
               // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
               this.emit({ op: "push-undefined" });
             }
-            // 计算键方法创建时直接带最终名称，非计算键保留原有改名路径。
+            // 计算键方法创建时直接带最终名称；静态键名来自分析期元数据。
             if (isComputed) {
               this.emit({ op: "make-method", function: fnId, nameKey: key });
-              methodNamed = true;
             } else {
               this.emit({ op: "make-method", function: fnId });
             }
+            methodNamed = true;
           } else if (valueNode) {
             this.compileExpression(valueNode);
           }
           if (valueNode && isAnonymousFunctionLike(valueNode) && !methodNamed) {
-            this.emitSetFunctionNameFromKey(key);
+            if (isComputed) {
+              this.emitSetFunctionNameFromKey(key);
+            } else if (valueNode.type === "ClassExpression") {
+              this.emitSetFunctionName(staticKeyName!);
+            }
           }
           // 先收起值，再按 [obj, key, value] 顺序压栈交给专用指令，
           // 省掉逐字段拼装描述符对象与被改写的全局 Object。
@@ -2179,12 +2195,11 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         if (
           staticKeyName !== "__proto__" &&
           valueNode &&
-          isAnonymousFunctionLike(valueNode)
+          isAnonymousFunctionLike(valueNode) &&
+          valueNode.type === "ClassExpression"
         ) {
-          // 静态字符串键的方法名可在编译期预计算，避免运行时符号检查、
-          // String() 调用和 getOwnPropertyDescriptor 分支。（getter/setter
-          // 已在前面的 kind !== "init" 分支中 continue，此处 kind 始终为 "init"。）
-          // ClassExpression 的句柄由 compileClass 留在栈顶，可直接复用。
+          // 普通函数 / 方法名的推断已写入函数元数据，无需改名；
+          // 只有匿名类表达式的句柄需要在这里补名。
           this.emit({ op: "set-function-name", value: staticKeyName });
         }
         if (
