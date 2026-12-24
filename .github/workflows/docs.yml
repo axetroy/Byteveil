@@ -1,7 +1,10 @@
 name: Docs
 
 on:
-  push:
+  # 等 CI 完成（含基准数据发布到 bench-data）后再构建，避免读到旧数据
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -17,6 +20,12 @@ concurrency:
 jobs:
   build:
     name: Build documentation
+    # 仅 main push 的 CI 成功或手动触发时构建，PR 的 CI 不触发文档部署
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -30,6 +39,17 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # 从独立 bench-data 分支读取基准历史，供 VitePress 构建时内联到页面
+      - name: Fetch benchmark history
+        run: |
+          git fetch -q origin "+refs/heads/bench-data:refs/remotes/origin/bench-data" 2>/dev/null || true
+          if git cat-file -e origin/bench-data:history.json 2>/dev/null; then
+            mkdir -p docs/benchmarks
+            git show origin/bench-data:history.json > docs/benchmarks/history.json
+          else
+            echo "No benchmark history yet, the chart will show an empty state"
+          fi
 
       # 读取仓库 Pages 配置，得到项目部署的 base path（自定义域名时为空）。
       - name: Setup Pages

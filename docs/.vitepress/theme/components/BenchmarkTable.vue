@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { useData } from "vitepress";
 
 interface BenchResult {
@@ -16,169 +16,337 @@ interface BenchEntry {
   results: Record<string, BenchResult>;
 }
 
-const HISTORY_URL = "../../benchmarks/history.json";
+type MetricKey = "vmMs" | "slowdown" | "bytes";
+
+interface ChartSeries {
+  name: string;
+  color: string;
+  path: string;
+}
+
+interface ActiveValue {
+  name: string;
+  color: string;
+  value: number;
+}
+
+// 历史数据由 CI 从 benchmarks/history.json 复制到 docs/benchmarks/history.json；
+// 用 glob 加载，使本地尚未生成该文件时文档构建不会因静态 import 失败。
+const historyModules = import.meta.glob<BenchEntry[]>(
+  "../../../benchmarks/history.json",
+  { eager: true, import: "default" },
+);
+const history = ref<BenchEntry[]>(Object.values(historyModules)[0] ?? []);
 
 const { lang } = useData();
-
-const history = ref<BenchEntry[]>([]);
-const loading = ref(true);
-const error = ref<string | null>(null);
-const selectedScenario = ref<string | null>(null);
-const sortDir = ref<"asc" | "desc">("desc");
-
-const scenarioNames = ref<string[]>([]);
-
-onMounted(async () => {
-  try {
-    const res = await fetch(HISTORY_URL);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as BenchEntry[];
-    history.value = data;
-    if (data.length > 0) {
-      const last = data[data.length - 1]!;
-      scenarioNames.value = Object.keys(last.results).sort();
-      selectedScenario.value = scenarioNames.value[0] ?? null;
-    }
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
-  } finally {
-    loading.value = false;
-  }
-});
-
-const sortedHistory = computed(() => {
-  return [...history.value].sort((a, b) => {
-    const da = new Date(a.date).getTime();
-    const db = new Date(b.date).getTime();
-    return sortDir.value === "desc" ? db - da : da - db;
-  });
-});
-
-/** 趋势图数据：按日期升序排列，包含 vmMs 用于绘制折线。 */
-const chartData = computed(() => {
-  if (!selectedScenario.value || history.value.length === 0) return [];
-  return history.value
-    .slice()
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-    .map((h) => ({
-      date: h.date,
-      commit: h.commit,
-      vmMs: h.results[selectedScenario.value!]?.vmMs ?? 0,
-    }));
-});
-
-/** Y 轴范围，带 10% 边距。 */
-const chartBounds = computed(() => {
-  const data = chartData.value;
-  if (data.length === 0) return { min: 0, max: 100 };
-  const values = data.map((d) => d.vmMs);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min;
-  const pad = range * 0.1 || max * 0.1 || 10;
-  return { min: Math.max(0, min - pad), max: max + pad };
-});
-
-/** 折线的 SVG points 字符串。 */
-const chartPoints = computed(() => {
-  const data = chartData.value;
-  if (data.length === 0) return "";
-  const bounds = chartBounds.value;
-  const range = bounds.max - bounds.min || 1;
-  const width = 800;
-  const height = 250;
-  const left = 40;
-  const right = 780;
-  const bottom = 250;
-  const top = 30;
-  const n = data.length;
-  const pts: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const x = left + ((right - left) * i) / Math.max(n - 1, 1);
-    const y = bottom - ((data[i]!.vmMs - bounds.min) / range) * (bottom - top);
-    pts.push(`${x},${y}`);
-  }
-  return pts.join(" ");
-});
-
-/** X 轴标签：最多显示 8 个，均匀采样。 */
-const chartXLabels = computed(() => {
-  const data = chartData.value;
-  if (data.length === 0) return [];
-  const maxLabels = 8;
-  const labels: Array<{ commit: string; index: number }> = [];
-  const step = Math.max(1, Math.floor((data.length - 1) / (maxLabels - 1)));
-  for (let i = 0; i < data.length; i += step) {
-    labels.push({ commit: data[i]!.commit, index: i });
-  }
-  // 确保最后一个点也显示
-  if (labels[labels.length - 1]!.index !== data.length - 1) {
-    labels.push({ commit: data[data.length - 1]!.commit, index: data.length - 1 });
-  }
-  return labels;
-});
-
-/** 第 i 个点的 X 坐标。 */
-function chartX(i: number): number {
-  const data = chartData.value;
-  if (data.length === 0) return 0;
-  const width = 800;
-  const left = 40;
-  const right = 780;
-  return left + ((right - left) * i) / Math.max(data.length - 1, 1);
-}
-
-/** 给定 vmMs 的 Y 坐标。 */
-function chartY(vm: number): number {
-  const bounds = chartBounds.value;
-  const range = bounds.max - bounds.min || 1;
-  const height = 250;
-  const bottom = 250;
-  const top = 30;
-  return bottom - ((vm - bounds.min) / range) * (bottom - top);
-}
-
-/** Y 轴刻度标签（5 个）。 */
-const yAxisLabels = computed(() => {
-  const bounds = chartBounds.value;
-  const labels: number[] = [];
-  for (let n = 0; n <= 4; n++) {
-    labels.push(bounds.min + ((bounds.max - bounds.min) * n) / 4);
-  }
-  return labels;
-});
-
-function getEntryResult(entry: BenchEntry): BenchResult {
-  if (!selectedScenario.value) {
-    return { vmMs: 0, nativeMs: 0, slowdown: 0, bytes: 0 };
-  }
-  return entry.results[selectedScenario.value] ?? {
-    vmMs: 0,
-    nativeMs: 0,
-    slowdown: 0,
-    bytes: 0,
-  };
-}
-
 const isZh = computed(() => lang.value === "zh-CN");
 
 function t(zh: string, en: string): string {
   return isZh.value ? zh : en;
 }
 
+const metric = ref<MetricKey>("vmMs");
+const logScale = ref(false);
+const metricOptions = computed(() => [
+  { key: "vmMs" as const, label: t("VM 耗时", "VM Time"), unit: "ms" },
+  { key: "slowdown" as const, label: t("减速倍数", "Slowdown"), unit: "x" },
+  { key: "bytes" as const, label: t("输出体积", "Output Size"), unit: "" },
+]);
+const activeMetric = computed(() =>
+  metricOptions.value.find((m) => m.key === metric.value)!,
+);
+
+const chartSvg = ref<SVGSVGElement | null>(null);
+const activeIndex = ref<number | null>(null);
+const focusedScenario = ref<string | null>(null);
+const tooltip = ref<{ x: number; y: number } | null>(null);
+
+// 按时间升序排列，供趋势图与最新提交摘要使用。
+const chronologicalHistory = computed(() =>
+  [...history.value].sort(
+    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+  ),
+);
+const latestEntry = computed(() => chronologicalHistory.value.at(-1) ?? null);
+
+const scenarioNames = computed(() => {
+  const names = new Set<string>();
+  for (const entry of history.value) {
+    for (const name of Object.keys(entry.results)) names.add(name);
+  }
+  return [...names].sort();
+});
+
+/** 默认展示覆盖不同执行路径的代表性场景，避免首屏线条过密。 */
+const FEATURED = [
+  "arithmetic-sum",
+  "object-property-access",
+  "nested-loop",
+  "recursive-fib",
+  "closure-capture",
+];
+function featuredScenarios(): string[] {
+  return scenarioNames.value.filter((n) => FEATURED.includes(n));
+}
+const selectedScenarios = ref<string[]>(
+  featuredScenarios().length > 0
+    ? featuredScenarios()
+    : scenarioNames.value.slice(0, 5),
+);
+
+/** 颜色按场景在全量列表中的下标固定分配，勾选/取消不会串色。 */
+function seriesColor(name: string): string {
+  const i = scenarioNames.value.indexOf(name);
+  return `var(--bv-series-${((i < 0 ? 0 : i) % 10) + 1})`;
+}
+
+function toggleScenario(name: string): void {
+  const idx = selectedScenarios.value.indexOf(name);
+  if (idx >= 0) selectedScenarios.value.splice(idx, 1);
+  else selectedScenarios.value.push(name);
+}
+function selectAll(): void {
+  selectedScenarios.value = [...scenarioNames.value];
+}
+function clearScenarios(): void {
+  selectedScenarios.value = [];
+}
+function selectFeatured(): void {
+  selectedScenarios.value = featuredScenarios();
+}
+
+const CHART = {
+  width: 810,
+  height: 280,
+  left: 56,
+  right: 790,
+  top: 32,
+  bottom: 216,
+} as const;
+
+/** 只保留至少有一个选中场景有有效数据的提交，保证 X 轴不留空档。 */
+const chartCommits = computed(() =>
+  chronologicalHistory.value.filter((entry) =>
+    selectedScenarios.value.some((name) =>
+      Number.isFinite(entry.results[name]?.[metric.value]),
+    ),
+  ),
+);
+
+const allValues = computed(() => {
+  const values: number[] = [];
+  for (const entry of chartCommits.value) {
+    for (const name of selectedScenarios.value) {
+      const v = entry.results[name]?.[metric.value];
+      if (v !== undefined && Number.isFinite(v) && v > 0) values.push(v);
+    }
+  }
+  return values;
+});
+
+/** Y 轴范围：线性留 12% 边距；对数坐标使用乘法边距并避免 0/负值。 */
+const chartBounds = computed(() => {
+  const values = allValues.value;
+  if (values.length === 0) return { min: 0, max: 1 };
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  if (logScale.value) {
+    const safeMin = Math.max(min, 1e-3);
+    return { min: safeMin / 1.15, max: Math.max(max, safeMin * 1.15) };
+  }
+  const range = max - min;
+  const pad = range > 0 ? range * 0.12 : Math.max(max * 0.1, 1);
+  return { min: Math.max(0, min - pad), max: max + pad };
+});
+
+function chartX(i: number): number {
+  const n = chartCommits.value.length;
+  if (n <= 1) return (CHART.left + CHART.right) / 2;
+  return CHART.left + ((CHART.right - CHART.left) * i) / (n - 1);
+}
+
+function chartY(value: number): number {
+  const bounds = chartBounds.value;
+  if (logScale.value) {
+    const lo = Math.log10(Math.max(bounds.min, 1e-6));
+    const hi = Math.log10(Math.max(bounds.max, 1e-6));
+    const v = Math.log10(Math.max(value, 1e-6));
+    return (
+      CHART.bottom - ((v - lo) / (hi - lo || 1)) * (CHART.bottom - CHART.top)
+    );
+  }
+  const range = bounds.max - bounds.min || 1;
+  return (
+    CHART.bottom - ((value - bounds.min) / range) * (CHART.bottom - CHART.top)
+  );
+}
+
+const yTickValues = computed(() => {
+  const { min, max } = chartBounds.value;
+  return Array.from({ length: 5 }, (_, n) => {
+    const t = n / 4;
+    if (logScale.value) {
+      const lo = Math.log10(Math.max(min, 1e-6));
+      const hi = Math.log10(Math.max(max, 1e-6));
+      return Math.pow(10, lo + (hi - lo) * t);
+    }
+    return min + (max - min) * t;
+  });
+});
+
+/** 按场景顺序生成折线，保持颜色与图例一一对应。 */
+const chartSeries = computed<ChartSeries[]>(() =>
+  selectedScenarios.value.map((name) => {
+    const segments: string[] = [];
+    let started = false;
+    chartCommits.value.forEach((entry, i) => {
+      const value = entry.results[name]?.[metric.value];
+      if (value === undefined || !Number.isFinite(value)) return;
+      if (logScale.value && value <= 0) return;
+      segments.push(
+        `${started ? "L" : "M"}${chartX(i).toFixed(1)},${chartY(value).toFixed(1)}`,
+      );
+      started = true;
+    });
+    return { name, color: seriesColor(name), path: segments.join(" ") };
+  }),
+);
+
+/** X 轴提交标签：按绘图宽度自适应，尽量显示全部提交，装不下时均匀采样并保留首尾。 */
+const chartXLabels = computed(() => {
+  const data = chartCommits.value;
+  if (data.length === 0) return [];
+  // 7 位短哈希在 11px 等宽字体下约 48px，额外留 10px 间隙
+  const maxLabels = Math.max(2, Math.floor((CHART.right - CHART.left) / 58));
+  const indices =
+    data.length <= maxLabels
+      ? data.map((_, index) => index)
+      : Array.from({ length: maxLabels }, (_, i) =>
+          Math.round((i * (data.length - 1)) / (maxLabels - 1)),
+        );
+  return [...new Set(indices)]
+    .sort((a, b) => a - b)
+    .map((index) => ({
+      index,
+      commit: shortCommit(data[index]!.commit),
+      // 首尾标签向内对齐，避免中心对齐时被 viewBox 裁掉一半
+      anchor:
+        index === 0
+          ? ("start" as const)
+          : index === data.length - 1
+            ? ("end" as const)
+            : ("middle" as const),
+    }));
+});
+
+/** 当前吸附提交下各选中场景的数值，按大小降序便于快速比较。 */
+const activeValues = computed<ActiveValue[]>(() => {
+  const entry =
+    activeIndex.value === null
+      ? null
+      : (chartCommits.value[activeIndex.value] ?? null);
+  if (!entry) return [];
+  return selectedScenarios.value
+    .map((name) => ({
+      name,
+      color: seriesColor(name),
+      value: entry.results[name]?.[metric.value] ?? NaN,
+    }))
+    .filter((v) => Number.isFinite(v.value))
+    .sort((a, b) => b.value - a.value);
+});
+const tooltipValues = computed(() => {
+  const list = [...activeValues.value];
+  if (focusedScenario.value) {
+    const idx = list.findIndex((v) => v.name === focusedScenario.value);
+    if (idx > 0) list.unshift(list.splice(idx, 1)[0]!);
+  }
+  return list;
+});
+const activeX = computed(() =>
+  activeIndex.value === null ? 0 : chartX(activeIndex.value),
+);
+/** 当前 X 轴提交标签的底色位置，避免贴边时被裁切。 */
+const activePillX = computed(() =>
+  Math.min(CHART.right - 64, Math.max(CHART.left, activeX.value - 32)),
+);
+
 function formatMs(v: number): string {
-  return v.toFixed(2);
+  return v < 1 ? v.toFixed(3) : v.toFixed(2);
+}
+
+function formatTick(v: number): string {
+  if (metric.value === "bytes") return formatBytes(v);
+  if (metric.value === "slowdown") return `${v.toFixed(1)}x`;
+  if (v < 10) return v.toFixed(1);
+  return Math.round(v).toString();
 }
 
 function formatBytes(v: number): string {
-  if (v < 1024) return `${v} B`;
+  if (v < 1024) return `${Math.round(v)} B`;
   const kb = v / 1024;
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
-function round0(v: number): number {
-  return Math.floor(v);
+function formatMetric(value: number): string {
+  if (metric.value === "bytes") return formatBytes(value);
+  if (metric.value === "slowdown") return `${value.toFixed(2)}x`;
+  return `${formatMs(value)} ms`;
+}
+
+function shortCommit(commit: string): string {
+  return commit.length > 7 ? commit.slice(0, 7) : commit;
+}
+
+function formatDate(date: string): string {
+  return new Date(date).toLocaleDateString(isZh.value ? "zh-CN" : "en-US");
+}
+
+/** 鼠标在图表任意位置移动时，吸附到水平方向最近的提交。 */
+function updateActive(clientX: number, clientY: number): void {
+  const svg = chartSvg.value;
+  const n = chartCommits.value.length;
+  if (!svg || n === 0) return;
+
+  const rect = svg.getBoundingClientRect();
+  if (rect.width === 0) return;
+  const x = ((clientX - rect.left) / rect.width) * CHART.width;
+  if (x < CHART.left || x > CHART.right) {
+    hideTooltip();
+    return;
+  }
+
+  const ratio = (x - CHART.left) / (CHART.right - CHART.left);
+  activeIndex.value = Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1))));
+
+  // 悬浮提示固定在视口内，右侧/底部空间不足时自动翻转。
+  const width = 260;
+  const height = 240;
+  const tx =
+    clientX + 16 + width > window.innerWidth
+      ? clientX - width - 16
+      : clientX + 16;
+  const ty =
+    clientY + 16 + height > window.innerHeight
+      ? clientY - height - 16
+      : clientY + 16;
+  tooltip.value = { x: Math.max(8, tx), y: Math.max(8, ty) };
+}
+
+function onChartMove(evt: MouseEvent): void {
+  updateActive(evt.clientX, evt.clientY);
+}
+
+/** 移动端手指沿图表滑动时同样可以逐点查看。 */
+function onChartTouch(evt: TouchEvent): void {
+  const touch = evt.touches[0];
+  if (touch) updateActive(touch.clientX, touch.clientY);
+}
+
+function hideTooltip(): void {
+  activeIndex.value = null;
+  tooltip.value = null;
 }
 </script>
 
@@ -186,157 +354,245 @@ function round0(v: number): number {
   <div class="benchmark-page">
     <div class="benchmark-header">
       <h1>{{ t("性能基准", "Performance Benchmark") }}</h1>
-      <p>{{ t("VM 执行性能随提交历史的变化趋势，最近 100 次提交。", "VM execution performance trend across recent commits, last 100 commits.") }}</p>
+      <p>
+        {{
+          t(
+            "VM 执行性能随提交历史的变化趋势，最近 100 次提交。",
+            "VM execution performance trend across recent commits, last 100 commits.",
+          )
+        }}
+      </p>
     </div>
 
-    <div v-if="loading" class="benchmark-loading">
-      <span>{{ t("加载中...", "Loading...") }}</span>
-    </div>
-
-    <div v-else-if="error" class="benchmark-error">
-      <p>{{ t("加载基准数据失败：", "Failed to load benchmark data: ") }} {{ error }}</p>
-    </div>
-
-    <div v-else class="benchmark-content">
-      <!-- 场景选择 -->
-      <div class="scenario-selector">
-        <label>{{ t("场景", "Scenario") }}:</label>
-        <select v-model="selectedScenario">
-          <option v-for="name in scenarioNames" :key="name">{{ name }}</option>
-        </select>
-      </div>
-
-      <!-- 最新结果卡片 -->
-      <div class="latest-card">
-        <h3>{{ t("最新结果", "Latest Result") }}</h3>
-        <div v-if="selectedScenario && history.length > 0" class="latest-metrics">
-          <div class="metric">
-            <span class="metric-label">{{ t("VM 耗时", "VM Time") }}</span>
-            <span class="metric-value">{{ formatMs(getEntryResult(history[history.length - 1]!).vmMs) }} ms</span>
+    <div class="benchmark-content">
+      <!-- 场景多选：勾选后即时叠加绘制 -->
+      <div class="scenario-panel">
+        <div class="panel-head">
+          <span class="panel-title">
+            {{ t("场景", "Scenarios") }}
+            <em>{{ selectedScenarios.length }} / {{ scenarioNames.length }}</em>
+          </span>
+          <div class="panel-actions">
+            <button type="button" @click="selectFeatured">
+              {{ t("推荐", "Featured") }}
+            </button>
+            <button type="button" @click="selectAll">
+              {{ t("全选", "All") }}
+            </button>
+            <button type="button" @click="clearScenarios">
+              {{ t("清空", "Clear") }}
+            </button>
           </div>
-          <div class="metric">
-            <span class="metric-label">{{ t("原生耗时", "Native Time") }}</span>
-            <span class="metric-value">{{ formatMs(getEntryResult(history[history.length - 1]!).nativeMs) }} ms</span>
-          </div>
-          <div class="metric">
-            <span class="metric-label">{{ t("减速倍数", "Slowdown") }}</span>
-            <span class="metric-value">{{ getEntryResult(history[history.length - 1]!).slowdown.toFixed(2) }}x</span>
-          </div>
-          <div class="metric">
-            <span class="metric-label">{{ t("输出体积", "Output Size") }}</span>
-            <span class="metric-value">{{ formatBytes(getEntryResult(history[history.length - 1]!).bytes) }}</span>
-          </div>
+        </div>
+        <div class="scenario-chips">
+          <button
+            v-for="name in scenarioNames"
+            :key="name"
+            type="button"
+            class="scenario-chip"
+            :class="{ active: selectedScenarios.includes(name) }"
+            :style="{ '--bv-chip-color': seriesColor(name) }"
+            @click="toggleScenario(name)"
+            @mouseenter="focusedScenario = name"
+            @mouseleave="focusedScenario = null"
+          >
+            <span class="chip-dot" />
+            {{ name }}
+          </button>
         </div>
       </div>
 
-      <!-- 趋势图表（SVG 折线图） -->
+      <!-- 趋势图表（多序列 SVG 折线图） -->
       <div class="chart-container">
-        <h3>{{ t("VM 耗时趋势", "VM Time Trend") }}</h3>
-        <svg
-          class="trend-chart"
-          viewBox="0 0 800 300"
-          preserveAspectRatio="xMidYMid meet"
-        >
-          <defs>
-            <marker
-              id="arrowhead"
-              markerWidth="10"
-              markerHeight="7"
-              refX="0"
-              refY="3.5"
-              orient="auto"
+        <div class="chart-header">
+          <h3>
+            {{ t("趋势", "Trend") }}
+            <span v-if="activeMetric.unit" class="chart-unit"
+              >({{ activeMetric.unit }})</span
             >
-              <polygon points="0 0, 10 3.5, 0 7" fill="#4f46e5" />
-            </marker>
-          </defs>
+          </h3>
+          <div class="chart-controls">
+            <span class="chart-hint">{{
+              t("移动鼠标查看明细", "Hover chart to inspect")
+            }}</span>
+            <label class="log-toggle">
+              <input v-model="logScale" type="checkbox" />
+              {{ t("对数轴", "Log scale") }}
+            </label>
+            <div
+              class="metric-tabs"
+              role="tablist"
+              :aria-label="t('指标', 'Metric')"
+            >
+              <button
+                v-for="opt in metricOptions"
+                :key="opt.key"
+                type="button"
+                role="tab"
+                class="metric-tab"
+                :class="{ active: metric === opt.key }"
+                :aria-selected="metric === opt.key"
+                @click="metric = opt.key"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <svg
+          ref="chartSvg"
+          class="trend-chart"
+          :viewBox="`0 0 ${CHART.width} ${CHART.height}`"
+          preserveAspectRatio="xMidYMid meet"
+          @mousemove="onChartMove"
+          @mouseleave="hideTooltip"
+          @touchstart.passive="onChartTouch"
+          @touchmove.passive="onChartTouch"
+          @touchend="hideTooltip"
+        >
           <!-- Y 轴刻度线与标签 -->
-          <g v-for="(y, n) in yAxisLabels" :key="n" class="axis-grid">
+          <g v-for="(y, n) in yTickValues" :key="n">
             <line
-              :x1="40"
+              class="chart-grid"
+              :x1="CHART.left"
               :y1="chartY(y)"
-              :x2="780"
+              :x2="CHART.right"
               :y2="chartY(y)"
-              stroke="#e5e7eb"
-              stroke-width="1"
             />
             <text
-              :x="30"
+              class="chart-axis-label"
+              :x="CHART.left - 8"
               :y="chartY(y) + 3"
               text-anchor="end"
-              font-size="10"
-              fill="#6b7280"
-            >{{ round0(y) }}</text>
+            >
+              {{ formatTick(y) }}
+            </text>
           </g>
-          <!-- 折线与数据点（有数据时显示） -->
-          <g v-if="chartData.length > 0">
-            <polyline
-              :points="chartPoints"
-              fill="none"
-              stroke="#4f46e5"
-              stroke-width="2"
-              stroke-linejoin="round"
+
+          <g v-if="chartSeries.length > 0">
+            <!-- 各场景折线 -->
+            <path
+              v-for="series in chartSeries"
+              :key="series.name"
+              class="chart-line"
+              :class="{
+                focused: focusedScenario === series.name,
+                dimmed: focusedScenario && focusedScenario !== series.name,
+              }"
+              :d="series.path"
+              :stroke="series.color"
             />
-            <circle
-              v-for="(pt, i) in chartData"
-              :key="pt.commit"
-              :cx="chartX(i)"
-              :cy="chartY(pt.vmMs)"
-              r="3"
-              fill="#4f46e5"
-              stroke="white"
-              stroke-width="1.5"
-            />
-            <!-- X 轴提交标签（最多显示 8 个） -->
+
+            <!-- 吸附准星与当前提交下各场景的数据点 -->
+            <g v-if="activeIndex !== null">
+              <line
+                class="chart-crosshair"
+                :x1="activeX"
+                :y1="CHART.top"
+                :x2="activeX"
+                :y2="CHART.bottom"
+              />
+              <circle
+                v-for="v in activeValues"
+                :key="'dot-' + v.name"
+                class="chart-active-dot"
+                :class="{ focused: focusedScenario === v.name }"
+                :cx="activeX"
+                :cy="chartY(v.value)"
+                :r="focusedScenario === v.name ? 5.5 : 3.5"
+                :fill="v.color"
+              />
+            </g>
+
+            <!-- X 轴提交标签（自适应显示所有提交） -->
             <text
-              v-for="(label, i) in chartXLabels"
-              :key="label.commit"
+              v-for="label in chartXLabels"
+              :key="label.index"
+              class="chart-axis-label"
               :x="chartX(label.index)"
-              :y="280"
-              text-anchor="middle"
-              font-size="9"
-              fill="#6b7280"
-            >{{ label.commit }}</text>
+              :y="246"
+              :text-anchor="label.anchor"
+            >
+              {{ label.commit }}
+            </text>
+            <!-- 当前吸附点的提交标签，带底色避免与采样标签重叠 -->
+            <g v-if="activeIndex !== null && chartCommits[activeIndex]">
+              <rect
+                class="chart-active-pill"
+                :x="activePillX"
+                y="234"
+                width="64"
+                height="16"
+                rx="4"
+              />
+              <text
+                class="chart-active-label"
+                :x="activePillX + 32"
+                y="245"
+                text-anchor="middle"
+              >
+                {{ shortCommit(chartCommits[activeIndex]!.commit) }}
+              </text>
+            </g>
           </g>
-          <!-- 无数据提示 -->
-          <text v-else x="400" y="150" text-anchor="middle" font-size="14" fill="#9ca3af">
-            {{ t("暂无数据", "No data yet") }}
+          <text
+            v-else
+            class="chart-empty"
+            :x="CHART.width / 2"
+            :y="CHART.height / 2"
+            text-anchor="middle"
+          >
+            {{
+              scenarioNames.length === 0
+                ? t("暂无数据", "No data yet")
+                : t("请选择至少一个场景", "Select at least one scenario")
+            }}
           </text>
         </svg>
+
+        <div class="chart-footer">
+          <span v-if="latestEntry">
+            {{ t("最新提交", "Latest") }}
+            <code>{{ shortCommit(latestEntry.commit) }}</code>
+            · {{ formatDate(latestEntry.date) }} · {{ latestEntry.message }}
+          </span>
+          <span>{{ history.length }} {{ t("条记录", "records") }}</span>
+        </div>
       </div>
 
-      <!-- 历史记录表格 -->
-      <div class="history-table">
-        <h3>{{ t("历史记录（最近 100 次提交）", "History (Last 100 Commits)") }}</h3>
-        <table>
-          <thead>
-            <tr>
-              <th @click="sortDir = sortDir === 'desc' ? 'asc' : 'desc'">
-                {{ t("提交", "Commit") }}
-                <span class="sort-indicator">{{ sortDir === 'desc' ? '▼' : '▲' }}</span>
-              </th>
-              <th>{{ t("日期", "Date") }}</th>
-              <th>{{ t("提交信息", "Message") }}</th>
-              <th>{{ t("VM (ms)", "VM (ms)") }}</th>
-              <th>{{ t("原生 (ms)", "Native (ms)") }}</th>
-              <th>{{ t("减速", "Slowdown") }}</th>
-              <th>{{ t("体积 (B)", "Size (B)") }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="entry in sortedHistory.slice(0, 50)" :key="entry.commit">
-              <td class="commit-cell">{{ entry.commit }}</td>
-              <td>{{ new Date(entry.date).toLocaleDateString(isZh ? "zh-CN" : "en-US") }}</td>
-              <td class="message-cell">{{ entry.message }}</td>
-              <td>{{ formatMs(getEntryResult(entry).vmMs) }}</td>
-              <td>{{ formatMs(getEntryResult(entry).nativeMs) }}</td>
-              <td>{{ getEntryResult(entry).slowdown.toFixed(2) }}x</td>
-              <td>{{ formatBytes(getEntryResult(entry).bytes) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="history-footer">
-          <span>{{ history.length }} {{ t("条记录", "records") }}</span>
-          <span>{{ t("显示最新 50 条", "showing latest 50") }}</span>
+      <!-- Tooltip（汇总当前提交下所有选中场景的数值） -->
+      <div
+        v-if="tooltip && activeIndex !== null && chartCommits[activeIndex]"
+        class="benchmark-tooltip"
+        :style="{ left: tooltip.x + 'px', top: tooltip.y + 'px' }"
+      >
+        <div class="tooltip-commit">
+          {{ shortCommit(chartCommits[activeIndex]!.commit) }}
+        </div>
+        <div class="tooltip-date">
+          {{ formatDate(chartCommits[activeIndex]!.date) }} ·
+          {{ chartCommits[activeIndex]!.message }}
+        </div>
+        <div
+          v-for="v in tooltipValues.slice(0, 8)"
+          :key="v.name"
+          class="tooltip-row"
+          :class="{ focused: focusedScenario === v.name }"
+        >
+          <span class="tooltip-name">
+            <span class="row-dot" :style="{ background: v.color }" />
+            {{ v.name }}
+          </span>
+          <span class="tooltip-value">{{ formatMetric(v.value) }}</span>
+        </div>
+        <div v-if="tooltipValues.length > 8" class="tooltip-more">
+          {{
+            t(
+              `其余 ${tooltipValues.length - 8} 个场景已按数值排序省略`,
+              `${tooltipValues.length - 8} more scenarios omitted`,
+            )
+          }}
         </div>
       </div>
     </div>
@@ -345,13 +601,37 @@ function round0(v: number): number {
 
 <style scoped>
 .benchmark-page {
+  /* 明暗主题下均保持可辨的 10 色序列色板 */
+  --bv-series-1: #4f46e5;
+  --bv-series-2: #0284c7;
+  --bv-series-3: #059669;
+  --bv-series-4: #d97706;
+  --bv-series-5: #dc2626;
+  --bv-series-6: #7c3aed;
+  --bv-series-7: #0891b2;
+  --bv-series-8: #db2777;
+  --bv-series-9: #65a30d;
+  --bv-series-10: #ea580c;
   padding: 2rem 1rem;
   max-width: 1000px;
   margin: 0 auto;
 }
 
+html.dark .benchmark-page {
+  --bv-series-1: #818cf8;
+  --bv-series-2: #38bdf8;
+  --bv-series-3: #34d399;
+  --bv-series-4: #fbbf24;
+  --bv-series-5: #f87171;
+  --bv-series-6: #a78bfa;
+  --bv-series-7: #22d3ee;
+  --bv-series-8: #f472b6;
+  --bv-series-9: #a3e635;
+  --bv-series-10: #fb923c;
+}
+
 .benchmark-header {
-  margin-bottom: 2rem;
+  margin-bottom: 1.5rem;
 }
 
 .benchmark-header h1 {
@@ -364,181 +644,350 @@ function round0(v: number): number {
   margin: 0;
 }
 
-.benchmark-loading,
-.benchmark-error {
-  padding: 2rem;
-  text-align: center;
-  color: var(--vp-c-text-2);
-}
-
-.benchmark-error {
-  color: var(--vp-c-danger);
-}
-
 .benchmark-content {
   display: flex;
   flex-direction: column;
-  gap: 2rem;
+  gap: 1.25rem;
 }
 
-.scenario-selector {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-}
-
-.scenario-selector label {
-  font-weight: 500;
-  color: var(--vp-c-text-2);
-}
-
-.scenario-selector select {
-  padding: 0.4rem 0.8rem;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 0.375rem;
-  background: var(--vp-c-bg-alt);
-  color: var(--vp-c-text);
-  font-size: 0.9rem;
-}
-
-.latest-card {
-  background: var(--vp-c-bg-alt);
-  border: 1px solid var(--vp-c-border);
-  border-radius: 0.5rem;
-  padding: 1.5rem;
-}
-
-.latest-card h3 {
-  margin: 0 0 1rem;
-  font-size: 1.1rem;
-  color: var(--vp-c-text-2);
-}
-
-.latest-metrics {
-  display: flex;
-  gap: 1.5rem;
-  flex-wrap: wrap;
-}
-
-.metric {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.metric-label {
-  font-size: 0.8rem;
-  color: var(--vp-c-text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.metric-value {
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--vp-c-text);
-  font-variant-numeric: tabular-nums;
-}
-
+.scenario-panel,
 .chart-container {
   background: var(--vp-c-bg-alt);
   border: 1px solid var(--vp-c-border);
   border-radius: 0.5rem;
-  padding: 1.5rem;
 }
 
-.chart-container h3 {
-  margin: 0 0 1rem;
-  font-size: 1.1rem;
+.scenario-panel {
+  padding: 1rem 1.25rem;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.panel-title {
+  font-weight: 600;
   color: var(--vp-c-text-2);
-}
-
-.trend-chart {
-  width: 100%;
-  height: 250px;
-  overflow: visible;
-  font-family: var(--vp-code-font-family);
-}
-
-.history-table {
-  background: var(--vp-c-bg-alt);
-  border: 1px solid var(--vp-c-border);
-  border-radius: 0.5rem;
-  overflow: hidden;
-}
-
-.history-table h3 {
-  margin: 0;
-  font-size: 1.1rem;
-  color: var(--vp-c-text-2);
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid var(--vp-c-border);
-}
-
-.history-table table {
-  width: 100%;
-  border-collapse: collapse;
   font-size: 0.9rem;
 }
 
-.history-table th {
+.panel-title em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--vp-c-text-3);
+  margin-left: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.panel-actions button {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 0.3rem;
   background: var(--vp-c-bg);
   color: var(--vp-c-text-2);
-  font-weight: 600;
-  text-align: left;
-  padding: 0.75rem 1.5rem;
+  font-size: 0.78rem;
   cursor: pointer;
-  user-select: none;
 }
 
-.history-table th:hover {
-  background: var(--vp-c-hover);
+.panel-actions button:hover {
+  color: var(--vp-c-brand-1);
+  border-color: var(--vp-c-brand-1);
 }
 
-.history-table th .sort-indicator {
-  margin-left: 0.25rem;
-  font-size: 0.75rem;
-  opacity: 0.6;
+.scenario-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
-.history-table td {
-  padding: 0.625rem 1.5rem;
-  border-bottom: 1px solid var(--vp-c-border);
-  color: var(--vp-c-text-1);
-}
-
-.history-table td.commit-cell {
+.scenario-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.6rem;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 999px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-3);
   font-family: var(--vp-code-font-family);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    color 0.15s;
+}
+
+.scenario-chip:hover {
+  color: var(--vp-c-text-1);
+  border-color: var(--vp-c-text-3);
+}
+
+.scenario-chip.active {
+  color: var(--vp-c-text-1);
+  border-color: var(--bv-chip-color);
+  background: var(--vp-c-bg);
+  background: color-mix(in srgb, var(--bv-chip-color) 12%, var(--vp-c-bg));
+}
+
+.chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bv-chip-color);
+  opacity: 0.45;
+}
+
+.scenario-chip.active .chip-dot {
+  opacity: 1;
+}
+
+.chart-container {
+  padding: 1.25rem 1.5rem 0.75rem;
+}
+
+.chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.chart-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--vp-c-text-2);
+}
+
+.chart-unit {
   font-size: 0.85rem;
+  font-weight: 400;
   color: var(--vp-c-text-3);
 }
 
-.history-table td.message-cell {
-  max-width: 200px;
+.chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.chart-hint {
+  font-size: 0.8rem;
+  color: var(--vp-c-text-3);
+}
+
+.log-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+}
+
+.metric-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 0.375rem;
+  background: var(--vp-c-bg);
+  border: 1px solid var(--vp-c-border);
+}
+
+.metric-tab {
+  padding: 0.25rem 0.65rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--vp-c-text-2);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.metric-tab:hover {
+  color: var(--vp-c-text-1);
+}
+
+.metric-tab.active {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+}
+
+.trend-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--vp-code-font-family);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.chart-grid {
+  stroke: var(--vp-c-divider);
+  stroke-width: 1;
+}
+
+.chart-axis-label {
+  fill: var(--vp-c-text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-empty {
+  fill: var(--vp-c-text-2);
+  font-size: 14px;
+}
+
+.chart-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.85;
+  transition:
+    opacity 0.15s,
+    stroke-width 0.15s;
+}
+
+.chart-line.focused {
+  stroke-width: 3.5;
+  opacity: 1;
+}
+
+.chart-line.dimmed {
+  opacity: 0.14;
+}
+
+.chart-crosshair {
+  stroke: var(--vp-c-brand-1);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.7;
+}
+
+.chart-active-dot {
+  stroke: var(--vp-c-bg-alt);
+  stroke-width: 1.5;
+  opacity: 0.9;
+}
+
+.chart-active-dot.focused {
+  stroke-width: 2.5;
+  opacity: 1;
+}
+
+.chart-active-pill {
+  fill: var(--vp-c-brand-1);
+  opacity: 0.9;
+}
+
+.chart-active-label {
+  fill: var(--vp-c-bg);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.chart-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--vp-c-border);
+  font-size: 0.78rem;
+  color: var(--vp-c-text-3);
+}
+
+.chart-footer code {
+  font-family: var(--vp-code-font-family);
+  color: var(--vp-c-text-2);
+}
+
+/* Tooltip 不拦截鼠标事件，避免靠近数据点时遮挡悬停目标 */
+.benchmark-tooltip {
+  position: fixed;
+  width: 260px;
+  pointer-events: none;
+  background: var(--vp-c-bg);
+  border: 1px solid var(--vp-c-border);
+  border-radius: 0.5rem;
+  padding: 0.7rem 0.8rem;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  z-index: 50;
+  font-size: 0.8rem;
+}
+
+.benchmark-tooltip .tooltip-commit {
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-code-font-family);
+  font-size: 0.8rem;
+}
+
+.benchmark-tooltip .tooltip-date {
+  font-size: 0.75rem;
+  color: var(--vp-c-text-3);
+  margin-bottom: 0.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.history-table td:nth-child(4),
-.history-table td:nth-child(5),
-.history-table td:nth-child(6),
-.history-table td:nth-child(7) {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.history-table tr:hover {
-  background: var(--vp-c-hover);
-}
-
-.history-footer {
-  padding: 0.75rem 1.5rem;
-  font-size: 0.85rem;
-  color: var(--vp-c-text-2);
+.benchmark-tooltip .tooltip-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.2rem;
+}
+
+.benchmark-tooltip .tooltip-row.focused {
+  font-weight: 600;
+}
+
+.benchmark-tooltip .tooltip-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--vp-c-text-2);
+  font-family: var(--vp-code-font-family);
+  font-size: 0.74rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.benchmark-tooltip .row-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.benchmark-tooltip .tooltip-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--vp-c-text-1);
+  white-space: nowrap;
+}
+
+.benchmark-tooltip .tooltip-more {
+  margin-top: 0.35rem;
+  padding-top: 0.3rem;
   border-top: 1px solid var(--vp-c-border);
+  font-size: 0.72rem;
+  color: var(--vp-c-text-3);
 }
 </style>

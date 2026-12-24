@@ -9,48 +9,9 @@ This page shows the Byteveil VM execution performance trend across commits. CI a
 
 <BenchmarkTable />
 
-## Benchmark Scenarios
+## Usage
 
-| Scenario                 | Description                                                                                  |
-| ------------------------ | -------------------------------------------------------------------------------------------- |
-| `arithmetic-sum`         | Simple integer accumulation loop (`s += i`), primary beneficiary of accumulator architecture |
-| `object-property-access` | Nested object property access, beneficiary of GET_PROPERTY inlining                          |
-| `array-sum`              | Array index traversal accumulation                                                           |
-| `nested-loop`            | Nested loop multiplication accumulation (matrix multiplication shape)                        |
-| `string-concat`          | String concatenation in loop                                                                 |
-| `recursive-fib`          | Recursive Fibonacci, frame creation / operand stack overhead                                 |
-| `conditional-branch`     | Conditional branch (if-else)                                                                 |
-| `logical-ops`            | Logical operations (&&,                                                                      |        | , !) |
-| `closure-capture`        | Closure capture, environment chain / Cell allocation                                         |
-| `exception-throw`        | throw/catch/finally in loop, exception table handlers                                        |
-| `deep-recursion`         | Deep recursive calls                                                                         |
-| `array-iteration`        | for...of iterator protocol                                                                   |
-| `for-in-keys`            | for-in object key enumeration                                                                |
-| `for-of-destructure`     | for-of destructuring assignment                                                              |
-| `generator-sum`          | Generator function + for...of                                                                |
-| `custom-iterator`        | Custom iterator                                                                              |
-| `switch-dispatch`        | switch statement branching                                                                   |
-| `labeled-break`          | Labeled break                                                                                |
-| `do-while-sum`           | do-while loop                                                                                |
-| `try-finally`            | try-finally block                                                                            |
-| `template-string`        | Template literal                                                                             |
-| `regex-match`            | Regular expression matching                                                                  |
-| `optional-chain`         | Optional chaining (?.) and nullish coalescing (??)                                           |
-| `class-basic`            | Class instance fields / methods                                                              |
-| `class-inherit`          | Class inheritance with super                                                                 |
-| `class-private`          | Private fields (#count)                                                                      |
-| `bitwise-ops`            | Bitwise operations (&                                                                        | ^ >>>) |
-| `exponentiation`         | Exponentiation operator (**)                                                                 |
-| `default-params`         | Default parameters                                                                           |
-| `rest-params`            | Rest parameters (...args)                                                                    |
-| `destructuring-param`    | Destructuring parameters                                                                     |
-| `arrow-fn`               | Arrow function closure                                                                       |
-| `bigint-ops`             | BigInt operations                                                                            |
-| `object-spread`          | Object spread {...}                                                                          |
-| `array-spread`           | Array spread [...]                                                                           |
-| `using-resource`         | using explicit resource management                                                           |
-| `arguments-obj`          | arguments object                                                                             |
-| `nullish-coalescing`     | Nullish coalescing (??)                                                                      |
+Select any scenarios to overlay them, with Featured / All / Clear shortcuts. Hovering a scenario name highlights its line; hovering the chart snaps to the nearest commit and summarizes all selected scenarios. Use the log scale toggle when values differ by orders of magnitude, and the tabs above to switch metrics.
 
 ## Metrics
 

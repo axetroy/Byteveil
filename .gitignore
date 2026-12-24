@@ -26,8 +26,10 @@ coverage/
 # Test262 分组诊断报告（可由 runner --report 重跑生成）
 /test262-report*.json
 
-# 基准历史数据（由 CI 脚本 scripts/bench-history.mjs 生成）
+# 基准历史与 CI 临时结果（历史由 CI 发布到 bench-data 分支）
 /benchmarks/history.json
+/benchmarks/latest.json
+/docs/benchmarks/history.json
 
 # Logs
 *.log

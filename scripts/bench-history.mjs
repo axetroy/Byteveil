@@ -1,9 +1,10 @@
 /**
  * 基准历史数据管理脚本。
  *
- * 用途：在 CI 每次提交后运行基准套件，将结果追加到
- * `benchmarks/history.json`，保留最近 100 条记录，供文档站点
- * 渲染基准趋势图表。
+ * 用途：将本次基准结果追加到 `benchmarks/history.json`（并同步到
+ * `docs/benchmarks/history.json`），保留最近 100 条记录。
+ * CI 随后把该文件发布到独立的 `bench-data` 分支，不污染 main 提交历史；
+ * 本地运行则直接读取 `benchmarks/baseline.json` 的结果。
  *
  * 数据格式：
  *   [
@@ -27,11 +28,20 @@
  */
 
 import { execSync } from "node:child_process";
-import { readFile, writeFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 const HISTORY_PATH = join(process.cwd(), "benchmarks", "history.json");
-const BASELINE_PATH = join(process.cwd(), "benchmarks", "baseline.json");
+const DOCS_HISTORY_PATH = join(
+  process.cwd(),
+  "docs",
+  "benchmarks",
+  "history.json",
+);
+// CI 通过 BENCH_RESULT_PATH 指向临时结果文件，避免覆盖人工维护的 baseline.json
+const BASELINE_PATH =
+  process.env.BENCH_RESULT_PATH ||
+  join(process.cwd(), "benchmarks", "baseline.json");
 const MAX_HISTORY = 100;
 
 function getGitInfo() {
@@ -40,14 +50,18 @@ function getGitInfo() {
   try {
     commit = execSync("git rev-parse --short HEAD", {
       stdio: "pipe",
-    }).toString().trim();
+    })
+      .toString()
+      .trim();
   } catch {
     /* 忽略 */
   }
   try {
     message = execSync("git log -1 --format=%s", {
       stdio: "pipe",
-    }).toString().trim();
+    })
+      .toString()
+      .trim();
   } catch {
     /* 忽略 */
   }
@@ -64,7 +78,11 @@ async function loadHistory() {
 }
 
 async function saveHistory(history) {
-  await writeFile(HISTORY_PATH, JSON.stringify(history, null, 2) + "\n");
+  const content = JSON.stringify(history, null, 2) + "\n";
+  await writeFile(HISTORY_PATH, content);
+  // 同步一份到 docs 目录，使本地 docs:dev 也能直接渲染趋势图
+  await mkdir(dirname(DOCS_HISTORY_PATH), { recursive: true });
+  await writeFile(DOCS_HISTORY_PATH, content);
 }
 
 async function main() {
