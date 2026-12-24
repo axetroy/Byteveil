@@ -198,20 +198,12 @@ function flatCmpLocalProp(
   r: BytecodeReader,
   constants: Value,
   module: BytecodeModule,
-  short: boolean,
   operator: number,
 ): void {
   const firstSlot = r.readOperand();
   const secondSlot = r.readOperand();
   const key = constants[r.readOperand()] as PropertyKey;
-  let target: number;
-  if (short) {
-    const pos = r.pos;
-    r.pos = pos + 1;
-    target = r.pos + ((r.bytes[pos]! << 24) >> 24);
-  } else {
-    target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-  }
+  const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
   if (
     !compareLocalPropFlat(
       frame,
@@ -230,7 +222,6 @@ function flatIncCmpLocalProp(
   r: BytecodeReader,
   constants: Value,
   module: BytecodeModule,
-  short: boolean,
   operator: number,
 ): void {
   const slot = r.readOperand();
@@ -240,14 +231,7 @@ function flatIncCmpLocalProp(
     : numeric + 1) as unknown as Cell;
   const secondSlot = r.readOperand();
   const key = constants[r.readOperand()] as PropertyKey;
-  let target: number;
-  if (short) {
-    const pos = r.pos;
-    r.pos = pos + 1;
-    target = r.pos + ((r.bytes[pos]! << 24) >> 24);
-  } else {
-    target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-  }
+  const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
   if (
     !compareLocalPropFlat(
       frame,
@@ -265,7 +249,6 @@ function flatIncCmpLocals(
   frame: VMFrame,
   r: BytecodeReader,
   module: BytecodeModule,
-  short: boolean,
 ): void {
   const slot = r.readOperand();
   const numeric = toNumeric(readLocalValue(frame, slot));
@@ -273,15 +256,7 @@ function flatIncCmpLocals(
     ? numeric + 1n
     : numeric + 1) as unknown as Cell;
   const second = readLocalValue(frame, r.readOperand());
-  const target = short
-    ? (() => {
-        const pos = r.pos;
-        r.pos = pos + 1;
-        return r.pos + ((r.bytes[pos]! << 24) >> 24);
-      })()
-    : module.targetWidth === 2
-      ? r.readU16()
-      : r.readU32();
+  const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
   if (!((readLocalValue(frame, slot) as number) < (second as number))) {
     r.pos = target;
   }
@@ -1904,7 +1879,6 @@ export function makeGeneratorObject(
 /** CONSTRUCT 冷路径：异步构造器、默认派生类、非类函数与原生构造。 */
 function constructValue(
   frame: VMFrame,
-  frames: VMFrame[],
   module: BytecodeModule,
   rt: Runtime,
   ccallee: Value,
@@ -1913,42 +1887,9 @@ function constructValue(
   if (isClassHandle(ccallee)) {
     const cmeta = CLASS_META.get(ccallee)!;
     const inst = Object.create(ccallee.prototype);
-    const home = Object.getPrototypeOf(ccallee.prototype);
-    if (cmeta.ctor !== NO_NAME) {
-      if (isAsync(module, cmeta.ctor)) {
-        stPush(
-          frame,
-          rt.spawn(
-            cmeta.ctor,
-            cargs,
-            inst,
-            cmeta.ctorEnv,
-            home,
-            ccallee,
-            ccallee.prototype,
-          ),
-        );
-      } else {
-        pushFrame(
-          frames,
-          module,
-          cmeta.ctor,
-          inst,
-          cargs,
-          cmeta.ctorEnv,
-          home,
-          ccallee,
-          undefined,
-          undefined,
-          ccallee.prototype,
-          ccallee,
-        );
-        const ctorFrame = frames[frames.length - 1]!;
-        ctorFrame.isConstruct = true;
-        ctorFrame.constructResult =
-          (module.functions[cmeta.ctor]!.flags & 16) !== 0 ? undefined : inst;
-      }
-    } else if (cmeta.superCtor !== undefined) {
+    // 同步类构造器已在 CONSTRUCT 热路径处理；异步构造器不是合法 JS 语法，
+    // 因此这里只需处理默认派生类与无显式构造器的类。
+    if (cmeta.superCtor !== undefined) {
       const sp = cmeta.superCtor;
       if (isClassHandle(sp) && CLASS_META.get(sp)!.ctor !== NO_NAME) {
         const spmeta = CLASS_META.get(sp)!;
@@ -3418,10 +3359,6 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 193: {
-          if (frame.flatEnvironment === true) {
-            flatIncCmpLocals(frame, r, module, true);
-            break;
-          }
           // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
           // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           let slotIdx193: number;
@@ -3479,7 +3416,7 @@ function step(vm: ExecState): boolean {
         }
         case 194: {
           if (frame.flatEnvironment === true) {
-            flatIncCmpLocals(frame, r, module, false);
+            flatIncCmpLocals(frame, r, module);
             break;
           }
           // INC_CMP_LESS_THAN_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
@@ -3816,10 +3753,6 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 189: {
-          if (frame.flatEnvironment === true) {
-            flatIncCmpLocalProp(frame, r, constants, module, true, CMP_LT);
-            break;
-          }
           // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
           // 自增部分与
           // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
@@ -3862,7 +3795,7 @@ function step(vm: ExecState): boolean {
         }
         case 190: {
           if (frame.flatEnvironment === true) {
-            flatIncCmpLocalProp(frame, r, constants, module, false, CMP_LT);
+            flatIncCmpLocalProp(frame, r, constants, module, CMP_LT);
             break;
           }
           // INC_CMP_LESS_THAN_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
@@ -5383,10 +5316,6 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 173: {
-          if (frame.flatEnvironment === true) {
-            flatCmpLocalProp(frame, r, constants, module, true, CMP_LT);
-            break;
-          }
           // CMP_LESS_THAN_LOCAL_PROP_SHORT：first < second[key] 为假时短跳转。
           let f195Idx: number, s195Idx: number;
           if (r.operandWidth === 2) {
@@ -5412,7 +5341,7 @@ function step(vm: ExecState): boolean {
         }
         case 174: {
           if (frame.flatEnvironment === true) {
-            flatCmpLocalProp(frame, r, constants, module, false, CMP_LT);
+            flatCmpLocalProp(frame, r, constants, module, CMP_LT);
             break;
           }
           let f196Idx: number, s196Idx: number;
@@ -6032,7 +5961,7 @@ function step(vm: ExecState): boolean {
               break;
             }
           }
-          constructValue(frame, frames, module, vm.rt, ccallee, cargs);
+          constructValue(frame, module, vm.rt, ccallee, cargs);
           break;
         }
         case 78: {

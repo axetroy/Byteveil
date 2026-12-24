@@ -207,8 +207,8 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
   // 判断哪些函数可走扁平槽位：无闭包逃逸，且只使用已实现扁平语义的白名单
   // 指令。白名单式判定宁可少优化，也不漏掉任何仍按 Cell 形态访问槽位的指令。
   const flatAllowed = new Set([
-    2, 5, 6, 14, 15, 17, 37, 47, 66, 76, 77, 139, 140, 168, 173, 174, 189, 190,
-    193, 194, 259, 260, 261, 262, 264, 265, 280, 291, 303, 304, 305,
+    2, 5, 6, 14, 15, 17, 37, 47, 66, 76, 77, 139, 140, 168, 174, 190, 194, 260,
+    262, 264, 265, 280, 291, 303, 304, 305,
   ]);
 
   const flatFunctions: boolean[] = [];
@@ -226,10 +226,6 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
         const op = readU16(out, p);
         const layout = opcodeLayout(op);
         const size = layoutSize(layout, targetWidth, 2);
-        if (size <= 0) {
-          flat = false;
-          break;
-        }
         if (!flatAllowed.has(op)) {
           flat = false;
           break;
