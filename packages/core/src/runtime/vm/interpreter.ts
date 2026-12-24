@@ -723,80 +723,6 @@ OP_HANDLERS[112] = (ctx) => {
   }
 };
 
-OP_HANDLERS[24] = (ctx) => {
-  {
-    const k6 = stPop(ctx.frame);
-    const o6 = stPop(ctx.frame);
-    if (o6 === null || o6 === undefined) {
-      throw new TypeError("cannot read property of " + o6);
-    }
-    // 私有 mangled 成员（__bvP*）：只有声明类的实例/类本身才能读取，
-    // 否则抛 TypeError（品牌校验），避免内层类访问外层静态私有成员时静默返回 undefined。
-    if (typeof k6 === "string" && k6.startsWith("__bvP")) {
-      const obj6 = Object(o6);
-      let owns6 = Object.prototype.hasOwnProperty.call(obj6, k6);
-      let proto6 = Object.getPrototypeOf(obj6);
-      while (!owns6 && proto6 !== null) {
-        owns6 = Object.prototype.hasOwnProperty.call(proto6, k6);
-        proto6 = Object.getPrototypeOf(proto6);
-      }
-      if (!owns6) {
-        const viaBrand6 = readPrivateElementFromBrand(ctx.frame.brand, o6, k6);
-        if (!viaBrand6.found) {
-          throw new TypeError(
-            "Byteveil VM: cannot access private member on non-instance",
-          );
-        }
-        stPush(ctx.frame, viaBrand6.value);
-        return;
-      }
-      stPush(ctx.frame, getPrivateMember(o6, k6));
-      return;
-    }
-    stPush(ctx.frame, o6[k6]);
-  }
-};
-
-OP_HANDLERS[25] = (ctx) => {
-  {
-    const v7 = stPop(ctx.frame);
-    const k7 = stPop(ctx.frame);
-    const o7 = stPop(ctx.frame);
-    if (o7 === null || o7 === undefined) {
-      throw new TypeError("cannot set property of " + o7);
-    }
-    // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
-    if (typeof k7 === "string" && k7.startsWith("__bvP")) {
-      const obj7 = Object(o7);
-      let owns7 = Object.prototype.hasOwnProperty.call(obj7, k7);
-      let proto7 = Object.getPrototypeOf(obj7);
-      while (!owns7 && proto7 !== null) {
-        owns7 = Object.prototype.hasOwnProperty.call(proto7, k7);
-        proto7 = Object.getPrototypeOf(proto7);
-      }
-      if (!owns7) {
-        throw new TypeError(
-          "Byteveil VM: cannot access private member on non-instance",
-        );
-      }
-    }
-    // PutValue：原始值基对象先 ToObject 作目标，但 receiver 仍是原始值本身。
-    // 写入失败（如新建属性落在原始值上）时，严格模式抛 TypeError，非严格静默。
-    // 原型链上的 setter / Proxy set 陷阱仍会被调用，且收到的 receiver 是原始值。
-    if (!Reflect.set(Object(o7), k7, v7, o7) && ctx.frame.strict) {
-      throw new TypeError(
-        "Cannot create property '" +
-          String(k7) +
-          "' on " +
-          typeof o7 +
-          " '" +
-          String(o7) +
-          "'",
-      );
-    }
-  }
-};
-
 OP_HANDLERS[12] = (ctx) => {
   {
     // MARK_CONSTANT_BINDING：把局部槽标记为不可变绑定。
@@ -2764,6 +2690,87 @@ function step(vm: ExecState): boolean {
           c4.value = frame.stack[sp4 - 1];
           frame.sp = sp4 - 1;
           c4.initialized = true;
+          break;
+        }
+        case 24: {
+          // GET_PROPERTY：[base, key] → [value]，保留 getter 与 receiver 语义。
+          const sp24 = frame.sp;
+          if (sp24 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          const k24 = frame.stack[sp24 - 1];
+          const o24 = frame.stack[sp24 - 2];
+          if (o24 === null || o24 === undefined) {
+            throw new TypeError("cannot read property of " + o24);
+          }
+          // 私有 mangled 成员（__bvP*）：品牌校验。
+          if (typeof k24 === "string" && k24.startsWith("__bvP")) {
+            const obj24 = Object(o24);
+            let owns24 = Object.prototype.hasOwnProperty.call(obj24, k24);
+            let proto24 = Object.getPrototypeOf(obj24);
+            while (!owns24 && proto24 !== null) {
+              owns24 = Object.prototype.hasOwnProperty.call(proto24, k24);
+              proto24 = Object.getPrototypeOf(proto24);
+            }
+            if (!owns24) {
+              const viaBrand24 = readPrivateElementFromBrand(
+                frame.brand,
+                o24,
+                k24,
+              );
+              if (!viaBrand24.found) {
+                throw new TypeError(
+                  "Byteveil VM: cannot access private member on non-instance",
+                );
+              }
+              frame.stack[sp24 - 2] = viaBrand24.value;
+              frame.sp = sp24 - 1;
+              break;
+            }
+            frame.stack[sp24 - 2] = getPrivateMember(o24, k24);
+            frame.sp = sp24 - 1;
+            break;
+          }
+          frame.stack[sp24 - 2] = o24[k24];
+          frame.sp = sp24 - 1;
+          break;
+        }
+        case 25: {
+          // SET_PROPERTY：[base, key, value] → []，严格模式写入失败抛错。
+          const sp25 = frame.sp;
+          if (sp25 < 3) throw new Error("Byteveil VM: operand stack underflow");
+          const v25 = frame.stack[sp25 - 1];
+          const k25 = frame.stack[sp25 - 2];
+          const o25 = frame.stack[sp25 - 3];
+          if (o25 === null || o25 === undefined) {
+            throw new TypeError("cannot set property of " + o25);
+          }
+          // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
+          if (typeof k25 === "string" && k25.startsWith("__bvP")) {
+            const obj25 = Object(o25);
+            let owns25 = Object.prototype.hasOwnProperty.call(obj25, k25);
+            let proto25 = Object.getPrototypeOf(obj25);
+            while (!owns25 && proto25 !== null) {
+              owns25 = Object.prototype.hasOwnProperty.call(proto25, k25);
+              proto25 = Object.getPrototypeOf(proto25);
+            }
+            if (!owns25) {
+              throw new TypeError(
+                "Byteveil VM: cannot access private member on non-instance",
+              );
+            }
+          }
+          // PutValue：原始值基对象先 ToObject 作目标，但 receiver 仍是原始值本身。
+          if (!Reflect.set(Object(o25), k25, v25, o25) && frame.strict) {
+            throw new TypeError(
+              "Cannot create property '" +
+                String(k25) +
+                "' on " +
+                typeof o25 +
+                " '" +
+                String(o25) +
+                "'",
+            );
+          }
+          frame.sp = sp25 - 3;
           break;
         }
         case 256: {
