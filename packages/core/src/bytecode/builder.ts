@@ -118,6 +118,10 @@ export class BytecodeBuilder {
   private readonly constantKeys = new Map<string, number>();
   private readonly functions: FunctionState[] = [];
   private current: FunctionState | null = null;
+  /** 最后发射的逻辑 Opcode，供窥孔优化（如 RETURN_CONST / RETURN_LOCAL 合并）使用。 */
+  private lastEmittedOp: Opcode | undefined = undefined;
+  /** 最后发射指令的首个操作数，供窥孔优化使用。 */
+  private lastEmittedOperand: number | undefined = undefined;
 
   constructor(
     private readonly targetWidth: TargetWidth = 4,
@@ -154,6 +158,9 @@ export class BytecodeBuilder {
       flags: options.flags ?? 0,
       bodyOffset: 0,
     };
+    // 函数边界重置窥孔状态，避免跨函数误合并。
+    this.lastEmittedOp = undefined;
+    this.lastEmittedOperand = undefined;
     return this;
   }
 
@@ -186,16 +193,31 @@ export class BytecodeBuilder {
     return this;
   }
 
+  /** 获取最后发射的逻辑 Opcode，用于窥孔优化。 */
+  getLastOp(): Opcode | undefined {
+    return this.lastEmittedOp;
+  }
+
+  /** 获取最后发射指令的首个操作数，用于窥孔优化。 */
+  getLastOperand(): number | undefined {
+    return this.lastEmittedOperand;
+  }
+
   private fn(): FunctionState {
     if (!this.current) throw new Error("call beginFunction() first");
     return this.current;
   }
 
   private emit(op: Opcode): void {
+    this.lastEmittedOp = op;
+    this.lastEmittedOperand = undefined;
     this.fn().code.push(op & 0xff, (op >>> 8) & 0xff);
   }
 
   private emitOperand(value: number): void {
+    if (this.lastEmittedOperand === undefined) {
+      this.lastEmittedOperand = value;
+    }
     if (this.operandWidth === 1) {
       if ((value & ~0xff) !== 0) {
         throw new OperandOverflowError(value);
@@ -1292,11 +1314,70 @@ export class BytecodeBuilder {
     return this;
   }
 
+  // ── 返回与局部+常量超级指令 ──
+  /** 超级指令：直接返回常量池项，等价于 `PUSH_CONST k; RETURN`。 */
+  returnConst(constIndex: number): this {
+    this.emit(OP.RETURN_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：直接返回局部槽位，等价于 `LOAD_LOCAL slot; RETURN`。 */
+  returnLocal(slot: number): this {
+    this.emit(OP.RETURN_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 超级指令：`push local[slot] + constants[k]` 到栈，等价于 `LOAD_LOCAL slot; ADD_CONST k`。 */
+  loadLocalAddConst(slot: number, constIndex: number): this {
+    this.emit(OP.LOAD_LOCAL_ADD_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：`push local[slot] - constants[k]` 到栈，等价于 `LOAD_LOCAL slot; SUB_CONST k`。 */
+  loadLocalSubConst(slot: number, constIndex: number): this {
+    this.emit(OP.LOAD_LOCAL_SUB_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：`push local[slot] * constants[k]` 到栈，等价于 `LOAD_LOCAL slot; MUL_CONST k`。 */
+  loadLocalMulConst(slot: number, constIndex: number): this {
+    this.emit(OP.LOAD_LOCAL_MUL_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：`push local[slot] / constants[k]` 到栈，等价于 `LOAD_LOCAL slot; DIV_CONST k`。 */
+  loadLocalDivConst(slot: number, constIndex: number): this {
+    this.emit(OP.LOAD_LOCAL_DIV_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：`push local[slot] % constants[k]` 到栈，等价于 `LOAD_LOCAL slot; MOD_CONST k`。 */
+  loadLocalModConst(slot: number, constIndex: number): this {
+    this.emit(OP.LOAD_LOCAL_MOD_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 超级指令：`local[b] = local[a]`，等价于 `LOAD_LOCAL a; STORE_LOCAL b`。 */
+  copyLocalToAccAndStore(slotA: number, slotB: number): this {
+    this.emit(OP.COPY_LOCAL_TO_ACC_AND_STORE);
+    this.emitOperand(slotA);
+    this.emitOperand(slotB);
+    return this;
+  }
+
   /** 在当前位置打标签（标签位置为函数内字节偏移）。 */
   label(name: string): this {
     const fn = this.fn();
     if (fn.labels.has(name)) throw new Error(`duplicate label: ${name}`);
     fn.labels.set(name, fn.code.length);
+    // 基本块边界重置窥孔状态，避免跨基本块误合并。
+    this.lastEmittedOp = undefined;
+    this.lastEmittedOperand = undefined;
     return this;
   }
 

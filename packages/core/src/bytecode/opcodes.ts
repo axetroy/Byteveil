@@ -353,6 +353,15 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 287 MUL_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
   /* 288 DIV_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
   /* 289 MOD_CONST_TO_ACC_AND_STORE             */ LAYOUT_SLOT_CONST,
+  // ── 返回与局部+常量超级指令 ──
+  /* 290 RETURN_CONST                           */ LAYOUT_CONST,
+  /* 291 RETURN_LOCAL                           */ LAYOUT_SLOT,
+  /* 292 LOAD_LOCAL_ADD_CONST                   */ LAYOUT_SLOT_CONST,
+  /* 293 LOAD_LOCAL_SUB_CONST                   */ LAYOUT_SLOT_CONST,
+  /* 294 LOAD_LOCAL_MUL_CONST                   */ LAYOUT_SLOT_CONST,
+  /* 295 LOAD_LOCAL_DIV_CONST                   */ LAYOUT_SLOT_CONST,
+  /* 296 LOAD_LOCAL_MOD_CONST                   */ LAYOUT_SLOT_CONST,
+  /* 297 COPY_LOCAL_TO_ACC_AND_STORE            */ LAYOUT_SLOT2,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

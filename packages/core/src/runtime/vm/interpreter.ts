@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-function-type, eqeqeq */
+/* eslint-disable @typescript-eslint/no-unsafe-function-type, @typescript-eslint/no-explicit-any, eqeqeq */
 /**
  * 字节码运行时解释器：Opcode 分发表、帧管理、run / runSync 主循环。
  */
@@ -34,6 +34,7 @@ import {
   resolveCell,
   stPop,
   stPush,
+  stPushNum,
   stTakeTop,
   stTakeTopArray,
   toIterableArgs,
@@ -6060,7 +6061,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          acc = (cellA280.value as number) + (cellB280.value as number);
+          acc = (cellA280.value as any) + (cellB280.value as any);
           if (cellA280.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -6259,7 +6260,7 @@ function step(vm: ExecState): boolean {
               "Byteveil VM: cannot access binding before initialization",
             );
           }
-          acc = (cell285.value as number) + (constants[constIdx285] as number);
+          acc = (cell285.value as any) + constants[constIdx285];
           if (cell285.constant === true) {
             throw new TypeError("Assignment to constant variable");
           }
@@ -6432,6 +6433,229 @@ function step(vm: ExecState): boolean {
           }
           cell289.value = acc;
           cell289.initialized = true;
+          break;
+        }
+        case 290: {
+          // RETURN_CONST：直接返回常量池项，等价于 PUSH_CONST k; RETURN。
+          let constIdx290: number;
+          if (r.operandWidth === 2) {
+            const pos290a = r.pos;
+            r.pos = pos290a + 2;
+            constIdx290 = r.bytes[pos290a]! | (r.bytes[pos290a + 1]! << 8);
+          } else {
+            constIdx290 = r.readOperand();
+          }
+          const rv290 = constants[constIdx290];
+          const finishedFrame290 = frame;
+          frames.length--;
+          const resuming290 =
+            frames.length > 0 ? frames[frames.length - 1]! : undefined;
+          if (resuming290 !== undefined) acc = resuming290.acc ?? 0;
+          if (resuming290 !== undefined) {
+            stPush(resuming290, rv290);
+            applySuperCallBind(finishedFrame290, resuming290, rv290);
+          } else {
+            vm.returnValue = rv290;
+            return true;
+          }
+          break;
+        }
+        case 291: {
+          // RETURN_LOCAL：直接返回局部槽位，等价于 LOAD_LOCAL slot; RETURN。
+          let slot291: number;
+          if (r.operandWidth === 2) {
+            const pos291a = r.pos;
+            r.pos = pos291a + 2;
+            slot291 = r.bytes[pos291a]! | (r.bytes[pos291a + 1]! << 8);
+          } else {
+            slot291 = r.readOperand();
+          }
+          const cell291 = frame.environment[slot291]!;
+          if (!cell291.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          const rv291 = cell291.value;
+          const finishedFrame291 = frame;
+          frames.length--;
+          const resuming291 =
+            frames.length > 0 ? frames[frames.length - 1]! : undefined;
+          if (resuming291 !== undefined) acc = resuming291.acc ?? 0;
+          if (resuming291 !== undefined) {
+            stPush(resuming291, rv291);
+            applySuperCallBind(finishedFrame291, resuming291, rv291);
+          } else {
+            vm.returnValue = rv291;
+            return true;
+          }
+          break;
+        }
+        case 292: {
+          // LOAD_LOCAL_ADD_CONST：push local[slot] + constants[k]。
+          let slot292: number, constIdx292: number;
+          if (r.operandWidth === 2) {
+            const pos292a = r.pos;
+            r.pos = pos292a + 2;
+            slot292 = r.bytes[pos292a]! | (r.bytes[pos292a + 1]! << 8);
+            const pos292b = r.pos;
+            r.pos = pos292b + 2;
+            constIdx292 = r.bytes[pos292b]! | (r.bytes[pos292b + 1]! << 8);
+          } else {
+            slot292 = r.readOperand();
+            constIdx292 = r.readOperand();
+          }
+          const cell292 = frame.environment[slot292]!;
+          if (!cell292.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPushNum(frame, (cell292.value as any) + constants[constIdx292]);
+          break;
+        }
+        case 293: {
+          // LOAD_LOCAL_SUB_CONST：push local[slot] - constants[k]。
+          let slot293: number, constIdx293: number;
+          if (r.operandWidth === 2) {
+            const pos293a = r.pos;
+            r.pos = pos293a + 2;
+            slot293 = r.bytes[pos293a]! | (r.bytes[pos293a + 1]! << 8);
+            const pos293b = r.pos;
+            r.pos = pos293b + 2;
+            constIdx293 = r.bytes[pos293b]! | (r.bytes[pos293b + 1]! << 8);
+          } else {
+            slot293 = r.readOperand();
+            constIdx293 = r.readOperand();
+          }
+          const cell293 = frame.environment[slot293]!;
+          if (!cell293.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPushNum(
+            frame,
+            (cell293.value as number) - (constants[constIdx293] as number),
+          );
+          break;
+        }
+        case 294: {
+          // LOAD_LOCAL_MUL_CONST：push local[slot] * constants[k]。
+          let slot294: number, constIdx294: number;
+          if (r.operandWidth === 2) {
+            const pos294a = r.pos;
+            r.pos = pos294a + 2;
+            slot294 = r.bytes[pos294a]! | (r.bytes[pos294a + 1]! << 8);
+            const pos294b = r.pos;
+            r.pos = pos294b + 2;
+            constIdx294 = r.bytes[pos294b]! | (r.bytes[pos294b + 1]! << 8);
+          } else {
+            slot294 = r.readOperand();
+            constIdx294 = r.readOperand();
+          }
+          const cell294 = frame.environment[slot294]!;
+          if (!cell294.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPushNum(
+            frame,
+            (cell294.value as number) * (constants[constIdx294] as number),
+          );
+          break;
+        }
+        case 295: {
+          // LOAD_LOCAL_DIV_CONST：push local[slot] / constants[k]。
+          let slot295: number, constIdx295: number;
+          if (r.operandWidth === 2) {
+            const pos295a = r.pos;
+            r.pos = pos295a + 2;
+            slot295 = r.bytes[pos295a]! | (r.bytes[pos295a + 1]! << 8);
+            const pos295b = r.pos;
+            r.pos = pos295b + 2;
+            constIdx295 = r.bytes[pos295b]! | (r.bytes[pos295b + 1]! << 8);
+          } else {
+            slot295 = r.readOperand();
+            constIdx295 = r.readOperand();
+          }
+          const cell295 = frame.environment[slot295]!;
+          if (!cell295.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPushNum(
+            frame,
+            (cell295.value as number) / (constants[constIdx295] as number),
+          );
+          break;
+        }
+        case 296: {
+          // LOAD_LOCAL_MOD_CONST：push local[slot] % constants[k]。
+          let slot296: number, constIdx296: number;
+          if (r.operandWidth === 2) {
+            const pos296a = r.pos;
+            r.pos = pos296a + 2;
+            slot296 = r.bytes[pos296a]! | (r.bytes[pos296a + 1]! << 8);
+            const pos296b = r.pos;
+            r.pos = pos296b + 2;
+            constIdx296 = r.bytes[pos296b]! | (r.bytes[pos296b + 1]! << 8);
+          } else {
+            slot296 = r.readOperand();
+            constIdx296 = r.readOperand();
+          }
+          const cell296 = frame.environment[slot296]!;
+          if (!cell296.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          stPushNum(
+            frame,
+            (cell296.value as number) % (constants[constIdx296] as number),
+          );
+          break;
+        }
+        case 297: {
+          // COPY_LOCAL_TO_ACC_AND_STORE：local[b] = local[a]。
+          let slotA297: number, slotB297: number;
+          if (r.operandWidth === 2) {
+            const pos297a = r.pos;
+            r.pos = pos297a + 2;
+            slotA297 = r.bytes[pos297a]! | (r.bytes[pos297a + 1]! << 8);
+            const pos297b = r.pos;
+            r.pos = pos297b + 2;
+            slotB297 = r.bytes[pos297b]! | (r.bytes[pos297b + 1]! << 8);
+          } else {
+            slotA297 = r.readOperand();
+            slotB297 = r.readOperand();
+          }
+          const cellA297 = frame.environment[slotA297]!;
+          const cellB297 = frame.environment[slotB297]!;
+          if (!cellA297.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = cellA297.value;
+          if (cellB297.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (cellB297.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (cellB297.tdz === true && !cellB297.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          cellB297.value = acc;
+          cellB297.initialized = true;
           break;
         }
         default: {

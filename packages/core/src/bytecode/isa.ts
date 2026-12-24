@@ -862,6 +862,58 @@ export const OP = {
   MUL_CONST_TO_ACC_AND_STORE: 287,
   DIV_CONST_TO_ACC_AND_STORE: 288,
   MOD_CONST_TO_ACC_AND_STORE: 289,
+  // ── 返回与局部+常量超级指令 ──
+  // 函数返回与局部变量运算是最高频的模式，合并为单条指令可显著减少分发。
+  /**
+   * 超级指令：直接返回常量池项，等价于 `PUSH_CONST k; RETURN`。
+   *
+   * 操作数：u16 常量池下标。
+   */
+  RETURN_CONST: 290,
+  /**
+   * 超级指令：直接返回局部槽位，等价于 `LOAD_LOCAL slot; RETURN`。
+   *
+   * 操作数：u16 槽位。
+   */
+  RETURN_LOCAL: 291,
+  /**
+   * 超级指令：`push local[slot] + constants[k]` 到栈，等价于 `LOAD_LOCAL slot; ADD_CONST k`。
+   *
+   * 结果压栈，供后续指令（如 RETURN、CALL、二元运算）使用。
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  LOAD_LOCAL_ADD_CONST: 292,
+  /**
+   * 超级指令：`push local[slot] - constants[k]` 到栈，等价于 `LOAD_LOCAL slot; SUB_CONST k`。
+   *
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  LOAD_LOCAL_SUB_CONST: 293,
+  /**
+   * 超级指令：`push local[slot] * constants[k]` 到栈，等价于 `LOAD_LOCAL slot; MUL_CONST k`。
+   *
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  LOAD_LOCAL_MUL_CONST: 294,
+  /**
+   * 超级指令：`push local[slot] / constants[k]` 到栈，等价于 `LOAD_LOCAL slot; DIV_CONST k`。
+   *
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  LOAD_LOCAL_DIV_CONST: 295,
+  /**
+   * 超级指令：`push local[slot] % constants[k]` 到栈，等价于 `LOAD_LOCAL slot; MOD_CONST k`。
+   *
+   * 操作数：u16 槽位 + u16 常量池下标。
+   */
+  LOAD_LOCAL_MOD_CONST: 296,
+  /**
+   * 超级指令：`local[b] = local[a]`，等价于 `LOAD_LOCAL a; STORE_LOCAL b`。
+   *
+   * 值经 acc 中转，不改栈。
+   * 操作数：u16 槽位 a + u16 槽位 b。
+   */
+  COPY_LOCAL_TO_ACC_AND_STORE: 297,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

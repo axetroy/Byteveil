@@ -44,6 +44,11 @@ export function stPush(f: VMFrame, v: Value): void {
   f.stack[f.sp++] = v;
 }
 
+/** 压入 number 值（不做 tag 检查，供数值指令快路径使用）。 */
+export function stPushNum(f: VMFrame, v: number): void {
+  f.stack[f.sp++] = v;
+}
+
 /** 一次压入两个值（LOAD_LOCAL_PAIR 等）。 */
 export function stPush2(f: VMFrame, a: Value, b: Value): void {
   const sp = f.sp;

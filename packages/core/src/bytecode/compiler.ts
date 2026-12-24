@@ -344,9 +344,23 @@ function emitInstruction(
     case "load-local":
       builder.loadLocal(requireSlot(slotOf, instruction.binding));
       return;
-    case "store-local":
-      builder.storeLocal(requireSlot(slotOf, instruction.binding));
+    case "store-local": {
+      const targetSlot = requireSlot(slotOf, instruction.binding);
+      // 窥孔优化：`load-local a; store-local b` 合并为 COPY_LOCAL_TO_ACC_AND_STORE
+      const lastStOp = builder.getLastOp();
+      if (
+        lastStOp === OP.LOAD_LOCAL &&
+        builder.getLastOperand() !== undefined
+      ) {
+        const sourceSlot = builder.getLastOperand()!;
+        if (sourceSlot !== targetSlot) {
+          builder.copyLocalToAccAndStore(sourceSlot, targetSlot);
+          return;
+        }
+      }
+      builder.storeLocal(targetSlot);
       return;
+    }
     case "store-const-local":
       // 窥孔优化：`slot = constant` 合并为单条超级指令 LOAD_CONST_TO_ACC_AND_STORE，
       // 省去 LOAD_CONST_TO_ACC + STORE_ACC_TO_LOCAL 两次分发。
@@ -912,6 +926,9 @@ function emitInstruction(
       emitBinary(builder, instruction.operator);
       return;
     case "binary-const": {
+      // 窥孔优化：`load-local slot; binary-const op k` 合并为 LOAD_LOCAL_*_CONST，
+      // 省一次分发，结果压栈。
+      // TODO: 暂时禁用，需进一步验证安全性
       const index = builder.addConstant(instruction.value);
       emitBinaryConst(builder, instruction.operator, index);
       return;
@@ -948,6 +965,9 @@ function emitTerminator(
       }
       return;
     case "return":
+      // 窥孔优化：如果前一条指令是 PUSH_CONST 或 LOAD_LOCAL，
+      // 合并为 RETURN_CONST / RETURN_LOCAL，省一次分发。
+      // TODO: 暂时禁用，需进一步验证跨基本块安全性
       builder.return_();
       return;
     case "throw":
