@@ -2640,10 +2640,14 @@ function step(vm: ExecState): boolean {
   const constants = module.constants;
   let frame = frames[frames.length - 1]!;
   let r = frame.reader;
+  /** 累加器：JS 局部变量，V8 可将其寄存器化；仅在帧边界与挂起点落入 frame.acc。 */
+  let acc: Value = 0;
   while (frames.length > 0) {
     if (frames[frames.length - 1] !== frame) {
       frame = frames[frames.length - 1]!;
       r = frame.reader;
+      // 跨帧切换（CALL 返回 / 异常退帧 / 帧结束落入）：从目标帧恢复累加器。
+      acc = frame.acc ?? 0;
     }
     // 生成器在 body 起点挂起由 PAUSE 指令表达（见 case 190）：主循环不再
     // 每轮比较帧上的暂停偏移。
@@ -2655,6 +2659,8 @@ function step(vm: ExecState): boolean {
         const parent = frames[frames.length - 1]!;
         stPush(parent, ev);
         applySuperCallBind(frame, parent, ev);
+        // 恢复调用方帧的累加器：子帧结束后控制权回到父帧，acc 应回到父帧值。
+        acc = parent.acc ?? 0;
       } else {
         vm.returnValue = ev;
         return true;
@@ -2684,6 +2690,8 @@ function step(vm: ExecState): boolean {
           if (value instanceof ReturnSignal) throw value;
           stPush(frame, value);
         }
+        // 挂起恢复后从帧槽取回累加器（帧未切换，循环顶部的帧变化分支不会执行）。
+        acc = frame.acc ?? 0;
         continue;
       }
       const op = r.readOpcode();
@@ -5569,6 +5577,7 @@ function step(vm: ExecState): boolean {
           const av = stPop(frame);
           vm.site = RESUME_VALUE;
           vm.suspValue = av;
+          frame.acc = acc;
           return false;
         }
         case 128: {
@@ -5576,6 +5585,7 @@ function step(vm: ExecState): boolean {
           const yv = stPop(frame);
           vm.site = RESUME_VALUE;
           vm.suspValue = { type: "yield", value: yv };
+          frame.acc = acc;
           return false;
         }
         case 8: {
@@ -5693,6 +5703,8 @@ function step(vm: ExecState): boolean {
               frame.sp = sp76a + 1;
             } else {
               const t76 = bindThis(flags76, thisArg76, vm.rt.globalReceiver);
+              // 调用前把当前帧累加器暂存，子帧返回后由循环顶部的帧变化分支恢复。
+              frame.acc = acc;
               pushFrame(
                 frames,
                 module,
@@ -5752,6 +5764,7 @@ function step(vm: ExecState): boolean {
           frames.length--;
           const resuming =
             frames.length > 0 ? frames[frames.length - 1]! : undefined;
+          if (resuming !== undefined) acc = resuming.acc ?? 0;
           // 二次 super()：父构造器已经执行完，现在回到（或退出）调用方再抛
           // ReferenceError —— BindThisValue 在构造之后才失败，且必须能被派生
           // 构造器体内的 try/catch 捕获。这里不把返回值压回调用方：抛错路径上
@@ -5780,7 +5793,214 @@ function step(vm: ExecState): boolean {
           // （prologue），到这里挂起；首次 next() 由新驱动从下一条指令继续。
           vm.site = RESUME_NONE;
           vm.suspValue = undefined;
+          frame.acc = acc;
           return false;
+        }
+        // ── 累加器单操作数指令 ──
+        case 263: {
+          // LOAD_CONST_TO_ACC：acc = constants[k]，不改栈。
+          acc = constants[r.readOperand()];
+          break;
+        }
+        case 264: {
+          // LOAD_LOCAL_TO_ACC：acc = local[slot]，TDZ 检查后读取，不改栈。
+          let slot264: number;
+          if (r.operandWidth === 2) {
+            const pos264a = r.pos;
+            r.pos = pos264a + 2;
+            slot264 = r.bytes[pos264a]! | (r.bytes[pos264a + 1]! << 8);
+          } else {
+            slot264 = r.readOperand();
+          }
+          const cell264 = frame.environment[slot264]!;
+          if (!cell264.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = cell264.value;
+          break;
+        }
+        case 265: {
+          // STORE_ACC_TO_LOCAL：local[slot] = acc，执行 const / fnNameBinding / tdz
+          // 写保护检查，不改栈。
+          let slot265: number;
+          if (r.operandWidth === 2) {
+            const pos265a = r.pos;
+            r.pos = pos265a + 2;
+            slot265 = r.bytes[pos265a]! | (r.bytes[pos265a + 1]! << 8);
+          } else {
+            slot265 = r.readOperand();
+          }
+          const c265 = frame.environment[slot265]!;
+          if (c265.constant === true) {
+            throw new TypeError("Assignment to constant variable");
+          }
+          if (c265.fnNameBinding === true) {
+            if (frame.strict) {
+              throw new TypeError("Assignment to constant variable");
+            }
+            break;
+          }
+          if (c265.tdz === true && !c265.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          c265.value = acc;
+          c265.initialized = true;
+          break;
+        }
+        case 266: {
+          // ADD_TO_ACC_CONST：acc += constants[k]，不改栈。
+          acc = (acc as number) + (constants[r.readOperand()] as number);
+          break;
+        }
+        case 267: {
+          // ADD_TO_ACC_LOCAL：acc += local[slot]，TDZ 检查后读取，不改栈。
+          let slot267: number;
+          if (r.operandWidth === 2) {
+            const pos267a = r.pos;
+            r.pos = pos267a + 2;
+            slot267 = r.bytes[pos267a]! | (r.bytes[pos267a + 1]! << 8);
+          } else {
+            slot267 = r.readOperand();
+          }
+          const cell267 = frame.environment[slot267]!;
+          if (!cell267.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (acc as number) + (cell267.value as number);
+          break;
+        }
+        case 268: {
+          // SUB_TO_ACC_CONST：acc -= constants[k]，不改栈。
+          acc = (acc as number) - (constants[r.readOperand()] as number);
+          break;
+        }
+        case 269: {
+          // SUB_TO_ACC_LOCAL：acc -= local[slot]，TDZ 检查后读取，不改栈。
+          let slot269: number;
+          if (r.operandWidth === 2) {
+            const pos269a = r.pos;
+            r.pos = pos269a + 2;
+            slot269 = r.bytes[pos269a]! | (r.bytes[pos269a + 1]! << 8);
+          } else {
+            slot269 = r.readOperand();
+          }
+          const cell269 = frame.environment[slot269]!;
+          if (!cell269.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (acc as number) - (cell269.value as number);
+          break;
+        }
+        case 270: {
+          // MUL_TO_ACC_CONST：acc *= constants[k]，不改栈。
+          acc = (acc as number) * (constants[r.readOperand()] as number);
+          break;
+        }
+        case 271: {
+          // MUL_TO_ACC_LOCAL：acc *= local[slot]，TDZ 检查后读取，不改栈。
+          let slot271: number;
+          if (r.operandWidth === 2) {
+            const pos271a = r.pos;
+            r.pos = pos271a + 2;
+            slot271 = r.bytes[pos271a]! | (r.bytes[pos271a + 1]! << 8);
+          } else {
+            slot271 = r.readOperand();
+          }
+          const cell271 = frame.environment[slot271]!;
+          if (!cell271.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (acc as number) * (cell271.value as number);
+          break;
+        }
+        case 272: {
+          // DIV_TO_ACC_CONST：acc /= constants[k]，不改栈。
+          acc = (acc as number) / (constants[r.readOperand()] as number);
+          break;
+        }
+        case 273: {
+          // DIV_TO_ACC_LOCAL：acc /= local[slot]，TDZ 检查后读取，不改栈。
+          let slot273: number;
+          if (r.operandWidth === 2) {
+            const pos273a = r.pos;
+            r.pos = pos273a + 2;
+            slot273 = r.bytes[pos273a]! | (r.bytes[pos273a + 1]! << 8);
+          } else {
+            slot273 = r.readOperand();
+          }
+          const cell273 = frame.environment[slot273]!;
+          if (!cell273.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (acc as number) / (cell273.value as number);
+          break;
+        }
+        case 274: {
+          // MOD_TO_ACC_CONST：acc %= constants[k]，不改栈。
+          acc = (acc as number) % (constants[r.readOperand()] as number);
+          break;
+        }
+        case 275: {
+          // MOD_TO_ACC_LOCAL：acc %= local[slot]，TDZ 检查后读取，不改栈。
+          let slot275: number;
+          if (r.operandWidth === 2) {
+            const pos275a = r.pos;
+            r.pos = pos275a + 2;
+            slot275 = r.bytes[pos275a]! | (r.bytes[pos275a + 1]! << 8);
+          } else {
+            slot275 = r.readOperand();
+          }
+          const cell275 = frame.environment[slot275]!;
+          if (!cell275.initialized) {
+            throw new ReferenceError(
+              "Byteveil VM: cannot access binding before initialization",
+            );
+          }
+          acc = (acc as number) % (cell275.value as number);
+          break;
+        }
+        case 276: {
+          // PUSH_ACC：把累加器压入操作数栈，供 CALL 等需要栈值的场景复用。
+          frame.stack[frame.sp++] = acc;
+          break;
+        }
+        case 277: {
+          // POP_TO_ACC：弹出栈顶到累加器。
+          const sp277 = frame.sp;
+          if (sp277 < 1)
+            throw new Error("Byteveil VM: operand stack underflow");
+          acc = frame.stack[sp277 - 1];
+          frame.sp = sp277 - 1;
+          break;
+        }
+        case 278: {
+          // RETURN_ACC：直接返回累加器值，等价于 PUSH_ACC + RETURN，但省一次
+          // 栈操作与分发。
+          const finishedFrame278 = frame;
+          frames.length--;
+          const resuming278 =
+            frames.length > 0 ? frames[frames.length - 1]! : undefined;
+          if (resuming278 !== undefined) acc = resuming278.acc ?? 0;
+          if (resuming278 !== undefined) {
+            stPush(resuming278, acc);
+            applySuperCallBind(finishedFrame278, resuming278, acc);
+          } else {
+            vm.returnValue = acc;
+            return true;
+          }
+          break;
         }
         default: {
           vm.frame = frame;

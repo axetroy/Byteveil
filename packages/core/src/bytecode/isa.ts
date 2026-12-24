@@ -760,6 +760,75 @@ export const OP = {
   CMP_LESS_THAN_LOCAL_CONST: 260,
   CMP_LESS_EQUAL_LOCAL_CONST_SHORT: 261,
   CMP_LESS_EQUAL_LOCAL_CONST: 262,
+  // ── 累加器（Acc）+ 栈混合指令 ──
+  // 以 `let acc = 0;` 作为 JS 局部累加器，V8 可将其分配到寄存器，避免反复
+  // 访问 frame.environment 数组；单操作数形状也避开了多索引动态访问的
+  // 优化壁垒。栈仅用于调用实参与需要中间值的场景。
+  /**
+   * 把常量池项加载到累加器：`acc = constants[k]`，不改栈。
+   */
+  LOAD_CONST_TO_ACC: 263,
+  /**
+   * 把局部槽位加载到累加器：`acc = local[slot]`，TDZ 检查后读取，不改栈。
+   */
+  LOAD_LOCAL_TO_ACC: 264,
+  /**
+   * 把累加器写回局部槽位：`local[slot] = acc`，执行 const / fnNameBinding / tdz
+   * 写保护检查，不改栈。
+   */
+  STORE_ACC_TO_LOCAL: 265,
+  /**
+   * 累加器加常量：`acc += constants[k]`，不改栈。
+   */
+  ADD_TO_ACC_CONST: 266,
+  /**
+   * 累加器加局部槽：`acc += local[slot]`，TDZ 检查后读取，不改栈。
+   */
+  ADD_TO_ACC_LOCAL: 267,
+  /**
+   * 累加器减常量：`acc -= constants[k]`，不改栈。
+   */
+  SUB_TO_ACC_CONST: 268,
+  /**
+   * 累加器减局部槽：`acc -= local[slot]`，TDZ 检查后读取，不改栈。
+   */
+  SUB_TO_ACC_LOCAL: 269,
+  /**
+   * 累加器乘常量：`acc *= constants[k]`，不改栈。
+   */
+  MUL_TO_ACC_CONST: 270,
+  /**
+   * 累加器乘局部槽：`acc *= local[slot]`，TDZ 检查后读取，不改栈。
+   */
+  MUL_TO_ACC_LOCAL: 271,
+  /**
+   * 累加器除常量：`acc /= constants[k]`，不改栈。
+   */
+  DIV_TO_ACC_CONST: 272,
+  /**
+   * 累加器除局部槽：`acc /= local[slot]`，TDZ 检查后读取，不改栈。
+   */
+  DIV_TO_ACC_LOCAL: 273,
+  /**
+   * 累加器取模常量：`acc %= constants[k]`，不改栈。
+   */
+  MOD_TO_ACC_CONST: 274,
+  /**
+   * 累加器取模局部槽：`acc %= local[slot]`，TDZ 检查后读取，不改栈。
+   */
+  MOD_TO_ACC_LOCAL: 275,
+  /**
+   * 把累加器压入操作数栈：`[] → [acc]`，供 CALL / 等需要栈值的场景复用。
+   */
+  PUSH_ACC: 276,
+  /**
+   * 弹出栈顶到累加器：`[v] → []; acc = v`，不做 TDZ 检查。
+   */
+  POP_TO_ACC: 277,
+  /**
+   * 直接返回累加器值：与 `PUSH_ACC; RETURN` 等价，但省一次栈操作与分发。
+   */
+  RETURN_ACC: 278,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

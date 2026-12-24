@@ -323,6 +323,22 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 260 CMP_LESS_THAN_LOCAL_CONST              */ LAYOUT_SLOT_CONST_TARGET,
   /* 261 CMP_LESS_EQUAL_LOCAL_CONST_SHORT       */ LAYOUT_SLOT_CONST_TARGET_I8,
   /* 262 CMP_LESS_EQUAL_LOCAL_CONST             */ LAYOUT_SLOT_CONST_TARGET,
+  /* 263 LOAD_CONST_TO_ACC                      */ LAYOUT_CONST,
+  /* 264 LOAD_LOCAL_TO_ACC                      */ LAYOUT_SLOT,
+  /* 265 STORE_ACC_TO_LOCAL                     */ LAYOUT_SLOT,
+  /* 266 ADD_TO_ACC_CONST                       */ LAYOUT_CONST,
+  /* 267 ADD_TO_ACC_LOCAL                       */ LAYOUT_SLOT,
+  /* 268 SUB_TO_ACC_CONST                       */ LAYOUT_CONST,
+  /* 269 SUB_TO_ACC_LOCAL                       */ LAYOUT_SLOT,
+  /* 270 MUL_TO_ACC_CONST                       */ LAYOUT_CONST,
+  /* 271 MUL_TO_ACC_LOCAL                       */ LAYOUT_SLOT,
+  /* 272 DIV_TO_ACC_CONST                       */ LAYOUT_CONST,
+  /* 273 DIV_TO_ACC_LOCAL                       */ LAYOUT_SLOT,
+  /* 274 MOD_TO_ACC_CONST                       */ LAYOUT_CONST,
+  /* 275 MOD_TO_ACC_LOCAL                       */ LAYOUT_SLOT,
+  /* 276 PUSH_ACC                               */ LAYOUT_NONE,
+  /* 277 POP_TO_ACC                             */ LAYOUT_NONE,
+  /* 278 RETURN_ACC                             */ LAYOUT_NONE,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

@@ -69,6 +69,12 @@ export interface VMFrame {
   stack: Value[];
   /** 操作数栈指针：栈顶下标 + 1。 */
   sp: number;
+  /**
+   * 累加器值跨帧切换（CALL / RETURN）与挂起（await / yield）时的暂存槽。
+   * step() 内部以 JS 局部变量 `acc` 持行，V8 可将其寄存器化；仅在帧
+   * 边界与挂起点才落入此字段，避免每条指令都读写对象属性。
+   */
+  acc?: Value;
   thisValue: Value;
   homeObject?: Value;
   args: Value[];

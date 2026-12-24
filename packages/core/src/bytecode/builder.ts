@@ -280,6 +280,117 @@ export class BytecodeBuilder {
     this.emitOperand(constIndex);
     return this;
   }
+
+  // ── 累加器（Acc）单操作数指令 ──
+  // 以 JS 局部变量 `acc` 作为累加器，减少栈 push/pop 与多索引动态访问。
+
+  /** 累加器 = 常量池项：`acc = constants[k]`，不改栈。 */
+  loadConstToAcc(constIndex: number): this {
+    this.emit(OP.LOAD_CONST_TO_ACC);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 累加器 = 局部槽：`acc = local[slot]`，TDZ 检查后读取，不改栈。 */
+  loadLocalToAcc(slot: number): this {
+    this.emit(OP.LOAD_LOCAL_TO_ACC);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 局部槽 = 累加器：`local[slot] = acc`，执行 const / fnNameBinding / tdz 写保护，不改栈。 */
+  storeAccToLocal(slot: number): this {
+    this.emit(OP.STORE_ACC_TO_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 累加器 += 常量：`acc += constants[k]`，不改栈。 */
+  addToAccConst(constIndex: number): this {
+    this.emit(OP.ADD_TO_ACC_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 累加器 += 局部槽：`acc += local[slot]`，TDZ 检查后读取，不改栈。 */
+  addToAccLocal(slot: number): this {
+    this.emit(OP.ADD_TO_ACC_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 累加器 -= 常量：`acc -= constants[k]`，不改栈。 */
+  subToAccConst(constIndex: number): this {
+    this.emit(OP.SUB_TO_ACC_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 累加器 -= 局部槽：`acc -= local[slot]`，TDZ 检查后读取，不改栈。 */
+  subToAccLocal(slot: number): this {
+    this.emit(OP.SUB_TO_ACC_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 累加器 *= 常量：`acc *= constants[k]`，不改栈。 */
+  mulToAccConst(constIndex: number): this {
+    this.emit(OP.MUL_TO_ACC_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 累加器 *= 局部槽：`acc *= local[slot]`，TDZ 检查后读取，不改栈。 */
+  mulToAccLocal(slot: number): this {
+    this.emit(OP.MUL_TO_ACC_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 累加器 /= 常量：`acc /= constants[k]`，不改栈。 */
+  divToAccConst(constIndex: number): this {
+    this.emit(OP.DIV_TO_ACC_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 累加器 /= 局部槽：`acc /= local[slot]`，TDZ 检查后读取，不改栈。 */
+  divToAccLocal(slot: number): this {
+    this.emit(OP.DIV_TO_ACC_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 累加器 %= 常量：`acc %= constants[k]`，不改栈。 */
+  modToAccConst(constIndex: number): this {
+    this.emit(OP.MOD_TO_ACC_CONST);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 累加器 %= 局部槽：`acc %= local[slot]`，TDZ 检查后读取，不改栈。 */
+  modToAccLocal(slot: number): this {
+    this.emit(OP.MOD_TO_ACC_LOCAL);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 把累加器压栈：`[] → [acc]`，供 CALL 等需要栈值的场景复用。 */
+  pushAcc(): this {
+    this.emit(OP.PUSH_ACC);
+    return this;
+  }
+  /** 弹出栈顶到累加器：`[v] → []; acc = v`。 */
+  popToAcc(): this {
+    this.emit(OP.POP_TO_ACC);
+    return this;
+  }
+  /** 直接返回累加器：等价于 `pushAcc(); return_()`，但省一次栈操作与分发。 */
+  returnAcc(): this {
+    this.emit(OP.RETURN_ACC);
+    return this;
+  }
+
+  /** 累加器 OP 局部槽：`acc OP= local[slot]`，不改栈。 */
+  emitAccToAccLocal(op: Opcode, slot: number): this {
+    this.emit(op);
+    this.emitOperand(slot);
+    return this;
+  }
+  /** 累加器 OP 常量：`acc OP= constants[k]`，不改栈。 */
+  emitAccToAccConst(op: Opcode, constIndex: number): this {
+    this.emit(op);
+    this.emitOperand(constIndex);
+    return this;
+  }
+
   /** 从栈顶对象读常量键属性并写入局部槽：`slot = stack[top].value[key]`（`get-property-const; store-local` 的融合形式）。 */
   getPropConstLocal(slot: number, constIndex: number): this {
     this.emit(OP.GET_PROPERTY_CONST_LOCAL);

@@ -157,6 +157,24 @@ const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
   ">>>": OP.SHIFT_RIGHT_UNSIGNED_CONST_ACCUMULATE_LOCAL,
 };
 
+/** 算术运算符 → 累加器加局部槽：`acc OP= local[slot]`。仅覆盖算术运算符，位运算保留旧融合指令。 */
+const ACCUM_TO_ACC_LOCAL_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_TO_ACC_LOCAL,
+  "-": OP.SUB_TO_ACC_LOCAL,
+  "*": OP.MUL_TO_ACC_LOCAL,
+  "/": OP.DIV_TO_ACC_LOCAL,
+  "%": OP.MOD_TO_ACC_LOCAL,
+};
+
+/** 算术运算符 → 累加器加常量：`acc OP= constants[k]`。仅覆盖算术运算符。 */
+const ACCUM_TO_ACC_CONST_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_TO_ACC_CONST,
+  "-": OP.SUB_TO_ACC_CONST,
+  "*": OP.MUL_TO_ACC_CONST,
+  "/": OP.DIV_TO_ACC_CONST,
+  "%": OP.MOD_TO_ACC_CONST,
+};
+
 /** 算术运算符 → 索引元素累加 opcode。 */
 const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
   "+": OP.ADD_ACCUMULATE_LOCAL_INDEX,
@@ -330,10 +348,10 @@ function emitInstruction(
       builder.storeLocal(requireSlot(slotOf, instruction.binding));
       return;
     case "store-const-local":
-      builder.storeConstLocal(
-        requireSlot(slotOf, instruction.binding),
-        builder.addConstant(instruction.value),
-      );
+      // `slot = constant` 改为累加器序列：`acc = const; slot = acc`，
+      // 避免常量值经操作数栈，acc 由 V8 寄存器化。
+      builder.loadConstToAcc(builder.addConstant(instruction.value));
+      builder.storeAccToLocal(requireSlot(slotOf, instruction.binding));
       return;
     case "get-property-const-local":
       builder.getPropConstLocal(
@@ -486,20 +504,54 @@ function emitInstruction(
         instruction.delta,
       );
       return;
-    case "accum-local":
-      builder.accumLocals(
-        ACCUM_OPCODE[instruction.operator],
-        requireSlot(slotOf, instruction.first),
-        requireSlot(slotOf, instruction.second),
-      );
+    case "accum-local": {
+      // `first = first op second`：
+      // - 算术运算符（+ - * / %）改为累加器序列：
+      //   `acc = first; acc OP= second; first = acc`。
+      // - 位运算符保留旧融合指令，不动累加器。
+      const firstSlot = requireSlot(slotOf, instruction.first);
+      const accLocalOp =
+        ACCUM_TO_ACC_LOCAL_OPCODE[instruction.operator as ArithAccumOperator];
+      if (accLocalOp !== undefined) {
+        builder.loadLocalToAcc(firstSlot);
+        builder.emitAccToAccLocal(
+          accLocalOp,
+          requireSlot(slotOf, instruction.second),
+        );
+        builder.storeAccToLocal(firstSlot);
+      } else {
+        builder.accumLocals(
+          ACCUM_OPCODE[instruction.operator],
+          firstSlot,
+          requireSlot(slotOf, instruction.second),
+        );
+      }
       return;
-    case "accum-const-local":
-      builder.accumLocals(
-        ACCUM_CONST_OPCODE[instruction.operator],
-        requireSlot(slotOf, instruction.binding),
-        builder.addConstant(instruction.value),
-      );
+    }
+    case "accum-const-local": {
+      // `slot = slot op constant`：
+      // - 算术运算符改为累加器序列：
+      //   `acc = slot; acc OP= const; slot = acc`。
+      // - 位运算符保留旧融合指令。
+      const slot = requireSlot(slotOf, instruction.binding);
+      const accConstOp =
+        ACCUM_TO_ACC_CONST_OPCODE[instruction.operator as ArithAccumOperator];
+      if (accConstOp !== undefined) {
+        builder.loadLocalToAcc(slot);
+        builder.emitAccToAccConst(
+          accConstOp,
+          builder.addConstant(instruction.value),
+        );
+        builder.storeAccToLocal(slot);
+      } else {
+        builder.accumLocals(
+          ACCUM_CONST_OPCODE[instruction.operator],
+          slot,
+          builder.addConstant(instruction.value),
+        );
+      }
       return;
+    }
     case "accum-local-index-local":
       builder.accumLocalIndex(
         ACCUM_INDEX_OPCODE[instruction.operator],
