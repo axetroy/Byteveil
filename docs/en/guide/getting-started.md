@@ -1,6 +1,6 @@
 # Getting Started
 
-Byteveil compiles a **constrained subset of JavaScript functions** into custom bytecode and produces a `.js` file that executes that bytecode through a stack-based virtual machine. It raises the cost of static analysis; it does **not** provide cryptographic secrecy.
+Byteveil compiles a **constrained subset of JavaScript functions** into custom bytecode and produces a `.js` file that executes that bytecode through a register-based virtual machine. It raises the cost of static analysis; it does **not** provide cryptographic secrecy.
 
 ## Requirements
 
@@ -27,19 +27,19 @@ Browsers below these versions may lack `Symbol.asyncIterator`, `globalThis`, `Pr
 
 **The runtime code itself depends on the following language-level primitives, so the host must support them natively:**
 
-- **Generator (`function*` / `yield`)**: The VM interpreter's main loop `run()` is a generator function; bytecode instruction suspension and resumption are implemented via `yield`.
 - **Async Function (`async function` / `await`)**: Async function/generator driving uses `async function` and `Promise` cooperation, for handling `await` suspension/resumption and microtask scheduling.
+- **Generator (`function*` / `yield`)**: Virtualized generator functions need runtime support for creating generator objects and resuming them step by step.
 
 The following features are part of the language specification or engine execution model; the runtime depends on them directly and polyfilling is not recommended:
 
-| Feature                                      | Version | Runtime Usage                                                                                                                                | Why Polyfill Is Not Recommended                                            |
-| -------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **`function*` / `yield` / `yield*`**         | ES2015  | VM interpreter is itself a generator; bytecode instructions suspend via `yield` and resume via `gen.next()` / `gen.throw()` / `gen.return()` | Generators are language-level suspend/resume primitives; no ES5 equivalent |
-| **`async function` / `await`**               | ES2017  | Suspend/resume and task scheduling for async generators (`async function*`)                                                                  | Requires generators + Promise; not polyfillable to ES5                     |
-| **`Symbol` / `Symbol.iterator`**             | ES2015  | Iteration protocol (for-of, spread, destructuring, `IteratorClose`)                                                                          | Symbol is a primitive type; ES5 cannot create it                           |
-| **`Symbol.asyncIterator`**                   | ES2018  | Async iteration protocol (`for await...of`)                                                                                                  | Same as above                                                              |
-| **`Symbol.dispose` / `Symbol.asyncDispose`** | ES2022  | Explicit resource management (`using` / `await using`)                                                                                       | Same as above                                                              |
-| **`Symbol.for`**                             | ES2015  | Cross-module/instance global symbol registry (e.g., generator `.return()` completion signal)                                                 | Language-level symbol registry                                             |
+| Feature                                      | Version | Runtime Usage                                                                                             | Why Polyfill Is Not Recommended                                            |
+| -------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **`function*` / `yield` / `yield*`**         | ES2015  | Generator functions suspend and resume through host generator objects (`next()` / `throw()` / `return()`) | Generators are language-level suspend/resume primitives; no ES5 equivalent |
+| **`async function` / `await`**               | ES2017  | Suspend/resume and task scheduling for async generators (`async function*`)                               | Requires generators + Promise; not polyfillable to ES5                     |
+| **`Symbol` / `Symbol.iterator`**             | ES2015  | Iteration protocol (for-of, spread, destructuring, `IteratorClose`)                                       | Symbol is a primitive type; ES5 cannot create it                           |
+| **`Symbol.asyncIterator`**                   | ES2018  | Async iteration protocol (`for await...of`)                                                               | Same as above                                                              |
+| **`Symbol.dispose` / `Symbol.asyncDispose`** | ES2022  | Explicit resource management (`using` / `await using`)                                                    | Same as above                                                              |
+| **`Symbol.for`**                             | ES2015  | Cross-module/instance global symbol registry (e.g., generator `.return()` completion signal)              | Language-level symbol registry                                             |
 
 #### Polyfillable
 

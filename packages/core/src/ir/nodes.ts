@@ -7,7 +7,7 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
-import type { Constant } from "../bytecode/container.js";
+import type { Constant } from "./constants.js";
 
 export type BlockId = number;
 
@@ -160,7 +160,11 @@ export type IRInstruction =
   | { readonly op: "set-priv"; readonly priv: number }
   | { readonly op: "init-priv"; readonly priv: number }
   | { readonly op: "get-priv-static"; readonly priv: number }
-  | { readonly op: "set-priv-static"; readonly priv: number }
+  | {
+      readonly op: "set-priv-static";
+      readonly priv: number;
+      readonly receiver?: number;
+    }
   | { readonly op: "init-priv-static"; readonly priv: number }
   | { readonly op: "await" }
   | { readonly op: "yield" }
@@ -389,6 +393,22 @@ export type IRInstruction =
       readonly target: BindingId;
       readonly base: BindingId;
       readonly index: BindingId;
+      readonly operator: ArithAccumOperator;
+    }
+  /**
+   * 局部累加属性读取（常量键）：`target = target op base.key`，无栈效应。
+   *
+   * 由 `load-local2 target base; get-property-const key; binary op;
+   * store-local target` 融合而来（`s += obj.x` 的固定形状）。运行时顺序
+   * 与展开一致：读 target 与 base 槽（TDZ）→ 属性读取（含 null 检查 /
+   * 私有成员校验 / getter）→ 计算（可能触发 valueOf）→ target 的
+   * constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  | {
+      readonly op: "accum-local-prop-const";
+      readonly target: BindingId;
+      readonly base: BindingId;
+      readonly key: Constant;
       readonly operator: ArithAccumOperator;
     }
   /**

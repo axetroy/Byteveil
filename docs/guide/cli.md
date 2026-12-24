@@ -33,7 +33,7 @@ byteveil build src.js --function checksum
 | `--format <format>` | `module`      | `module`（自动插入运行时 import）或 `iife`（createRuntime 为自由变量） |
 | `--function <name>` | 全部候选      | 只虚拟化指定函数                                                       |
 | `--module-body`     | 关闭          | 保留 `import` / `export`，把其余模块顶层语句整体虚拟化                 |
-| `--seed <n>`        | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射                         |
+| `--seed <n>`        | 未设置        | 种子；决定常量池字符串掩码与常量池置换，同一种子产物可复现             |
 
 默认输出 `module` 格式，产物会带一行 `import { createRuntime } from "byteveil/runtime";`，由打包器解析。若使用 `--format iife`，产物不会内嵌运行时，其中的 `createRuntime` 是自由变量，需要在使用方全局提供。
 
@@ -41,7 +41,7 @@ byteveil build src.js --function checksum
 
 ## byteveil inspect
 
-先把源码编译成字节码，再打印反汇编，查看逻辑 Opcode、常量池、函数表和跳转目标。底层反汇编器由 `@byteveil/core` 的 `disassemble` 导出，也可在编程式 API 中使用。
+先把源码编译成字节码，再打印寄存器模块转储，查看常量池、函数表和代码字节。底层反汇编器由 `@byteveil/core` 的 `disassembleRegModule` 导出，也可在编程式 API 中使用。
 
 ```bash
 byteveil inspect output.js

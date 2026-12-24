@@ -325,7 +325,15 @@ export abstract class ClassScope extends PatternScope {
 
     // 第二遍：确定构造器。有实例字段（含私有）时把 `this.name = <init>` / `this.#p = <init>`
     // 注入构造器体（基类放体首；派生类放首个 super() 调用之后）；无显式构造器则合成一个。
-    const ctorNode = this.resolveCtor(ctorDef, instanceFields, isDerived);
+    const hasPrivMethods = info.privates.some(
+      (p) => !p.isStatic && (p.kind === "method" || p.kind === "accessor"),
+    );
+    const ctorNode = this.resolveCtor(
+      ctorDef,
+      instanceFields,
+      isDerived,
+      hasPrivMethods,
+    );
     if (ctorNode !== undefined) {
       const child = this.analyzeFunction(
         ctorNode,
@@ -391,11 +399,40 @@ export abstract class ClassScope extends PatternScope {
       computed?: boolean;
     }[],
     isDerived: boolean,
+    hasPrivMethods: boolean = false,
   ): FunctionLikeNode | undefined {
     if (instanceFields.length === 0) {
-      // 无实例字段：原样使用显式构造器（可能没有）。
-      if (!ctorDef) return undefined;
-      return asNode(field(ctorDef, "value")) as unknown as FunctionLikeNode;
+      // 有显式构造器时优先原样使用它（不能因为需要安装检查就丢弃用户构造器体）。
+      if (ctorDef) {
+        return asNode(field(ctorDef, "value")) as unknown as FunctionLikeNode;
+      }
+      if (!hasPrivMethods) return undefined;
+      // 无实例字段、也无显式构造器，但有私有方法/访问器：合成构造器以触发安装检查。
+      const stmts: Node[] = [];
+      if (isDerived) {
+        stmts.push(
+          synNode("ExpressionStatement", {
+            expression: synNode("CallExpression", {
+              callee: synNode("Super", {}),
+              arguments: [
+                synNode("SpreadElement", {
+                  argument: synNode("Identifier", { name: "bvRestArgs" }),
+                }),
+              ],
+            }),
+          }),
+        );
+      }
+      const restParam = synNode("RestElement", {
+        argument: synNode("Identifier", { name: "bvRestArgs" }),
+      });
+      return synNode("FunctionExpression", {
+        id: null,
+        params: [restParam],
+        body: synNode("BlockStatement", { body: stmts }),
+        async: false,
+        generator: false,
+      }) as unknown as FunctionLikeNode;
     }
 
     const fieldStmts = instanceFields.map((f) => this.makeFieldInitStmt(f));

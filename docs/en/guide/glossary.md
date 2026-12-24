@@ -22,21 +22,21 @@ Think of it like this: original code is like instructions written in Chinese. Af
 
 ### Bytecode
 
-Bytecode is an intermediate compiled form—neither machine code (which the CPU executes directly) nor original JavaScript source. It's a compact sequence of numbers representing low-level operations like "push a number", "add", "jump".
+Bytecode is an intermediate compiled form—neither machine code (which the CPU executes directly) nor original JavaScript source. It's a compact sequence of numbers representing low-level operations like "load a constant", "add", "jump".
 
 In Byteveil, bytecode is embedded in the output file and executed by the Runtime.
 
-### Stack VM
+### Register VM
 
-A virtual machine architecture that works like a stack: push data onto the top of the stack, pop data from the top for calculation, then push the result back.
+A virtual machine architecture that addresses a register file (a fixed-size array of values) directly: instructions name source and destination registers, and results are written straight to the destination register.
 
 For example, calculating `1 + 2`:
 
-1. Push `1` onto the stack
-2. Push `2` onto the stack
-3. Execute "add": pop the top two numbers, add them, push result `3` back onto the stack
+1. Load constant `1` into `r1`
+2. Load constant `2` into `r2`
+3. Execute `ADD r3, r1, r2` and write result `3` to `r3`
 
-Byteveil's VM is stack-based—all operations pass data through the stack.
+Byteveil's VM is register-based and keeps no operand stack; local variables live in a separate slot array.
 
 ### IR (Intermediate Representation)
 
@@ -52,7 +52,7 @@ Byteveil needs accurate scope analysis to compile code into bytecode correctly, 
 
 ### Binding Analysis
 
-Analyzing the mapping between variable names and their actual storage locations (bindings). For example, knowing that `x` points to which memory location or stack slot.
+Analyzing the mapping between variable names and their actual storage locations (bindings). For example, knowing that `x` points to which memory location or slot.
 
 This is crucial for virtualization because bytecode no longer uses variable names—it uses slot indices (e.g., "slot 3") instead.
 
@@ -76,29 +76,15 @@ For example, merging "load constant 1", "load constant 2", "add" into a single "
 
 Reordering the constants (strings, numbers, etc.) used in bytecode, scrambling their original order to make reverse engineering harder.
 
-### Opcode Randomization
+### Seed Obfuscation
 
-Remapping instruction codes (Opcodes) based on a seed, so different builds produce different instruction sets, making it harder for attackers to recognize instruction meanings.
+Use a seed to mask constant-pool strings and optionally shuffle constant-pool order, so the same source produces different byte sequences under different seeds while the same seed stays reproducible. A seed only raises the cost of static analysis; it is not an encryption key.
 
 ### Runtime
 
-The runtime is code embedded in the output product that interprets and executes the bytecode. It contains the stack VM, feature processors, etc.
+The runtime is code embedded in the output product that interprets and executes the bytecode. It contains the register VM interpreter, module container codec and runtime entry, with all syntax features assembled together.
 
-Byteveil's runtime is self-contained—the output product can run directly in target environments (browser or Node.js) without additional dependencies.
-
-### Runtime Feature
-
-Optional feature modules that can be included or excluded from the runtime. For example:
-
-- Class support
-- Iterator support
-- Method call support
-
-If your code doesn't use classes, you can exclude class support to reduce runtime size.
-
-### Feature Handler
-
-A runtime code module responsible for handling specific language features. For example, the iterator feature processor handles `for...of` loops, and the private member feature processor handles `#x` private fields.
+Byteveil's runtime has a single complete entry; the output product can run directly in target environments (browser or Node.js) without additional dependencies. `createRuntime(bytes, { supportedOpcodes })` can validate the opcode subset actually used by the output.
 
 ### Output / Product
 
@@ -180,7 +166,7 @@ A combination of a function and its referenced outer variable environment. When 
 
 ### VM Frame
 
-The execution context created by the VM when executing a function. A frame contains the operand stack, local slots, instruction pointer (ip), `this` value, environment record, etc. When a function is called, a new frame is pushed; when it returns, the frame is popped. Nested calls form a call stack of frames.
+The execution context created by the VM when executing a function. A frame contains the register file, local slots, instruction pointer (pc), `this` value, environment record, etc. When a function is called, a new frame is pushed; when it returns, the frame is popped. Nested calls form a call stack of frames.
 
 ### Test262
 

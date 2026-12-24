@@ -9,14 +9,16 @@ import { describe, expect, it } from "vitest";
 import {
   AcornParserAdapter,
   collectFunctions,
-  compileFunctionNode,
   createRuntime,
-  decode,
   inlineRuntimeRange,
   obfuscate,
   PRODUCT_MARKER,
-  serialize,
 } from "@byteveil/core";
+import {
+  compileRegisterFunctionNode,
+  decodeRegModuleBinary,
+  encodeRegModuleBinary,
+} from "@byteveil/core/advanced";
 
 /** 编译源码中指定名字的函数为字节码。 */
 function compileToBytes(source: string, name: string): Uint8Array {
@@ -28,8 +30,8 @@ function compileToBytes(source: string, name: string): Uint8Array {
     (f) => f.id && (f.id as { name?: string }).name === name,
   );
   if (!fn) throw new Error(`function ${name} not found`);
-  const { module } = compileFunctionNode(fn, 0);
-  return serialize(module);
+  const { module } = compileRegisterFunctionNode(fn, 0);
+  return encodeRegModuleBinary(module);
 }
 
 /** 在全新 Node 进程中执行产物，返回 stdout。 */
@@ -78,15 +80,10 @@ describe("可导入运行时", () => {
     expect(rt.call(0, [41], undefined)).toBe(42);
   });
 
-  it("Opcode 随机化种子写入容器并可往返执行", () => {
-    const withSeed = {
-      ...compileModule("function run(){ return 11; }"),
-      seed: 987654,
-    };
-    const bytes = serialize(withSeed);
-    const decoded = decode(bytes);
-    expect(decoded.seed).toBe(987654);
-    const rt = createRuntime(bytes);
+  it("二进制容器往返后可执行", () => {
+    const bytes = compileToBytes("function run(){ return 11; }", "run");
+    const decoded = decodeRegModuleBinary(bytes);
+    const rt = createRuntime(encodeRegModuleBinary(decoded));
     expect(rt.call(0, [], undefined)).toBe(11);
   });
 
@@ -251,13 +248,3 @@ describe("内联运行时 (runtime: inline)", () => {
     });
   });
 });
-
-/** 编译源码为模块（用于手动设置种子）。 */
-function compileModule(source: string) {
-  const { ast } = new AcornParserAdapter().parse(source, {
-    sourceType: "script",
-    ecmaVersion: "latest",
-  });
-  const fn = collectFunctions(ast)[0]!;
-  return compileFunctionNode(fn, 0).module;
-}

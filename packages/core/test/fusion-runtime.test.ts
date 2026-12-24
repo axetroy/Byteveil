@@ -254,7 +254,7 @@ describe("融合指令运行时（累加与回边比较）", () => {
     expectVMMatchesNative(looseNeq, "f", []);
   });
 
-  it("operandWidth=2 时融合指令同样按宽操作数读取", () => {
+  it("常量池较大（索引超过 255）时融合指令仍正确读取", () => {
     const extras = Array.from({ length: 300 }, (_, i) => `"k${i}"`).join(",");
     const src = `
       function f(arr, x) {

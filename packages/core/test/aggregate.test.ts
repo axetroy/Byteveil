@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   AcornParserAdapter,
   collectFunctions,
-  compileFunctionNodes,
   obfuscate,
 } from "@byteveil/core";
-import { createExecutor } from "@byteveil/core/advanced";
+import {
+  compileRegisterFunctionNodes,
+  createExecutor,
+} from "@byteveil/core/advanced";
 
 function parse(source: string) {
   return new AcornParserAdapter().parse(source, {
@@ -35,7 +37,7 @@ function runAggregated(
     return fn;
   });
 
-  const { module, targets: units } = compileFunctionNodes(targets);
+  const { module, targets: units } = compileRegisterFunctionNodes(targets);
   const executor = createExecutor(module);
   return units.map((unit, index) =>
     executor.call(unit.functionId, argsPerName[index] ?? []),

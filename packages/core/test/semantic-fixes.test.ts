@@ -1,38 +1,30 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, createRuntime, disassemble, serialize } from "@byteveil/core";
+import { compile, ROP } from "@byteveil/core";
 
-import { expectVM, expectVMThrows } from "./helpers.js";
+import { expectVM, expectVMThrows, runVM } from "./helpers.js";
 
 describe("P0 语义修复", () => {
-  it("解构赋值写外层绑定使用 store-up 且语义正确", () => {
+  it("解构赋值写外层绑定生成 STORE_UP 且语义正确", () => {
     const source =
       "function outer(o){ let x; function f(){ ({x} = o); return x; } return f(); }";
     const { module } = compile(source, {
       functionName: "outer",
       sourceType: "script",
     });
-    const text = disassemble(module);
-    expect(text).toContain("STORE_UPVALUE 1");
     expect(
-      createRuntime(serialize(module)).call(0, [{ x: 9 }], undefined),
-    ).toBe(9);
+      module.functions.some((fn) => Array.from(fn.code).includes(ROP.STORE_UP)),
+    ).toBe(true);
+    expect(runVM(source, "outer", [{ x: 9 }])).toBe(9);
   });
 
   it("对象剩余模式可用于解构赋值", () => {
     const source =
       "function f(o){ let a, rest; ({a, ...rest} = o); return [a, rest]; }";
-    const { module } = compile(source, {
-      functionName: "f",
-      sourceType: "script",
-    });
-    expect(
-      createRuntime(serialize(module)).call(
-        0,
-        [{ a: 1, b: 2, c: 3 }],
-        undefined,
-      ),
-    ).toEqual([1, { b: 2, c: 3 }]);
+    expect(runVM(source, "f", [{ a: 1, b: 2, c: 3 }])).toEqual([
+      1,
+      { b: 2, c: 3 },
+    ]);
   });
 
   it("const 赋值在运行时抛 TypeError", () => {

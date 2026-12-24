@@ -6,12 +6,15 @@
 import {
   obfuscate,
   compile,
-  execute,
+  createRuntime,
   findVirtualizationCandidates,
-  disassemble,
-  version,
+  decodeRegModuleBinary,
+  disassembleRegModule,
+  encodeRegModuleBinary,
 } from "byteveil";
 ```
+
+编译产物的同步执行（`execute` / `executeFunction` / `createExecutor`）由 `@byteveil/core/advanced` 提供。
 
 ## obfuscate(source, options?)
 
@@ -39,10 +42,10 @@ const { code, diagnostics } = obfuscate(source, {
 | `functionName`                    | —                  | 只虚拟化指定名称的函数                                        |
 | `moduleBody`                      | `false`            | 保留 `import` / `export`，把其余模块顶层语句整体虚拟化        |
 | `format`                          | `"module"`         | 输出格式：`"module"` 或 `"iife"`                              |
-| `seed`                            | `0`                | Opcode 随机化种子；相同种子得到可复现映射                     |
+| `seed`                            | `0`                | 常量池字符串掩码种子；相同种子产物可复现                      |
 | `fallback`                        | `"error"`          | `"native"` 保留无法编译的函数；`"error"` 直接抛错             |
 | `runtime`                         | `{ mode: "none" }` | 产物如何获得运行时：`none` / `import`（仅 module）/ `inline`  |
-| `bytecode`                        | —                  | 直接提供已序列化字节码，跳过源码编译（配合 `functionId`）     |
+| `bytecode`                        | —                  | 直接提供 v18 寄存器容器字节码（`BVRG`），跳过源码编译         |
 | `functionId`                      | `0`                | 使用外部字节码时的入口函数编号                                |
 | `compression`                     | `false`            | 对容器载荷使用 LZSS 压缩，仅在确实变小时采用                  |
 | `aggregate`                       | `"function"`       | `"module"` 把多个目标合进同一模块，共享常量池与一份运行时实例 |
@@ -61,25 +64,27 @@ const { code, diagnostics } = obfuscate(source, {
 
 ## 运行时入口
 
-运行时是完整的单一入口，核心解释器连同 class / 私有成员、迭代协议、方法 / 访问器等全部特性一起装配，不再按产物拆出精简版本：
+运行时是完整的单一入口，寄存器 VM 解释器连同 class / 私有成员、迭代协议、方法 / 访问器等全部特性一起装配，不再按产物拆出精简版本：
 
-| 入口               | 内容                      |
-| ------------------ | ------------------------- |
-| `byteveil/runtime` | 核心解释器 + 全部语法特性 |
+| 入口               | 内容                            |
+| ------------------ | ------------------------------- |
+| `byteveil/runtime` | 寄存器 VM 解释器 + 全部语法特性 |
 
 `@byteveil/core/runtime` 提供等价入口。`runtime: { mode: "import", specifier }` 可替换为自定义运行时模块。
 
 ## compile(source, options?)
 
-只做编译，返回字节码模块与 IR，不生成源码。
+只做编译，返回寄存器模块（`RegModule`）与 IR，不生成源码。
 
 ```ts
-import { compile, execute } from "byteveil";
+import { compile, encodeRegModuleBinary } from "byteveil";
+import { execute } from "@byteveil/core/advanced";
 
 const { module, name } = compile(`function add(a, b) { return a + b; }`, {
   functionName: "add",
 });
 
+const bytes = encodeRegModuleBinary(module);
 const value = execute(module, { args: [1, 2] }); // 3
 ```
 
@@ -101,12 +106,20 @@ for (const fn of report.functions) {
 }
 ```
 
-## 反汇编
+## 反汇编与容器编解码
 
 ```ts
-import { disassemble } from "byteveil";
+import {
+  compile,
+  decodeRegModuleBinary,
+  disassembleRegModule,
+  encodeRegModuleBinary,
+} from "byteveil";
 
-console.log(disassemble(module));
+const { module } = compile(`function add(a, b) { return a + b; }`);
+const bytes = encodeRegModuleBinary(module);
+const restored = decodeRegModuleBinary(bytes);
+console.log(disassembleRegModule(restored));
 ```
 
-适合开发期核对指令序列；发布产物仍可被逆向，反汇编只用于调试与差分测试。
+适合开发期检查常量池、函数表与代码段；发布产物仍可被逆向，反汇编只用于调试与差分测试。

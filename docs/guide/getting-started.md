@@ -1,6 +1,6 @@
 # 快速开始
 
-Byteveil 把一个**受限的 JavaScript 函数**编译成自定义字节码，并生成一个通过栈式虚拟机执行该字节码的 `.js` 文件。它的目标是提高静态分析成本，**不提供密码学意义上的机密性**。
+Byteveil 把一个**受限的 JavaScript 函数**编译成自定义字节码，并生成一个通过寄存器式虚拟机执行该字节码的 `.js` 文件。它的目标是提高静态分析成本，**不提供密码学意义上的机密性**。
 
 ## 环境要求
 
@@ -27,19 +27,19 @@ Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAS
 
 **运行时代码本身依赖以下语言层面原语，因此宿主必须原生支持它们：**
 
-- **Generator（`function*` / `yield`）**：VM 解释器的主循环 `run()` 是一个生成器函数，字节码指令的挂起与恢复通过 `yield` 实现。
 - **Async Function（`async function` / `await`）**：异步函数/生成器的驱动使用 `async function` 和 `Promise` 协作，用于处理 `await` 的挂起恢复与微任务调度。
+- **Generator（`function*` / `yield`）**：被虚拟化的生成器函数需要运行时支持生成器对象的创建与逐步恢复。
 
 以下特性是语言层面或引擎执行模型的一部分，运行时直接依赖，不建议通过 Polyfill 替代：
 
-| 特性                                         | 版本   | 运行时用途                                                                                                  | 无法 Polyfill 的原因                              |
-| -------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **`function*` / `yield` / `yield*`**         | ES2015 | VM 解释器本身是生成器，字节码指令通过 `yield` 挂起、通过 `gen.next()` / `gen.throw()` / `gen.return()` 恢复 | 生成器是语言层面的挂起/恢复原语，ES5 没有等价机制 |
-| **`async function` / `await`**               | ES2017 | 异步生成器（`async function*`）的暂停/恢复与任务调度                                                        | 需配合生成器与 Promise，ES5 无法等价模拟          |
-| **`Symbol` / `Symbol.iterator`**             | ES2015 | 迭代协议（for-of、展开、解构、`IteratorClose`）                                                             | Symbol 是原始类型，ES5 无法创建                   |
-| **`Symbol.asyncIterator`**                   | ES2018 | 异步迭代协议（`for await...of`）                                                                            | 同上                                              |
-| **`Symbol.dispose` / `Symbol.asyncDispose`** | ES2022 | 显式资源管理（`using` / `await using`）                                                                     | 同上                                              |
-| **`Symbol.for`**                             | ES2015 | 跨模块/实例的全局符号注册（如生成器 `.return()` 完成信号）                                                  | 符号注册表是语言层面能力                          |
+| 特性                                         | 版本   | 运行时用途                                                                        | 无法 Polyfill 的原因                              |
+| -------------------------------------------- | ------ | --------------------------------------------------------------------------------- | ------------------------------------------------- |
+| **`function*` / `yield` / `yield*`**         | ES2015 | 生成器函数执行时通过宿主生成器对象挂起与恢复（`next()` / `throw()` / `return()`） | 生成器是语言层面的挂起/恢复原语，ES5 没有等价机制 |
+| **`async function` / `await`**               | ES2017 | 异步生成器（`async function*`）的暂停/恢复与任务调度                              | 需配合生成器与 Promise，ES5 无法等价模拟          |
+| **`Symbol` / `Symbol.iterator`**             | ES2015 | 迭代协议（for-of、展开、解构、`IteratorClose`）                                   | Symbol 是原始类型，ES5 无法创建                   |
+| **`Symbol.asyncIterator`**                   | ES2018 | 异步迭代协议（`for await...of`）                                                  | 同上                                              |
+| **`Symbol.dispose` / `Symbol.asyncDispose`** | ES2022 | 显式资源管理（`using` / `await using`）                                           | 同上                                              |
+| **`Symbol.for`**                             | ES2015 | 跨模块/实例的全局符号注册（如生成器 `.return()` 完成信号）                        | 符号注册表是语言层面能力                          |
 
 #### 可通过 Polyfill 补齐
 

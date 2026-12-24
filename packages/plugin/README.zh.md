@@ -72,7 +72,7 @@ module.exports = {
 | `format`           | 产物模块格式：`module` / `esm` / `iife`      | `"module"`           |
 | `runtimeSpecifier` | 注入运行时 import 使用的模块标识符           | `"byteveil/runtime"` |
 | `fallback`         | 不支持语法的回退策略：`"native"` / `"error"` | `"native"`           |
-| `seed`             | Opcode 随机化种子，用于可复现构建            | 随机                 |
+| `seed`             | 常量池字符串掩码与常量池置换种子             | `undefined`（0）     |
 
 ## 更多
 

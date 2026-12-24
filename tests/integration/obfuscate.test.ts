@@ -148,7 +148,7 @@ console.log(add(2, 3));`;
     expect((await runNode(a)).trim()).toBe("5");
   });
 
-  it("常量池扰动 + Opcode 随机化输出可运行", async () => {
+  it("常量池扰动 + 字符串掩码输出可运行", async () => {
     const src = `/* @virtualize */ function f(a) { return a + 1; }\nconsole.log(f(41));`;
     const { code } = obfuscate(src, {
       seed: 1,

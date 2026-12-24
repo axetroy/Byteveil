@@ -4,10 +4,12 @@ import {
   AcornParserAdapter,
   collectFunctions,
   compile,
-  compileFunctionNodes,
   functionName,
 } from "@byteveil/core";
-import { executeFunction } from "@byteveil/core/advanced";
+import {
+  compileRegisterFunctionNodes,
+  executeFunction,
+} from "@byteveil/core/advanced";
 
 import { native, runVM } from "./helpers.js";
 
@@ -246,7 +248,7 @@ describe("函数表可达性裁剪", () => {
     const targets = fns.filter(
       (fn) => functionName(fn) === "f" || functionName(fn) === "g",
     );
-    const result = compileFunctionNodes(targets);
+    const result = compileRegisterFunctionNodes(targets);
     // 每个目标只保留根函数 + 被返回的箭头闭包：f 的 dead 被裁掉。
     expect(result.module.functions).toHaveLength(4);
     expect(result.targets.map((target) => target.functionId)).toEqual([0, 2]);

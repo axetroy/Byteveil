@@ -157,7 +157,7 @@ export function helper(value) {
 | `sourceType`                      | `"module"`                | 源模块按 ES 模块解析                                                               |
 | `ecmaVersion`                     | `"latest"`                | 跟随内置 acorn 支持的最高版本                                                      |
 | `fallback`                        | `"error"`                 | 标注了但编译失败会中断构建；`"native"` 保留原生实现                                |
-| `seed`                            | `undefined`（等价于 `0`） | 决定 opcode 编号与常量池置换，同一种子产物稳定                                     |
+| `seed`                            | `undefined`（等价于 `0`） | 决定常量池字符串掩码与常量池置换，同一种子产物稳定                                 |
 | `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                                             |
 | `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                                      |
 | `moduleBody`                      | `false`                   | 显式整模块虚拟化；命中文件或文件级指令本来就按整模块处理                           |

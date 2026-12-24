@@ -6,8 +6,7 @@
  */
 import { expect } from "vitest";
 
-import { compile } from "@byteveil/core";
-import { executeFunction } from "@byteveil/core/advanced";
+import { compileRegister, executeFunction } from "@byteveil/core/advanced";
 
 /** 通过 new Function 提取原生函数并直接执行，返回其结果。 */
 export function native(
@@ -32,7 +31,7 @@ export function runVM(
   thisValue?: unknown,
   globalObject?: object,
 ): unknown {
-  const { module } = compile(source, {
+  const { module } = compileRegister(source, {
     functionName: name,
     sourceType: "script",
   });
@@ -47,7 +46,7 @@ export async function runVMAsync(
   thisValue?: unknown,
   globalObject?: object,
 ): Promise<unknown> {
-  const { module } = compile(source, {
+  const { module } = compileRegister(source, {
     functionName: name,
     sourceType: "script",
   });

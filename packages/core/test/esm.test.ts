@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, createRuntime, obfuscate, serialize } from "@byteveil/core";
+import { compile, createRuntime, obfuscate } from "@byteveil/core";
+import { encodeRegModuleBinary } from "@byteveil/core/advanced";
 
 describe("ESM 模块边界", () => {
   it("导入名作为宿主全局在 VM 中解析", () => {
     const src = `import { helper } from "./h.js";\nfunction f(x) { return helper(x) + 1; }`;
     const { module } = compile(src, { functionName: "f" });
     const helper = (x: number) => x * 2;
-    const rt = createRuntime(serialize(module), {
+    const rt = createRuntime(encodeRegModuleBinary(module), {
       globals: { helper },
     });
     const vm = rt.call(0, [5], undefined);
@@ -53,7 +54,7 @@ describe("ESM 模块边界", () => {
     // 4. 端到端：编译源码并用运行时执行，验证 __bv_globals 机制
     const { module } = compile(src, { functionName: "f" });
     const helper = (x: number) => x * 2;
-    const rt = createRuntime(serialize(module), {
+    const rt = createRuntime(encodeRegModuleBinary(module), {
       globals: { helper },
     });
     const vm = rt.call(0, [5], undefined);

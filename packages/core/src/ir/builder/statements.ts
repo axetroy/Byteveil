@@ -214,9 +214,13 @@ export abstract class StatementBuilder extends ClassBuilder {
             }
             const resourceTemp = this.newTemp();
             this.emit({ op: "store-local", binding: resourceTemp });
+            const methodTemp = this.newTemp();
+            // 先用 undefined 初始化方法槽：临时槽会复用，初始化器抛错时清理
+            // 路径必须看到“尚未登记释放方法”，而不是同槽残留的旧值。
+            this.emit({ op: "push-undefined" });
+            this.emit({ op: "store-local", binding: methodTemp });
             this.emit({ op: "load-local", binding: resourceTemp });
             this.emit({ op: "using", isAsync: isAwaitUsing });
-            const methodTemp = this.newTemp();
             this.emit({ op: "store-local", binding: methodTemp });
             const ref = this.analyzed.references.get(idNode);
             if (ref) {
@@ -527,6 +531,12 @@ export abstract class StatementBuilder extends ClassBuilder {
     const tmp = this.newTemp();
     this.emit({ op: "store-local", binding: tmp });
     if (this.runFinallyStack()) return; // finally 内 throw/return，return 被中止
+    // using 作用域的释放 thunk 内联执行后，释放异常在 frame.disposeErrors 中；
+    // return 路径必须在此抛出（与原生一样：单个释放异常直接作为结果异常），
+    // 否则异常会被返回完成吞掉。
+    if (!this.isClosed(this.current.id))
+      this.emit({ op: "check-dispose-error" });
+    if (this.isClosed(this.current.id)) return;
     this.emit({ op: "load-local", binding: tmp });
     this.terminate({ op: "return" });
   }

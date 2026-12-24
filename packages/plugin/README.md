@@ -72,7 +72,7 @@ module.exports = {
 | `format`           | Output module format: `module` / `esm` / `iife`                  | `"module"`           |
 | `runtimeSpecifier` | Runtime module specifier for the injected import                 | `"byteveil/runtime"` |
 | `fallback`         | Fallback strategy for unsupported syntax: `"native"` / `"error"` | `"native"`           |
-| `seed`             | Opcode randomization seed for reproducible builds                | random               |
+| `seed`             | Seed for constant-pool string masking and shuffling              | `undefined` (0)      |
 
 ## Framework files (TS / JSX / Vue)
 

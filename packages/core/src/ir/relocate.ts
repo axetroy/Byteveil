@@ -11,7 +11,7 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
-import { NO_NAME } from "../bytecode/container.js";
+import { NO_NAME } from "./constants.js";
 import {
   TEMP_BINDING_BASE,
   type FunctionIR,
@@ -110,6 +110,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.source, instruction.target];
     case "accum-local-index-local":
       return [instruction.target, instruction.base, instruction.index];
+    case "accum-local-prop-const":
+      return [instruction.target, instruction.base];
     case "accum-local-mul":
       return [instruction.target, instruction.first, instruction.second];
     case "accum-up-local":
@@ -258,6 +260,14 @@ export function remapInstruction(
         target: mapBinding(instruction.target),
         base: mapBinding(instruction.base),
         index: mapBinding(instruction.index),
+      };
+    case "accum-local-prop-const":
+      return {
+        op: "accum-local-prop-const",
+        operator: instruction.operator,
+        target: mapBinding(instruction.target),
+        base: mapBinding(instruction.base),
+        key: instruction.key,
       };
     case "accum-local-mul":
       return {

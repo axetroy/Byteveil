@@ -1,5 +1,5 @@
 /**
- * M2/M4 编译入口：受限 JS 函数 → 作用域分析 → IR → 字节码。
+ * 编译入口：受限 JS 函数 → 作用域分析 → IR → 寄存器 VM 字节码。
  *
  * 一个目标函数的嵌套函数（闭包）会被一并分析并编译进同一个模块，共享常量池与
  * 代码段；模块的函数 #0 即目标函数。
@@ -9,8 +9,6 @@ import { ScopeAnalyzer } from "./analysis/scope.js";
 import type { BindingId } from "./analysis/binding.js";
 import { assertSupportedAndNoDynamicCode } from "./analysis/dynamic-code.js";
 import { collectFunctions } from "./frontend/ast/visitor.js";
-import { compileFunctionIRs } from "./bytecode/compiler.js";
-import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
@@ -19,6 +17,8 @@ import { pruneUnreachableFunctions } from "./ir/prune.js";
 import { shareLocalSlots } from "./ir/slots.js";
 import type { FunctionIR } from "./ir/nodes.js";
 import { verifyFunctionIR } from "./ir/verifier.js";
+import { compileRegisterIRs } from "./vm/lower.js";
+import type { RegModule } from "./vm/module.js";
 import { AcornParserAdapter } from "./frontend/parser/acorn-adapter.js";
 import {
   field,
@@ -44,7 +44,7 @@ export interface CompileOptions {
 }
 
 export interface CompileResult {
-  readonly module: BytecodeModule;
+  readonly module: RegModule;
   readonly ir: FunctionIR;
   readonly name: string;
   /**
@@ -90,11 +90,17 @@ export interface CompiledTarget {
 
 /** 多个目标合并编译的结果：一个模块、一份常量池、一张函数表。 */
 export interface CompileGroupResult {
-  readonly module: BytecodeModule;
+  readonly module: RegModule;
   readonly targets: readonly CompiledTarget[];
   /** 所有目标未解析标识符名的并集，语义同 {@link CompileResult.unresolved}。 */
   readonly unresolved: ReadonlySet<string>;
 }
+
+/** 寄存器后端的单目标编译结果（与 {@link CompileResult} 相同）。 */
+export type CompileRegisterResult = CompileResult;
+
+/** 寄存器后端的多目标合并结果（与 {@link CompileGroupResult} 相同）。 */
+export type CompileRegisterGroupResult = CompileGroupResult;
 
 /** 分析 + 降级 + 单函数优化，得到一个目标的全部函数 IR（含嵌套闭包）。 */
 function lowerFunction(
@@ -176,7 +182,7 @@ export function compileFunctionNodes(
     );
   }
 
-  const module = compileFunctionIRs([...irs], slotMap);
+  const module = compileRegisterIRs([...irs], slotMap);
   const unresolved = new Set<string>();
   for (const loweredTarget of lowered) {
     for (const name of loweredTarget.unresolved) unresolved.add(name);
@@ -211,8 +217,35 @@ export function compileFunctionNode(
   return { module, ir: target.ir, name: target.name, unresolved };
 }
 
-/** 编译单个受限函数。遇到不支持语法时抛错（由上层决定回退策略）。 */
-export function compile(
+/** 把一组目标函数树降级并合并为寄存器模块。 */
+export function compileRegisterFunctionNodes(
+  fns: readonly FunctionLikeNode[],
+  strictContext = false,
+  globalCode = false,
+  hostBindings?: ReadonlySet<string>,
+): CompileGroupResult {
+  return compileFunctionNodes(fns, strictContext, globalCode, hostBindings);
+}
+
+/** 编译单个函数节点及其嵌套闭包为寄存器模块。 */
+export function compileRegisterFunctionNode(
+  fn: FunctionLikeNode,
+  _functionId = 0,
+  strictContext = false,
+  globalCode = false,
+  hostBindings?: ReadonlySet<string>,
+): CompileResult {
+  return compileFunctionNode(
+    fn,
+    _functionId,
+    strictContext,
+    globalCode,
+    hostBindings,
+  );
+}
+
+/** 编译单个受限函数为寄存器模块。 */
+export function compileRegister(
   source: string,
   options: CompileOptions = {},
 ): CompileResult {
@@ -221,14 +254,11 @@ export function compile(
     ecmaVersion: options.ecmaVersion ?? "latest",
     preserveComments: true,
   };
-
   const { ast } = new AcornParserAdapter().parse(source, parseOptions);
   const functions = collectFunctions(ast);
-
   const target = options.functionName
     ? functions.find((fn) => functionName(fn) === options.functionName)
     : functions[0];
-
   if (!target) {
     throw new Error(
       options.functionName
@@ -236,7 +266,6 @@ export function compile(
         : "源码中没有可编译的函数",
     );
   }
-
   return compileFunctionNode(
     target,
     0,
@@ -244,4 +273,12 @@ export function compile(
     false,
     options.hostBindings,
   );
+}
+
+/** 默认编译入口：单个受限函数编译为寄存器模块。 */
+export function compile(
+  source: string,
+  options: CompileOptions = {},
+): CompileResult {
+  return compileRegister(source, options);
 }

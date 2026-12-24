@@ -33,7 +33,7 @@ byteveil build src.js --function checksum
 | `--format <format>` | `module`       | `module` (inserts a runtime import) or `iife` (`createRuntime` is a free variable) |
 | `--function <name>` | all candidates | Virtualize only the named function                                                 |
 | `--module-body`     | off            | Keep `import` / `export` and virtualize the rest of the module body as a whole     |
-| `--seed <n>`        | unset          | Seed for a reproducible physical opcode mapping                                    |
+| `--seed <n>`        | unset          | Seed for constant-pool string masking and shuffling; same seed is reproducible     |
 
 Default output is `module` format, which inserts `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve. If using `--format iife`, the output does not embed the runtime; `createRuntime` is a free variable in the product and must be provided globally.
 
@@ -41,7 +41,7 @@ Multiple targets in one file are always aggregated into one runtime and bytecode
 
 ## byteveil inspect
 
-Compile the source to bytecode first, then print the disassembly: logical opcodes, constant pools, function tables and jump targets. The underlying disassembler is exported by `@byteveil/core` as `disassemble` and usable programmatically.
+Compile the source to bytecode first, then print the register module dump: constant pool, function tables and code bytes. The underlying disassembler is exported by `@byteveil/core` as `disassembleRegModule` and usable programmatically.
 
 ```bash
 byteveil inspect output.js

@@ -129,6 +129,9 @@ export abstract class BuilderBase {
         inherited === undefined
           ? undefined
           : (this.handlerKinds.get(inherited) ?? "catch"),
+      // 完成信号（生成器 return）要沿块边界继续寻找 finally 清理处理器，
+      // 因此受保护区域内新建的块继承当前 finallyHandler。
+      finallyHandler: this.current?.finallyHandler,
     };
     this.blocks.push(block);
     return block;
@@ -155,6 +158,17 @@ export abstract class BuilderBase {
       const protectedBlock = this.newBlock();
       this.terminate({ op: "jump", target: protectedBlock.id });
       this.start(protectedBlock.id);
+    }
+    // 内层 try 覆盖当前块的异常处理器时，若外层处理器是 finally 清理块，
+    // 必须保留为 finallyHandler：普通异常仍走内层 catch，完成信号则跳过
+    // catch 直达外层 finally。
+    const previous = this.current.handler;
+    if (
+      previous !== undefined &&
+      this.current.finallyHandler === undefined &&
+      (this.handlerKinds.get(previous) ?? "catch") === "finally"
+    ) {
+      this.current.finallyHandler = previous;
     }
     this.setHandler(this.current, handlerId);
   }
@@ -249,6 +263,12 @@ export abstract class BuilderBase {
       this.emit({ op: "set-global-var", name: globalName });
       return;
     }
+    // 全局代码模式的绑定在嵌套函数中通过全局词法通道读写，
+    // 不经由 upvalue 环境（顶层 env 无父），避免 depth 越界。
+    if (globalName !== undefined && depth > 0) {
+      this.emit({ op: "set-global-var", name: globalName });
+      return;
+    }
     if (depth === 0) this.emit({ op: "store-local", binding });
     else this.emit({ op: "store-up", depth, binding });
     if (globalName !== undefined) {
@@ -297,7 +317,12 @@ export abstract class BuilderBase {
       this.inlineFinally(f.thunk);
       if (this.isClosed(this.current.id)) return;
     }
-    if (!this.isClosed(this.current.id)) this.terminate({ op: "jump", target });
+    if (!this.isClosed(this.current.id)) {
+      // break / continue 退出 using 作用域时，释放阶段积累的异常必须在跳转前抛出。
+      this.emit({ op: "check-dispose-error" });
+      if (!this.isClosed(this.current.id))
+        this.terminate({ op: "jump", target });
+    }
   }
 
   /** 内联执行 finally 体（其中 return 覆盖未决完成，throw 允许）。 */

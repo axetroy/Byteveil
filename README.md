@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh.md)
 
-> JavaScript bytecode virtualization / obfuscation engine. Compiles a restricted JS function subset into custom bytecode and embeds a stack-based VM Runtime, so protected logic runs in self-contained `.js` files. Goal: **raise the cost of static analysis**, not provide cryptographic confidentiality.
+> JavaScript bytecode virtualization / obfuscation engine. Compiles a restricted JS function subset into custom bytecode and embeds a register-based VM Runtime, so protected logic runs in self-contained `.js` files. Goal: **raise the cost of static analysis**, not provide cryptographic confidentiality.
 
 ## 🎯 Why Byteveil?
 

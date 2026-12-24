@@ -64,6 +64,11 @@ function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target],
         uses: [instruction.target, instruction.base, instruction.index],
       };
+    case "accum-local-prop-const":
+      return {
+        defs: [instruction.target],
+        uses: [instruction.target, instruction.base],
+      };
     case "accum-local-mul":
       return {
         defs: [instruction.target],
@@ -315,6 +320,12 @@ function rewriteInstruction(
         target: remap(instruction.target),
         base: remap(instruction.base),
         index: remap(instruction.index),
+      };
+    case "accum-local-prop-const":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        base: remap(instruction.base),
       };
     case "accum-local-mul":
       return {

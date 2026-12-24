@@ -42,17 +42,16 @@ import {
 import { mangleModuleBindings } from "./obfuscate/mangle.js";
 import { reserveName } from "./obfuscate/naming.js";
 import { rewriteModuleBody } from "./obfuscate/module-body.js";
-import { serialize } from "./bytecode/serializer.js";
-import { decode } from "./bytecode/decoder.js";
-import type { BytecodeModule } from "./bytecode/container.js";
+import { encodeRegModuleBinary, decodeRegModuleBinary } from "./vm/codec.js";
+import { ROP } from "./vm/isa.js";
+import type { RegModule } from "./vm/module.js";
 import {
-  collectUsedOpcodes,
-  permuteConstantPool,
-} from "./bytecode/transform.js";
-import { OP } from "./bytecode/isa.js";
+  collectUsedRegOpcodes,
+  permuteRegConstantPool,
+} from "./vm/transform.js";
 import {
-  compileFunctionNode,
-  compileFunctionNodes,
+  compileRegisterFunctionNode,
+  compileRegisterFunctionNodes,
   functionName,
   hasUseStrictDirective,
 } from "./compile.js";
@@ -118,7 +117,7 @@ export interface ObfuscateOptions {
    */
   format?: OutputFormat;
   /**
-   * 混淆种子：决定 opcode 物理编号与常量池置换，同一种子可复现同一份字节码。
+   * 混淆种子：决定常量池字符串字节掩码与常量池置换，同一种子可复现同一份字节码。
    * 省略时等价于 `0`。
    * @default undefined（等价于 0）
    */
@@ -151,8 +150,9 @@ export interface ObfuscateOptions {
    */
   runtime?: RuntimeOutput;
   /**
-   * 直接提供已序列化字节码，跳过源码编译（编程式场景）。
-   * 提供后只处理一个函数，`@virtualize` 选择逻辑不再适用；构建插件不使用。
+   * 直接提供已序列化的寄存器模块字节码（BVRG 容器），跳过源码编译
+   * （编程式场景）。提供后只处理一个函数，`@virtualize` 选择逻辑不再适用；
+   * 构建插件不使用。
    * @default undefined
    */
   bytecode?: Uint8Array;
@@ -286,17 +286,22 @@ function buildTarget(
 ): TargetBuild {
   const name = functionName(target);
   let bytes: Uint8Array;
-  let module: BytecodeModule;
+  let used: Set<number>;
+  let usesImportMeta = false;
+  let usesImportFn = false;
   let strict = false;
   // 外部字节码不经过分析器，拿不到未解析名；此时退回只桥接 import。
   let unresolved = new Set<string>();
 
   if (options.bytecode) {
-    // 外部字节码（插件 / 编程式）：直接使用，不再编译。
+    // 外部字节码（插件 / 编程式）：直接使用寄存器容器，不再编译。
     bytes = options.bytecode;
-    module = decode(bytes);
+    const module = decodeRegModuleBinary(bytes);
+    used = collectUsedRegOpcodes(module);
+    usesImportMeta = used.has(ROP.LOAD_IMPORT_META);
+    usesImportFn = used.has(ROP.DYNAMIC_IMPORT);
   } else {
-    const compiled = compileFunctionNode(
+    const compiled = compileRegisterFunctionNode(
       target,
       0,
       hasUseStrictDirective(ast),
@@ -305,13 +310,13 @@ function buildTarget(
       // 这里只能用声明名，不能用命名避让集合：全局引用仍然可删。
       hostNames,
     );
-    module = compiled.module;
     strict = compiled.ir.strict;
     unresolved = new Set(compiled.unresolved);
-    bytes = serializeModule(module, options);
+    bytes = serializeRegModule(compiled.module, options);
+    used = collectUsedRegOpcodes(compiled.module);
+    usesImportMeta = used.has(ROP.LOAD_IMPORT_META);
+    usesImportFn = used.has(ROP.DYNAMIC_IMPORT);
   }
-
-  const used = collectUsedOpcodes(module);
   // 生成运行时变量名时避开源码中已有的顶层标识符，防止污染用户代码。
   let runtimeVar: string;
   let nextIdx = index;
@@ -332,8 +337,8 @@ function buildTarget(
     target,
     edit: { start: target.start, end: target.end, replacement: wrapper },
     instance: { runtimeVar, bytes },
-    usesImportMeta: used.has(OP.LOAD_IMPORT_META),
-    usesImportFn: used.has(OP.DYNAMIC_IMPORT),
+    usesImportMeta,
+    usesImportFn,
     unresolved,
     opcodes: used,
   };
@@ -404,22 +409,20 @@ function collectTargetBindingNames(
   return { names, analysis };
 }
 
-/** 把整份载荷压成一次序列化所需的字节（含常量池置换与种子下发）。 */
-function serializeModule(
-  module: BytecodeModule,
+/** 把整份寄存器载荷压成一次序列化所需的字节（含常量池置换与种子下发）。 */
+function serializeRegModule(
+  module: RegModule,
   options: ObfuscateOptions,
 ): Uint8Array {
   let prepared = module;
   const seed = resolveSeed(options);
-  const obfuscation = options.obfuscation;
-  // 一旦启用 obfuscation 选项，常量池字符串即按 seed 异或编码，使产物中
-  // 不再出现明文变量名、字符串字面量与函数名；seed 也用于 opcode 随机化
-  // 与常量池置换，三者共享同一份种子，容器头部已下发，无需额外字节。
-  if (obfuscation?.constantPoolShuffle) {
-    prepared = permuteConstantPool(prepared, seed);
+  if (options.obfuscation?.constantPoolShuffle) {
+    prepared = permuteRegConstantPool(prepared, seed);
   }
-  prepared = { ...prepared, seed };
-  return serialize(prepared, { compression: options.compression === true });
+  return encodeRegModuleBinary(prepared, {
+    seed,
+    compression: options.compression === true,
+  });
 }
 
 /**
@@ -435,14 +438,14 @@ function buildAggregate(
   usedNames: Set<string>,
   hostNames: ReadonlySet<string>,
 ): TargetBuild[] {
-  const compiled = compileFunctionNodes(
+  const compiled = compileRegisterFunctionNodes(
     targets,
     hasUseStrictDirective(ast),
     options.globalCode === true,
     hostNames,
   );
-  const bytes = serializeModule(compiled.module, options);
-  const used = collectUsedOpcodes(compiled.module);
+  const bytes = serializeRegModule(compiled.module, options);
+  const used = collectUsedRegOpcodes(compiled.module);
   const unresolved = compiled.unresolved;
 
   let runtimeVar = "__byteveil";
@@ -467,8 +470,8 @@ function buildAggregate(
       target,
       edit: { start: target.start, end: target.end, replacement: wrapper },
       instance,
-      usesImportMeta: used.has(OP.LOAD_IMPORT_META),
-      usesImportFn: used.has(OP.DYNAMIC_IMPORT),
+      usesImportMeta: used.has(ROP.LOAD_IMPORT_META),
+      usesImportFn: used.has(ROP.DYNAMIC_IMPORT),
       unresolved,
       opcodes: used,
     };

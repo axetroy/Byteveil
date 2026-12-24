@@ -455,6 +455,35 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local2 target base; get-property-const key; binary op; store-local target`
+      // → `accum-local-prop-const target base key op`
+      //
+      // `s += obj.x` 的固定形状：属性读取 + 算术 + 回写，原本 4 条指令
+      // （LOAD_LOCAL_PAIR 5B + GET_PROPERTY_CONST 3B + BINARY 1B +
+      // STORE_LOCAL 3B）合成一条 7B 指令，少三次分发且中间值不入栈。
+      // 运行时顺序与展开一致：读 target 与 base 槽（TDZ）→ 属性读取（含
+      // null 检查 / 私有成员校验 / getter）→ 计算（可能触发 valueOf）→
+      // target 的 constant / fnNameBinding / tdz 检查 → 写回。
+      if (
+        current.op === "load-local2" &&
+        next?.op === "get-property-const" &&
+        third?.op === "binary" &&
+        FUSABLE.has(third.operator) &&
+        fourth?.op === "store-local" &&
+        fourth.binding === current.first
+      ) {
+        output.push({
+          op: "accum-local-prop-const",
+          target: current.first,
+          base: current.second,
+          key: next.key,
+          operator: third.operator as ArithAccumOperator,
+        });
+        i += 3;
+        changed = true;
+        continue;
+      }
+
       // `load-local obj; get-property-const key; load-local source; binary +;
       // store-local obj` → `accum-prop-local-local obj key source`
       //

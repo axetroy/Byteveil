@@ -176,7 +176,7 @@ describe("byteveil CLI", () => {
 
     const { stdout } = await runCli(["inspect", file]);
 
-    expect(stdout).toContain("Byteveil 字节码");
+    expect(stdout).toContain("func #0");
     expect(stdout).toContain("add");
   });
 
@@ -186,7 +186,7 @@ describe("byteveil CLI", () => {
 
     const { stdout } = await runCli(["inspect", file]);
 
-    expect(stdout).toContain("Byteveil 字节码");
+    expect(stdout).toContain("func #0");
     expect(stdout).toContain("legacy");
   });
 

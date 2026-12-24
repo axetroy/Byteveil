@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, createRuntime, serialize } from "@byteveil/core";
-import { collectUninitializedReads } from "@byteveil/core/advanced";
+import { compile, createRuntime } from "@byteveil/core";
+import {
+  collectUninitializedReads,
+  encodeRegModuleBinary,
+} from "@byteveil/core/advanced";
 
 import { expectVM } from "./helpers.js";
 
@@ -22,7 +25,7 @@ describe("IR 初始化诊断与派生构造器字段时序", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(createRuntime(serialize(module))).toBeDefined();
+    expect(createRuntime(encodeRegModuleBinary(module))).toBeDefined();
     expect(typeof collectUninitializedReads).toBe("function");
   });
 });

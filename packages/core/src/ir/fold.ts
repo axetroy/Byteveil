@@ -12,7 +12,7 @@
  *   BigInt 与 Number 混用会抛错，这里保留运行时语义。
  */
 
-import type { Constant } from "../bytecode/container.js";
+import type { Constant } from "./constants.js";
 import type { BinaryOperator } from "./nodes.js";
 
 /** 可作为运行时原生运算直接折叠的二元运算符。 */

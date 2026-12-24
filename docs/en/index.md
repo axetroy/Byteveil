@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Byteveil
   text: JavaScript bytecode virtualization
-  tagline: Compile a constrained subset of JavaScript into custom bytecode and run it in a self-contained stack VM to raise the cost of static analysis.
+  tagline: Compile a constrained subset of JavaScript into custom bytecode and run it in a self-contained register VM to raise the cost of static analysis.
   image:
     src: /logo.svg
     alt: Byteveil
@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Bytecode virtualization
-    details: Constrained function → scope analysis → stack IR → bytecode, interpreted at runtime instead of identifier renaming.
+    details: Constrained function → scope analysis → IR → register bytecode, interpreted at runtime instead of identifier renaming.
     icon: ⚙️
     link: /en/guide/architecture
   - title: Self-contained output
@@ -33,15 +33,15 @@ features:
     icon: 🛡️
     link: /en/guide/supported-syntax
   - title: Reproducible obfuscation
-    details: Seeded opcode randomization, constant-pool shuffling, instruction fusion and runtime feature trimming.
+    details: Seeded string masking, constant-pool shuffling, instruction fusion and optional compression; the same seed stays reproducible.
     icon: 🎲
     link: /en/guide/cli
   - title: Build integrations
-    details: Vite / Rollup / Webpack plugins virtualize at build time and inject only the runtime features that are needed.
+    details: Vite / Rollup / Webpack plugins virtualize at build time and inject the runtime import.
     icon: 🔌
     link: /en/guide/plugin
   - title: Observable
-    details: Disassembly, diagnostics and runtime feature reporting; development builds keep diagnostics, release builds trim them.
+    details: Disassembly, diagnostics and opcode usage reporting; development builds keep diagnostics, release builds trim them.
     icon: 🔍
     link: /en/guide/cli
 ---
@@ -74,9 +74,9 @@ function checksum(input) {
 
 ## Compilation Pipeline
 
-Source code is parsed, analyzed, converted to IR, serialized as bytecode, and embedded with a stack-based VM runtime.
+Source code is parsed, analyzed, converted to IR, serialized as bytecode, and embedded with a register-based VM runtime.
 
-`Acorn Parse` ▶ `Scope / Binding Analysis` ▶ `Intermediate Representation` ▶ `Bytecode Serialization` ▶ `Stack-based VM Runtime`
+`Acorn Parse` ▶ `Scope / Binding Analysis` ▶ `Intermediate Representation` ▶ `Bytecode Serialization` ▶ `Register VM Runtime`
 
 ## Quick Start
 

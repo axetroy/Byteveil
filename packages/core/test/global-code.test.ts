@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { AcornParserAdapter, compileFunctionNode } from "@byteveil/core";
-import { executeFunction } from "@byteveil/core/advanced";
+import { AcornParserAdapter } from "@byteveil/core";
+import {
+  compileRegisterFunctionNode,
+  executeFunction,
+} from "@byteveil/core/advanced";
 
 import { native, runVM } from "./helpers.js";
 
@@ -12,7 +15,7 @@ function runGlobalCode(source: string, globalObject: object): unknown {
     ecmaVersion: "latest",
   });
   const fn = ast.body[0] as never;
-  const { module } = compileFunctionNode(fn, 0, false, true);
+  const { module } = compileRegisterFunctionNode(fn, 0, false, true);
   return executeFunction(module, 0, {
     args: [],
     thisValue: globalObject,

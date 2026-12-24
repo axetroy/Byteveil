@@ -48,4 +48,4 @@ const { code } = obfuscate(source, {
 
 - [根 README](../../README.zh.md)：快速开始与构建脚本示例
 - [@byteveil/core](../core/)：编译器核心与公共 API 细节
-- [架构设计](../../DESIGN.md)：产物格式与 Runtime 裁剪
+- [架构设计](../../DESIGN.md)：产物格式与运行时接入方式

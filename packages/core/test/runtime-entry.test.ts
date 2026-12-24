@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, serialize } from "@byteveil/core";
+import { compile } from "@byteveil/core";
+import { encodeRegModuleBinary } from "@byteveil/core/advanced";
 
 import { createRuntime } from "../src/runtime-entry.js";
 
@@ -11,7 +12,7 @@ describe("@byteveil/core/runtime 入口", () => {
   it("再导出 createRuntime 且能执行编译产物", () => {
     expect(typeof createRuntime).toBe("function");
 
-    const bytes = serialize(
+    const bytes = encodeRegModuleBinary(
       compile("function f(a, b) { return a + b; }", {
         functionName: "f",
         sourceType: "script",

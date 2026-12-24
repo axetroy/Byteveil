@@ -9,7 +9,7 @@ The playground below runs `byteveil` locally in your browser: edit JavaScript, g
 ## Notes
 
 - **Input**: functions annotated with `// @virtualize` are virtualized. Edit the code and run again.
-- **Seed**: controls opcode randomization; the same seed produces the same output.
+- **Seed**: controls constant-pool string masking and shuffling; the same seed produces the same output.
 - **Function name**: when empty, `@virtualize` directives select targets; when set, only the named function is virtualized.
 - **Virtualize entire module**: ignores function-name and directive selection, keeps `import` / `export`, and compiles the rest of the module body into the VM as one function; source type and output format are fixed to `module`.
 - **Source type / output format**: `module` / `script` selects the parse mode; `iife` output runs in an isolated function while `module` output runs as a Blob module, so code with `import` / `export` still executes (bare module imports remain subject to browser resolution).
@@ -26,11 +26,11 @@ The output area provides the following sub-tabs for deeper inspection of virtual
 - **IR (intermediate representation)**: disassembled IR text from the compiler, for instruction-level logic inspection.
 - **Call stack**: VM call stack frames recorded at runtime, showing function names, arguments, return values, and nesting levels. Useful for debugging recursion and closures.
 - **Native vs VM**: runs the original source and virtualized product in parallel, comparing console output side by side to verify semantic equivalence.
-- **Bytecode**: hex dump of the serialized bytecode alongside logical disassembly, for inspecting physical opcodes and operands.
+- **Bytecode**: hex dump of the serialized bytecode alongside a register module dump, for inspecting container contents and function code.
 - **Size breakdown**: splits the product into "bytecode", "inline runtime" and "wrapper & source", measured in UTF-8 bytes. The runtime row is the segment actually embedded in the product (absent when not inlined), and its size comes from build-time statistics (raw / gzip); folding only affects the display, not the numbers.
 
 ::: warning Demo environment
-The playground uses the full runtime; compression and constant-pool shuffling are optional. For real projects, build through the CLI / API so the bundler can include only the runtime features you need.
+The playground uses the full runtime; compression and constant-pool shuffling are optional. For real projects, build through the CLI or API and choose runtime import, inline or a custom runtime module for your deployment.
 :::
 
 ## Run locally

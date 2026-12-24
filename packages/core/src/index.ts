@@ -1,8 +1,8 @@
 /**
  * Byteveil core — 稳定公共 API。
  *
- * 只放普通使用方需要的入口：解析适配器、诊断、编译、运行时、字节码容器与
- * 反汇编、产物拼装、`obfuscate()`。IR、字节码构建器、执行桥接等实现构件在
+ * 只放普通使用方需要的入口：解析适配器、诊断、编译、运行时、VM 字节码容器与
+ * 反汇编、产物拼装、`obfuscate()`。IR、VM 构建器、执行桥接等实现构件在
  * `@byteveil/core/advanced`，不承诺兼容。
  */
 
@@ -41,29 +41,27 @@ export type {
   FunctionCandidate,
 } from "./pipeline.js";
 
-// —— 字节码：指令集、容器、序列化与反汇编 ——
-export {
-  OP,
-  OPCODE_COUNT,
-  instructionSize,
-  isOpcode,
-  layoutLabel,
-  opcodeLayout,
-  opcodeName,
-} from "./bytecode/isa.js";
-export type { Opcode } from "./bytecode/isa.js";
+// —— VM：指令集、容器、编解码与反汇编 ——
+export { ROP, ROPCODE_COUNT, BIN_KIND } from "./vm/isa.js";
+export type { RegOpcode, BinKind } from "./vm/isa.js";
 
-export { FORMAT_VERSION, MAGIC, NO_NAME } from "./bytecode/container.js";
+export { NO_NAME } from "./ir/constants.js";
+export type { Constant } from "./ir/constants.js";
+
 export type {
-  BytecodeModule,
-  Constant,
-  FunctionEntry,
-} from "./bytecode/container.js";
-
-export { BytecodeReader, BytecodeFormatError } from "./bytecode/reader.js";
-export { serialize } from "./bytecode/serializer.js";
-export { decode, validateModule } from "./bytecode/decoder.js";
-export { disassemble } from "./bytecode/disassembler.js";
+  RegConstant,
+  RegExceptionEntry,
+  RegFunctionEntry,
+  RegModule,
+} from "./vm/module.js";
+export { serializeRegModule, decodeRegModule } from "./vm/module.js";
+export { regOpcodeName, disassembleRegModule } from "./vm/assembler.js";
+export { regInstructionSize, validateRegModule } from "./vm/transform.js";
+export {
+  REG_BINARY_VERSION,
+  decodeRegModuleBinary,
+  encodeRegModuleBinary,
+} from "./vm/codec.js";
 
 // —— 编译入口 ——
 export {

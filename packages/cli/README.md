@@ -48,4 +48,4 @@ The `byteveil` package contains no compilation logic itself; all compilation cap
 
 - [Root README](../../README.md): quick start and build script examples
 - [@byteveil/core](../core/): compiler core and public API details
-- [Architecture design](../../DESIGN.md): artifact formats and Runtime trimming
+- [Architecture design](../../DESIGN.md): artifact formats and runtime delivery

@@ -21,8 +21,8 @@ describe("arguments 对象", () => {
   });
 
   it("实参跨过 4 个的边界（字面量取值与回退取值两条路径）", () => {
-    // stTakeTop 对 ≤4 个实参用数组字面量、>4 用零原型数组，两条路径的
-    // array-like 语义必须一致：长度、下标、超形参的额外实参都不能丢。
+    // 小实参与大实参两条路径的 array-like 语义必须一致：长度、下标、
+    // 超形参的额外实参都不能丢。
     const src = `function f(a) {
       return arguments.length + ":" + arguments[2] + ":" + arguments[4];
     }`;

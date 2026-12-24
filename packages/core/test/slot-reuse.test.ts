@@ -7,9 +7,9 @@ import { native, runVM } from "./helpers.js";
 /**
  * 临时槽位复用。
  *
- * IR 构建期的临时绑定按分配顺序独占槽位，函数体稍大就会越过 256，触发字节码
- * 位宽从 1 字节升到 2 字节。槽位复用按活跃性把互不冲突的临时值折叠到同一槽位，
- * 这里既验证语义不变，也验证槽位数确实不再随语句数线性增长。
+ * IR 构建期的临时绑定按分配顺序独占槽位，函数体稍大就会越过寄存器模块的 u16
+ * 槽位上限。槽位复用按活跃性把互不冲突的临时值折叠到同一槽位，这里既验证语义
+ * 不变，也验证槽位数确实不再随语句数线性增长。
  */
 
 /** 生成 n 条 `const t{i} = [...a, b]` 语句：每条都分配多个临时槽。 */
@@ -26,14 +26,13 @@ describe("临时槽位复用", () => {
     const small = compile(spreadHeavy(10)).module.functions[0]!;
     const large = compile(spreadHeavy(120)).module.functions[0]!;
     // 每条语句引入多个临时槽，复用后同时活跃的临时值只有个位数。
-    expect(large.localCount - small.localCount).toBeLessThan(120);
-    expect(large.localCount).toBeLessThan(160);
+    expect(large.slotCount - small.slotCount).toBeLessThan(120);
+    expect(large.slotCount).toBeLessThan(160);
   });
 
-  it("展开密集的函数仍保持 1 字节操作数宽度", () => {
+  it("展开密集的函数槽位数仍远低于 u16 上限", () => {
     const { module } = compile(spreadHeavy(120));
-    expect(module.functions[0]!.localCount).toBeLessThan(256);
-    expect(module.operandWidth).toBe(1);
+    expect(module.functions[0]!.slotCount).toBeLessThan(256);
   });
 
   it("展开密集函数的求值结果与原生一致", () => {

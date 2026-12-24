@@ -11,7 +11,7 @@ The core compiler pipeline and public API of Byteveil: parser adapter → scope 
 - **Programmatic builds**: call `obfuscate()` in a Node script to compile a restricted JS function into a bytecode artifact.
 - **Function discovery**: `findVirtualizationCandidates()` scans source code for functions that can be virtualized.
 - **Eligibility analysis**: determine at compile time whether the target syntax is supported by the VM. Unsupported syntax is rejected or falls back to native code.
-- **Bytecode artifacts**: emit self-contained `.js` files with a fixed or on-demand trimmed VM Runtime embedded.
+- **Bytecode artifacts**: emit `.js` files with a self-contained inline runtime or an imported `byteveil/runtime` module, and optional base64 payload compression.
 
 ## Installation
 

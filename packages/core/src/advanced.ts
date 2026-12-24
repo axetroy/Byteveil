@@ -2,7 +2,7 @@
  * 进阶入口：编译器各层的构件，供测试、工具与自己搭流水线的使用方。
  *
  * 主入口（`byteveil` / `@byteveil/core`）只保留稳定 API：混淆、编译、运行时、
- * 诊断、字节码容器与反汇编。IR、字节码构建器、执行桥接这些实现细节放在这里，
+ * 诊断、VM 字节码容器与反汇编。IR、VM 构建器、执行桥接这些实现细节放在这里，
  * 升级时可以改动，不承诺兼容。导入写法：`@byteveil/core/advanced`。
  */
 
@@ -42,6 +42,8 @@ export { IRBuilder } from "./ir/builder.js";
 export { fuseConstantBinary } from "./ir/optimizer.js";
 export { verifyFunctionIR, collectUninitializedReads } from "./ir/verifier.js";
 export type { UninitializedRead } from "./ir/verifier.js";
+export { NO_NAME } from "./ir/constants.js";
+export type { Constant } from "./ir/constants.js";
 export type {
   BasicBlock,
   BinaryOperator,
@@ -51,24 +53,29 @@ export type {
   Terminator,
   UnaryOperator,
 } from "./ir/nodes.js";
-export { compileIR, compileFunctionIRs } from "./bytecode/compiler.js";
 export { relocateFunctionGroups } from "./ir/relocate.js";
 export type { RelocationResult } from "./ir/relocate.js";
 
-// —— 后端：字节码构建、Opcode 映射与补丁 ——
-export { BytecodeBuilder } from "./bytecode/builder.js";
-export type { BeginFunctionOptions } from "./bytecode/builder.js";
-export { createOpcodeMap } from "./bytecode/opcode-map.js";
-export type { OpcodeMap } from "./bytecode/opcode-map.js";
+// —— 编译入口与执行桥接 ——
 export {
-  permuteConstantPool,
-  collectUsedOpcodes,
-} from "./bytecode/transform.js";
+  compile,
+  compileFunctionNode,
+  compileFunctionNodes,
+  compileRegister,
+  compileRegisterFunctionNode,
+  compileRegisterFunctionNodes,
+  functionName,
+} from "./compile.js";
+export type {
+  CompileGroupResult,
+  CompileOptions,
+  CompileRegisterGroupResult,
+  CompileRegisterResult,
+  CompiledTarget,
+  CompileResult,
+} from "./compile.js";
 export { applyEdits } from "./backend/output/source-patcher.js";
 export type { SourceEdit } from "./backend/output/source-patcher.js";
-
-// —— 执行桥接：把编译结果直接跑在 VM 上 ——
-export type { Cell, EnvironmentRecord } from "./runtime/frame.js";
 export {
   createExecutor,
   execute,
@@ -77,8 +84,56 @@ export {
   makeVMFunction,
 } from "./backend/execute.js";
 export type {
+  ExecutableModule,
   ExecuteOptions,
   Executor,
   ImportFn,
   VMFunctionHandle,
 } from "./backend/execute.js";
+
+// —— 寄存器式 VM：编译、编码、反汇编与执行链路 ——
+export {
+  BIN_KIND,
+  ROP,
+  ROPCODE_COUNT,
+  FeedbackVector,
+  RegAssembler,
+  createFeedbackVector,
+  RegisterUnsupportedError,
+  REG_BINARY_VERSION,
+  REG_OPERAND_BYTES,
+  compileRegisterIR,
+  compileRegisterIRs,
+  collectUsedRegOpcodes,
+  permuteRegConstantPool,
+  decodeRegModule,
+  decodeRegModuleBinary,
+  disassembleRegModule,
+  encodeRegModuleBinary,
+  executeRegModule,
+  getModuleFeedbackVector,
+  resetModuleFeedbackVector,
+  regInstructionSize,
+  regOpcodeName,
+  serializeRegModule,
+  validateRegModule,
+} from "./vm/index.js";
+export type {
+  BinKind,
+  BinarySiteFeedback,
+  BinarySiteState,
+  CallSiteCacheEntry,
+  CallSiteFeedback,
+  CallSiteState,
+  CallTargetKind,
+  ExecuteRegOptions,
+  FeedbackStats,
+  PropertyReadCacheEntry,
+  PropertySiteFeedback,
+  PropertyWriteCacheEntry,
+  RegExceptionEntry,
+  RegConstant,
+  RegFunctionEntry,
+  RegModule,
+  RegOpcode,
+} from "./vm/index.js";

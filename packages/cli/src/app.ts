@@ -5,14 +5,13 @@ import { Command } from "commander";
 
 import {
   ByteveilError,
-  compile,
-  disassemble,
   findVirtualizationCandidates,
   formatDiagnostics,
   obfuscate,
   type CandidateReport,
   type SourceType,
 } from "@byteveil/core";
+import { compileRegister, disassembleRegModule } from "@byteveil/core/advanced";
 
 // 版本号以包自己的 package.json 为准：core 里的常量曾停在 0.1.0，与发布版本脱节。
 const { version } = createRequire(import.meta.url)("../package.json") as {
@@ -58,7 +57,10 @@ export function createProgram(): Command {
     )
     .option("--function <name>", "指定要虚拟化的函数名")
     .option("--module-body", "虚拟化整个模块体（保留 import/export）")
-    .option("--seed <n>", "随机种子（相同种子产生可复现的物理 Opcode 映射）")
+    .option(
+      "--seed <n>",
+      "种子（决定常量池字符串掩码与常量池置换，同一种子产物可复现）",
+    )
     .description("将受限函数编译为自包含的虚拟化 JS 文件")
     .action(
       async (
@@ -106,9 +108,9 @@ export function createProgram(): Command {
     .action(async (file: string, opts: { function?: string }) => {
       const source = await readFile(file, "utf8");
       const { module } = withSourceType(source, (sourceType) =>
-        compile(source, { sourceType, functionName: opts.function }),
+        compileRegister(source, { sourceType, functionName: opts.function }),
       );
-      process.stdout.write(`${disassemble(module)}\n`);
+      process.stdout.write(`${disassembleRegModule(module)}\n`);
     });
 
   return program;

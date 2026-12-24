@@ -8,7 +8,12 @@ import {
   watch,
 } from "vue";
 import { useData } from "vitepress";
-import { compile, decode, disassemble, rewriteModuleBody } from "byteveil";
+import {
+  compile,
+  decodeRegModuleBinary,
+  disassembleRegModule,
+  rewriteModuleBody,
+} from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
 import inlineRuntimeSource from "./runtime-inline.js?raw";
@@ -706,7 +711,7 @@ async function compileIr(): Promise<void> {
       sourceType: parseType,
       functionName: targetName,
     });
-    const dis = disassemble(module);
+    const dis = disassembleRegModule(module);
     irText.value = dis;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -995,8 +1000,8 @@ async function generateBytecodeDisplay() {
 
     // 尝试从字节码反汇编（部分产物可能无法解析）
     try {
-      const module = decode(bytes);
-      bytecodeDisasm.value = disassemble(module);
+      const module = decodeRegModuleBinary(bytes);
+      bytecodeDisasm.value = disassembleRegModule(module);
     } catch {
       bytecodeDisasm.value = "";
     }

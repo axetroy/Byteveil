@@ -116,7 +116,7 @@ The plugin always injects the complete `byteveil/runtime`: the core interpreter 
 | `sourceType`                      | `"module"`                      | Parse sources as ES modules                                                                            |
 | `ecmaVersion`                     | `"latest"`                      | Follow the highest version supported by the bundled acorn                                              |
 | `fallback`                        | `"error"`                       | Fail the build when an annotated function cannot compile; `"native"` keeps the original implementation |
-| `seed`                            | `undefined` (equivalent to `0`) | Drives opcode numbering and constant-pool shuffling; the same seed yields stable output                |
+| `seed`                            | `undefined` (equivalent to `0`) | Seed for constant-pool string masking and shuffling; same seed yields stable output                    |
 | `compression`                     | `false`                         | LZSS-compress the payload, only when it actually gets smaller                                          |
 | `functionName`                    | `undefined`                     | Only process functions with that name; takes precedence over `@virtualize`                             |
 | `moduleBody`                      | `false`                         | Force whole-module virtualization; matched files or file directives already use whole-module mode      |

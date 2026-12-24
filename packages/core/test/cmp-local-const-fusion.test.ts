@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, decode, disassemble, serialize } from "@byteveil/core";
-import { execute } from "@byteveil/core/advanced";
-
+import {
+  compile,
+  decodeRegModuleBinary,
+  encodeRegModuleBinary,
+  ROP,
+} from "@byteveil/core";
 import { expectVMThrows, expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `CMP_LESS_THAN_LOCAL_CONST` / `CMP_LESS_EQUAL_LOCAL_CONST`：
- * 槽位与常量比较 + 「为假则跳转」。
+ * 槽位与常量比较 + 「为假则跳转」融合（`cmp-local-const`）。
  *
- * `if (n <= 1)` 原本是
- * `LOAD_LOCAL a; PUSH_CONST k; LESS_EQUAL; JUMP_IF_FALSE_SHORT`（四次分发），
- * 优化器把「读槽 + 压常量 + 比较」与条件跳转融进一条指令。
+ * `if (n <= 1)` 原本是 `load-local; push-const; binary; branch`，优化器把
+ * 「读槽 + 常量 + 比较」与条件跳转融进一个 IR 节点，降级为 `CMP_BRANCH`。
  *
  * 这里守住四件事：该融合的融合（`<` / `<=`）、比较结果被使用或顺序颠倒时不融合、
  * 语义与抛错时机不变（读槽 TDZ 检查在前，比较可能调用用户代码，然后才跳转）、
- * 短跳越界升格为长跳转后仍正确。
+ * 目标函数体较大时仍正确跳转。
  */
 
 function ops(source: string): string[] {
@@ -139,33 +140,30 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
     );
   });
 
-  it("短跳越界时升格为长跳转并保持语义", () => {
-    // 条件体足够长，使假分支跳转超过 i8 范围；builder 应把 opcode 升格为
-    // 不带 _SHORT 的绝对跳转形态。
+  it("大函数体中的比较分支使用绝对跳转并保持语义", () => {
     const body = Array.from({ length: 48 }, (_, i) => `s += ${i};`).join(" ");
     const source = `function f(n) { let s = 0; if (n <= 1) { ${body} } return s; }`;
     const { module } = compile(source, {
       functionName: "f",
       sourceType: "script",
     });
-    const dis = disassemble(module);
-    expect(dis).toContain("CMP_LESS_EQUAL_LOCAL_CONST ");
-    expect(dis).not.toContain("CMP_LESS_EQUAL_LOCAL_CONST_SHORT");
+    expect(Array.from(module.functions[0]!.code)).toContain(ROP.CMP_BRANCH);
     expectVMMatchesNative(source, "f", [0]);
     expectVMMatchesNative(source, "f", [2]);
   });
 
-  it("序列化、解码后仍可执行（紧凑单字节编码）", () => {
-    const { module } = compile(
-      `function f(n) { if (n <= 1) return -1; let s = 0; for (let i = 0; i < n; i++) { if (i < 5) s += 1; else s += 2; } return s; }`,
-      { functionName: "f", sourceType: "script" },
+  it("容器序列化、解码后仍可往返", () => {
+    const source =
+      "function f(n) { if (n <= 1) return -1; let s = 0; for (let i = 0; i < n; i++) { if (i < 5) s += 1; else s += 2; } return s; }";
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(decodeRegModuleBinary(encodeRegModuleBinary(module))).toEqual(
+      module,
     );
-    const decoded = decode(serialize(module));
-    expect(decoded.opcodeWidth).toBe(1);
     for (const n of [0, 1, 2, 7]) {
-      expect(execute(decoded, { args: [n] })).toBe(
-        execute(module, { args: [n] }),
-      );
+      expectVMMatchesNative(source, "f", [n]);
     }
   });
 });

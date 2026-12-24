@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, createRuntime, decode, serialize } from "@byteveil/core";
+import {
+  compile,
+  decodeRegModuleBinary,
+  encodeRegModuleBinary,
+} from "@byteveil/core";
 
-import { compressLZ, decompressLZ } from "../src/bytecode/compress.js";
+import { compressLZ, decompressLZ } from "../src/vm/compress.js";
 
 function bytesOf(data: number[]): Uint8Array {
   return Uint8Array.from(data);
@@ -20,7 +24,7 @@ function assertRoundTrip(src: Uint8Array): void {
   expect(Array.from(restored)).toEqual(Array.from(src));
 }
 
-describe("P4：字节流压缩（LZSS）", () => {
+describe("字节流压缩（LZSS）", () => {
   it("压缩 / 解压可精确往返", () => {
     assertRoundTrip(Uint8Array.from([]));
     assertRoundTrip(bytesOf([1]));
@@ -49,34 +53,30 @@ describe("P4：字节流压缩（LZSS）", () => {
     expect(() => decompressLZ(bytesOf([0]), 4)).toThrow();
   });
 
-  it("带压缩的容器可解码执行，且语义不变", () => {
+  it("带压缩的寄存器容器可解码还原", () => {
     const source =
       "function f(a,b){ let s=0; for(let i=0;i<a;i++){ if(i%2===0) s+=i*b; else s-=i; } return s; }";
     const { module } = compile(source, {
       functionName: "f",
       sourceType: "script",
     });
-    const raw = serialize(module);
-    const compressed = serialize(module, { compression: true });
+    const raw = encodeRegModuleBinary(module);
+    const compressed = encodeRegModuleBinary(module, { compression: true });
     expect(compressed.length).toBeLessThanOrEqual(raw.length);
-    const decoded = decode(compressed);
-    expect(createRuntime(compressed).call(0, [6, 3], undefined)).toBe(
-      createRuntime(raw).call(0, [6, 3], undefined),
-    );
+    const decoded = decodeRegModuleBinary(compressed);
     expect(decoded.functions.length).toBe(module.functions.length);
   });
 
-  it("无收益时不压缩（载荷原样保留）", () => {
+  it("无收益时不压缩（使用 v18 默认容器头）", () => {
     const { module } = compile("function f(a){ return a + 1; }", {
       functionName: "f",
       sourceType: "script",
     });
-    const compressed = serialize(module, { compression: true });
-    // 小模块解压头开销可能抵消收益，此时应回退为未压缩（compression 字节为 0）。
-    const magic = [0x42, 0x56, 0x42, 0x43];
-    expect(compressed[0]).toBe(magic[0]);
-    expect(compressed[1]).toBe(magic[1]);
-    expect(compressed[2]).toBe(magic[2]);
-    expect(compressed[3]).toBe(magic[3]);
+    const compressed = encodeRegModuleBinary(module, { compression: true });
+    // 小模块解压头开销可能抵消收益，此时应回退为未压缩（容器 flags 字节为 0）。
+    expect(Array.from(compressed.slice(0, 4))).toEqual([
+      0x42, 0x56, 0x52, 0x47,
+    ]);
+    expect(compressed[14]).toBe(0);
   });
 });

@@ -408,10 +408,8 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     if (operator === "-") this.emit({ op: "unary", operator: "-" });
     else if (operator === "!") this.emit({ op: "unary", operator: "!" });
     else if (operator === "~") this.emit({ op: "unary", operator: "~" });
-    else if (operator === "+") {
-      // 一元加：执行 ToNumber（会触发 valueOf，BigInt/Symbol 抛 TypeError）。
-      this.emit({ op: "unary", operator: "+" });
-    } else if (operator === "void") {
+    else if (operator === "+") this.emit({ op: "unary", operator: "+" });
+    else if (operator === "void") {
       this.emit({ op: "unary", operator: "void" });
     } else {
       throw new Error(`IR build error: unsupported unary operator ${operator}`);
@@ -734,15 +732,29 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         // 赋值表达式结果为新值，须留在栈顶（外层表达式语句会 pop 丢弃）。
         const result = this.newTemp();
         if (p.kind === "static") {
+          // 简单赋值先求值基对象与右值，最后才做 PutValue 的品牌校验；
+          // 复合赋值在读取旧值时先校验品牌，再求值右值。IR 的 set-priv-static
+          // 只携带值，因此用临时槽保留基对象直到校验点。
+          const baseTemp = this.newTemp();
+          this.compileExpression(asNode(field(left, "object"))!);
+          this.emit({ op: "store-local", binding: baseTemp });
           if (operator === "=") {
             this.compileExpression(right);
+            this.emit({ op: "store-local", binding: result });
+            this.emit({ op: "load-local", binding: baseTemp });
+            if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
+            this.emit({ op: "pop" });
+            this.emit({ op: "load-local", binding: result });
           } else {
+            this.emit({ op: "load-local", binding: baseTemp });
+            if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
+            // 接收者留给 GET_PRIV_STATIC 做品牌校验（含 fromOuter 的嵌套类访问）。
             this.emit({ op: "get-priv-static", priv: p.privId });
             this.compileExpression(right);
             this.emit({ op: "binary", operator: compoundToBinary(operator) });
+            this.emit({ op: "store-local", binding: result });
+            this.emit({ op: "load-local", binding: result });
           }
-          this.emit({ op: "store-local", binding: result });
-          this.emit({ op: "load-local", binding: result });
           this.emit({ op: "set-priv-static", priv: p.privId });
           this.emit({ op: "load-local", binding: result });
           return;
@@ -868,6 +880,8 @@ export abstract class ExpressionBuilder extends PatternBuilder {
             this.emit({ op: "get-property" });
           }
         } else if (p.kind === "static") {
+          this.emit({ op: "load-local", binding: obj });
+          if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
           this.emit({ op: "get-priv-static", priv: p.privId });
         } else {
           this.emit({ op: "load-local", binding: obj });
@@ -973,6 +987,9 @@ export abstract class ExpressionBuilder extends PatternBuilder {
             this.emit({ op: "set-property" });
           }
         } else if (p.kind === "static") {
+          this.emit({ op: "load-local", binding: obj });
+          if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
+          this.emit({ op: "pop" });
           this.emit({ op: "load-local", binding: result });
           this.emit({ op: "set-priv-static", priv: p.privId });
         } else {
@@ -1159,7 +1176,9 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         return;
       }
       if (p.kind === "static") {
-        // 静态私有字段为每类一份的模块槽，接收者无关。
+        // 静态私有字段为每类求值一份的槽位；基对象仍须求值并做品牌校验。
+        this.compileExpression(objectNode);
+        if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
         this.emit({ op: "get-priv-static", priv: p.privId });
         return;
       }
@@ -1303,6 +1322,9 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       // 再读取字段值（get-priv 自带品牌检查；静态字段为每类一份的模块槽）。
       if (p.kind === "static") {
         this.compileExpression(asNode(field(callee, "object"))!);
+        // 保留接收者作为调用的 thisArg；品牌校验不消费栈值。
+        if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
+        this.emit({ op: "dup" });
         this.emit({ op: "get-priv-static", priv: p.privId });
       } else {
         this.compileExpression(asNode(field(callee, "object"))!);
@@ -1848,12 +1870,13 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           this.emit({ op: "push-const", value: kind });
           const valueNode = asNode(field(prop, "value"))!;
           const fnId = this.compileFunctionExpression(valueNode);
-          const needsDynamicHome = functionContainsSuper(
+          const needsHome = functionContainsSuper(
             valueNode as FunctionLikeNode,
           );
-          if (needsDynamicHome) {
-            // 对象字面量访问器中的 super：需动态解析 home（当前 this 的原型）。
-            this.emit({ op: "load-dynamic-home" });
+          if (needsHome) {
+            // 对象字面量访问器的 [[HomeObject]] 是字面量本身；super 基对象在
+            // 访问时由 home 的原型现算，不能按接收者 this 取原型（借用方法会串）。
+            this.emit({ op: "load-local", binding: obj });
             this.emit({ op: "make-accessor", function: fnId });
           } else {
             this.emit({ op: "make-closure", function: fnId });
@@ -1898,11 +1921,12 @@ export abstract class ExpressionBuilder extends PatternBuilder {
             valueNode.type === "FunctionExpression"
           ) {
             const fnId = this.compileFunctionExpression(valueNode);
-            const needsDynamicHome = functionContainsSuper(
+            const needsHome = functionContainsSuper(
               valueNode as FunctionLikeNode,
             );
-            if (needsDynamicHome) {
-              this.emit({ op: "load-dynamic-home" });
+            if (needsHome) {
+              // 计算键方法与普通方法一致：home 固定为正在构造的对象字面量。
+              this.emit({ op: "load-local", binding: obj });
             } else {
               // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
               this.emit({ op: "push-undefined" });
@@ -1931,11 +1955,13 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         if (valueNode && isMethod && valueNode.type === "FunctionExpression") {
           // 对象字面量简写方法：检查是否包含 super。
           const fnId = this.compileFunctionExpression(valueNode);
-          const needsDynamicHome = functionContainsSuper(
+          const needsHome = functionContainsSuper(
             valueNode as FunctionLikeNode,
           );
-          if (needsDynamicHome) {
-            this.emit({ op: "load-dynamic-home" });
+          if (needsHome) {
+            // 方法简写的 [[HomeObject]] 是对象字面量本身；借用给其它接收者时
+            // 仍以这里定义的对象原型解析 super。
+            this.emit({ op: "load-local", binding: obj });
           } else {
             // 不使用 super 的方法不需要 home；MAKE_METHOD 仍会消费一个值。
             this.emit({ op: "push-undefined" });
@@ -2151,7 +2177,6 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           return;
         }
         if (p.kind === "static") {
-          this.emit({ op: "pop" });
           this.emit({ op: "get-priv-static", priv: p.privId });
           return;
         }

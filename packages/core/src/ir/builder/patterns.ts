@@ -203,7 +203,8 @@ export abstract class PatternBuilder extends BuilderBase {
             this.emit({ op: "load-local", binding: privValueTemp });
             this.emit({ op: "set-property" });
           } else if (p.kind === "static") {
-            // 静态字段与接收者无关：丢弃接收者，直接写模块槽。
+            // 静态字段写回前校验接收者品牌，再丢弃接收者写入槽位。
+            if (!p.fromOuter) this.emitPrivateBrandCheck(true, false);
             this.emit({ op: "pop" });
             this.emit({ op: "load-local", binding: privValueTemp });
             this.emit({ op: "set-priv-static", priv: p.privId });
@@ -369,9 +370,19 @@ export abstract class PatternBuilder extends BuilderBase {
         // done 在 IteratorStep 时读取一次并缓存：闭包检查不能再触发 done getter，
         // 也保证嵌套解构抛错时能判断迭代器是否已耗尽（已耗尽不调用 return）。
         pattern.elements.forEach((element) => {
+          // 目标引用求值仍受 IteratorClose 保护：它发生在 IteratorStep 之前。
+          this.setHandler(this.current, closeHandlerBlock.id);
           // 先求值元素的成员目标引用（若有），再调用 next()：规范顺序要求
           // DestructuringAssignmentTarget 的求值早于 IteratorStep。
           this.prepareMemberRef(element ?? undefined);
+          // IteratorStepValue 本身（next() 调用、结果对象校验、done / value 读取）
+          // 抛错时不能触发 IteratorClose；用独立无 handler 块隔离，之后重新挂上。
+          const stepBlock = this.newBlock();
+          this.setHandler(stepBlock, prevHandler);
+          if (!this.isClosed(this.current.id)) {
+            this.terminate({ op: "jump", target: stepBlock.id });
+          }
+          this.start(stepBlock.id);
           // IteratorStep：调用 iter.next()
           this.emit({ op: "load-local", binding: iterTemp });
           this.emit({ op: "iterator-step" });
@@ -417,6 +428,8 @@ export abstract class PatternBuilder extends BuilderBase {
             this.emit({ op: "store-local", binding: doneTemp });
             this.terminate({ op: "jump", target: loopBlock.id });
             this.start(endLoopBlock.id);
+            // rest 迭代已耗尽，但后续绑定目标仍属受保护区域。
+            this.setHandler(this.current, closeHandlerBlock.id);
             this.emit({ op: "load-local", binding: restArrTemp });
             this.initPattern(element.argument, isDeclaration);
             return;
@@ -440,6 +453,8 @@ export abstract class PatternBuilder extends BuilderBase {
           this.emit({ op: "get-property" });
           this.terminate({ op: "jump", target: assignBlock.id });
           this.start(assignBlock.id);
+          // 值读取完成后重新挂上 close 处理器，默认值 / 嵌套绑定抛错需要关闭迭代器。
+          this.setHandler(this.current, closeHandlerBlock.id);
           if (element) this.initPattern(element, isDeclaration);
           else this.emit({ op: "pop" });
         });

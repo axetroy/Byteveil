@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { describe, it } from "vitest";
 
 /**
- * ISA 语义层（名字 / 特性归属 / 操作数标签）不得进入运行时包。
+ * VM 编译侧模块（lower / assembler / IR）不得进入运行时包，产物中也不能出现
+ * opcode 名字字符串。
  *
- * 指令集元数据约 34 KB，运行时只需要操作数形状（199 字节的布局表）。这条
- * 边界靠 `scripts/check-runtime-strings.mjs` 打包校验：语义层模块不在打包图里，
- * 产物中也不能出现任何 opcode 名字或形状标签。
+ * 这条边界靠 `scripts/check-runtime-strings.mjs` 打包校验：运行时只打包解释器、
+ * 容器编解码与运行时入口，打包后的数值常量会被折叠成数字。
  */
 describe("runtime bundle", () => {
   it("carries no ISA names or operand tags", () => {

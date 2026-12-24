@@ -24,7 +24,7 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
-import type { Constant } from "../bytecode/container.js";
+import type { Constant } from "./constants.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { foldConstantBinary, isTruthyConstant } from "./fold.js";
 import { removeUnreachableBlocks, threadJumps } from "./optimizer.js";
@@ -87,6 +87,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "accum-const-local":
       return instruction.binding;
     case "accum-local-index-local":
+      return instruction.target;
+    case "accum-local-prop-const":
       return instruction.target;
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
@@ -443,6 +445,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             instruction.base,
             instruction.index,
           ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-local-prop-const":
+          for (const binding of [instruction.target, instruction.base]) {
             if (isTemp(binding)) reads.add(binding);
           }
           break;

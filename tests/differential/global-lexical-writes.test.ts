@@ -9,12 +9,11 @@
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
+import { AcornParserAdapter, createRuntime } from "@byteveil/core";
 import {
-  AcornParserAdapter,
-  compileFunctionNode,
-  createRuntime,
-  serialize,
-} from "@byteveil/core";
+  compileRegisterFunctionNode,
+  encodeRegModuleBinary,
+} from "@byteveil/core/advanced";
 
 const parser = new AcornParserAdapter();
 
@@ -25,7 +24,9 @@ function compileGlobal(body: string) {
     ecmaVersion: "latest",
   });
   const fn = ast.body[0] as never;
-  return serialize(compileFunctionNode(fn, 0, false, true).module);
+  return encodeRegModuleBinary(
+    compileRegisterFunctionNode(fn, 0, false, true).module,
+  );
 }
 
 /** 在 VM 的全局对象上执行脚本体。 */

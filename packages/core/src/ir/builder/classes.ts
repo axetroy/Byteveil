@@ -7,7 +7,7 @@
 
 import type { ClassInfo, StaticInit } from "../../analysis/scope.js";
 import type { BindingId } from "../../analysis/binding.js";
-import { NO_NAME } from "../../bytecode/container.js";
+import { NO_NAME } from "../constants.js";
 import { asNode, field, type Node } from "../../frontend/parser/ast-types.js";
 import { isAnonymousFunctionLike } from "./helpers.js";
 import { ExpressionBuilder } from "./expressions.js";
@@ -145,23 +145,17 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     const protoTemp = this.newTemp();
     this.emit({ op: "store-local", binding: protoTemp });
 
-    // 3. superProto = 原型的上级（实例方法的 super 目标）。
-    this.emit({ op: "load-local", binding: protoTemp });
-    this.emit({ op: "get-proto" });
-    const superProtoTemp = this.newTemp();
-    this.emit({ op: "store-local", binding: superProtoTemp });
-
-    // 3b. 预先定义原型上的 constructor 占位（不可枚举），确保随后按声明序定义
+    // 3. 预先定义原型上的 constructor 占位（不可枚举），确保随后按声明序定义
     // 实例方法时 constructor 仍是最先创建的属性，与原生 class 的属性顺序一致。
     this.emitConstructorPlaceholder(protoTemp);
 
-    // 4. 实例方法：home = superProto，挂到原型上。
+    // 4. 实例方法：home 为声明类原型本身，调用 super 时再取它的当前原型。
     for (const method of info.methods) {
       this.emitDefineClassMethod(
         protoTemp,
         () => this.emitKeyName(info, method.name, method.computedIndex),
         () => {
-          this.emit({ op: "load-local", binding: superProtoTemp });
+          this.emit({ op: "load-local", binding: protoTemp });
           this.emit({ op: "make-method", function: method.id });
           // 方法句柄品牌：实例方法取声明类原型，用于私有品牌检查。
           this.emit({ op: "load-local", binding: protoTemp });
@@ -183,7 +177,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
         accessor.computedIndex !== undefined
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
-        superProtoTemp,
+        protoTemp,
         protoTemp,
       );
     }
@@ -200,7 +194,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           });
         },
         () => {
-          this.emit({ op: "load-local", binding: superProtoTemp });
+          this.emit({ op: "load-local", binding: protoTemp });
           this.emit({ op: "make-method", function: priv.fnId! });
           // 方法句柄品牌：实例私有方法取声明类原型。
           this.emit({ op: "load-local", binding: protoTemp });
@@ -223,7 +217,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           "get",
           priv.getFnId,
           undefined,
-          superProtoTemp,
+          protoTemp,
           protoTemp,
         );
       if (priv.setFnId !== undefined)
@@ -233,7 +227,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           "set",
           priv.setFnId,
           undefined,
-          superProtoTemp,
+          protoTemp,
           protoTemp,
         );
     }
@@ -277,17 +271,13 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       this.storeBinding(binding, depth, true);
     }
 
-    // 6. 静态方法：home = 类句柄的上级（静态 super 目标）。
-    this.emit({ op: "load-local", binding: classTemp });
-    this.emit({ op: "get-proto" });
-    const staticHomeTemp = this.newTemp();
-    this.emit({ op: "store-local", binding: staticHomeTemp });
+    // 6. 静态方法：home 为类句柄本身，调用 super 时再取类句柄的当前原型。
     for (const method of info.staticMethods) {
       this.emitDefineClassMethod(
         classTemp,
         () => this.emitKeyName(info, method.name, method.computedIndex),
         () => {
-          this.emit({ op: "load-local", binding: staticHomeTemp });
+          this.emit({ op: "load-local", binding: classTemp });
           this.emit({ op: "make-method", function: method.id });
           // 静态方法品牌为类句柄。
           this.emit({ op: "load-local", binding: classTemp });
@@ -308,7 +298,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
         accessor.computedIndex !== undefined
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
-        staticHomeTemp,
+        classTemp,
         classTemp,
       );
     }
@@ -351,7 +341,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           });
         },
         () => {
-          this.emit({ op: "load-local", binding: staticHomeTemp });
+          this.emit({ op: "load-local", binding: classTemp });
           this.emit({ op: "make-method", function: priv.fnId! });
           // 静态私有方法品牌为类句柄。
           this.emit({ op: "load-local", binding: classTemp });
@@ -372,7 +362,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           "get",
           priv.getFnId,
           undefined,
-          staticHomeTemp,
+          classTemp,
           classTemp,
         );
       if (priv.setFnId !== undefined)
@@ -382,7 +372,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           "set",
           priv.setFnId,
           undefined,
-          staticHomeTemp,
+          classTemp,
           classTemp,
         );
     }
@@ -569,6 +559,10 @@ export abstract class ClassBuilder extends ExpressionBuilder {
         this.emit({ op: "load-local", binding: classTemp });
         this.emit({ op: "load-local", binding: classTemp });
         this.emit({ op: "make-method", function: init.fnId });
+        // 静态字段初始化器与静态块和静态方法一样属于声明类，需携带类句柄品牌，
+        // 否则其内部的静态私有品牌校验会把闭包环境误当成品牌。
+        this.emit({ op: "load-local", binding: classTemp });
+        this.emit({ op: "set-handle-brand" });
         this.emit({ op: "push-undefined" });
         this.emit({ op: "call", argc: 1 });
         if (init.privId !== undefined) {
@@ -630,6 +624,9 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       this.emit({ op: "load-local", binding: classTemp });
       this.emit({ op: "load-local", binding: classTemp });
       this.emit({ op: "make-method", function: init.fnId });
+      // 静态块内的静态私有访问需要类句柄品牌，与静态方法保持一致。
+      this.emit({ op: "load-local", binding: classTemp });
+      this.emit({ op: "set-handle-brand" });
       this.emit({ op: "push-undefined" });
       this.emit({ op: "call", argc: 1 });
       this.emit({ op: "pop" });

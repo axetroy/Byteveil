@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compile, decode, disassemble, serialize } from "@byteveil/core";
-import { execute } from "@byteveil/core/advanced";
+import { compile, ROP } from "@byteveil/core";
 
 import { expectVM, expectVMThrows, native, runVM } from "./helpers.js";
 
@@ -61,15 +60,15 @@ describe("对象与数组字面量", () => {
 });
 
 describe("静态键对象字面量的紧凑编码", () => {
-  it("静态属性成对压栈，不再分配键临时槽", () => {
+  it("静态属性紧凑编码，不再分配键临时槽", () => {
     const src = `function f(a){ return {p0:a,p1:a,p2:a,p3:a,p4:a,p5:a,p6:a,p7:a,p8:a,p9:a}; }`;
     const { module } = compile(src, {
       functionName: "f",
       sourceType: "script",
     });
-    expect(module.code.length).toBeLessThan(80);
-    expect(module.functions[0]!.localCount).toBeLessThan(6);
-    expect(disassemble(module)).toContain("MAKE_OBJECT 10");
+    expect(module.functions[0]!.code.length).toBeLessThan(250);
+    expect(module.functions[0]!.slotCount).toBeLessThan(6);
+    expect(Array.from(module.functions[0]!.code)).toContain(ROP.MAKE_OBJECT);
     for (let i = 0; i < 5; i++) expect(module.constants).not.toContain(i);
   });
 
@@ -99,16 +98,6 @@ describe("静态键对象字面量的紧凑编码", () => {
     const src = `function f(){ var o = {named: function(){}, arrow: () => {}}; return [o.named.name, o.arrow.name]; }`;
     expectVM(src, "f", ["named", "arrow"]);
   });
-
-  it("Opcode 随机化后 MAKE_OBJECT 仍可执行", () => {
-    const { module } = compile(
-      `function f(){ return {a:1,b:2}.a + {a:1,b:2}.b; }`,
-      {
-        functionName: "f",
-      },
-    );
-    expect(execute(decode(serialize({ ...module, seed: 2026 })))).toBe(3);
-  });
 });
 
 describe("计算键数据属性的紧凑写入", () => {
@@ -121,10 +110,12 @@ describe("计算键数据属性的紧凑写入", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(module.code.length).toBeLessThan(350);
+    expect(module.functions[0]!.code.length).toBeLessThan(700);
     expect(module.constants).not.toContain("defineProperty");
     expect(module.constants).not.toContain("writable");
-    expect(disassemble(module)).toContain("DEFINE_DATA_PROPERTY");
+    expect(Array.from(module.functions[0]!.code)).toContain(
+      ROP.DEFINE_DATA_PROPERTY,
+    );
   });
 
   it("symbol 计算键与求值顺序", () => {
@@ -147,17 +138,6 @@ describe("计算键数据属性的紧凑写入", () => {
       }`;
     expectVM(src, "f", [2, false], ["x"]);
   });
-
-  it("Opcode 随机化后 DEFINE_DATA_PROPERTY 仍可执行", () => {
-    const { module } = compile(`function f(k){ return {[k]:7}.x; }`, {
-      functionName: "f",
-    });
-    expect(
-      execute(decode(serialize({ ...module, seed: 2026 })), {
-        args: ["x"],
-      }),
-    ).toBe(7);
-  });
 });
 
 describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
@@ -171,8 +151,10 @@ describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(module.code.length).toBeLessThan(400);
-    expect(disassemble(module)).toContain("SET_FUNCTION_NAME");
+    expect(module.functions[0]!.code.length).toBeLessThan(800);
+    expect(Array.from(module.functions[0]!.code)).toContain(
+      ROP.SET_FUNCTION_NAME,
+    );
     // 旧编码每个方法都会把 "String" 进常量池，新编码不应包含
     expect(module.constants).not.toContain("String");
     expect(module.constants).not.toContain("symbol");
@@ -197,16 +179,6 @@ describe("静态键方法名的紧凑编码（SET_FUNCTION_NAME）", () => {
   it("有命名函数表达式不覆盖现有 name", () => {
     const src = `function f(){ var o = { m: function named() { return 1; } }; return o.m.name; }`;
     expectVM(src, "f", "named");
-  });
-
-  it("Opcode 随机化后 SET_FUNCTION_NAME 仍可执行", () => {
-    const { module } = compile(`function f(){ return {m(){return 3}}; }`, {
-      functionName: "f",
-    });
-    const result = execute(decode(serialize({ ...module, seed: 2026 }))) as {
-      m: () => number;
-    };
-    expect(result.m()).toBe(3);
   });
 
   it("数值键和字符串键均正确", () => {

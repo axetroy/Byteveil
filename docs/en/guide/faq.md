@@ -12,7 +12,7 @@ Code using `eval`, `with`, `new Function()`, special `arguments` usage, certain 
 
 ### Q: Is the runtime large?
 
-You can trim runtime features to reduce size. If your code doesn't use classes, iterators, etc., you can trim corresponding runtime processors.
+There is a single complete runtime entry with all syntax features. The runtime layer is kept separate from the compiler, so output can import it, inline it, or supply a custom runtime module; optional payload compression and a seed are available to reduce or obfuscate the bytecode part.
 
 ### Q: Is there a performance overhead?
 
@@ -24,7 +24,7 @@ Standard obfuscators mainly do variable name mangling, string encryption, and co
 
 ### Q: Can it work with Vite / Rollup / Webpack?
 
-Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject only the needed runtime features. See [Build Plugins](./plugin.md).
+Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject the runtime import. See [Build Plugins](./plugin.md).
 
 ### Q: Can I debug virtualized code?
 

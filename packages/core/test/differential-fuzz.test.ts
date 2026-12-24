@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { AcornParserAdapter, collectFunctions } from "@byteveil/core";
 import {
-  AcornParserAdapter,
-  collectFunctions,
-  compileFunctionNodes,
-} from "@byteveil/core";
-import { createExecutor } from "@byteveil/core/advanced";
+  compileRegisterFunctionNodes,
+  createExecutor,
+} from "@byteveil/core/advanced";
 
 import { native, runVM } from "./helpers.js";
 
@@ -151,7 +150,7 @@ describe("聚合编译的随机差分测试", () => {
       // 不依赖源码位置，因此可以安全地合编。
       const fnA = collectFunctions(parse(sourceA))[0]!;
       const fnB = collectFunctions(parse(sourceB))[0]!;
-      const { module, targets } = compileFunctionNodes([fnA, fnB]);
+      const { module, targets } = compileRegisterFunctionNodes([fnA, fnB]);
       const executor = createExecutor(module);
 
       for (const [a, b] of inputs) {
