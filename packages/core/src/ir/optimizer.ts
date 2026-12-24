@@ -1298,23 +1298,35 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
 }
 
 /**
- * 简单 LICM：把循环内「两侧都是未捕获参数槽、且循环内未被改写」的
- * `load-local a; load-local b; nullish-select` 提升到循环前置块，
- * 循环内改为读临时槽。前置块只执行一次且不在循环体内，提升无副作用。
+ * 保守 LICM：将循环内纯且循环不变的子表达式提升到循环前置块，循环内改为读
+ * 临时槽。只处理不会抛错、没有副作用且操作数都是已初始化未改写槽位的形态：
+ * - `load-local a; load-local b; nullish-select`
+ * - `load-local a; load-local b; binary === / !==`
+ * - `load-local a; unary typeof / !`
+ * 属性读取、全局读取、可能触发 ToPrimitive 的运算与可能抛错的指令一律不提升。
  */
 function hoistInvariantNullish(
   ir: FunctionIR,
   captured: ReadonlySet<BindingId>,
 ): FunctionIR {
-  let hasNullish = false;
+  let hasCandidate = false;
   let usesArguments = false;
   for (const b of ir.blocks) {
     for (const ins of b.instructions) {
-      if (ins.op === "nullish-select") hasNullish = true;
-      else if (ins.op === "load-arguments") usesArguments = true;
+      if (
+        ins.op === "nullish-select" ||
+        (ins.op === "unary" &&
+          (ins.operator === "typeof" || ins.operator === "!")) ||
+        (ins.op === "binary" &&
+          (ins.operator === "===" || ins.operator === "!=="))
+      ) {
+        hasCandidate = true;
+      } else if (ins.op === "load-arguments") {
+        usesArguments = true;
+      }
     }
   }
-  if (!hasNullish) return ir;
+  if (!hasCandidate) return ir;
   // 映射 arguments 时形参单元格可被 arguments[i] 随时改写，本地写指令
   // 分析看不出这条路径，直接跳过提升；未创建 arguments 对象时无此别名。
   if (ir.mappedArguments && usesArguments) return ir;
@@ -1328,7 +1340,6 @@ function hoistInvariantNullish(
       else preds.set(s, [b.id]);
     }
   }
-  const params = new Set<BindingId>(ir.params);
   const prefix = TEMP_BINDING_BASE + ir.id * 0x10000;
   let nextTempIndex = 0;
   for (const id of ir.locals) {
@@ -1409,6 +1420,13 @@ function hoistInvariantNullish(
       if (!singleEntry) break;
     }
     if (!singleEntry) continue;
+    // 前置块中已写入的槽位可视为已初始化（参数天然已初始化），允许作为不变量
+    // 来源；未初始化 / TDZ 槽位不能提前读取，否则会把异常时机移出循环。
+    const initialized = new Set<BindingId>(ir.params);
+    for (const ins of preBlock.instructions) {
+      const w = writtenBinding(ins);
+      if (w !== undefined) initialized.add(w);
+    }
     // 循环内（含 header 条件）的写入集合：用于判断候选是否不变量。
     const written = new Set<BindingId>();
     for (const id of loop) {
@@ -1429,42 +1447,66 @@ function hoistInvariantNullish(
       const edits: IRInstruction[] = [];
       const original = b.instructions;
       let changedLocal = false;
+      const canInvariant = (binding: BindingId): boolean =>
+        initialized.has(binding) &&
+        !captured.has(binding) &&
+        !written.has(binding);
       for (let i = 0; i < original.length; i++) {
         const cur = original[i]!;
         const n1 = original[i + 1];
         const n2 = original[i + 2];
-        if (
-          cur.op === "load-local" &&
-          n1?.op === "load-local" &&
-          n2?.op === "nullish-select"
-        ) {
+        let hoisted: IRInstruction[] | undefined;
+        let consumed = 0;
+        if (cur.op === "load-local") {
           const a = cur.binding;
-          const bb = n1.binding;
-          const invariant =
-            params.has(a) &&
-            params.has(bb) &&
-            !captured.has(a) &&
-            !captured.has(bb) &&
-            !written.has(a) &&
-            !written.has(bb);
-          if (invariant) {
-            let hoist = hoistedAdds.get(preId);
-            if (!hoist) {
-              hoist = [];
-              hoistedAdds.set(preId, hoist);
-            }
-            const tmp = allocateTemp();
-            hoist.push(
-              { op: "load-local", binding: a },
-              { op: "load-local", binding: bb },
-              { op: "nullish-select" },
-              { op: "store-local", binding: tmp },
-            );
-            edits.push({ op: "load-local", binding: tmp });
-            i += 2;
-            changedLocal = true;
-            continue;
+          if (
+            n1?.op === "load-local" &&
+            n2?.op === "nullish-select" &&
+            canInvariant(a) &&
+            canInvariant(n1.binding)
+          ) {
+            hoisted = [cur, n1, n2];
+            consumed = 2;
+          } else if (
+            n1?.op === "load-local" &&
+            n2?.op === "binary" &&
+            (n2.operator === "===" || n2.operator === "!==") &&
+            canInvariant(a) &&
+            canInvariant(n1.binding)
+          ) {
+            // 严格相等不会触发用户 valueOf，操作数不变时结果恒不变。
+            hoisted = [cur, n1, n2];
+            consumed = 2;
+          } else if (
+            n1?.op === "push-const" &&
+            n2?.op === "binary" &&
+            (n2.operator === "===" || n2.operator === "!==") &&
+            canInvariant(a)
+          ) {
+            hoisted = [cur, n1, n2];
+            consumed = 2;
+          } else if (
+            n1?.op === "unary" &&
+            (n1.operator === "typeof" || n1.operator === "!") &&
+            canInvariant(a)
+          ) {
+            // typeof / ToBoolean 对任意值都无副作用且不抛错。
+            hoisted = [cur, n1];
+            consumed = 1;
           }
+        }
+        if (hoisted !== undefined) {
+          let hoist = hoistedAdds.get(preId);
+          if (!hoist) {
+            hoist = [];
+            hoistedAdds.set(preId, hoist);
+          }
+          const tmp = allocateTemp();
+          hoist.push(...hoisted, { op: "store-local", binding: tmp });
+          edits.push({ op: "load-local", binding: tmp });
+          i += consumed;
+          changedLocal = true;
+          continue;
         }
         edits.push(cur);
       }

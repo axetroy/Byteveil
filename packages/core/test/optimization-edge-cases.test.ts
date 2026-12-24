@@ -57,6 +57,29 @@ describe("空值合并快速路径与 LICM", () => {
     expectVMMatchesNative(src, "f", [undefined, 5, 5]);
   });
 
+  it("循环不变的 typeof、逻辑非与严格相等被提升", () => {
+    const src = `
+      function f(a, b, n) {
+        let s = 0;
+        for (let i = 0; i < n; i++) {
+          if (typeof a === "number" && a === b) s += i;
+          if (!b) s += 1;
+        }
+        return s;
+      }`;
+    const { ir } = compile(src, { functionName: "f", sourceType: "script" });
+    const entry = ir.blocks.find((block) => block.id === ir.entry)!;
+    expect(entry.instructions.some((ins) => ins.op === "unary")).toBe(true);
+    expect(
+      entry.instructions.some(
+        (ins) => ins.op === "binary" && ins.operator === "===",
+      ),
+    ).toBe(true);
+    expectVMMatchesNative(src, "f", [1, 1, 5]);
+    expectVMMatchesNative(src, "f", [1, 2, 5]);
+    expectVMMatchesNative(src, "f", ["1", 0, 5]);
+  });
+
   it("循环内改写参数、break/continue 与循环后读取均正确", () => {
     const writeInside = `
       function f(a, b, n) {
