@@ -19,7 +19,7 @@ import type {
   Value,
 } from "../../types.js";
 
-// Symbol cache for sync/async dispose keys, avoiding repeated lookups of Symbol.dispose / Symbol.asyncDispose.
+// 缓存同步/异步释放键，避免每次 USING 重复读取 Symbol.dispose / Symbol.asyncDispose。
 let _syncDisposeKey: symbol | null = null;
 let _asyncDisposeKey: symbol | null = null;
 const getSyncDisposeKey = () => (_syncDisposeKey ??= Symbol.dispose);
@@ -54,7 +54,11 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
     }
     if (typeof dispose !== "function") {
       const sym = isAsync ? getAsyncDisposeKey() : getSyncDisposeKey();
-      throw new TypeError("Byteveil VM: resource has no " + sym + " method");
+      throw new TypeError(
+        "Byteveil VM: resource has no " +
+          (sym.description ?? String(sym)) +
+          " method",
+      );
     }
     stPush(ctx.frame, dispose);
   },

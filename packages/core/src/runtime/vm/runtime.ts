@@ -621,9 +621,8 @@ export class Runtime {
     // 都与原生的「非构造器」判定一致。
     const slot = arity >= 0 && arity <= MAX_NATIVE_ARITY ? arity : 0;
 
-    // Zero‑argument fast path: when the function has no parameters and is not a generator,
-    // not async, and brand is undefined, return a minimal handle that directly invokes callSync.
-    // This avoids the extra wrapper construction overhead.
+    // 零参数快速路径：省略包装器创建开销；brand 仍需读 fastFn.brand，
+    // 因为 SET_HANDLE_BRAND 可能在创建后就地补写品牌，私有字段访问依赖它。
     if (
       (asMethod || nonConstructor) &&
       arity === 0 &&
@@ -640,7 +639,7 @@ export class Runtime {
             copyArgs(arguments),
             home,
             undefined,
-            undefined,
+            fastFn.brand,
             fastFn,
           );
         },
