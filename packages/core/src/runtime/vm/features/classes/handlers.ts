@@ -92,16 +92,18 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   107: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
+    const depth = r.readOperand();
     const receiver = stPop(frame);
-    stPush(frame, readPrivateField(rt, frame.brand, pid, receiver));
+    stPush(frame, readPrivateField(rt, frame, pid, depth, receiver));
   },
   // SET_PRIVATE：写入实例私有字段。
   108: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
+    const depth = r.readOperand();
     const value = stPop(frame);
     const receiver = stPop(frame);
-    writePrivateField(rt, frame.brand, pid, receiver, value);
+    writePrivateField(rt, frame, pid, depth, receiver, value);
   },
   // GET_PRIVATE_STATIC
   109: (ctx) => {
@@ -173,9 +175,10 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   113: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
+    r.readOperand(); // depth：字段只由声明类安装，运行时取帧作用域即可
     const value = stPop(frame);
     const receiver = stPop(frame);
-    initPrivateField(rt, frame.brand, pid, receiver, value);
+    initPrivateField(rt, frame, pid, receiver, value);
   },
   // SET_HANDLE_BRAND：把品牌装到类句柄 / 实例上。
   114: (ctx) => {
@@ -200,8 +203,9 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   117: (ctx) => {
     const { rt, frame, reader: r } = ctx;
     const pid = r.readOperand();
+    const depth = r.readOperand();
     const obj = stPop(frame);
-    stPush(frame, hasPrivateField(rt, frame.brand, pid, obj));
+    stPush(frame, hasPrivateField(rt, frame, pid, depth, obj));
   },
   // DEFINE_CLASS_METHOD：栈 [target, key, value] → []。
   // 属性特征由指令固定为不可枚举 / 可写 / 可配置，与原生 class 方法一致；

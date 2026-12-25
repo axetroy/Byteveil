@@ -177,9 +177,9 @@ export type IRInstruction =
   | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "load-home" }
   | { readonly op: "get-proto" }
-  | { readonly op: "get-priv"; readonly priv: number }
-  | { readonly op: "set-priv"; readonly priv: number }
-  | { readonly op: "init-priv"; readonly priv: number }
+  | { readonly op: "get-priv"; readonly priv: number; readonly depth: number }
+  | { readonly op: "set-priv"; readonly priv: number; readonly depth: number }
+  | { readonly op: "init-priv"; readonly priv: number; readonly depth: number }
   | { readonly op: "get-priv-static"; readonly priv: number }
   | { readonly op: "set-priv-static"; readonly priv: number }
   | { readonly op: "init-priv-static"; readonly priv: number }
@@ -604,7 +604,7 @@ export type IRInstruction =
   | { readonly op: "super-set" }
   | { readonly op: "super-check-this" }
   | { readonly op: "mark-const"; readonly binding: BindingId }
-  | { readonly op: "has-priv"; readonly priv: number }
+  | { readonly op: "has-priv"; readonly priv: number; readonly depth: number }
   | { readonly op: "check-dispose-error" }
   | { readonly op: "refresh-binding"; readonly binding: BindingId }
   | { readonly op: "mark-tdz"; readonly binding: BindingId }

@@ -213,7 +213,7 @@ export abstract class PatternBuilder extends BuilderBase {
             this.emit({ op: "set-priv-static", priv: p.privId });
           } else {
             this.emit({ op: "load-local", binding: privValueTemp });
-            this.emit({ op: "set-priv", priv: p.privId });
+            this.emit({ op: "set-priv", priv: p.privId, depth: p.depth ?? 0 });
           }
           return;
         }

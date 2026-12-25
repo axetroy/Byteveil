@@ -24,6 +24,7 @@ import type {
   ClassScope,
   PrivateSlot,
   RuntimeApi,
+  VMFrame,
   Value,
 } from "../../types.js";
 
@@ -61,30 +62,37 @@ export function scopeOf(brand: Value): ClassScope | undefined {
 }
 
 /**
- * `owner` 是否在 `scope` 的作用域链上（自身或词法外层类）。
+ * 按指令操作数里的静态深度判断槽归属作用域是否可见。
  *
+ * 编译期已算出访问点词法类链到声明类的深度，运行时从当前作用域沿 parent 走
+ * 该深度即可直达目标作用域（常见 depth=0 零遍历），再与槽的归属作用域直接比较。
  * `owner` 为 undefined 表示槽没有登记作用域（宿主反射路径造出来的品牌等），
- * 此时按接入作用域之前的行为放行，避免把「未登记的类」误判成非法访问。
+ * 按接入前的行为放行，避免把「未登记的类」误判成非法访问。
  */
-function visibleFrom(
-  scope: ClassScope | undefined,
+function privateSlotVisible(
+  frame: VMFrame,
+  depth: number,
   owner: ClassScope | undefined,
 ): boolean {
-  for (let s = scope; s !== undefined; s = s.parent) {
-    if (s === owner) return true;
+  if (owner === undefined) return true;
+  let scope = scopeOf(frame.brand);
+  for (let i = 0; i < depth; i++) {
+    if (scope === undefined) return false;
+    scope = scope.parent;
   }
-  return owner === undefined;
+  return scope === owner;
 }
 
 /** 读取实例私有字段（PrivateFieldGet）。 */
 export function readPrivateField(
   rt: RuntimeApi,
-  brand: Value,
+  frame: VMFrame,
   pid: number,
+  depth: number,
   receiver: Value,
 ): Value {
   const slot = rt.privMap(pid).get(receiver as object)?.[pid];
-  if (slot === undefined || !visibleFrom(scopeOf(brand), slot.scope)) {
+  if (slot === undefined || !privateSlotVisible(frame, depth, slot.scope)) {
     throw new TypeError(
       "Byteveil VM: cannot read private field without an instance from the declaring class",
     );
@@ -95,13 +103,14 @@ export function readPrivateField(
 /** 写入实例私有字段（PrivateFieldSet）。 */
 export function writePrivateField(
   rt: RuntimeApi,
-  brand: Value,
+  frame: VMFrame,
   pid: number,
+  depth: number,
   receiver: Value,
   value: Value,
 ): void {
   const slot = rt.privMap(pid).get(receiver as object)?.[pid];
-  if (slot === undefined || !visibleFrom(scopeOf(brand), slot.scope)) {
+  if (slot === undefined || !privateSlotVisible(frame, depth, slot.scope)) {
     throw new TypeError(
       "Byteveil VM: cannot set private field without an instance from the declaring class",
     );
@@ -115,7 +124,7 @@ export function writePrivateField(
  */
 export function initPrivateField(
   rt: RuntimeApi,
-  brand: Value,
+  frame: VMFrame,
   pid: number,
   receiver: Value,
   value: Value,
@@ -132,7 +141,7 @@ export function initPrivateField(
   if (rec !== undefined && rec[pid] !== undefined) {
     throw new TypeError("Byteveil VM: cannot initialize private field twice");
   }
-  const slot: PrivateSlot = { scope: scopeOf(brand), value };
+  const slot: PrivateSlot = { scope: scopeOf(frame.brand), value };
   if (rec === undefined) map.set(receiver as object, { [pid]: slot });
   else rec[pid] = slot;
 }
@@ -140,8 +149,9 @@ export function initPrivateField(
 /** `#x in obj`：对象是否为该私有名（字段槽或私有方法品牌）持有者。 */
 export function hasPrivateField(
   rt: RuntimeApi,
-  brand: Value,
+  frame: VMFrame,
   pid: number,
+  depth: number,
   obj: Value,
 ): boolean {
   if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) {
@@ -150,12 +160,15 @@ export function hasPrivateField(
     );
   }
   const slot = rt.privMap(pid).get(obj as object)?.[pid];
-  if (slot !== undefined && visibleFrom(scopeOf(brand), slot.scope))
+  if (slot !== undefined && privateSlotVisible(frame, depth, slot.scope))
     return true;
   // 私有方法 / 访问器不占字段槽，退化为品牌判定：品牌对象按类求值区分，天然
   // 不会把别次求值的实例算作持有者。
-  if (brand === undefined) return false;
-  return hasBrand(obj, typeof brand === "function" ? brand.prototype : brand);
+  if (frame.brand === undefined) return false;
+  return hasBrand(
+    obj,
+    typeof frame.brand === "function" ? frame.brand.prototype : frame.brand,
+  );
 }
 
 /**

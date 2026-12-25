@@ -93,6 +93,8 @@ export interface ClassInfo {
     readonly isStatic?: boolean;
     /** 该私有名来自外层类（嵌套类 / 嵌套函数访问）。 */
     fromOuter?: boolean;
+    /** 访问点词法类链到声明类的深度（0 表示本类），由 IR 构建期 resolvePriv 填充。 */
+    depth?: number;
   }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
   superClass?: Node;

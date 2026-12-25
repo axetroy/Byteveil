@@ -1285,19 +1285,22 @@ export class BytecodeBuilder {
     this.emit(OP.GET_PROTOTYPE);
     return this;
   }
-  getPriv(priv: number): this {
+  getPriv(priv: number, depth = 0): this {
     this.emit(OP.GET_PRIVATE);
     this.emitOperand(priv);
+    this.emitOperand(depth);
     return this;
   }
-  setPriv(priv: number): this {
+  setPriv(priv: number, depth = 0): this {
     this.emit(OP.SET_PRIVATE);
     this.emitOperand(priv);
+    this.emitOperand(depth);
     return this;
   }
-  initPriv(priv: number): this {
+  initPriv(priv: number, depth = 0): this {
     this.emit(OP.INIT_PRIVATE);
     this.emitOperand(priv);
+    this.emitOperand(depth);
     return this;
   }
   getPrivStatic(priv: number): this {
@@ -1389,9 +1392,10 @@ export class BytecodeBuilder {
     this.emitOperand(slot);
     return this;
   }
-  hasPriv(priv: number): this {
+  hasPriv(priv: number, depth = 0): this {
     this.emit(OP.HAS_PRIVATE);
     this.emitOperand(priv);
+    this.emitOperand(depth);
     return this;
   }
   checkDisposeError(): this {

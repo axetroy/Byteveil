@@ -536,13 +536,13 @@ function emitInstruction(
       builder.getProto();
       return;
     case "get-priv":
-      builder.getPriv(instruction.priv);
+      builder.getPriv(instruction.priv, instruction.depth);
       return;
     case "set-priv":
-      builder.setPriv(instruction.priv);
+      builder.setPriv(instruction.priv, instruction.depth);
       return;
     case "init-priv":
-      builder.initPriv(instruction.priv);
+      builder.initPriv(instruction.priv, instruction.depth);
       return;
     case "get-priv-static":
       builder.getPrivStatic(instruction.priv);
@@ -815,7 +815,7 @@ function emitInstruction(
       builder.markConst(requireSlot(slotOf, instruction.binding));
       return;
     case "has-priv":
-      builder.hasPriv(instruction.priv);
+      builder.hasPriv(instruction.priv, instruction.depth);
       return;
     case "check-dispose-error":
       builder.checkDisposeError();

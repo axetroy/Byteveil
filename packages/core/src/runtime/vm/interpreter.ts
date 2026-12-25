@@ -45,6 +45,8 @@ import {
   isHandle,
   forInKeys,
   functionNameFromKey,
+  getPrivateKeyFlags,
+  isPrivateKeyString,
   getPrivateMember,
   readPrivateElementFromBrand,
   makeArgumentsObject,
@@ -234,11 +236,16 @@ function copyDataPropertiesTo(target: Value, source: Value): void {
  * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
  * [[Get]]（receiver 保留原始值）。
  */
-function readIndexValue(frame: VMFrame, base: Value, key: Value): Value {
+function readIndexValue(
+  frame: VMFrame,
+  base: Value,
+  key: Value,
+  isPrivateKey?: boolean,
+): Value {
   if (base === null || base === undefined) {
     throw new TypeError("cannot read property of " + base);
   }
-  if (typeof key === "string" && key.startsWith("__bvP")) {
+  if (isPrivateKey ?? isPrivateKeyString(key)) {
     const obj = Object(base);
     let owns = Object.prototype.hasOwnProperty.call(obj, key);
     let proto = Object.getPrototypeOf(obj);
@@ -283,22 +290,26 @@ const CMP_NE = 7;
  * 的私有键 / 基对象检查。
  */
 function compareLocalProp(
+  privateKeyFlags: Uint8Array,
+  module: BytecodeModule,
   frame: VMFrame,
   first: Cell,
   second: Cell,
-  key: PropertyKey,
+  keyIndex: number,
   operator: number,
 ): boolean {
   if (!first.initialized || !second.initialized) {
     throwTdzError();
   }
   const base = second.value;
+  const key = module.constants[keyIndex] as PropertyKey;
+  const isPrivateKey = privateKeyFlags[keyIndex] === 1;
   // 快路径：非私有字符串键、非 null/undefined 基对象，直接键控读取即可；
   // `base[key]` 与 readIndexValue 的 ToObject + 原始值 receiver 语义逐位等价。
   const prop =
-    typeof key === "string" && !key.startsWith("__bvP") && base != null
+    !isPrivateKey && base != null
       ? (base as Record<PropertyKey, Value>)[key]
-      : readIndexValue(frame, base, key);
+      : readIndexValue(frame, base, key, isPrivateKey);
   const l = first.value;
   switch (operator) {
     case CMP_LT:
@@ -2832,6 +2843,7 @@ function step(vm: ExecState): boolean {
   const module = vm.module;
   const frames = vm.frames;
   const constants = module.constants;
+  const privateKeyFlags = getPrivateKeyFlags(module);
   let frame = frames[frames.length - 1]!;
   let r = frame.reader;
   /** 累加器：JS 局部变量，V8 可将其寄存器化；仅在帧边界与挂起点落入 frame.acc。 */
@@ -3066,7 +3078,7 @@ function step(vm: ExecState): boolean {
             throw new TypeError("cannot read property of " + o24);
           }
           // 私有 mangled 成员（__bvP*）：品牌校验。
-          if (typeof k24 === "string" && k24.startsWith("__bvP")) {
+          if (isPrivateKeyString(k24)) {
             const obj24 = Object(o24);
             let owns24 = Object.prototype.hasOwnProperty.call(obj24, k24);
             let proto24 = Object.getPrototypeOf(obj24);
@@ -3108,7 +3120,7 @@ function step(vm: ExecState): boolean {
             throw new TypeError("cannot set property of " + o25);
           }
           // 私有 mangled 成员（__bvP*）：品牌校验，非声明类实例抛 TypeError。
-          if (typeof k25 === "string" && k25.startsWith("__bvP")) {
+          if (isPrivateKeyString(k25)) {
             const obj25 = Object(o25);
             let owns25 = Object.prototype.hasOwnProperty.call(obj25, k25);
             let proto25 = Object.getPrototypeOf(obj25);
@@ -3998,15 +4010,14 @@ function step(vm: ExecState): boolean {
                 ? numeric1115 + 1n
                 : (numeric1115 as number) + 1;
             const second1115Idx = r.readOperand();
-            const key1115 = constants[r.readOperand()] as PropertyKey;
+            const key1115Idx = r.readOperand();
+            const key1115 = constants[key1115Idx] as PropertyKey;
             const pos1115 = r.pos;
             r.pos = pos1115 + 1;
             const rel1115 = (r.bytes[pos1115]! << 24) >> 24;
             const base1115 = slots1115[second1115Idx];
             const prop1115 =
-              typeof key1115 === "string" &&
-              !key1115.startsWith("__bvP") &&
-              base1115 != null
+              privateKeyFlags[key1115Idx] === 0 && base1115 != null
                 ? (base1115 as Record<PropertyKey, Value>)[key1115]
                 : readIndexValue(frame, base1115, key1115);
             if (!((slots1115[slot1115] as number) < (prop1115 as number))) {
@@ -4036,12 +4047,20 @@ function step(vm: ExecState): boolean {
             cell1115.initialized = true;
           }
           const second1115 = env1115[r.readOperand()]!;
-          const keyCell1115 = constants[r.readOperand()] as PropertyKey;
+          const keyCell1115Idx = r.readOperand();
           const posCell1115 = r.pos;
           r.pos = posCell1115 + 1;
           const relCell1115 = (r.bytes[posCell1115]! << 24) >> 24;
           if (
-            !compareLocalProp(frame, cell1115, second1115, keyCell1115, CMP_LT)
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              cell1115,
+              second1115,
+              keyCell1115Idx,
+              CMP_LT,
+            )
           ) {
             r.pos = r.pos + relCell1115;
           }
@@ -4074,10 +4093,20 @@ function step(vm: ExecState): boolean {
             cell1116.initialized = true;
           }
           const second1116 = frame.environment[r.readOperand()]!;
-          const key1116 = constants[r.readOperand()] as PropertyKey;
+          const key1116Idx = r.readOperand();
           const target1116 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, cell1116, second1116, key1116, CMP_LT)) {
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              cell1116,
+              second1116,
+              key1116Idx,
+              CMP_LT,
+            )
+          ) {
             r.pos = target1116;
           }
           break;
@@ -4107,11 +4136,21 @@ function step(vm: ExecState): boolean {
             cell17.initialized = true;
           }
           const second17 = frame.environment[r.readOperand()]!;
-          const key17 = constants[r.readOperand()] as PropertyKey;
+          const key17Idx = r.readOperand();
           const pos17 = r.pos;
           r.pos = pos17 + 1;
           const rel17 = (r.bytes[pos17]! << 24) >> 24;
-          if (!compareLocalProp(frame, cell17, second17, key17, CMP_LE)) {
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              cell17,
+              second17,
+              key17Idx,
+              CMP_LE,
+            )
+          ) {
             r.pos = r.pos + rel17;
           }
           break;
@@ -4141,10 +4180,20 @@ function step(vm: ExecState): boolean {
             cell131.initialized = true;
           }
           const second131 = frame.environment[r.readOperand()]!;
-          const key131 = constants[r.readOperand()] as PropertyKey;
+          const key131Idx = r.readOperand();
           const target131 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, cell131, second131, key131, CMP_LE)) {
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              cell131,
+              second131,
+              key131Idx,
+              CMP_LE,
+            )
+          ) {
             r.pos = target131;
           }
           break;
@@ -5090,11 +5139,12 @@ function step(vm: ExecState): boolean {
           // 显式标注为 Value：否则 null/undefined 检查会把类型收窄成 `{}`，
           // 后面的键控读取过不了类型检查。
           const gpObj1107: Value = gpCell1107.value;
-          const gpKey1107 = constants[r.readOperand()] as PropertyKey;
+          const gpKey1107Idx = r.readOperand();
+          const gpKey1107 = constants[gpKey1107Idx] as PropertyKey;
           if (gpObj1107 === null || gpObj1107 === undefined) {
             throw new TypeError("cannot read property of " + gpObj1107);
           }
-          if (typeof gpKey1107 === "string" && gpKey1107.startsWith("__bvP")) {
+          if (privateKeyFlags[gpKey1107Idx] === 1) {
             const o1107 = Object(gpObj1107);
             let owns1107 = Object.prototype.hasOwnProperty.call(
               o1107,
@@ -5145,7 +5195,7 @@ function step(vm: ExecState): boolean {
           if (gpObj223 === null || gpObj223 === undefined) {
             throw new TypeError("cannot read property of " + gpObj223);
           }
-          if (typeof gpKey223 === "string" && gpKey223.startsWith("__bvP")) {
+          if (isPrivateKeyString(gpKey223)) {
             const obj223 = Object(gpObj223);
             let owns223 = Object.prototype.hasOwnProperty.call(
               obj223,
@@ -5470,7 +5520,8 @@ function step(vm: ExecState): boolean {
             f195Idx = r.readOperand();
             s195Idx = r.readOperand();
           }
-          const k195 = constants[r.readOperand()] as PropertyKey;
+          const k195Idx = r.readOperand();
+          const k195 = constants[k195Idx] as PropertyKey;
           const pos195 = r.pos;
           r.pos = pos195 + 1;
           const rel195 = (r.bytes[pos195]! << 24) >> 24;
@@ -5479,9 +5530,7 @@ function step(vm: ExecState): boolean {
             const slots195 = env195 as unknown as Value[];
             const base195 = slots195[s195Idx];
             const prop195 =
-              typeof k195 === "string" &&
-              !k195.startsWith("__bvP") &&
-              base195 != null
+              privateKeyFlags[k195Idx] === 0 && base195 != null
                 ? (base195 as Record<PropertyKey, Value>)[k195]
                 : readIndexValue(frame, base195, k195);
             if (!((slots195[f195Idx] as number) < (prop195 as number)))
@@ -5490,7 +5539,17 @@ function step(vm: ExecState): boolean {
           }
           const f195 = env195[f195Idx]!;
           const s195 = env195[s195Idx]!;
-          if (!compareLocalProp(frame, f195, s195, k195, CMP_LT))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f195,
+              s195,
+              k195Idx,
+              CMP_LT,
+            )
+          )
             r.pos = r.pos + rel195;
           break;
         }
@@ -5509,10 +5568,20 @@ function step(vm: ExecState): boolean {
           }
           const f196 = frame.environment[f196Idx]!;
           const s196 = frame.environment[s196Idx]!;
-          const k196 = constants[r.readOperand()] as PropertyKey;
+          const k196Idx = r.readOperand();
           const target196 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f196, s196, k196, CMP_LT))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f196,
+              s196,
+              k196Idx,
+              CMP_LT,
+            )
+          )
             r.pos = target196;
           break;
         }
@@ -5532,11 +5601,21 @@ function step(vm: ExecState): boolean {
           }
           const f1129 = frame.environment[f1129Idx]!;
           const s1129 = frame.environment[s1129Idx]!;
-          const k1129 = constants[r.readOperand()] as PropertyKey;
+          const k1129Idx = r.readOperand();
           const pos1129 = r.pos;
           r.pos = pos1129 + 1;
           const rel1129 = (r.bytes[pos1129]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1129, s1129, k1129, CMP_GT))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1129,
+              s1129,
+              k1129Idx,
+              CMP_GT,
+            )
+          )
             r.pos = r.pos + rel1129;
           break;
         }
@@ -5555,10 +5634,20 @@ function step(vm: ExecState): boolean {
           }
           const f197 = frame.environment[f197Idx]!;
           const s197 = frame.environment[s197Idx]!;
-          const k197 = constants[r.readOperand()] as PropertyKey;
+          const k197Idx = r.readOperand();
           const target197 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f197, s197, k197, CMP_GT))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f197,
+              s197,
+              k197Idx,
+              CMP_GT,
+            )
+          )
             r.pos = target197;
           break;
         }
@@ -5578,11 +5667,21 @@ function step(vm: ExecState): boolean {
           }
           const f198 = frame.environment[f198Idx]!;
           const s198 = frame.environment[s198Idx]!;
-          const k198 = constants[r.readOperand()] as PropertyKey;
+          const k198Idx = r.readOperand();
           const pos198 = r.pos;
           r.pos = pos198 + 1;
           const rel198 = (r.bytes[pos198]! << 24) >> 24;
-          if (!compareLocalProp(frame, f198, s198, k198, CMP_LE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f198,
+              s198,
+              k198Idx,
+              CMP_LE,
+            )
+          )
             r.pos = r.pos + rel198;
           break;
         }
@@ -5601,10 +5700,20 @@ function step(vm: ExecState): boolean {
           }
           const f118 = frame.environment[f118Idx]!;
           const s118 = frame.environment[s118Idx]!;
-          const k118 = constants[r.readOperand()] as PropertyKey;
+          const k118Idx = r.readOperand();
           const target118 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f118, s118, k118, CMP_LE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f118,
+              s118,
+              k118Idx,
+              CMP_LE,
+            )
+          )
             r.pos = target118;
           break;
         }
@@ -5624,11 +5733,21 @@ function step(vm: ExecState): boolean {
           }
           const f199 = frame.environment[f199Idx]!;
           const s199 = frame.environment[s199Idx]!;
-          const k199 = constants[r.readOperand()] as PropertyKey;
+          const k199Idx = r.readOperand();
           const pos199 = r.pos;
           r.pos = pos199 + 1;
           const rel199 = (r.bytes[pos199]! << 24) >> 24;
-          if (!compareLocalProp(frame, f199, s199, k199, CMP_GE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f199,
+              s199,
+              k199Idx,
+              CMP_GE,
+            )
+          )
             r.pos = r.pos + rel199;
           break;
         }
@@ -5647,10 +5766,20 @@ function step(vm: ExecState): boolean {
           }
           const f1100 = frame.environment[f1100Idx]!;
           const s1100 = frame.environment[s1100Idx]!;
-          const k1100 = constants[r.readOperand()] as PropertyKey;
+          const k1100Idx = r.readOperand();
           const target1100 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1100, s1100, k1100, CMP_GE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1100,
+              s1100,
+              k1100Idx,
+              CMP_GE,
+            )
+          )
             r.pos = target1100;
           break;
         }
@@ -5670,11 +5799,21 @@ function step(vm: ExecState): boolean {
           }
           const f1101 = frame.environment[f1101Idx]!;
           const s1101 = frame.environment[s1101Idx]!;
-          const k1101 = constants[r.readOperand()] as PropertyKey;
+          const k1101Idx = r.readOperand();
           const pos1101 = r.pos;
           r.pos = pos1101 + 1;
           const rel1101 = (r.bytes[pos1101]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1101, s1101, k1101, CMP_SE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1101,
+              s1101,
+              k1101Idx,
+              CMP_SE,
+            )
+          )
             r.pos = r.pos + rel1101;
           break;
         }
@@ -5693,10 +5832,20 @@ function step(vm: ExecState): boolean {
           }
           const f1120 = frame.environment[f1120Idx]!;
           const s1120 = frame.environment[s1120Idx]!;
-          const k1120 = constants[r.readOperand()] as PropertyKey;
+          const k1120Idx = r.readOperand();
           const target1120 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1120, s1120, k1120, CMP_SE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1120,
+              s1120,
+              k1120Idx,
+              CMP_SE,
+            )
+          )
             r.pos = target1120;
           break;
         }
@@ -5716,11 +5865,21 @@ function step(vm: ExecState): boolean {
           }
           const f1121 = frame.environment[f1121Idx]!;
           const s1121 = frame.environment[s1121Idx]!;
-          const k1121 = constants[r.readOperand()] as PropertyKey;
+          const k1121Idx = r.readOperand();
           const pos1121 = r.pos;
           r.pos = pos1121 + 1;
           const rel1121 = (r.bytes[pos1121]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1121, s1121, k1121, CMP_SNE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1121,
+              s1121,
+              k1121Idx,
+              CMP_SNE,
+            )
+          )
             r.pos = r.pos + rel1121;
           break;
         }
@@ -5739,10 +5898,20 @@ function step(vm: ExecState): boolean {
           }
           const f1122 = frame.environment[f1122Idx]!;
           const s1122 = frame.environment[s1122Idx]!;
-          const k1122 = constants[r.readOperand()] as PropertyKey;
+          const k1122Idx = r.readOperand();
           const target1122 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1122, s1122, k1122, CMP_SNE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1122,
+              s1122,
+              k1122Idx,
+              CMP_SNE,
+            )
+          )
             r.pos = target1122;
           break;
         }
@@ -5762,11 +5931,21 @@ function step(vm: ExecState): boolean {
           }
           const f1111 = frame.environment[f1111Idx]!;
           const s1111 = frame.environment[s1111Idx]!;
-          const k1111 = constants[r.readOperand()] as PropertyKey;
+          const k1111Idx = r.readOperand();
           const pos1111 = r.pos;
           r.pos = pos1111 + 1;
           const rel1111 = (r.bytes[pos1111]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1111, s1111, k1111, CMP_EQ))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1111,
+              s1111,
+              k1111Idx,
+              CMP_EQ,
+            )
+          )
             r.pos = r.pos + rel1111;
           break;
         }
@@ -5785,10 +5964,20 @@ function step(vm: ExecState): boolean {
           }
           const f1112 = frame.environment[f1112Idx]!;
           const s1112 = frame.environment[s1112Idx]!;
-          const k1112 = constants[r.readOperand()] as PropertyKey;
+          const k1112Idx = r.readOperand();
           const target1112 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1112, s1112, k1112, CMP_EQ))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1112,
+              s1112,
+              k1112Idx,
+              CMP_EQ,
+            )
+          )
             r.pos = target1112;
           break;
         }
@@ -5808,11 +5997,21 @@ function step(vm: ExecState): boolean {
           }
           const f1113 = frame.environment[f1113Idx]!;
           const s1113 = frame.environment[s1113Idx]!;
-          const k1113 = constants[r.readOperand()] as PropertyKey;
+          const k1113Idx = r.readOperand();
           const pos1113 = r.pos;
           r.pos = pos1113 + 1;
           const rel1113 = (r.bytes[pos1113]! << 24) >> 24;
-          if (!compareLocalProp(frame, f1113, s1113, k1113, CMP_NE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1113,
+              s1113,
+              k1113Idx,
+              CMP_NE,
+            )
+          )
             r.pos = r.pos + rel1113;
           break;
         }
@@ -5831,10 +6030,20 @@ function step(vm: ExecState): boolean {
           }
           const f1123 = frame.environment[f1123Idx]!;
           const s1123 = frame.environment[s1123Idx]!;
-          const k1123 = constants[r.readOperand()] as PropertyKey;
+          const k1123Idx = r.readOperand();
           const target1123 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!compareLocalProp(frame, f1123, s1123, k1123, CMP_NE))
+          if (
+            !compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              f1123,
+              s1123,
+              k1123Idx,
+              CMP_NE,
+            )
+          )
             r.pos = target1123;
           break;
         }
@@ -7196,12 +7405,9 @@ function step(vm: ExecState): boolean {
         case 321: {
           const slot321 = r.readOperand();
           const obj321 = (frame.environment as unknown as Value[])[slot321]!;
-          const key321 = constants[r.readOperand()] as PropertyKey;
-          if (
-            typeof key321 === "string" &&
-            !key321.startsWith("__bvP") &&
-            obj321 != null
-          ) {
+          const key321Idx = r.readOperand();
+          const key321 = constants[key321Idx] as PropertyKey;
+          if (privateKeyFlags[key321Idx] === 0 && obj321 != null) {
             frame.stack[frame.sp++] = (obj321 as Record<PropertyKey, Value>)[
               key321
             ];

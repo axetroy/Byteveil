@@ -668,6 +668,32 @@ export function hasBrand(target: Value, brand: Value): boolean {
   return !!list && list.indexOf(brand) !== -1;
 }
 
+/** 私有 mangled 键判定：编译器 privMethodKey 与运行时兜底共用同一口径。 */
+export function isPrivateKeyString(key: unknown): boolean {
+  return typeof key === "string" && key.startsWith("__bvP");
+}
+
+/**
+ * 常量池私有键标志表：下标即常量索引，1 表示该常量是 `__bvP*` 字符串。
+ *
+ * 分类规则只依赖常量值本身，与去重后的使用点无关；在模块加载期一次性算好，
+ * 常量键属性读取热路径即可用 O(1) 表查取代每次 `startsWith`。动态键仍走
+ * `isPrivateKeyString`。
+ */
+const privateKeyFlagsCache = new WeakMap<BytecodeModule, Uint8Array>();
+export function getPrivateKeyFlags(module: BytecodeModule): Uint8Array {
+  let flags = privateKeyFlagsCache.get(module);
+  if (flags === undefined) {
+    const constants = module.constants;
+    flags = new Uint8Array(constants.length);
+    for (let i = 0; i < constants.length; i++) {
+      if (isPrivateKeyString(constants[i])) flags[i] = 1;
+    }
+    privateKeyFlagsCache.set(module, flags);
+  }
+  return flags;
+}
+
 /** 品牌对象自身上是否装了私有方法 / 访问器（mangled 键）。结果缓存：这段在
  * 每次实例构造时运行，不能每次枚举键。 */
 const privateElementCache = new WeakMap<object, boolean>();
@@ -677,8 +703,7 @@ function brandHasPrivateElements(brand: object): boolean {
   let found = false;
   const keys = Reflect.ownKeys(brand);
   for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    if (typeof key === "string" && key.startsWith("__bvP")) {
+    if (isPrivateKeyString(keys[i])) {
       found = true;
       break;
     }

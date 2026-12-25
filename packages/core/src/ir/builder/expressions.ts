@@ -390,7 +390,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     ) {
       const p = this.resolvePriv(String(field(leftNode, "name")));
       this.compileExpression(asNode(field(node, "right"))!);
-      this.emit({ op: "has-priv", priv: p.privId });
+      this.emit({ op: "has-priv", priv: p.privId, depth: p.depth ?? 0 });
       return;
     }
     this.compileExpression(leftNode);
@@ -917,7 +917,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           this.compileExpression(right);
         } else {
           this.emit({ op: "dup" });
-          this.emit({ op: "get-priv", priv: p.privId });
+          this.emit({ op: "get-priv", priv: p.privId, depth: p.depth ?? 0 });
           this.compileExpression(right);
           this.emit({ op: "binary", operator: compoundToBinary(operator) });
         }
@@ -927,6 +927,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         this.emit({
           op: field(node, "bvPrivInit") === true ? "init-priv" : "set-priv",
           priv: p.privId,
+          depth: p.depth ?? 0,
         });
         this.emit({ op: "load-local", binding: result });
         return;
@@ -1035,7 +1036,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           this.emit({ op: "get-priv-static", priv: p.privId });
         } else {
           this.emit({ op: "load-local", binding: obj });
-          this.emit({ op: "get-priv", priv: p.privId });
+          this.emit({ op: "get-priv", priv: p.privId, depth: p.depth ?? 0 });
         }
       } else if (asNode(field(left, "object"))?.type === "Super") {
         this.emit({ op: "super-check-this" });
@@ -1142,7 +1143,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         } else {
           this.emit({ op: "load-local", binding: obj });
           this.emit({ op: "load-local", binding: result });
-          this.emit({ op: "set-priv", priv: p.privId });
+          this.emit({ op: "set-priv", priv: p.privId, depth: p.depth ?? 0 });
         }
       } else if (asNode(field(left, "object"))?.type === "Super") {
         this.emit({ op: "load-local", binding: obj });
@@ -1328,7 +1329,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
         return;
       }
       this.compileExpression(objectNode);
-      this.emit({ op: "get-priv", priv: p.privId });
+      this.emit({ op: "get-priv", priv: p.privId, depth: p.depth ?? 0 });
       return;
     }
     this.compileExpression(objectNode);
@@ -1480,7 +1481,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       } else {
         this.compileExpression(asNode(field(callee, "object"))!);
         this.emit({ op: "dup" });
-        this.emit({ op: "get-priv", priv: p.privId });
+        this.emit({ op: "get-priv", priv: p.privId, depth: p.depth ?? 0 });
       }
       if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
         this.emitSuperSpreadCall(list);
@@ -2438,7 +2439,7 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           this.emit({ op: "get-priv-static", priv: p.privId });
           return;
         }
-        this.emit({ op: "get-priv", priv: p.privId });
+        this.emit({ op: "get-priv", priv: p.privId, depth: p.depth ?? 0 });
         return;
       }
       this.compileComputedKey(node);

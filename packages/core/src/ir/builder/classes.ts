@@ -66,7 +66,10 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     let depth = 0;
     while (info) {
       const p = info.privates.find((pp) => pp.name === name);
-      if (p) return depth === 0 ? p : { ...p, fromOuter: true };
+      if (p)
+        return depth === 0
+          ? { ...p, depth: 0 }
+          : { ...p, fromOuter: true, depth };
       info = info.parent;
       depth++;
     }
