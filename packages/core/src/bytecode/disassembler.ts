@@ -5,7 +5,7 @@
  */
 
 import { NO_NAME, type BytecodeModule, type Constant } from "./container.js";
-import { opcodeName } from "./isa.js";
+import { OP, opcodeName } from "./isa.js";
 import {
   LAYOUT_CONST,
   LAYOUT_CTOR,
@@ -117,8 +117,17 @@ export function disassemble(module: BytecodeModule): string {
         const value = Number(parts[0]);
         parts[0] = `${value} ; ${formatConstant(module.constants[value])}`;
       }
+      // CALL 的 argc bit 7 是「栈上无 thisArg」标志（无接收者调用融合）。
+      let displayName = opcodeName(op);
+      if (op === OP.CALL && parts.length > 0) {
+        const raw = Number(parts[0]);
+        if ((raw & 0x80) !== 0) {
+          parts[0] = String(raw & 0x7f);
+          displayName = "CALL_UNDEF";
+        }
+      }
       const operand = parts.length > 0 ? ` ${parts.join(" ")}` : "";
-      lines.push(`  ${pos}: ${opcodeName(op)}${operand}`);
+      lines.push(`  ${pos}: ${displayName}${operand}`);
       pos += instructionSize(op, module.targetWidth, module.operandWidth);
     }
   });

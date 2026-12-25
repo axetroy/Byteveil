@@ -1085,7 +1085,11 @@ function emitInstruction(
       builder.pop();
       return;
     case "call":
-      builder.call(instruction.argc);
+      if (instruction.undefThis === true) {
+        builder.callUndef(instruction.argc);
+      } else {
+        builder.call(instruction.argc);
+      }
       return;
   }
 }

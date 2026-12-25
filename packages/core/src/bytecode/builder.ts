@@ -1583,6 +1583,20 @@ export class BytecodeBuilder {
     this.emitOperand(argc);
     return this;
   }
+  /**
+   * 无接收者调用：复用 CALL，实参个数操作数的最高位作为「栈上无 thisArg」标志。
+   *
+   * 不新增 opcode / switch 分支（实测新增 case 会让所有调用场景回退）。
+   * 标志固定用 bit 7（0x80）：argc 限制在 0..127，标志值落在 128..255，
+   * 无论模块编码宽度是 u8 还是 u16 都成立；预解码把 u8 操作数升为 u16 时数值不变，
+   * 运行时统一按 0x80 解码。argc > 127 时编译器不启用该融合。
+   */
+  callUndef(argc: number): this {
+    if (argc > 0x7f) throw new OperandOverflowError(argc);
+    this.emit(OP.CALL);
+    this.emitOperand(argc | 0x80);
+    return this;
+  }
   return_(): this {
     // 窥孔：同一基本块内紧邻的 `PUSH_CONST k; RETURN` / `LOAD_LOCAL s; RETURN`
     // 合并为 RETURN_CONST / RETURN_LOCAL，省一次分发。label() 会清空

@@ -6000,12 +6000,17 @@ function step(vm: ExecState): boolean {
           // 是极端多态的（一百来个处理器共用一个 `handler(vm)` 调用点），V8 无
           // 法内联；跨帧时才同步 vm.frame / vm.reader，避免每次调用写回。
           // CALL 与 RETURN 递归场景里占指令数的一半以上，内联后 fib 快约 10%。
-          const argc76 = r.readOperand();
+          // 无接收者调用沿用 CALL：argc 的 bit 7（0x80）置位表示栈上没有 thisArg，
+          // thisArg 按 undefined 处理，省去一次 PUSH_UNDEFINED 分发；未置位时与旧
+          // 编码完全一致。编码固定 bit 7（argc ≤ 127），预解码宽度变化不影响解码。
+          const raw76 = r.readOperand();
+          const isUndef76 = (raw76 & 0x80) !== 0;
+          const argc76 = isUndef76 ? raw76 & 0x7f : raw76;
           const argv76 = stTakeTop(frame, argc76);
           const sp76c = frame.sp;
           const callee76 = frame.stack[sp76c - 1];
-          const thisArg76 = frame.stack[sp76c - 2];
-          frame.sp = sp76c - 2;
+          const thisArg76 = isUndef76 ? undefined : frame.stack[sp76c - 2];
+          frame.sp = isUndef76 ? sp76c - 1 : sp76c - 2;
           if (isHandle(callee76)) {
             // 同上：一次读出 metadata 与 flags，按位判定生成器 / 异步 / 严格。
             const fnMeta76 = module.functions[callee76.functionId];

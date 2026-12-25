@@ -1533,6 +1533,8 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       return;
     }
 
+    const hasSpread = list.some((arg) => asNode(arg)?.type === "SpreadElement");
+    let undefThis = false;
     if (callee.type === "MemberExpression") {
       this.compileExpression(asNode(field(callee, "object"))!);
       this.emit({ op: "dup" });
@@ -1541,11 +1543,18 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     } else {
       // 其余调用目标（IIFE、间接 eval、链式调用结果等）按普通表达式编译，
       // this 为 undefined；成员表达式才需要绑定对象作为 receiver。
-      this.emit({ op: "push-undefined" });
+      // 非展开调用让 thisArg 直接由 CALL_UNDEF 携带，省去 PUSH_UNDEFINED 一次
+      // 分发与压栈；展开调用走 Reflect.apply，仍需把 thisArg 放在栈上。
+      // 实参个数超过 127 时不融合：CALL 操作数最高位要留给无 thisArg 标志。
+      if (hasSpread || list.length > 0x7f) {
+        this.emit({ op: "push-undefined" });
+      } else {
+        undefThis = true;
+      }
       this.compileExpression(callee);
     }
 
-    if (list.some((arg) => asNode(arg)?.type === "SpreadElement")) {
+    if (hasSpread) {
       // [thisArg, fn] → Reflect.apply(fn, thisArg, argsArray)
       const thisArg = this.newTemp();
       const fn = this.newTemp();
@@ -1565,7 +1574,11 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     if (Array.isArray(args)) {
       for (const arg of args) this.compileExpression(asNode(arg)!);
     }
-    this.emit({ op: "call", argc: list.length });
+    this.emit(
+      undefThis
+        ? { op: "call", argc: list.length, undefThis: true }
+        : { op: "call", argc: list.length },
+    );
   }
 
   /** super 调用含展开参数：[thisArg, fn] → Reflect.apply(fn, thisArg, argsArray)。 */

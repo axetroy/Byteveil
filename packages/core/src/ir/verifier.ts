@@ -179,7 +179,8 @@ export function stackEffect(instruction: IRInstruction): number {
     case "yield":
       return 0;
     case "call":
-      return -instruction.argc - 1;
+      // 无接收者调用少弹一个 thisArg。
+      return -instruction.argc - (instruction.undefThis === true ? 0 : 1);
     case "super-call":
       return -instruction.argc - 1;
     case "load-new-target":

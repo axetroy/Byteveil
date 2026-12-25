@@ -31,13 +31,16 @@ describe("v15 紧凑 Opcode 编码", () => {
   });
 
   it("同样输入下比 u16 编码更短，且仍可执行", () => {
-    const module = fibModule();
+    // 用重复指令较多的函数：指令条数明显多于并集 opcode 数，紧凑编码才有稳定收益
+    // （fib 在无接收者调用融合后只剩很少指令，并集表开销已接近 opcode 节省）。
+    const body = Array.from({ length: 20 }, () => "s += n;").join("");
+    const { module } = compile(`function f(n){let s=0;${body}return s;}`);
     const compact = serialize(module);
     const legacy = serialize({ ...module, opcodeWidth: 2 });
     expect(compact.length).toBeLessThan(legacy.length);
 
     const decoded = decode(compact);
-    expect(execute(decoded, { args: [8] })).toBe(21);
+    expect(execute(decoded, { args: [3] })).toBe(60);
   });
 
   it("种子决定并集顺序：同种子稳定、异种子不同", () => {

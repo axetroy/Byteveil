@@ -359,7 +359,13 @@ export type IRInstruction =
   | { readonly op: "unary"; readonly operator: UnaryOperator }
   | { readonly op: "dup" }
   | { readonly op: "pop" }
-  | { readonly op: "call"; readonly argc: number }
+  /**
+   * 调用：栈 [thisArg, callee, ...args] → [result]。
+   *
+   * undefThis 为真表示无接收者调用：栈布局不再压 thisArg，只保留 [callee, ...args]，
+   * 节省一次 PUSH_UNDEFINED 分发；运行时 thisArg 仍按 undefined 处理（语义不变）。
+   */
+  | { readonly op: "call"; readonly argc: number; readonly undefThis?: boolean }
   | { readonly op: "super-call"; readonly argc: number }
   | { readonly op: "set-construct-result" }
   | { readonly op: "super-construct-spread" }
