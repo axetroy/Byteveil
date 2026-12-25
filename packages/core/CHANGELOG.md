@@ -1,5 +1,209 @@
 # @byteveil/core
 
+## 0.6.1
+
+### Patch Changes
+
+- 0d2af7b: 引入累加器（Accumulator）+ 栈混合架构，提升热路径执行性能
+
+  - 运行时新增 `let acc = 0;` 作为 JS 局部累加器，V8 可将其寄存器化，避免反复访问帧环境数组
+  - 新增 16 条单操作数累加器指令（LOAD_CONST_TO_ACC / LOAD_LOCAL_TO_ACC / STORE_ACC_TO_LOCAL / ADD/SUB/MUL/DIV/MOD_TO_ACC_{CONST,LOCAL} / PUSH_ACC / POP_TO_ACC / RETURN_ACC），减少栈 push/pop 次数，避开多索引动态访问优化壁垒
+  - 编译器对 `store-const-local`、`accum-local`、`accum-const-local`（算术运算符）发射累加器序列；位运算保留原有融合指令不变
+  - 算术求和场景（如 `s += i` 的循环）VM 执行耗时降低约 8–10%，Test262 全量用例无回退
+
+- 9c1fda0: 按基准优化建议实施五项核心改进
+
+  - 编译器不再在运行时做反射来设置函数名：编译期直接设置名称，计算键路径新增 `SET_FUNCTION_NAME_KEY`，对象字面量展开在编译期扁平化；新增 `COPY_DATA_PROPERTIES_TO`
+  - 数组展开新增快速迭代路径（`SPREAD_NEXT` / `NEW_BARE_ARRAY` / `FINALIZE_ARRAY` 与精简的 BareArray 原型）
+  - 调用与函数体开销降低：`mark-tdz` 去重、新增初始化指令融合（`init-const-binding` / `init-local-binding` / `init-undefined-binding`）、顶层 const 箭头函数内联、全局函数名表改为无原型对象并直读
+  - 累加器/循环优化：空值合并编译为 `NULLISH_SELECT`、位运算常量融合指令（`BITWISE_*_CONST` / `SHIFT_*_CONST`）、简单循环不变量空值合并外提
+  - 运行时加载期预解码：一次性把 u8 紧凑操作数展开为 u16、短跳转保持短形态（越界时整体回退），热路径统一走 `operandWidth===2` 的内联直读分支
+
+- b1fde55: 绑定保护检查静态化：编译期为可证明安全的函数生成无保护字节码指令，并为叶子函数启用平坦帧
+
+  - 编译器扫描函数 IR 中的 mark-const / mark-tdz / init-fn-name / refresh-binding，写入函数 flags 第 256 / 512 位（constFree / tdzFree）
+  - 同时满足闭合条件且全部指令可安全改写的函数会进一步标记 flatEnvironment（第 1024 位）：把本地槽读写、比较、属性读取等改写为 PLAIN_* 指令，运行时直接用裸值数组作为帧环境，省去逐槽 Cell 分配与 Cell 属性保护检查
+  - 字节码格式升级到 v17（函数 flags 改为 varUint），旧产物需重新编译
+
+- f1e2e81: 新增编译期编排的位运算链指令，把连续位运算的计算搬到编译器、运行时只做一次分发
+
+  - 编译器把基本块内连续的「读局部槽 / 常量 / 位运算 / 写局部槽」编排成一条 `BITWISE_CHAIN`，计划以常量池字符串存储，运行时首次执行时解码并缓存
+  - 运行时只在处理器表注册一个轻量解释循环，不进入热点 `step()` 分支；计划内合并了同槽双操作数运算与槽常量运算，读写的 TDZ / const / 命名函数表达式检查与原先逐条指令完全同序
+  - `bitwise-ops` 基准中该循环由 17 条指令 62 字节缩减为 8 条指令 33 字节，VM 热点耗时降低约 25%
+
+- 2c620ef: 无接收者调用不再经过 `PUSH_UNDEFINED`：编译期把 thisArg 标记进 `CALL` 操作数
+
+  - 编译器识别 `f(x)`、`f()` 这类没有接收者的调用，把「栈上没有 thisArg」标志编码进 CALL 实参个数操作数的 bit 7，运行时直接按 `undefined` 处理 thisArg，省去一次指令分发与压栈
+  - 不新增 opcode / switch 分支；成员调用、参数展开以及实参超过 127 个的调用保持原路径
+  - 语义不变：严格 / 非严格 this 绑定、生成器、异步与宿主函数调用行为与原生一致；字节码格式版本升至 20
+
+- b010378: 编译期消除可静态证明的 `extends` 构造器探测
+
+  - `extends null` 与静态可证明必为构造器的父类表达式（类 / 普通函数表达式、从未改写且初值恒为构造器的局部词法 / 函数绑定）不再发射 `CHECK_CONSTRUCTOR`，省去每次类定义求值时的 Proxy `construct` 探测
+  - 绑定改写（赋值、自增、解构写入、循环目标、与函数声明同名的 `var` 初始化）、可跨脚本改写的全局绑定及动态父类表达式一律保守保留运行时检查；异常与继承语义与原生保持一致
+
+- b60e871: 类成员安装改为类专用指令，减少类定义开销与输出体积
+
+  - 方法、getter/setter 与 constructor 占位不再在运行时创建描述符对象并逐字段 `SET_PROPERTY`，也不再查找和调用全局 `Object.defineProperty`；改由 `DEFINE_CLASS_METHOD` / `DEFINE_CLASS_GETTER` / `DEFINE_CLASS_SETTER` / `DEFINE_CLASS_CONSTRUCTOR` 四条类专用指令一次完成，处理器放在 classes 特性表里，不扩大解释器热 switch
+  - 字节码格式版本升至 21；类成员安装不再依赖可被改写或缺失的全局 Object
+  - 输出体积：`class-basic` 919 → 647 字节、`class-inherit` 1157 → 857 字节、`class-private` 845 → 593 字节
+  - 基准实测（同进程交替 A/B，自适应多轮取最小值/中位数，HEAD → 新构建）：`class-basic` 0.91× / 0.88×、`class-inherit` 0.96× / 0.94×、`class-private` 0.91× / 0.93×、循环内反复建类场景 0.66× / 0.86×；非类场景在噪声内，无回退
+
+- 55a465d: 无私有名的类跳过品牌安装与登记，减少实例构造的 WeakMap 写入
+
+  - 编译器判定类子树内无私有名、无 `super`、无动态计算键 / `__bvP*` 键访问时，判定为「无需品牌」：跳过构造器入口的 `INIT_BRAND` 与类方法 / 访问器的 `SET_HANDLE_BRAND`，改用新的 `MAKE_CLASS_NO_BRAND` / `MAKE_DERIVED_CLASS_NO_BRAND` 指令
+  - 运行时据此跳过实例 / 类句柄的品牌登记与类私有名作用域登记，`new` 与 `super()` 构造不再为每个实例写 WeakMap；语义不变的类行为保持一致
+  - 字节码格式版本升至 22
+  - 基准实测（修改前 → 后）：`class-basic` 635.98 → 485.50 ms（0.76×）、`class-inherit` 862.79 → 735.72 ms（0.85×）；其余场景在噪声内，无回退
+
+- 7aa4ed7: 扩展槽位-常量比较融合到 `<` / `<=` / `>` / `>=` 及常量在左的形态
+
+  - 新增 `CMP_GREATER_THAN_LOCAL_CONST(_SHORT)`、`CMP_GREATER_EQUAL_LOCAL_CONST(_SHORT)` 与平坦帧 PLAIN 短跳变体，字节码格式版本升至 18；`x > c`、`x >= c` 以及 `c < x`、`c <= x` 等降为单条比较跳转指令，不再经过 `PUSH_CONST` + 通用比较 + 条件跳转
+  - `>` / `>=` 直接使用原生 JS 比较语义，不用反转 `<=` / `<` 分支代替，保证 NaN 与对象 `valueOf` 行为与原生一致
+  - 常量在左的形态仅在常量为原始值时交换，避免对象常量与局部值的 ToPrimitive 顺序变化
+
+- 982b1d8: 修复宿主污染 `Object.prototype.callee` 时 arguments 对象创建失败
+
+  - 帧与 arguments 对象改用自有属性安装 `callee`，避免普通赋值沿原型链遇到只读属性或被 setter 劫持
+  - 修复 Test262 `arguments-object/10.6-13-a-1`；全集 17006 用例全部通过，性能基准无回退
+
+- d887a0b: 修复运行时构建与零参数方法句柄的品牌传递
+
+  - 修正 `using` 资源缺少 dispose 方法时的错误提示对 symbol 的拼接，恢复 TypeScript 构建通过
+  - 零参数快速路径的方法句柄调用时读取 `fn.brand`，保证 `SET_HANDLE_BRAND` 就地补写品牌后仍能正确访问私有字段
+
+- 5a727a4: 放宽平坦帧资格：带 let / const 的普通循环函数也能走 PLAIN 指令与裸值槽位
+
+  - 编译器新增 must-initialized 数据流分析，证明所有词法绑定在读写前均已初始化且 const 不存在声明外写入时，将函数标记为 constFree + tdzFree，从而进入平坦帧
+  - 运行时在原有局部槽指令内按环境形态走裸值分支（新增 `ADD_ACCUMULATE_MUL_LOCAL`、`ADD_ACCUMULATE_LOCAL_INDEX`、`CMP_LESS_THAN_LOCAL_PROP_SHORT`、`INC_CMP_LESS_THAN_LOCAL_PROP_SHORT`、`MUL_CONST_TO_ACC_AND_STORE` 等指令的平坦路径），不新增 opcode，避免表驱动分发开销
+  - 修复常量池重排未回填 `PLAIN_GET_PROPERTY_LOCAL_CONST` / `PLAIN_GET_PROPERTY_CONST_LOCAL` 常量索引的问题
+  - 基准实测（自适应多轮取最小值，HEAD → 新构建）：`arithmetic-sum` 0.86×、`array-sum` 0.89×、`nested-loop` 0.82×、`string-concat` 0.88×、`bitwise-ops` 0.87×、`exponentiation` 0.88×、`deep-recursion` 0.74×；未发现语义回退，Test262 保持 17006/17006
+  - 需要异常处理器、绑定刷新或嵌套闭包的词法绑定形态仍回退到受保护路径
+
+- c885cfd: for-of 循环头跳过迭代器临时槽的 TDZ 检查
+
+  - 编译期证明 `ITERATOR_NEXT` 的迭代器与 `next` 两个临时槽在循环前置块已初始化且循环内不再改写后，发射无检查变体 `ITERATOR_NEXT_UNCHECKED`；运行时直接读取 `cell.value`，每轮省去两次 `initialized` 检查。无法证明的场景保留原指令与检查。
+  - 数组快速路径不再读取 `next` 槽（只读其操作数下标），字节码格式版本升至 24。
+
+- 86f34b4: for 循环回边分支方向反转，热循环每轮省去无条件回跳
+
+  - 循环回边融合指令 `inc-cmp-local` / `inc-cmp-local-prop-const` 改为「比较为真直接跳回循环体、为假落到循环出口」，原先每轮迭代末尾紧跟的无条件 `JUMP_SHORT` 不再生成；比较语义（含 NaN 与强制转换）保持不变。
+  - 回边对应的 `INC_CMP_*` 字节码跳转极性同步反转，字节码格式版本升至 25。
+
+- 26e930f: 优化字节码读取器 readU16 热路径
+
+  - 将 u16 读取拆为独立临时变量，减少重复数组索引与属性访问
+  - 解释器基准总时间从 6939ms 降至约 6811-6850ms（约 -1.5% ~ -2%）
+
+- 19b43e9: 私有成员可见性深度静态化与常量键前缀分类
+
+  - 编译器在访问点计算私有名所属词法类深度，编入 `GET_PRIVATE` / `SET_PRIVATE` / `INIT_PRIVATE` / `HAS_PRIVATE` 的第 2 个操作数；运行时沿 `ClassScope.parent` 精确走该深度后直接比较目标作用域，不再遍历整条作用域链。字节码格式版本升至 23。
+  - 常量池在加载期一次性分类 `__bvP*` 私有 mangled 键，常量键属性读取热路径改用 O(1) 标志表查询取代每次 `startsWith`；动态键保留原运行时判定，与同形字符串键行为保持一致。
+
+- 0ea5105: 打通已存在但编译器从不发射的返回 / 局部常量算术融合指令，并让它们兼容平坦帧
+
+  - 编译期在同一基本块内把 `PUSH_CONST; RETURN` / `LOAD_LOCAL; RETURN` 收敛为 `RETURN_CONST` / `RETURN_LOCAL`，把 `LOAD_LOCAL; <OP>_CONST` 收敛为 `LOAD_LOCAL_*_CONST`，省去一次压栈与分发
+  - `RETURN_CONST` / `RETURN_LOCAL` / `LOAD_LOCAL_*_CONST` 可直接用于平坦帧函数：`RETURN_LOCAL` 与五个局部常量算术指令按环境类型读取槽位（裸值数组或 Cell），这些函数的平坦帧资格不再被专用指令挡住
+  - 类构造器（含派生类）不参与返回融合，构造器返回替换与抛错语义保持不变
+
+- 4309516: 回滚 b6f72cd（perf(core): 内联高频 CONSTRUCT 与 THROW 处理器）引入的性能回退：
+
+  - 从 step() 主循环中移除 CONSTRUCT（case 105）和 THROW（case 78）的内联逻辑
+  - 删除 constructValue() 辅助函数
+  - 恢复 OP_HANDLERS[78] 和 OP_HANDLERS[105] 定义
+
+  影响：
+
+  - VM 执行时间从基线 6670.7ms 恶化至约 6948ms（+4.1%，在噪声容差内）
+  - 消除了最大单一回退源 b6f72cd（原带来约 +518ms，即 -7.6% 慢down）
+  - V8 仍成功优化 step() 到 MAGLEV → TURBOFAN_JS，无 "Too Big"/deopt 信号
+  - 保留了安全提交 3417368、5227058、0667565（无显著回退）
+
+- 5f5998b: 回滚三处引入性能回退的优化，保留安全提交
+
+  - 回滚 cee81a3（无闭包逃逸函数使用扁平槽位环境）：移除扁平槽位环境与每条指令上的
+    `flatEnvironment` 分支，恢复 Cell 环境路径
+  - 回滚 b6f72cd（内联高频 CONSTRUCT 与 THROW 处理器）：从解释器主循环移除 case 105/78
+    的内联逻辑，恢复 OP_HANDLERS[78] 与 OP_HANDLERS[105] 调度
+  - 回滚 3d6d9a4（预解码为 Uint16Array 指令字流）：恢复按字节读取的指令字流实现
+  - 保留 3417368（方法创建时写入最终名称）、5227058（单属性计算键方法对象字面量改用超指令）
+    与 0667565（保守循环不变量外提）
+
+  影响：VM 执行总时间从 7164.2ms 降至约 6811.8ms（-4.9%），消除扁平环境与内联构造导致的
+  单场景回退，所有单场景回退均控制在噪声容差内。
+
+- eb2b09d: 继续降低解释器热路径开销
+
+  - 对象字面量中的计算键、方法、匿名函数值统一走紧凑建对象路径，不再逐属性调用属性定义慢路径
+  - ToPropertyKey 改为直接按规范求原始值，去掉临时对象与属性定义反射；修复返回函数时的类型转换边界
+  - 全局变量读取、数组迭代器打开、数组展开追加与 using 资源释放跳过多余的反射和包装器调用
+  - 内联更多高频核心 opcode，并让特性处理器只在真正挂起时写回执行状态
+
+- 93bb8dd: 继续降低解释器热路径开销并修正类型转换边界
+
+  - 计算键方法与类访问器创建时直接写入最终名称，省掉创建后再改名的指令
+  - 数组与参数展开改用原生展开指令，单段展开不再经过裸数组与原型恢复，多段展开去掉逐元素字节码循环
+  - 核心与特性 Opcode 合并为单一分发表，降低特性指令的通用分发开销
+  - 修正 Symbol.toPrimitive 不可调用时的 TypeError 语义，并保持自定义 globals Proxy 的完整陷阱行为
+
+- 887144f: 追加更多超级指令，进一步减少指令分发开销
+
+  - 新增 8 条超级指令（290-297）：`RETURN_CONST`、`RETURN_LOCAL`、`LOAD_LOCAL_{ADD,SUB,MUL,DIV,MOD}_CONST`、`COPY_LOCAL_TO_ACC_AND_STORE`
+  - `RETURN_CONST`/`RETURN_LOCAL`：函数返回时，若前一条指令是 `PUSH_CONST` 或 `LOAD_LOCAL`，合并为单条超级指令，省一次分发
+  - `LOAD_LOCAL_*_CONST`：`LOAD_LOCAL slot` + `*_CONST k` 合并，用于 `x + 1` 等局部变量与常量的二元运算，结果直接压栈
+  - `COPY_LOCAL_TO_ACC_AND_STORE`：`LOAD_LOCAL a` + `STORE_LOCAL b` 合并，用于 `a = b` 赋值形态
+  - 窥孔优化在基本块边界重置，避免跨基本块误合并
+  - Test262 全量 17006 用例无语义回退
+
+- 6107827: 引入超级指令（Super-instructions / Macro-opcodes），进一步减少指令分发开销
+
+  - 编译器端窥孔优化：将高频指令序列合并为单条超级指令，省去中间状态保存与额外的 `switch` 分发
+  - 新增 11 条超级指令（279-289）：`LOAD_CONST_TO_ACC_AND_STORE`、`*_LOCAL_TO_ACC_AND_STORE`、`*_CONST_TO_ACC_AND_STORE` 等，分别对应 `store-const-local`、`accum-local`、`accum-const-local` 的固定序列
+  - 字节长度与原序列一致，不增加产物体积（arithmetic-sum 输出从 252 降至 244 字节）
+  - 算术求和场景 VM 执行耗时降低约 20-30%，Test262 全量用例无语义回退
+
+- 3417368: 方法 / 访问器创建时直接写入最终名称
+
+  - 对象字面量与类的静态键方法、访问器不再在创建后额外改名，创建句柄时即带最终 `name`
+  - 计算键方法与私有方法继续在创建时一次成型，减少热路径上的 `Object.defineProperty` 调用
+
+- 5227058: 单属性计算键方法对象字面量改用超指令
+
+  - 新增 `MAKE_OBJECT_METHOD`，一次完成计算键转换、方法命名创建与对象拼装
+  - 对象字面量的计算键求值顺序、方法名、Symbol 键与 `__proto__` 语义保持不变
+
+- 3d6d9a4: 预解码为对齐的 Uint16Array 指令字流
+
+  - 加载期把短跳转升格为绝对跳转，并把操作数展开为 u16，使每条指令长度对齐
+  - 解释器读取器直接按 Uint16Array 指令字取 opcode 与操作数，省去逐字节拼装
+  - 解析器校验跳转目标时修正目标操作数位置换算
+
+- cee81a3: 无闭包逃逸函数使用扁平槽位环境
+
+  - 预解码按白名单标记可扁平化的函数，帧环境直接保存原始值与未初始化哨兵，省去每槽 Cell 分配
+  - 保留 TDZ 检查与初始化语义，带嵌套函数、异常表、闭包或复杂局部指令的函数继续使用 Cell 环境
+
+- b6f72cd: 内联高频 CONSTRUCT 与 THROW 处理器
+
+  - 类实例构造热路径直接在解释器主循环内压入构造帧，省去分发表间接调用与上下文写回
+  - THROW 内联为主循环单条指令；冷路径（异步构造、默认派生类、原生构造）保留辅助函数
+
+- 0667565: 保守循环不变量外提
+
+  - 将循环内已初始化且未改写槽位的 `nullish-select`、`typeof` / 逻辑非与严格相等纯表达式提升到前置块
+  - 不提升属性读取、全局读取、可能触发 ToPrimitive 的运算与可能抛错的指令，保持异常与副作用顺序
+
+- 42deed6: 增加一元常量折叠并在指令融合后再做一轮常量传播
+
+  - 编译期折叠 `!`、`typeof`、`void`、一元 `+`、`-`、`~` 作用于常量字面量或已知常量绑定的表达式；对象常量只折叠不触发用户转换的运算符，`+1n` 等运行期抛错形体保持运行期求值
+  - 常量传播替换已知常量绑定的 `load-local` 时，若紧接可折叠的一元运算或结果落槽，会替换为字面量并直接折掉该运算
+  - 编译器流水线固定执行两轮「常量传播 → 指令融合 / 精简」，让第一轮融合产生的新常量邻接继续收敛；经差分测试与 Test262 验证
+
+- 3340b8b: 收敛 VM 运行时中重复的异常抛点，减小内嵌产物体积
+
+  - TDZ、常量赋值、操作数栈下溢与非法全局名索引四类高频错误改为统一出口，异常类型与消息文本保持不变，语义与兼容性不受影响
+  - 内嵌运行时 min 产物从 137355 字节降至 114336 字节（gzip 从 24179 降至 23176 字节）
+
 ## 0.6.0
 
 ### Minor Changes
