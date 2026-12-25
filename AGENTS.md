@@ -11,30 +11,40 @@ Byteveil 是一个 JavaScript 字节码虚拟化 / 混淆引擎。它将受限�
 ```text
 Byteveil/
 ├── packages/
-│   ├── core/            # @byteveil/core：编译器流水线与公共 API
+│   ├── core/            # @byteveil/core：编译器流水线、字节码与公共 API
 │   │   └── src/
 │   │       ├── frontend/    # 前端：Parser 适配器与 AST
 │   │       │   ├── parser/  #   Parser 适配器与 AST 类型
 │   │       │   └── ast/     #   遍历、指令注释
 │   │       ├── analysis/    # 作用域 / 绑定 / 资格分析
 │   │       ├── ir/          # 中间表示
-│   │       ├── backend/     # 后端：IR → 字节码 → 产物
-│   │       │   ├── bytecode/#   指令集、序列化、反汇编
+│   │       ├── bytecode/    # 指令集数值层 / 语义层、序列化、解码、反汇编
+│   │       ├── obfuscate/   # 宿主绑定桥接、命名与重命名、模块体处理
+│   │       ├── backend/     # 后端：执行桥接与产物拼装
 │   │       │   ├── output/  #   源码补丁与打包
 │   │       │   └── execute.ts #  编译产物 → 运行时执行桥接
-│   │       ├── runtime/     # 运行时（vm/：解释器核心 + vm/features/ 可选特性处理器）
-│   │       ├── runtime-entry.ts      # 完整运行时入口（核心 + 全部特性）
-│   │       ├── runtime-core-entry.ts # 精简运行时入口（仅核心）
-│   │       └── diagnostics/ # 诊断与格式化
-│   └── cli/             # byteveil：CLI 与公共 API 再导出
-├── tests/               # 跨包集成 / 差分 / fixtures
-├── benchmarks/          # 性能基准
-├── docs/                # 附加文档
+│   │       ├── runtime/     # 运行时：加载器、环境帧、预解码
+│   │       │   └── vm/      #   解释器核心与可选特性处理器
+│   │       │       ├── interpreter.ts / runtime.ts / helpers.ts 等
+│   │       │       └── features/ # classes / iterators / methods / resources 等
+│   │       ├── diagnostics/ # 诊断与格式化
+│   │       ├── runtime-entry.ts # 完整运行时入口（@byteveil/core/runtime）
+│   │       └── *.ts         # compile / pipeline / obfuscate / advanced / index
+│   ├── cli/             # byteveil：CLI 与公共 API 再导出
+│   └── plugin/          # @byteveil/plugin：Vite / Rollup / Webpack 构建插件
+├── tests/               # 跨包集成 / 差分 / 模糊测试 / fixtures / Test262 运行器
+├── benchmarks/          # 性能基准与基线
+├── docs/                # VitePress 文档站与语法支持矩阵
+├── scripts/             # 内嵌运行时打包、分发门禁与基准辅助脚本
+├── test262/             # TC39 Test262 子模块（无回退门禁的测试集）
 └── DESIGN.md            # 架构设计基线
 ```
 
 - 包管理器：pnpm（workspace）。内部包通过 `workspace:*` 互引。
-- 对外主包：`byteveil`（含 `byteveil` 可执行命令），核心库：`@byteveil/core`。
+- 对外主包：`byteveil`（含 `byteveil` 可执行命令），核心库：`@byteveil/core`，构建插件：`@byteveil/plugin`。
+- 内嵌运行时由 `scripts/runtime-bundle.mjs`（`pnpm run bundle:runtime`）生成到
+  `docs/.vitepress/theme/components/runtime-inline.js`，体积事实同批写入 `.json`；两者均为 gitignore 的生成物，
+  由 `pnpm run check:runtime` 校验与源码一致。
 
 ## 3. 常用命令
 
