@@ -20,7 +20,7 @@ export class BytecodeReader {
    * （微基准约 58ns/帧），对调用密集的代码是纯浪费。u8/u16/u32 改为直读
    * 字节数组后，DataView 只在常量解码这类冷路径上才创建。
    */
-  private view: DataView | undefined;
+  declare private view: DataView | undefined;
   /** 当前读取位置（绝对偏移）。解释器会直接修改它以完成跳转。 */
   pos: number;
   /** 读取区间终点（不含）。生成器 prologue 执行后可扩展。 */

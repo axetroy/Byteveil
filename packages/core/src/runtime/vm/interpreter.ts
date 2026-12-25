@@ -1887,7 +1887,9 @@ export function pushFrame(
     fn.codeOffset + (startOverride || 0),
     fn.codeOffset + (endOverride || fn.codeLength),
   );
-  reader.operandWidth = module.operandWidth;
+  // 预解码后宽度恒为 2（与 BytecodeReader 字段初值一致）；仅回退形态才写，
+  // 让热帧读取器保持 operandWidth 常量 2 的隐藏类，V8 可折叠 88 处宽度判断。
+  if (module.operandWidth !== 2) reader.operandWidth = module.operandWidth;
   // frames 是裸数组（见 createBareArray）：下标写入不会被原型链拦截，且元素
   // 保持快速模式，省掉 push 带来的方法查找与字典元素退化。
   const newFrame: VMFrame = {
@@ -1903,16 +1905,23 @@ export function pushFrame(
     newTarget: newTarget,
     isArrow: (fn.flags & 8) !== 0,
     derived: (fn.flags & 16) !== 0,
-    // 派生构造器的 [[thisBindingStatus]]：箭头闭包带走同一个盒子，逃逸后
-    // 调用 super() 也能看到「this 已经绑定」。
+    // 派生构造器的 [[thisBindingStatus]]：只有箭头闭包需要从 callee 带走盒子；
+    // 普通帧跳过对 callee 的可选属性读取，避免句柄形态差异引发隐藏类多态。
     superThisBox:
       (fn.flags & 16) !== 0
         ? { initialized: false }
-        : (
-            callee as
-              | { __bvSuperThisBox?: { initialized: boolean; frame?: VMFrame } }
-              | undefined
-          )?.__bvSuperThisBox,
+        : (fn.flags & 8) !== 0
+          ? (
+              callee as
+                | {
+                    __bvSuperThisBox?: {
+                      initialized: boolean;
+                      frame?: VMFrame;
+                    };
+                  }
+                | undefined
+            )?.__bvSuperThisBox
+          : undefined,
     strict: (fn.flags & 2) !== 0,
     brand: brand !== undefined ? brand : captured,
     callee: callee,
@@ -1966,6 +1975,12 @@ interface ExecState extends OpcodeContext {
   suspValue: Value;
 }
 
+/** 挂起钩子：所有执行状态共享同一份实现（见 createExecState）。 */
+function suspendExecState(this: ExecState, site: number, value: Value): void {
+  this.site = site;
+  this.suspValue = value;
+}
+
 /** 按 run / runSync 的参数建一份执行状态（含首个帧的压栈）。 */
 function createExecState(
   rt: Runtime,
@@ -2015,10 +2030,8 @@ function createExecState(
     resumeValue: undefined,
     site: RESUME_NONE,
     suspValue: undefined,
-    suspend(site, value) {
-      this.site = site;
-      this.suspValue = value;
-    },
+    // 共享同一个函数对象：挂起只在冷路径触发，没必要为每个执行状态分配一份闭包。
+    suspend: suspendExecState,
   };
   return vm;
 }
