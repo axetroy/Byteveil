@@ -926,6 +926,14 @@ function emitInstruction(
     case "define-data-property":
       builder.defineDataProperty();
       return;
+    case "define-class-member":
+      if (instruction.kind === "method") builder.defineClassMethod();
+      else if (instruction.kind === "get") builder.defineClassGetter();
+      else builder.defineClassSetter();
+      return;
+    case "define-class-constructor":
+      builder.defineClassConstructor();
+      return;
     case "array-push":
       builder.arrayPush();
       return;

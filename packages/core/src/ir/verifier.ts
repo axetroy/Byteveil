@@ -39,6 +39,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1 - 2 * instruction.count; // 弹出 count 对 key/value，压入一个对象
     case "define-data-property":
       return -3; // 弹出 obj + key + value
+    case "define-class-member":
+      return -3; // 弹出 target + key + value
+    case "define-class-constructor":
+      return -1; // 弹出 target，预置 constructor 占位
     case "array-push":
       return -2; // 弹出 arr + value
     case "set-function-name":

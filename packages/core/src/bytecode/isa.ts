@@ -1042,6 +1042,25 @@ export const OP = {
    * 完成全部运算。读槽的 TDZ、写槽的 const / NFE / TDZ 检查与逐指令执行同序。
    */
   BITWISE_CHAIN: 334,
+  // ── 类成员安装（属性键与描述符属性为编译期常量，经特性处理器表分发）──
+  /**
+   * 安装类方法：栈 [target, key, value] → []。
+   *
+   * 以不可枚举 / 可写 / 可配置的数据属性定义到 target 上；语义等价于
+   * 构造描述符对象后调用 `Object.defineProperty`，但不再依赖全局 `Object`。
+   */
+  DEFINE_CLASS_METHOD: 335,
+  /** 安装类 getter 访问器：栈 [target, key, value] → []，不可枚举 / 可配置。 */
+  DEFINE_CLASS_GETTER: 336,
+  /** 安装类 setter 访问器：栈 [target, key, value] → []，不可枚举 / 可配置。 */
+  DEFINE_CLASS_SETTER: 337,
+  /**
+   * 预置原型 constructor 占位：栈 [target] → []。
+   *
+   * 写入不可枚举 / 可写 / 可配置的 `constructor: undefined`，固定原生 class
+   * 原型上 constructor 最先创建的属性顺序；随后由类句柄覆盖其值。
+   */
+  DEFINE_CLASS_CONSTRUCTOR: 338,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

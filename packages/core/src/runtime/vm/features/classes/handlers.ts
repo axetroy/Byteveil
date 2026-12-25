@@ -192,4 +192,54 @@ export const classFeatureHandlers: Record<number, OpcodeHandler> = {
     const obj = stPop(frame);
     stPush(frame, hasPrivateField(rt, frame.brand, pid, obj));
   },
+  // DEFINE_CLASS_METHOD：栈 [target, key, value] → []。
+  // 属性特征由指令固定为不可枚举 / 可写 / 可配置，与原生 class 方法一致；
+  // 直接在运行时构造描述符，字节码不再依赖可被改写的全局 Object。
+  335: (ctx) => {
+    const { frame } = ctx;
+    const value = stPop(frame);
+    const key = stPop(frame);
+    const target = stPop(frame);
+    Object.defineProperty(Object(target), key as PropertyKey, {
+      value,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  },
+  // DEFINE_CLASS_GETTER：栈 [target, key, value] → []，访问器不可枚举 / 可配置。
+  336: (ctx) => {
+    const { frame } = ctx;
+    const value = stPop(frame);
+    const key = stPop(frame);
+    const target = stPop(frame);
+    Object.defineProperty(Object(target), key as PropertyKey, {
+      get: value as () => Value,
+      enumerable: false,
+      configurable: true,
+    });
+  },
+  // DEFINE_CLASS_SETTER：栈 [target, key, value] → []，访问器不可枚举 / 可配置。
+  337: (ctx) => {
+    const { frame } = ctx;
+    const value = stPop(frame);
+    const key = stPop(frame);
+    const target = stPop(frame);
+    Object.defineProperty(Object(target), key as PropertyKey, {
+      set: value as (v: Value) => void,
+      enumerable: false,
+      configurable: true,
+    });
+  },
+  // DEFINE_CLASS_CONSTRUCTOR：栈 [target] → []。
+  // 预置 constructor 占位，固定原型上 constructor 最先创建的属性顺序。
+  338: (ctx) => {
+    const target = stPop(ctx.frame);
+    Object.defineProperty(Object(target), "constructor", {
+      value: undefined,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
+  },
 };

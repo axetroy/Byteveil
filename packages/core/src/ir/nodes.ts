@@ -216,6 +216,21 @@ export type IRInstruction =
   | { readonly op: "make-object"; readonly count: number }
   /** 弹出 [obj, key, value]，写入可写 / 可枚举 / 可配置的数据属性。 */
   | { readonly op: "define-data-property" }
+  /**
+   * 类成员安装：弹出 [target, key, value]，按原生 class 属性特征定义成员。
+   *
+   * - `method`：不可枚举 / 可写 / 可配置的数据属性；
+   * - `get` / `set`：不可枚举 / 可配置的访问器属性。
+   *
+   * 属性键与描述符特征都是编译期常量，运行时由一条类专用指令完成，
+   * 不再逐字段拼装描述符对象或读取全局 `Object.defineProperty`。
+   */
+  | {
+      readonly op: "define-class-member";
+      readonly kind: "method" | "get" | "set";
+    }
+  /** 类原型 constructor 占位安装：弹出 [target]，定义 `constructor: undefined`。 */
+  | { readonly op: "define-class-constructor" }
   /** 弹出 [arr, value]，以 arr.length 为键追加元素。 */
   | { readonly op: "array-push" }
   /** 设置栈顶函数句柄的 name：[fn] → [fn]，操作数为预计算的名称字符串。 */

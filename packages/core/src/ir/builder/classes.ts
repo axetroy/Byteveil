@@ -182,7 +182,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       );
     }
 
-    // 4b. 实例访问器（get/set）：经 Object.defineProperty 安装到原型，
+    // 4b. 实例访问器（get/set）：经类成员安装指令挂到原型，
     // 值为宿主可调用闭包（MAKE_CLOSURE），宿主原生属性访问即可触发。
     for (const accessor of info.accessors) {
       if (accessor.static) continue;
@@ -221,7 +221,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       );
     }
 
-    // 4d. 实例私有访问器（get/set #x）：经 Object.defineProperty 安装到原型，
+    // 4d. 实例私有访问器（get/set #x）：经类成员安装指令挂到原型，
     // 值为宿主可调用闭包，宿主原生属性访问即可触发。
     for (const priv of info.privates) {
       if (priv.kind !== "accessor" || priv.isStatic) continue;
@@ -318,7 +318,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       );
     }
 
-    // 6b. 静态访问器：经 defineProperty 安装到类句柄（home = 类句柄的上级）。
+    // 6b. 静态访问器：经类成员安装指令挂到类句柄（home = 类句柄的上级）。
     for (const accessor of info.accessors) {
       if (!accessor.static) continue;
       this.emitAccessor(
@@ -382,7 +382,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       );
     }
 
-    // 7d. 静态私有访问器：经 Object.defineProperty 安装到类句柄。
+    // 7d. 静态私有访问器：经类成员安装指令挂到类句柄。
     for (const priv of info.privates) {
       if (priv.kind !== "accessor" || !priv.isStatic) continue;
       const key = this.privMethodKey(priv.privId);
@@ -435,48 +435,18 @@ export abstract class ClassBuilder extends ExpressionBuilder {
   /**
    * 在目标对象上安装类方法：原生 class 方法不可枚举、可写、可配置。
    *
-   * 先求值键与方法值（保持声明顺序），再用 defineProperty 安装；
-   * 直接用 set-property 会创建可枚举属性，与原生 class 语义不符。
+   * 按 [target, key, value] 顺序压栈后由类成员安装指令完成，不再在运行时
+   * 拼装描述符对象或经全局 `Object.defineProperty` 调用。
    */
   emitDefineClassMethod(
     target: BindingId,
     emitKey: () => void,
     emitValue: () => void,
   ): void {
-    emitKey();
-    const keyTemp = this.newTemp();
-    this.emit({ op: "store-local", binding: keyTemp });
-
-    emitValue();
-    const valueTemp = this.newTemp();
-    this.emit({ op: "store-local", binding: valueTemp });
-
-    const desc = this.newTemp();
-    this.emit({ op: "new-object" });
-    this.emit({ op: "store-local", binding: desc });
-    const fields: Array<[string, boolean | BindingId]> = [
-      ["value", valueTemp],
-      ["writable", true],
-      ["enumerable", false],
-      ["configurable", true],
-    ];
-    for (const [name, value] of fields) {
-      this.emit({ op: "load-local", binding: desc });
-      this.emit({ op: "push-const", value: name });
-      if (typeof value === "boolean") this.emit({ op: "push-const", value });
-      else this.emit({ op: "load-local", binding: value });
-      this.emit({ op: "set-property" });
-    }
-
-    this.emit({ op: "load-global", name: "Object" });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: "defineProperty" });
-    this.emit({ op: "get-property" });
     this.emit({ op: "load-local", binding: target });
-    this.emit({ op: "load-local", binding: keyTemp });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "call", argc: 3 });
-    this.emit({ op: "pop" });
+    emitKey();
+    emitValue();
+    this.emit({ op: "define-class-member", kind: "method" });
   }
 
   /**
@@ -494,14 +464,9 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     home?: BindingId,
     brandBinding?: BindingId,
   ): void {
-    const desc = this.newTemp();
-    // 构造描述符 { kind: closure, enumerable: false, configurable: true }。
-    // 与原生 class 一致：原型上的访问器不可枚举（对象字面量访问器才可枚举，
-    // 由 compileObject 单独处理）。
-    this.emit({ op: "new-object" });
-    this.emit({ op: "store-local", binding: desc });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "push-const", value: kind });
+    this.emit({ op: "load-local", binding: target });
+    if (keyBinding !== undefined) this.loadBinding(keyBinding, 0);
+    else this.emit({ op: "push-const", value: name });
     let accessorNamed = false;
     if (home !== undefined) {
       // 访问器需要 home（父原型/父类）以支持 super。
@@ -530,26 +495,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     if (keyBinding !== undefined && !accessorNamed) {
       this.emitSetFunctionNameFromKey(keyBinding, kind);
     }
-    this.emit({ op: "set-property" });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "push-const", value: "enumerable" });
-    this.emit({ op: "push-const", value: false });
-    this.emit({ op: "set-property" });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "push-const", value: "configurable" });
-    this.emit({ op: "push-const", value: true });
-    this.emit({ op: "set-property" });
-    // Object.defineProperty(target, name, desc)
-    this.emit({ op: "load-global", name: "Object" });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: "defineProperty" });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "load-local", binding: target });
-    if (keyBinding !== undefined) this.loadBinding(keyBinding, 0);
-    else this.emit({ op: "push-const", value: name });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "call", argc: 3 });
-    this.emit({ op: "pop" });
+    this.emit({ op: "define-class-member", kind });
   }
 
   /**
@@ -560,31 +506,8 @@ export abstract class ClassBuilder extends ExpressionBuilder {
    * 预置占位可固定属性顺序，随后 buildClassFunction 会以真实类句柄覆盖它。
    */
   emitConstructorPlaceholder(target: BindingId): void {
-    const desc = this.newTemp();
-    this.emit({ op: "new-object" });
-    this.emit({ op: "store-local", binding: desc });
-    const fields: Array<[string, boolean | undefined]> = [
-      ["value", undefined],
-      ["enumerable", false],
-      ["configurable", true],
-      ["writable", true],
-    ];
-    for (const [name, value] of fields) {
-      this.emit({ op: "load-local", binding: desc });
-      this.emit({ op: "push-const", value: name });
-      if (value === undefined) this.emit({ op: "push-undefined" });
-      else this.emit({ op: "push-const", value });
-      this.emit({ op: "set-property" });
-    }
-    this.emit({ op: "load-global", name: "Object" });
-    this.emit({ op: "dup" });
-    this.emit({ op: "push-const", value: "defineProperty" });
-    this.emit({ op: "get-property" });
     this.emit({ op: "load-local", binding: target });
-    this.emit({ op: "push-const", value: "constructor" });
-    this.emit({ op: "load-local", binding: desc });
-    this.emit({ op: "call", argc: 3 });
-    this.emit({ op: "pop" });
+    this.emit({ op: "define-class-constructor" });
   }
 
   /** 编译一个静态初始化项（字段或静态块），在 this 已绑定到类句柄的前提下求值。 */

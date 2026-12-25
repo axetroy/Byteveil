@@ -1140,6 +1140,30 @@ export class BytecodeBuilder {
     return this;
   }
 
+  /** 类方法安装：栈 [target, key, value] → []，不可枚举 / 可写 / 可配置。 */
+  defineClassMethod(): this {
+    this.emit(OP.DEFINE_CLASS_METHOD);
+    return this;
+  }
+
+  /** 类 getter 安装：栈 [target, key, value] → []，不可枚举 / 可配置。 */
+  defineClassGetter(): this {
+    this.emit(OP.DEFINE_CLASS_GETTER);
+    return this;
+  }
+
+  /** 类 setter 安装：栈 [target, key, value] → []，不可枚举 / 可配置。 */
+  defineClassSetter(): this {
+    this.emit(OP.DEFINE_CLASS_SETTER);
+    return this;
+  }
+
+  /** 类原型 constructor 占位安装：栈 [target] → []。 */
+  defineClassConstructor(): this {
+    this.emit(OP.DEFINE_CLASS_CONSTRUCTOR);
+    return this;
+  }
+
   /** 以 arr.length 为键将栈顶值追加到数组：[arr, value] → [arr]。 */
   arrayPush(): this {
     this.emit(OP.ARRAY_PUSH);
