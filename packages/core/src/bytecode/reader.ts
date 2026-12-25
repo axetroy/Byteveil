@@ -92,10 +92,12 @@ export class BytecodeReader {
   /** 读取 u16 小端无符号整数。 */
   readU16(): number {
     const pos = this.pos;
-    if (pos + 1 >= this.end) this.fail(2);
+    if (pos + 2 > this.end) this.fail(2);
     const bytes = this.bytes;
+    const b0 = bytes[pos]!;
+    const b1 = bytes[pos + 1]!;
     this.pos = pos + 2;
-    return bytes[pos]! | (bytes[pos + 1]! << 8);
+    return b0 | (b1 << 8);
   }
 
   /** 读取 u32 小端无符号整数。 */
