@@ -334,5 +334,6 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 330 CMP_GREATER_EQUAL_LOCAL_CONST_SHORT slot,const,target:i8
 331 CMP_GREATER_EQUAL_LOCAL_CONST slot,const,target
 332 PLAIN_CMP_GREATER_THAN_LOCAL_CONST_SHORT slot,const,target:i8
-333 PLAIN_CMP_GREATER_EQUAL_LOCAL_CONST_SHORT slot,const,target:i8"
+333 PLAIN_CMP_GREATER_EQUAL_LOCAL_CONST_SHORT slot,const,target:i8
+334 BITWISE_CHAIN const"
 `;

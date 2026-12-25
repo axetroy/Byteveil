@@ -1034,6 +1034,14 @@ export const OP = {
   PLAIN_CMP_GREATER_THAN_LOCAL_CONST_SHORT: 332,
   /** CMP_GREATER_EQUAL_LOCAL_CONST_SHORT 的无保护变体。 */
   PLAIN_CMP_GREATER_EQUAL_LOCAL_CONST_SHORT: 333,
+  /**
+   * 位运算链：执行常量池中由编译期编排好的位运算计划。
+   *
+   * 操作数为计划字符串的常量下标；计划把连续的 `load-local` / `push-const` /
+   * 位运算 / `store-local` 语句编成紧凑微操作，运行时一次分发后在小循环里
+   * 完成全部运算。读槽的 TDZ、写槽的 const / NFE / TDZ 检查与逐指令执行同序。
+   */
+  BITWISE_CHAIN: 334,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

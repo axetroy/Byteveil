@@ -5,6 +5,16 @@
 
 import { BytecodeReader } from "../../bytecode/reader.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
+import {
+  PLAN_BINOP_BASE,
+  PLAN_BINOP_CONST_BASE,
+  PLAN_BINOP_LOCALS_BASE,
+  PLAN_LOCAL_BINOP_CONST_BASE,
+  PLAN_PUSH_CONST,
+  PLAN_PUSH_LOCAL,
+  PLAN_STORE_LOCAL,
+  decodeBitwisePlan,
+} from "../../bytecode/bitwise-plan.js";
 import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import type { Cell } from "../frame.js";
@@ -1400,6 +1410,303 @@ OP_HANDLERS[332] = (ctx) => {
 
 OP_HANDLERS[333] = (ctx) => {
   plainCmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, true);
+};
+
+/**
+ * BITWISE_CHAIN：执行编译期编排好的位运算计划。
+ *
+ * 计划把连续的读槽 / 常量 / 位运算 / 写槽编排成微操作序列，运行时只做一次
+ * opcode 分发后在同一处理器内跑完整段计算，省去逐指令经 step 分发与栈顶
+ * 边界检查。计划字符串首次使用时解码并缓存在 Runtime 上。
+ *
+ * 语义逐项对齐被替代的指令：读槽的 TDZ 检查、写槽的 const / 命名函数表达式 /
+ * TDZ 检查顺序一致；算术运算直接使用 JS 原生位运算符，BigInt / 对象 valueOf
+ * 与混算抛错保持原样；平坦帧（裸值数组环境）走无保护分支。
+ */
+OP_HANDLERS[334] = (ctx) => {
+  const frame = ctx.frame;
+  const rt = ctx.rt;
+  const constants = ctx.module.constants;
+  const planIndex = ctx.reader.readOperand();
+  let plan = rt.bitwisePlans[planIndex];
+  if (plan === undefined) {
+    plan = decodeBitwisePlan(constants[planIndex] as string);
+    rt.bitwisePlans[planIndex] = plan;
+  }
+  const env = frame.environment;
+  const isCellEnv = env.constructor === EnvironmentRecord;
+  const values = env as unknown as Value[];
+  const st = frame.stack;
+  let sp = frame.sp;
+  for (let pc = 0; pc < plan.length; pc += 3) {
+    const op = plan[pc]!;
+    const a = plan[pc + 1]!;
+    const b = plan[pc + 2]!;
+    switch (op) {
+      case PLAN_BINOP_BASE: {
+        const right = st[--sp]!;
+        st[sp - 1] = (st[sp - 1] as any) & (right as any);
+        break;
+      }
+      case PLAN_BINOP_BASE + 1: {
+        const right = st[--sp]!;
+        st[sp - 1] = (st[sp - 1] as any) | (right as any);
+        break;
+      }
+      case PLAN_BINOP_BASE + 2: {
+        const right = st[--sp]!;
+        st[sp - 1] = (st[sp - 1] as any) ^ (right as any);
+        break;
+      }
+      case PLAN_BINOP_BASE + 3: {
+        const right = st[--sp]!;
+        st[sp - 1] = (st[sp - 1] as any) << (right as any);
+        break;
+      }
+      case PLAN_BINOP_BASE + 4: {
+        const right = st[--sp]!;
+        st[sp - 1] = (st[sp - 1] as any) >> (right as any);
+        break;
+      }
+      case PLAN_BINOP_BASE + 5: {
+        const right = st[--sp]!;
+        st[sp - 1] = (st[sp - 1] as any) >>> (right as any);
+        break;
+      }
+      case PLAN_BINOP_CONST_BASE: {
+        st[sp - 1] = (st[sp - 1] as any) & (constants[a] as any);
+        break;
+      }
+      case PLAN_BINOP_CONST_BASE + 1: {
+        st[sp - 1] = (st[sp - 1] as any) | (constants[a] as any);
+        break;
+      }
+      case PLAN_BINOP_CONST_BASE + 2: {
+        st[sp - 1] = (st[sp - 1] as any) ^ (constants[a] as any);
+        break;
+      }
+      case PLAN_BINOP_CONST_BASE + 3: {
+        st[sp - 1] = (st[sp - 1] as any) << (constants[a] as any);
+        break;
+      }
+      case PLAN_BINOP_CONST_BASE + 4: {
+        st[sp - 1] = (st[sp - 1] as any) >> (constants[a] as any);
+        break;
+      }
+      case PLAN_BINOP_CONST_BASE + 5: {
+        st[sp - 1] = (st[sp - 1] as any) >>> (constants[a] as any);
+        break;
+      }
+      case PLAN_PUSH_LOCAL: {
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          st[sp++] = cell.value;
+        } else {
+          st[sp++] = values[a];
+        }
+        break;
+      }
+      case PLAN_PUSH_CONST: {
+        st[sp++] = constants[a];
+        break;
+      }
+      case PLAN_STORE_LOCAL: {
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (cell.constant === true) throwConstAssignError();
+          if (cell.fnNameBinding === true) {
+            // 命名函数表达式名称绑定：严格模式抛错，非严格静默丢弃右值。
+            sp--;
+            if (frame.strict) throwConstAssignError();
+            break;
+          }
+          if (cell.tdz === true && !cell.initialized) throwTdzError();
+          cell.value = st[sp - 1]!;
+          cell.initialized = true;
+          sp--;
+        } else {
+          values[a] = st[--sp]!;
+        }
+        break;
+      }
+      case PLAN_BINOP_LOCALS_BASE: {
+        let left: Value;
+        let right: Value;
+        if (isCellEnv) {
+          const ca = env[a]!;
+          if (!ca.initialized) throwTdzError();
+          const cb = env[b]!;
+          if (!cb.initialized) throwTdzError();
+          left = ca.value;
+          right = cb.value;
+        } else {
+          left = values[a];
+          right = values[b];
+        }
+        st[sp++] = (left as any) & (right as any);
+        break;
+      }
+      case PLAN_BINOP_LOCALS_BASE + 1: {
+        let left: Value;
+        let right: Value;
+        if (isCellEnv) {
+          const ca = env[a]!;
+          if (!ca.initialized) throwTdzError();
+          const cb = env[b]!;
+          if (!cb.initialized) throwTdzError();
+          left = ca.value;
+          right = cb.value;
+        } else {
+          left = values[a];
+          right = values[b];
+        }
+        st[sp++] = (left as any) | (right as any);
+        break;
+      }
+      case PLAN_BINOP_LOCALS_BASE + 2: {
+        let left: Value;
+        let right: Value;
+        if (isCellEnv) {
+          const ca = env[a]!;
+          if (!ca.initialized) throwTdzError();
+          const cb = env[b]!;
+          if (!cb.initialized) throwTdzError();
+          left = ca.value;
+          right = cb.value;
+        } else {
+          left = values[a];
+          right = values[b];
+        }
+        st[sp++] = (left as any) ^ (right as any);
+        break;
+      }
+      case PLAN_BINOP_LOCALS_BASE + 3: {
+        let left: Value;
+        let right: Value;
+        if (isCellEnv) {
+          const ca = env[a]!;
+          if (!ca.initialized) throwTdzError();
+          const cb = env[b]!;
+          if (!cb.initialized) throwTdzError();
+          left = ca.value;
+          right = cb.value;
+        } else {
+          left = values[a];
+          right = values[b];
+        }
+        st[sp++] = (left as any) << (right as any);
+        break;
+      }
+      case PLAN_BINOP_LOCALS_BASE + 4: {
+        let left: Value;
+        let right: Value;
+        if (isCellEnv) {
+          const ca = env[a]!;
+          if (!ca.initialized) throwTdzError();
+          const cb = env[b]!;
+          if (!cb.initialized) throwTdzError();
+          left = ca.value;
+          right = cb.value;
+        } else {
+          left = values[a];
+          right = values[b];
+        }
+        st[sp++] = (left as any) >> (right as any);
+        break;
+      }
+      case PLAN_BINOP_LOCALS_BASE + 5: {
+        let left: Value;
+        let right: Value;
+        if (isCellEnv) {
+          const ca = env[a]!;
+          if (!ca.initialized) throwTdzError();
+          const cb = env[b]!;
+          if (!cb.initialized) throwTdzError();
+          left = ca.value;
+          right = cb.value;
+        } else {
+          left = values[a];
+          right = values[b];
+        }
+        st[sp++] = (left as any) >>> (right as any);
+        break;
+      }
+      case PLAN_LOCAL_BINOP_CONST_BASE: {
+        let left: Value;
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          left = cell.value;
+        } else {
+          left = values[a];
+        }
+        st[sp++] = (left as any) & (constants[b] as any);
+        break;
+      }
+      case PLAN_LOCAL_BINOP_CONST_BASE + 1: {
+        let left: Value;
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          left = cell.value;
+        } else {
+          left = values[a];
+        }
+        st[sp++] = (left as any) | (constants[b] as any);
+        break;
+      }
+      case PLAN_LOCAL_BINOP_CONST_BASE + 2: {
+        let left: Value;
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          left = cell.value;
+        } else {
+          left = values[a];
+        }
+        st[sp++] = (left as any) ^ (constants[b] as any);
+        break;
+      }
+      case PLAN_LOCAL_BINOP_CONST_BASE + 3: {
+        let left: Value;
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          left = cell.value;
+        } else {
+          left = values[a];
+        }
+        st[sp++] = (left as any) << (constants[b] as any);
+        break;
+      }
+      case PLAN_LOCAL_BINOP_CONST_BASE + 4: {
+        let left: Value;
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          left = cell.value;
+        } else {
+          left = values[a];
+        }
+        st[sp++] = (left as any) >> (constants[b] as any);
+        break;
+      }
+      case PLAN_LOCAL_BINOP_CONST_BASE + 5: {
+        let left: Value;
+        if (isCellEnv) {
+          const cell = env[a]!;
+          if (!cell.initialized) throwTdzError();
+          left = cell.value;
+        } else {
+          left = values[a];
+        }
+        st[sp++] = (left as any) >>> (constants[b] as any);
+        break;
+      }
+    }
+  }
+  frame.sp = sp;
 };
 
 /**

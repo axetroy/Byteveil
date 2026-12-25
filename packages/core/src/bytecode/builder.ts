@@ -144,6 +144,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.LOAD_LOCAL_MUL_CONST,
   OP.LOAD_LOCAL_DIV_CONST,
   OP.LOAD_LOCAL_MOD_CONST,
+  OP.BITWISE_CHAIN,
 ]);
 
 interface Fixup {
@@ -577,6 +578,18 @@ export class BytecodeBuilder {
 
   // ── 超级指令（Super-instructions） ──
   // 将高频指令序列合并为单条指令，减少 switch 分发开销。
+
+  /**
+   * 位运算链：执行常量池中编译期编排好的位运算计划。
+   *
+   * `planIndex` 指向计划字符串常量；计划内容由 `bitwise-chain.ts` 生成，
+   * 语义等价于被替代的一整段 load / 位运算 / store 指令序列。
+   */
+  bitwiseChain(planIndex: number): this {
+    this.emit(OP.BITWISE_CHAIN);
+    this.emitOperand(planIndex);
+    return this;
+  }
 
   /** 超级指令：`acc = constants[k]; local[slot] = acc`（合并 LOAD_CONST_TO_ACC + STORE_ACC_TO_LOCAL）。 */
   loadConstToAccAndStore(slot: number, constIndex: number): this {

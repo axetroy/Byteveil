@@ -23,6 +23,7 @@ import {
   JumpTargetOverflowError,
   OperandOverflowError,
 } from "./builder.js";
+import { matchBitwiseChain } from "./bitwise-chain.js";
 import { OP, type Opcode } from "./isa.js";
 import type { BytecodeModule, OperandWidth, TargetWidth } from "./container.js";
 
@@ -290,7 +291,9 @@ export function compileFunctionIRs(
         const block = ir.blocks[bi]!;
         const start = builder.currentFunctionLength;
         builder.label(blockLabel(block.id));
-        for (const instruction of block.instructions) {
+        const instructions = block.instructions;
+        for (let ii = 0; ii < instructions.length;) {
+          const instruction = instructions[ii]!;
           // prologue-end：生成器函数标记，记录 bodyOffset；同时发射 PAUSE
           // 让运行时在 body 起点停住（创建生成器对象时只跑 prologue）。
           if (instruction.op === "prologue-end") {
@@ -298,9 +301,24 @@ export function compileFunctionIRs(
               builder.pause();
               builder.setBodyOffset(builder.currentFunctionLength);
             }
+            ii++;
+            continue;
+          }
+          // 位运算链：把连续的位运算语句合成一条 BITWISE_CHAIN，编译期把
+          // 操作顺序 / 常量 / 槽位编排进计划，运行时一次分发完成整段计算。
+          const chain = matchBitwiseChain(
+            instructions,
+            ii,
+            (binding) => requireSlot(slotOf, binding),
+            (value) => builder.addConstant(value),
+          );
+          if (chain !== undefined) {
+            builder.bitwiseChain(builder.addConstant(chain.plan));
+            ii += chain.consumed;
             continue;
           }
           emitInstruction(builder, instruction, slotOf);
+          ii++;
         }
         // 无条件跳转到紧邻的下一个块时可直接落下（fall-through），省去跳转指令。
         const next = ir.blocks[bi + 1];

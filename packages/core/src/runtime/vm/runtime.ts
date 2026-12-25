@@ -256,6 +256,13 @@ export class Runtime {
   /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
   templateCache = new Map<number, Value>();
   /**
+   * 位运算链计划的解码缓存：常量索引 → 扁平微操作数组。
+   *
+   * BITWISE_CHAIN 的操作数是计划字符串的常量索引；字符串首次执行时解码，
+   * 结果缓存在这里（按常量索引下标存取，热路径只需一次数组读取）。
+   */
+  bitwisePlans: (number[] | undefined)[] = [];
+  /**
    * realm 的全局词法环境：脚本顶层 let / const / class 的绑定槽。
    *
    * 挂在全局对象上（一个不可枚举的 symbol 属性）而非运行时实例上：同一 realm
