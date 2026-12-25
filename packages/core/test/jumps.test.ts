@@ -30,7 +30,9 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
       sourceType: "script",
     });
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.JUMP)).toBe(true);
+    // 回边已融合进 INC_CMP：越过 i8 范围时升格的是 INC_CMP 的长跳转形态，
+    // 不再存在独立 JUMP。
+    expect(used.has(OP.INC_CMP_LESS_THAN_LOCALS)).toBe(true);
     // sum_{i=0}^{3} 60*i = 60*6 = 360
     expect(createRuntime(serialize(module)).call(0, [4], undefined)).toBe(360);
   });

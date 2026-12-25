@@ -10,7 +10,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { compile } from "@byteveil/core";
+import { OP, compile } from "@byteveil/core";
+import { collectUsedOpcodes } from "@byteveil/core/advanced";
 
 import { expectVMMatchesNative } from "./helpers.js";
 
@@ -73,6 +74,28 @@ describe("回边融合的形状", () => {
     expect(ops).toContain("inc-local");
     expect(ops).not.toContain("inc-cmp-local");
   });
+
+  it("回边为真直接跳回循环体，热循环内不再有无条件 JUMP", () => {
+    const { module } = compile(
+      "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
+      { functionName: "f", sourceType: "script" },
+    );
+    const used = collectUsedOpcodes(module);
+    expect(used.has(OP.INC_CMP_LESS_THAN_LOCALS_SHORT)).toBe(true);
+    expect(used.has(OP.JUMP_SHORT)).toBe(false);
+    expect(used.has(OP.JUMP)).toBe(false);
+  });
+
+  it("属性上界的回边同样省去无条件 JUMP", () => {
+    const { module } = compile(
+      "function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) s += arr[i]; return s; }",
+      { functionName: "f", sourceType: "script" },
+    );
+    const used = collectUsedOpcodes(module);
+    expect(used.has(OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT)).toBe(true);
+    expect(used.has(OP.JUMP_SHORT)).toBe(false);
+    expect(used.has(OP.JUMP)).toBe(false);
+  });
 });
 
 describe("回边融合的语义", () => {
@@ -119,6 +142,36 @@ describe("回边融合的语义", () => {
     [
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) s += i * j; return s; }`,
       [6],
+    ],
+    // 比较含 NaN：跳转极性翻转不能换成「反向比较运算符」。
+    [
+      `function f(n) { let s = 0; for (let i = 0; i < n; i++) s += 1; return s; }`,
+      [Number.NaN],
+    ],
+    [
+      `function f(n) { let s = 0; for (let i = 0; i <= n; i++) s += 1; return s; }`,
+      [Number.NaN],
+    ],
+    // 其余比较运算符（走公共回边辅助）：仍与原生一致。
+    [
+      `function f() { let n = -5, s = 0; for (let i = 0; i > n; i++) { s += i; n += 2; } return s; }`,
+      [],
+    ],
+    [
+      `function f() { let n = 0, s = 0; for (let i = 0; i >= n; i++) { s += i; n += 2; } return s; }`,
+      [],
+    ],
+    [
+      `function f(n) { let s = 0; for (let i = 0; i !== n; i++) s += i; return s; }`,
+      [5],
+    ],
+    [
+      `function f(n) { let s = 0; for (let i = 0; i != n; i++) s += i; return s; }`,
+      [5],
+    ],
+    [
+      `function f(arr) { let s = 0; for (let i = 0; i !== arr.length; i++) s += arr[i]; return s; }`,
+      [[1, 2, 3]],
     ],
   ];
 

@@ -486,7 +486,7 @@ export const OP = {
   CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT: 187,
   CMP_LOOSE_NOT_EQUAL_LOCAL_PROP: 188,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 比较，为真则跳转（继续循环）。
    *
    * `for (let i = 0; i < arr.length; i++)` 的回边原本是 inc-local + jump +
    * cmp-local-prop-const 两次分发，合并后每轮少一次分发。语义与展开形态一致
@@ -502,62 +502,62 @@ export const OP = {
   INC_CMP_LESS_EQUAL_LOCALS_SHORT: 195,
   INC_CMP_LESS_EQUAL_LOCALS: 196,
   /**
-   * 回边融合：`slot += 1` 后与另一个槽位做 `>` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与另一个槽位做 `>` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_GREATER_THAN_LOCALS_SHORT: 224,
   INC_CMP_GREATER_THAN_LOCALS: 225,
   /**
-   * 回边融合：`slot += 1` 后与另一个槽位做 `>=` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与另一个槽位做 `>=` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_GREATER_EQUAL_LOCALS_SHORT: 226,
   INC_CMP_GREATER_EQUAL_LOCALS: 227,
   /**
-   * 回边融合：`slot += 1` 后与另一个槽位做 `===` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与另一个槽位做 `===` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_STRICT_EQUAL_LOCALS_SHORT: 228,
   INC_CMP_STRICT_EQUAL_LOCALS: 229,
   /**
-   * 回边融合：`slot += 1` 后与另一个槽位做 `!==` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与另一个槽位做 `!==` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_STRICT_NOT_EQUAL_LOCALS_SHORT: 230,
   INC_CMP_STRICT_NOT_EQUAL_LOCALS: 231,
   /**
-   * 回边融合：`slot += 1` 后与另一个槽位做 `==` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与另一个槽位做 `==` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_LOOSE_EQUAL_LOCALS_SHORT: 232,
   INC_CMP_LOOSE_EQUAL_LOCALS: 233,
   /**
-   * 回边融合：`slot += 1` 后与另一个槽位做 `!=` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与另一个槽位做 `!=` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_LOOSE_NOT_EQUAL_LOCALS_SHORT: 234,
   INC_CMP_LOOSE_NOT_EQUAL_LOCALS: 235,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 做 `>` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 做 `>` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_GREATER_THAN_LOCAL_PROP_SHORT: 236,
   INC_CMP_GREATER_THAN_LOCAL_PROP: 237,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 做 `>=` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 做 `>=` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_GREATER_EQUAL_LOCAL_PROP_SHORT: 238,
   INC_CMP_GREATER_EQUAL_LOCAL_PROP: 239,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 做 `===` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 做 `===` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_STRICT_EQUAL_LOCAL_PROP_SHORT: 240,
   INC_CMP_STRICT_EQUAL_LOCAL_PROP: 241,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 做 `!==` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 做 `!==` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_STRICT_NOT_EQUAL_LOCAL_PROP_SHORT: 242,
   INC_CMP_STRICT_NOT_EQUAL_LOCAL_PROP: 243,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 做 `==` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 做 `==` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_LOOSE_EQUAL_LOCAL_PROP_SHORT: 244,
   INC_CMP_LOOSE_EQUAL_LOCAL_PROP: 245,
   /**
-   * 回边融合：`slot += 1` 后与 `second[key]` 做 `!=` 比较，为假则跳转。
+   * 回边融合：`slot += 1` 后与 `second[key]` 做 `!=` 比较，为真则跳转（继续循环）。
    */
   INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP_SHORT: 246,
   INC_CMP_LOOSE_NOT_EQUAL_LOCAL_PROP: 247,

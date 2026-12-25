@@ -2636,7 +2636,7 @@ function plainCmpLocalConstGreater(
 }
 
 /**
- * 回边融合辅助（LOCALS 版）：`slot += 1` 后与另一个槽位比较，为假则跳转。
+ * 回边融合辅助（LOCALS 版）：`slot += 1` 后与另一个槽位比较，为真则跳转（继续循环）。
  * isShort 为 true 时读 i8 相对偏移，为 false 时读绝对目标。
  */
 function incCmpLocals(
@@ -2674,19 +2674,19 @@ function incCmpLocals(
     const pos = r.pos;
     r.pos = pos + 1;
     const rel = (r.bytes[pos]! << 24) >> 24;
-    if (!cmp(cell.value as number, second.value as number)) {
+    if (cmp(cell.value as number, second.value as number)) {
       r.pos = r.pos + rel;
     }
   } else {
     const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-    if (!cmp(cell.value as number, second.value as number)) {
+    if (cmp(cell.value as number, second.value as number)) {
       r.pos = target;
     }
   }
 }
 
 /**
- * 回边融合辅助（LOCAL_PROP 版）：`slot += 1` 后与 `second[key]` 比较，为假则跳转。
+ * 回边融合辅助（LOCAL_PROP 版）：`slot += 1` 后与 `second[key]` 比较，为真则跳转（继续循环）。
  */
 function incCmpLocalsProp(
   frame: VMFrame,
@@ -2727,12 +2727,12 @@ function incCmpLocalsProp(
     const pos = r.pos;
     r.pos = pos + 1;
     const rel = (r.bytes[pos]! << 24) >> 24;
-    if (!cmp(cell.value as number, propVal)) {
+    if (cmp(cell.value as number, propVal)) {
       r.pos = r.pos + rel;
     }
   } else {
     const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
-    if (!cmp(cell.value as number, propVal)) {
+    if (cmp(cell.value as number, propVal)) {
       r.pos = target;
     }
   }
@@ -3604,7 +3604,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 193: {
-          // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_THAN_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           let slotIdx193: number;
           if (r.operandWidth === 2) {
@@ -3670,13 +3670,13 @@ function step(vm: ExecState): boolean {
           const pos193c = r.pos;
           r.pos = pos193c + 1;
           const rel18 = (r.bytes[pos193c]! << 24) >> 24;
-          if (!((left193 as number) < (right193 as number))) {
+          if ((left193 as number) < (right193 as number)) {
             r.pos = r.pos + rel18;
           }
           break;
         }
         case 194: {
-          // INC_CMP_LESS_THAN_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_THAN_LOCALS：slot += 1 后与另一个槽位比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot174 = r.readOperand();
           const cell174 = frame.environment[slot174]!;
@@ -3704,13 +3704,13 @@ function step(vm: ExecState): boolean {
           }
           const target174 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((cell174.value as number) < (second174.value as number))) {
+          if ((cell174.value as number) < (second174.value as number)) {
             r.pos = target174;
           }
           break;
         }
         case 195: {
-          // INC_CMP_LESS_EQUAL_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_EQUAL_LOCALS_SHORT：slot += 1 后与另一个槽位比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot175 = r.readOperand();
           const cell175 = frame.environment[slot175]!;
@@ -3739,13 +3739,13 @@ function step(vm: ExecState): boolean {
           const pos175 = r.pos;
           r.pos = pos175 + 1;
           const rel175 = (r.bytes[pos175]! << 24) >> 24;
-          if (!((cell175.value as number) <= (second175.value as number))) {
+          if ((cell175.value as number) <= (second175.value as number)) {
             r.pos = r.pos + rel175;
           }
           break;
         }
         case 196: {
-          // INC_CMP_LESS_EQUAL_LOCALS：slot += 1 后与另一个槽位比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_EQUAL_LOCALS：slot += 1 后与另一个槽位比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致，比较部分与 CMP_LOCALS 一致。
           const slot1102 = r.readOperand();
           const cell1102 = frame.environment[slot1102]!;
@@ -3775,7 +3775,7 @@ function step(vm: ExecState): boolean {
           }
           const target1102 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
-          if (!((cell1102.value as number) <= (second1102.value as number))) {
+          if ((cell1102.value as number) <= (second1102.value as number)) {
             r.pos = target1102;
           }
           break;
@@ -3996,7 +3996,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 189: {
-          // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。
+          // INC_CMP_LESS_THAN_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为真则跳转（继续循环）。
           // 自增部分与
           // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
           // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
@@ -4020,7 +4020,7 @@ function step(vm: ExecState): boolean {
               privateKeyFlags[key1115Idx] === 0 && base1115 != null
                 ? (base1115 as Record<PropertyKey, Value>)[key1115]
                 : readIndexValue(frame, base1115, key1115);
-            if (!((slots1115[slot1115] as number) < (prop1115 as number))) {
+            if ((slots1115[slot1115] as number) < (prop1115 as number)) {
               r.pos = r.pos + rel1115;
             }
             break;
@@ -4052,7 +4052,7 @@ function step(vm: ExecState): boolean {
           r.pos = posCell1115 + 1;
           const relCell1115 = (r.bytes[posCell1115]! << 24) >> 24;
           if (
-            !compareLocalProp(
+            compareLocalProp(
               privateKeyFlags,
               module,
               frame,
@@ -4067,7 +4067,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 190: {
-          // INC_CMP_LESS_THAN_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_THAN_LOCAL_PROP：slot += 1 后与 second[key] 比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
           // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot1116 = r.readOperand();
@@ -4097,7 +4097,7 @@ function step(vm: ExecState): boolean {
           const target1116 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (
-            !compareLocalProp(
+            compareLocalProp(
               privateKeyFlags,
               module,
               frame,
@@ -4112,7 +4112,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 191: {
-          // INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_EQUAL_LOCAL_PROP_SHORT：slot += 1 后与 second[key] 比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
           // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot17 = r.readOperand();
@@ -4141,7 +4141,7 @@ function step(vm: ExecState): boolean {
           r.pos = pos17 + 1;
           const rel17 = (r.bytes[pos17]! << 24) >> 24;
           if (
-            !compareLocalProp(
+            compareLocalProp(
               privateKeyFlags,
               module,
               frame,
@@ -4156,7 +4156,7 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 192: {
-          // INC_CMP_LESS_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 比较，为假则跳转。自增部分与
+          // INC_CMP_LESS_EQUAL_LOCAL_PROP：slot += 1 后与 second[key] 比较，为真则跳转（继续循环）。自增部分与
           // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
           // CMP_LESS_EQUAL_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot131 = r.readOperand();
@@ -4184,7 +4184,7 @@ function step(vm: ExecState): boolean {
           const target131 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
           if (
-            !compareLocalProp(
+            compareLocalProp(
               privateKeyFlags,
               module,
               frame,

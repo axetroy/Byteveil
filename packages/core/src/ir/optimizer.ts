@@ -1197,10 +1197,12 @@ function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
           first: cmp.first,
           second: cmp.second,
           key: cmp.key,
-          target: cmp.target,
+          // 回边指令自带「比较为真则跳转」：目标直接指向循环体（继续下一轮），
+          // 终结符跳向循环出口。这样热循环里不再跟一条无条件回跳。
+          target: cond.terminator.target,
         },
       ],
-      terminator: { op: "jump", target: cond.terminator.target },
+      terminator: { op: "jump", target: cmp.target },
     };
   });
 }
@@ -1245,10 +1247,11 @@ function fuseLoopBackEdgeLocal(blocks: BasicBlock[]): BasicBlock[] {
           operator: cmp.operator,
           first: cmp.first,
           second: cmp.second,
-          target: cmp.target,
+          // 同上：为真直接跳回循环体，为假落到终结符去的循环出口。
+          target: cond.terminator.target,
         },
       ],
-      terminator: { op: "jump", target: cond.terminator.target },
+      terminator: { op: "jump", target: cmp.target },
     };
   });
 }
