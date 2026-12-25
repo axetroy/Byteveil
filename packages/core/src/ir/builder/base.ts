@@ -233,6 +233,8 @@ export abstract class BuilderBase {
       slot: this.nextSlot++,
       captured: false,
       referenced: false,
+      mutated: false,
+      constructorInit: false,
     });
     return id;
   }

@@ -134,6 +134,8 @@ export abstract class FunctionScope extends ClassScope {
         slot: ctx.nextSlot++,
         captured: false,
         referenced: false,
+        mutated: false,
+        constructorInit: false,
       };
       this.bindings.set(temp, binding);
       analyzed.bindings.set(temp, binding);

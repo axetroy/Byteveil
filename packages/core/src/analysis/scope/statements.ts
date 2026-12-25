@@ -11,6 +11,7 @@ import {
 import type { BindingId, BindingKind } from "../binding.js";
 import type { FuncContext } from "./types.js";
 import { ExpressionScope } from "./expressions.js";
+import { isStaticConstructorExpression } from "./helpers.js";
 
 export abstract class StatementScope extends ExpressionScope {
   // —— 语句遍历 ——
@@ -34,6 +35,31 @@ export abstract class StatementScope extends ExpressionScope {
       const kind = ctx.currentScope === ctx.functionScope ? "function" : "let";
       const binding = this.declare(ctx, ctx.currentScope, name, kind);
       ctx.analyzed.references.set(idNode, { binding, depth: 0 });
+    }
+  }
+
+  /**
+   * 记录变量声明初始化对“初值恒为构造器”证明的影响。
+   *
+   * 只有 let / const 词法绑定能仅凭初始化表达式证明：它们在声明处一次性
+   * 初始化，TDZ 保证此前读取必然抛错，不会观察到未初始化值。`var` 初始化
+   * 晚于函数声明提升且会复用同名形参 / 函数绑定，不纳入证明；写入这类
+   * 绑定时只保守标记为已改写。
+   */
+  private recordVariableInit(
+    bindingId: BindingId,
+    kind: BindingKind,
+    init: Node | undefined,
+  ): void {
+    const binding = this.bindings.get(bindingId);
+    if (!binding) return;
+    if (kind === "let" || kind === "const") {
+      binding.constructorInit =
+        init !== undefined && isStaticConstructorExpression(init);
+      return;
+    }
+    if (kind === "var" && init !== undefined && binding.kind !== "var") {
+      binding.mutated = true;
     }
   }
 
@@ -180,11 +206,13 @@ export abstract class StatementScope extends ExpressionScope {
           if (!declarator) continue;
           const idNode = asNode(field(declarator, "id"));
           if (!idNode) continue;
+          const initNode = asNode(field(declarator, "init"));
           // 已在块入口预声明：跳过重复声明，仅访问初始化表达式。
           if (this.predeclared.has(idNode)) {
-            const initNode = asNode(field(declarator, "init"));
             this.visitExpression(initNode, ctx);
             if (idNode.type === "Identifier") {
+              const ref = ctx.analyzed.references.get(idNode);
+              if (ref) this.recordVariableInit(ref.binding, kind, initNode);
               this.inferFunctionName(
                 initNode,
                 String(field(idNode, "name")),
@@ -205,11 +233,12 @@ export abstract class StatementScope extends ExpressionScope {
             const name = String(field(idNode, "name"));
             const bid = this.declare(ctx, ctx.currentScope, name, kind);
             ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
+            this.recordVariableInit(bid, kind, initNode);
           }
-          this.visitExpression(asNode(field(declarator, "init")), ctx);
+          this.visitExpression(initNode, ctx);
           if (idNode.type === "Identifier") {
             this.inferFunctionName(
-              asNode(field(declarator, "init")),
+              initNode,
               String(field(idNode, "name")),
               ctx,
             );
@@ -231,6 +260,14 @@ export abstract class StatementScope extends ExpressionScope {
           : this.declare(ctx, ctx.currentScope, name, "function");
         if (idNode) {
           ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
+        }
+        // 函数作用域的普通函数声明在函数入口就初始化为函数对象；只有
+        // 非 async / generator 的普通函数才是构造器。块级函数声明（let 绑定）
+        // 涉及 Annex B 语义，不纳入证明。
+        const fnBinding = this.bindings.get(bid);
+        if (fnBinding && fnBinding.kind === "function") {
+          fnBinding.constructorInit =
+            field(node, "async") !== true && field(node, "generator") !== true;
         }
         const child = this.analyzeFunction(
           node as FunctionLikeNode,
@@ -254,6 +291,9 @@ export abstract class StatementScope extends ExpressionScope {
         if (idNode) {
           ctx.analyzed.references.set(idNode, { binding: bid, depth: 0 });
         }
+        // 类声明求值成功后绑定必然持有类构造器；后续改写由 mutated 标记。
+        const classBinding = this.bindings.get(bid);
+        if (classBinding) classBinding.constructorInit = true;
         const info = this.analyzeClass(node, ctx);
         ctx.analyzed.classByNode.set(node, info);
         return;

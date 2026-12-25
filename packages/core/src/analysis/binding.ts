@@ -29,6 +29,16 @@ export interface Binding {
   /** 是否被读取（用于省略 @this/@arguments/@newTarget 等无引用时的初始化）。 */
   referenced: boolean;
   /**
+   * 是否被显式改写（赋值 / 自增 / 解构写入 / 循环目标 / 与函数声明同名的 var 初始化）。
+   * 用于判断绑定值能否静态证明恒为构造器。
+   */
+  mutated: boolean;
+  /**
+   * 声明初值能否静态证明必然是构造器（类 / 普通函数 / 以构造器表达式初始化的
+   * let / const）。必须与 `mutated === false` 一起才可用于跳过 heritage 检查。
+   */
+  constructorInit: boolean;
+  /**
    * 全局代码模式下，顶层 var / 函数声明同时是全局对象属性。
    * 编译期据此在入口创建属性，并在每次写入时同步。
    */

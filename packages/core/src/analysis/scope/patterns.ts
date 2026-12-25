@@ -130,6 +130,7 @@ export abstract class PatternScope extends ScopeBase {
           return { kind: "global", name };
         }
         // 解构赋值写入 const 是运行时 TypeError（简单赋值才是早期错误）。
+        this.markBindingMutated(ref);
         if (this.bindings.get(ref.binding)?.kind === "const") {
           return { kind: "const-write", name };
         }

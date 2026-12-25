@@ -7,6 +7,7 @@
 
 import type { ClassInfo, StaticInit } from "../../analysis/scope.js";
 import type { BindingId } from "../../analysis/binding.js";
+import { isStaticConstructorExpression } from "../../analysis/scope/helpers.js";
 import { NO_NAME } from "../../bytecode/container.js";
 import { asNode, field, type Node } from "../../frontend/parser/ast-types.js";
 import { isAnonymousFunctionLike } from "./helpers.js";
@@ -31,6 +32,32 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       }
     }
     return undefined;
+  }
+
+  /**
+   * 能否在编译期跳过 heritage 的 IsConstructor 运行时检查（CHECK_CONSTRUCTOR）：
+   * - `null` 字面量：`extends null` 合法，无需探测；
+   * - 类 / 普通函数表达式：求值结果必然是构造器；
+   * - 标识符引用本函数内的词法 / 函数绑定：声明初值恒为构造器且从未被改写。
+   *
+   * 成员访问、调用结果、可改写绑定（含全局脚本里的可变全局绑定）等无法静态
+   * 证明的情况一律保留运行时检查。
+   */
+  private canSkipConstructorCheck(node: Node): boolean {
+    if (node.type === "Literal") {
+      return field(node, "value") === null;
+    }
+    if (isStaticConstructorExpression(node)) return true;
+    if (node.type !== "Identifier") return false;
+    const ref = this.analyzed.references.get(node);
+    if (!ref || ref.depth !== 0) return false;
+    const binding = this.analyzed.bindings.get(ref.binding);
+    if (!binding || binding.mutated || !binding.constructorInit) return false;
+    // 全局脚本中的可变全局绑定可能被同一 realm 的其它脚本改写；const 不可重赋值。
+    if (this.analyzed.globalCode === true && binding.kind !== "const") {
+      return false;
+    }
+    return true;
   }
 
   /** 解析 #name：沿词法类链查找（嵌套函数 / 嵌套类可访问外层私有名）。 */
@@ -95,8 +122,11 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       this.emit({ op: "store-local", binding: superTemp });
       // IsConstructor 检查必须早于访问 `superclass.prototype`（规范步骤 5.f），
       // 否则被投毒的 prototype getter 会先于 TypeError 被触发。
-      this.emit({ op: "load-local", binding: superTemp });
-      this.emit({ op: "check-constructor" });
+      // 若编译期能证明父类必为构造器（或 extends null），跳过这次运行时探测。
+      if (!this.canSkipConstructorCheck(superNode!)) {
+        this.emit({ op: "load-local", binding: superTemp });
+        this.emit({ op: "check-constructor" });
+      }
     }
 
     // 1b. 计算成员名（`[k]`）按声明序求值，存入类定义作用域的临时绑定

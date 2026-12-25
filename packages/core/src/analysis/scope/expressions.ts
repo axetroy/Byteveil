@@ -290,6 +290,7 @@ export abstract class ExpressionScope extends FunctionScope {
           ? this.resolveArgumentsRef(ctx)
           : this.resolve(ctx, name);
       // const 赋值是运行期 TypeError（不是早期错误），由运行时的常量单元检查抛出。
+      this.markBindingMutated(ref);
       ctx.analyzed.references.set(node, ref);
     } else if (node.type === "MemberExpression") {
       // 成员目标（obj.k / obj[k]）：成员表达式不是绑定，直接注册为
@@ -322,6 +323,7 @@ export abstract class ExpressionScope extends FunctionScope {
     if (node && node.type === "Identifier") {
       const name = String(field(node, "name"));
       const ref = this.resolve(ctx, name);
+      this.markBindingMutated(ref);
       this.recordRead(node, ctx, ref);
     } else if (node && node.type === "MemberExpression") {
       this.visitExpression(asNode(field(node, "object")), ctx);

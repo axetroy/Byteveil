@@ -129,6 +129,8 @@ export abstract class ScopeBase {
       slot: ctx.nextSlot++,
       captured: false,
       referenced: false,
+      mutated: false,
+      constructorInit: false,
       ...(isGlobalCodeBinding ? { globalCode: true } : {}),
     };
     this.bindings.set(id, binding);
@@ -145,6 +147,13 @@ export abstract class ScopeBase {
     if (!ctx.analyzed.earlyError) {
       ctx.analyzed.earlyError = new SyntaxError(message);
     }
+  }
+
+  /** 标记绑定被显式改写，使其不再能静态证明恒为构造器。 */
+  protected markBindingMutated(resolved: ResolvedRef | null): void {
+    if (!resolved) return;
+    const binding = this.bindings.get(resolved.binding);
+    if (binding) binding.mutated = true;
   }
 
   /** 解析名字：先本函数作用域链，再逐层父函数（depth 递增）。 */
