@@ -335,16 +335,14 @@ export function makeArgumentsObject(
         }
       }
     }
-    try {
-      Object.defineProperty(object, "callee", {
-        value: calleeValue,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
-    } catch {
-      object.callee = calleeValue;
-    }
+    // 只能用 defineOwnProperty 安装：宿主可能在 Object.prototype 上放了只读
+    // 的 callee，普通赋值会沿原型链失败或被 setter 劫持。
+    Object.defineProperty(object, "callee", {
+      value: calleeValue,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    });
   }
 
   if (!mappedCells || mappedCells.length === 0) return object;

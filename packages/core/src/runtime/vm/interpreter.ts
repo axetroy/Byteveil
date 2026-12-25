@@ -1890,8 +1890,8 @@ export function pushFrame(
   if (module.operandWidth !== 2) reader.operandWidth = module.operandWidth;
   // frames 是裸数组（见 createBareArray）：下标写入不会被原型链拦截，且元素
   // 保持快速模式，省掉 push 带来的方法查找与字典元素退化。
-  // 可选字段只在非 undefined 时才写入：绝大多数帧不构造器、不箭头、不带
-  // brand/callee/newTarget，能保持单一紧凑隐藏类，V8 可折叠对这些字段的
+  // 其余可选字段只在非 undefined 时才写入：绝大多数帧不构造器、不箭头、不带
+  // brand/newTarget，能保持单一紧凑隐藏类，V8 可折叠对这些字段的
   // 未定义检查，减少每帧的属性初始化开销。
   const newFrame: VMFrame = {
     reader,
@@ -1904,6 +1904,10 @@ export function pushFrame(
     isArrow: (fn.flags & 8) !== 0,
     derived: (fn.flags & 16) !== 0,
     strict: (fn.flags & 2) !== 0,
+    // callee 直接随字面量建为自有属性：宿主可能把 Object.prototype.callee
+    // 污染成只读或 setter（Test262 10.6-13-a-1），事后赋值会沿原型链失败或被劫持；
+    // 同时避免热帧里再走一次条件写入或 defineProperty。
+    callee,
     // 派生构造器的 [[thisBindingStatus]]：只有箭头闭包需要从 callee 带走盒子；
     // 普通帧跳过对 callee 的可选属性读取，避免句柄形态差异引发隐藏类多态。
     superThisBox:
@@ -1926,7 +1930,6 @@ export function pushFrame(
   if (newTarget !== undefined) newFrame.newTarget = newTarget;
   const actualBrand = brand !== undefined ? brand : captured;
   if (actualBrand !== undefined) newFrame.brand = actualBrand;
-  if (callee !== undefined) newFrame.callee = callee;
   // 盒子里回指所属构造器帧：箭头经栈帧无法定位词法外层的构造器（中间可能
   // 夹着任意调用帧，例如迭代器的 return()），只能靠盒子自己记住。
   if (newFrame.superThisBox !== undefined && newFrame.derived) {
