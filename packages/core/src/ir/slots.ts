@@ -34,12 +34,12 @@ function isTempBinding(id: BindingId): boolean {
 }
 
 /** 指令对临时绑定的读写集合。返回 undefined 表示该指令不涉及本地槽位。 */
-interface SlotAccess {
+export interface SlotAccess {
   readonly defs: readonly BindingId[];
   readonly uses: readonly BindingId[];
 }
 
-function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
+export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
   switch (instruction.op) {
     case "store-local":
     case "store-const-local":

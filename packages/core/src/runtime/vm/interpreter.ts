@@ -3011,7 +3011,12 @@ function step(vm: ExecState): boolean {
           // INIT_CONST_BINDING：声明初始化常量值，不经过操作数栈。
           const slot3 = r.readOperand();
           const constIdx3 = r.readOperand();
-          const cell3 = frame.environment[slot3]!;
+          const env303 = frame.environment;
+          if (env303.constructor !== EnvironmentRecord) {
+            (env303 as unknown as Value[])[slot3] = constants[constIdx3];
+            break;
+          }
+          const cell3 = env303[slot3]!;
           cell3.value = constants[constIdx3];
           cell3.initialized = true;
           break;
@@ -3032,7 +3037,12 @@ function step(vm: ExecState): boolean {
         case 305: {
           // INIT_UNDEFINED_BINDING：声明初始化为 undefined，不经过操作数栈。
           const slot5 = r.readOperand();
-          const cell5b = frame.environment[slot5]!;
+          const env305 = frame.environment;
+          if (env305.constructor !== EnvironmentRecord) {
+            (env305 as unknown as Value[])[slot5] = undefined;
+            break;
+          }
+          const cell5b = env305[slot5]!;
           cell5b.value = undefined;
           cell5b.initialized = true;
           break;
@@ -3583,24 +3593,36 @@ function step(vm: ExecState): boolean {
           } else {
             slotIdx193 = r.readOperand();
           }
-          const cell18 = frame.environment[slotIdx193]!;
-          if (!cell18.initialized) {
-            throwTdzError();
-          }
-          const numeric18 = toNumeric(cell18.value);
-          if (cell18.constant === true) {
-            throwConstAssignError();
-          }
-          if (cell18.fnNameBinding === true) {
-            if (frame.strict) {
+          const env193 = frame.environment;
+          const isCell193 = env193.constructor === EnvironmentRecord;
+          let cell18: Cell | undefined;
+          if (isCell193) {
+            cell18 = env193[slotIdx193]!;
+            if (!cell18.initialized) {
+              throwTdzError();
+            }
+            const numeric18 = toNumeric(cell18.value);
+            if (cell18.constant === true) {
               throwConstAssignError();
             }
-          } else if (cell18.tdz === true && !cell18.initialized) {
-            throwTdzError();
+            if (cell18.fnNameBinding === true) {
+              if (frame.strict) {
+                throwConstAssignError();
+              }
+            } else if (cell18.tdz === true && !cell18.initialized) {
+              throwTdzError();
+            } else {
+              cell18.value =
+                typeof numeric18 === "bigint" ? numeric18 + 1n : numeric18 + 1;
+              cell18.initialized = true;
+            }
           } else {
-            cell18.value =
-              typeof numeric18 === "bigint" ? numeric18 + 1n : numeric18 + 1;
-            cell18.initialized = true;
+            const slots193 = env193 as unknown as Value[];
+            const numeric18 = toNumeric(slots193[slotIdx193]);
+            slots193[slotIdx193] =
+              typeof numeric18 === "bigint"
+                ? numeric18 + 1n
+                : (numeric18 as number) + 1;
           }
           let secondIdx193: number;
           if (r.operandWidth === 2) {
@@ -3610,14 +3632,24 @@ function step(vm: ExecState): boolean {
           } else {
             secondIdx193 = r.readOperand();
           }
-          const second18 = frame.environment[secondIdx193]!;
-          if (!second18.initialized) {
-            throwTdzError();
+          let left193: Value;
+          let right193: Value;
+          if (isCell193) {
+            const second18 = env193[secondIdx193]!;
+            if (!second18.initialized) {
+              throwTdzError();
+            }
+            left193 = cell18!.value;
+            right193 = second18.value;
+          } else {
+            const slots193 = env193 as unknown as Value[];
+            left193 = slots193[slotIdx193];
+            right193 = slots193[secondIdx193];
           }
           const pos193c = r.pos;
           r.pos = pos193c + 1;
           const rel18 = (r.bytes[pos193c]! << 24) >> 24;
-          if (!((cell18.value as number) < (second18.value as number))) {
+          if (!((left193 as number) < (right193 as number))) {
             r.pos = r.pos + rel18;
           }
           break;
@@ -3909,6 +3941,14 @@ function step(vm: ExecState): boolean {
             idx197b = r.readOperand();
             idx197c = r.readOperand();
           }
+          const env197 = frame.environment;
+          if (env197.constructor !== EnvironmentRecord) {
+            const slots197 = env197 as unknown as Value[];
+            slots197[idx197a] =
+              (slots197[idx197a] as number) +
+              (slots197[idx197b] as number) * (slots197[idx197c] as number);
+            break;
+          }
           const ca197 = frame.environment[idx197a]!;
           const cb197 = frame.environment[idx197b]!;
           const cc197 = frame.environment[idx197c]!;
@@ -3940,11 +3980,36 @@ function step(vm: ExecState): boolean {
           // INCREMENT_LOCAL 逐字一致（TDZ / 常量 / NFE 名称绑定检查），比较部分与
           // CMP_LESS_THAN_LOCAL_PROP 一致；两者之间没有可观察点。
           const slot1115 = r.readOperand();
-          const cell1115 = frame.environment[slot1115]!;
+          const env1115 = frame.environment;
+          if (env1115.constructor !== EnvironmentRecord) {
+            const slots1115 = env1115 as unknown as Value[];
+            const numeric1115 = toNumeric(slots1115[slot1115]);
+            slots1115[slot1115] =
+              typeof numeric1115 === "bigint"
+                ? numeric1115 + 1n
+                : (numeric1115 as number) + 1;
+            const second1115Idx = r.readOperand();
+            const key1115 = constants[r.readOperand()] as PropertyKey;
+            const pos1115 = r.pos;
+            r.pos = pos1115 + 1;
+            const rel1115 = (r.bytes[pos1115]! << 24) >> 24;
+            const base1115 = slots1115[second1115Idx];
+            const prop1115 =
+              typeof key1115 === "string" &&
+              !key1115.startsWith("__bvP") &&
+              base1115 != null
+                ? (base1115 as Record<PropertyKey, Value>)[key1115]
+                : readIndexValue(frame, base1115, key1115);
+            if (!((slots1115[slot1115] as number) < (prop1115 as number))) {
+              r.pos = r.pos + rel1115;
+            }
+            break;
+          }
+          const cell1115 = env1115[slot1115]!;
           if (!cell1115.initialized) {
             throwTdzError();
           }
-          const numeric1115 = toNumeric(cell1115.value);
+          const numericCell1115 = toNumeric(cell1115.value);
           if (cell1115.constant === true) {
             throwConstAssignError();
           }
@@ -3956,18 +4021,20 @@ function step(vm: ExecState): boolean {
             throwTdzError();
           } else {
             cell1115.value =
-              typeof numeric1115 === "bigint"
-                ? numeric1115 + 1n
-                : numeric1115 + 1;
+              typeof numericCell1115 === "bigint"
+                ? numericCell1115 + 1n
+                : numericCell1115 + 1;
             cell1115.initialized = true;
           }
-          const second1115 = frame.environment[r.readOperand()]!;
-          const key1115 = constants[r.readOperand()] as PropertyKey;
-          const pos1115 = r.pos;
-          r.pos = pos1115 + 1;
-          const rel1115 = (r.bytes[pos1115]! << 24) >> 24;
-          if (!compareLocalProp(frame, cell1115, second1115, key1115, CMP_LT)) {
-            r.pos = r.pos + rel1115;
+          const second1115 = env1115[r.readOperand()]!;
+          const keyCell1115 = constants[r.readOperand()] as PropertyKey;
+          const posCell1115 = r.pos;
+          r.pos = posCell1115 + 1;
+          const relCell1115 = (r.bytes[posCell1115]! << 24) >> 24;
+          if (
+            !compareLocalProp(frame, cell1115, second1115, keyCell1115, CMP_LT)
+          ) {
+            r.pos = r.pos + relCell1115;
           }
           break;
         }
@@ -4086,15 +4153,26 @@ function step(vm: ExecState): boolean {
             firstIdx139 = r.readOperand();
             secondIdx139 = r.readOperand();
           }
-          const first183 = frame.environment[firstIdx139]!;
-          const second183 = frame.environment[secondIdx139]!;
-          if (!first183.initialized || !second183.initialized) {
-            throwTdzError();
+          const env139 = frame.environment;
+          let first183: Value;
+          let second183: Value;
+          if (env139.constructor === EnvironmentRecord) {
+            const cellA139 = env139[firstIdx139]!;
+            const cellB139 = env139[secondIdx139]!;
+            if (!cellA139.initialized || !cellB139.initialized) {
+              throwTdzError();
+            }
+            first183 = cellA139.value;
+            second183 = cellB139.value;
+          } else {
+            const slots139 = env139 as unknown as Value[];
+            first183 = slots139[firstIdx139];
+            second183 = slots139[secondIdx139];
           }
           const pos139c = r.pos;
           r.pos = pos139c + 1;
           const rel183 = (r.bytes[pos139c]! << 24) >> 24;
-          if (!((first183.value as number) < (second183.value as number)))
+          if (!((first183 as number) < (second183 as number)))
             r.pos = r.pos + rel183;
           break;
         }
@@ -5107,9 +5185,22 @@ function step(vm: ExecState): boolean {
             t1108Idx = r.readOperand();
             b1108Idx = r.readOperand();
           }
+          const env168 = frame.environment;
+          const index168Idx = r.readOperand();
+          if (env168.constructor !== EnvironmentRecord) {
+            const slots168 = env168 as unknown as Value[];
+            slots168[t1108Idx] =
+              (slots168[t1108Idx] as number) +
+              (readIndexValue(
+                frame,
+                slots168[b1108Idx],
+                slots168[index168Idx],
+              ) as number);
+            break;
+          }
           const t1108 = frame.environment[t1108Idx]!;
           const b1108 = frame.environment[b1108Idx]!;
-          const i1108 = frame.environment[r.readOperand()]!;
+          const i1108 = frame.environment[index168Idx]!;
           if (!t1108.initialized || !b1108.initialized || !i1108.initialized) {
             throwTdzError();
           }
@@ -5370,12 +5461,26 @@ function step(vm: ExecState): boolean {
             f195Idx = r.readOperand();
             s195Idx = r.readOperand();
           }
-          const f195 = frame.environment[f195Idx]!;
-          const s195 = frame.environment[s195Idx]!;
           const k195 = constants[r.readOperand()] as PropertyKey;
           const pos195 = r.pos;
           r.pos = pos195 + 1;
           const rel195 = (r.bytes[pos195]! << 24) >> 24;
+          const env195 = frame.environment;
+          if (env195.constructor !== EnvironmentRecord) {
+            const slots195 = env195 as unknown as Value[];
+            const base195 = slots195[s195Idx];
+            const prop195 =
+              typeof k195 === "string" &&
+              !k195.startsWith("__bvP") &&
+              base195 != null
+                ? (base195 as Record<PropertyKey, Value>)[k195]
+                : readIndexValue(frame, base195, k195);
+            if (!((slots195[f195Idx] as number) < (prop195 as number)))
+              r.pos = r.pos + rel195;
+            break;
+          }
+          const f195 = env195[f195Idx]!;
+          const s195 = env195[s195Idx]!;
           if (!compareLocalProp(frame, f195, s195, k195, CMP_LT))
             r.pos = r.pos + rel195;
           break;
@@ -6266,8 +6371,15 @@ function step(vm: ExecState): boolean {
             slotA280 = r.readOperand();
             slotB280 = r.readOperand();
           }
-          const cellA280 = frame.environment[slotA280]!;
-          const cellB280 = frame.environment[slotB280]!;
+          const env280 = frame.environment;
+          if (env280.constructor !== EnvironmentRecord) {
+            const slots280 = env280 as unknown as Value[];
+            acc = (slots280[slotA280] as any) + (slots280[slotB280] as any);
+            slots280[slotA280] = acc;
+            break;
+          }
+          const cellA280 = env280[slotA280]!;
+          const cellB280 = env280[slotB280]!;
           if (!cellA280.initialized || !cellB280.initialized) {
             throwTdzError();
           }
@@ -6446,7 +6558,14 @@ function step(vm: ExecState): boolean {
             slot285 = r.readOperand();
             constIdx285 = r.readOperand();
           }
-          const cell285 = frame.environment[slot285]!;
+          const env285 = frame.environment;
+          if (env285.constructor !== EnvironmentRecord) {
+            const slots285 = env285 as unknown as Value[];
+            acc = (slots285[slot285] as any) + constants[constIdx285];
+            slots285[slot285] = acc;
+            break;
+          }
+          const cell285 = env285[slot285]!;
           if (!cell285.initialized) {
             throwTdzError();
           }
@@ -6516,7 +6635,16 @@ function step(vm: ExecState): boolean {
             slot287 = r.readOperand();
             constIdx287 = r.readOperand();
           }
-          const cell287 = frame.environment[slot287]!;
+          const env287 = frame.environment;
+          if (env287.constructor !== EnvironmentRecord) {
+            const slots287 = env287 as unknown as Value[];
+            acc =
+              (slots287[slot287] as number) *
+              (constants[constIdx287] as number);
+            slots287[slot287] = acc;
+            break;
+          }
+          const cell287 = env287[slot287]!;
           if (!cell287.initialized) {
             throwTdzError();
           }
@@ -6890,17 +7018,31 @@ function step(vm: ExecState): boolean {
           break;
         }
         case 12: {
-          frame.environment[r.readOperand()]!.constant = true;
+          const slot12 = r.readOperand();
+          const env12 = frame.environment;
+          // 平坦帧无 Cell：编译期已证明不存在初始化之外的写入，无需置位。
+          if (env12.constructor !== EnvironmentRecord) break;
+          env12[slot12]!.constant = true;
           break;
         }
         case 14: {
-          const cell14 = frame.environment[r.readOperand()]!;
+          const slot14 = r.readOperand();
+          const env14 = frame.environment;
+          // 平坦帧无 Cell：编译期已证明所有读取都在初始化之后。
+          if (env14.constructor !== EnvironmentRecord) break;
+          const cell14 = env14[slot14]!;
           cell14.tdz = true;
           cell14.initialized = false;
           break;
         }
         case 15: {
-          const cell15 = frame.environment[r.readOperand()]!;
+          const slot15 = r.readOperand();
+          const env15 = frame.environment;
+          if (env15.constructor !== EnvironmentRecord) {
+            (env15 as unknown as Value[])[slot15] = stPop(frame);
+            break;
+          }
+          const cell15 = env15[slot15]!;
           cell15.value = stPop(frame);
           cell15.initialized = true;
           break;

@@ -24,6 +24,7 @@ import {
   OperandOverflowError,
 } from "./builder.js";
 import { matchBitwiseChain } from "./bitwise-chain.js";
+import { lexicalGuardsRemovable } from "./lexical-guards.js";
 import { OP, type Opcode } from "./isa.js";
 import type { BytecodeModule, OperandWidth, TargetWidth } from "./container.js";
 
@@ -228,6 +229,17 @@ function computeGuardFlags(ir: FunctionIR): number {
   let flags = 0;
   if (!hasConstMark) flags |= 256;
   if (!hasTdzMark && !ir.async && !ir.generator && !ir.derived) flags |= 512;
+  // 带 let / const 的函数若能用 must-initialized 分析证明保护检查不可达，
+  // 同样视为无保护函数，从而进入 PLAIN 指令与平坦帧路径。
+  if (
+    (flags & 768) !== 768 &&
+    !ir.async &&
+    !ir.generator &&
+    !ir.derived &&
+    lexicalGuardsRemovable(ir)
+  ) {
+    flags |= 768;
+  }
   return flags;
 }
 

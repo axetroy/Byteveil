@@ -69,9 +69,45 @@
 
 ## 验收标准
 
-- [ ] 差分测试：`fib`、`sum`、闭包工厂、mapped `arguments`、类方法、生成器、异常路径
-      在原生 JS 与 VM 下返回值/异常/副作用一致（新增 `tests/` 下针对性用例）。
-- [ ] `pnpm run build && node tests/test262/runner.mjs --baseline tests/test262/baseline.json`
+- [x] 差分测试：`fib`、`sum`、闭包工厂、mapped `arguments`、类方法、生成器、异常路径
+      在原生 JS 与 VM 下返回值/异常/副作用一致（新增 `tests/differential/flat-frame-let.test.ts`）。
+- [x] `pnpm run build && node tests/test262/runner.mjs --baseline tests/test262/baseline.json`
       无 `[REGRESSION]`。
-- [ ] 基准：flat 适用函数调用吞吐与每帧分配有可复现实测改善（记录数字到 PR）。
-- [ ] `pnpm run check:runtime` 通过；包含 `packages/*/src/**` 改动 → 附带 changeset。
+- [x] 基准：flat 适用函数调用吞吐与每帧分配有可复现实测改善（记录数字到 PR）。
+- [x] `pnpm run check:runtime` 通过；包含 `packages/*/src/**` 改动 → 附带 changeset。
+
+## 实施结果（已采纳）
+
+- P1 基础（`PLAIN_*` 指令 + `flatEnvironment` + 裸数组帧构造）已在前置提交落地；本次补齐
+  「带 `let` / `const` 的普通循环无法进入平坦帧」的盲区：
+  - 新增 `packages/core/src/bytecode/lexical-guards.ts`：must-initialized 前向数据流证明
+    词法绑定的 TDZ / const 保护不可达，`computeGuardFlags` 据此置位 `768`。
+  - 不新增 opcode：在原有局部槽 / 比较 / 累加指令 case 内按
+    `env.constructor !== EnvironmentRecord` 走裸值分支；`FLAT_SAFE_OPCODES` 增加对应白名单项。
+  - 覆盖 `ADD_ACCUMULATE_MUL_LOCAL`、`ADD_ACCUMULATE_LOCAL_INDEX`、
+    `CMP_LESS_THAN_LOCAL_PROP_SHORT`、`INC_CMP_LESS_THAN_LOCAL_PROP_SHORT`、
+    `MUL_CONST_TO_ACC_AND_STORE`、`MARK_*`、`INIT_*` 等指令的平坦路径。
+  - 修复 `permuteConstantPool` 未回填 `PLAIN_GET_PROPERTY_LOCAL_CONST` /
+    `PLAIN_GET_PROPERTY_CONST_LOCAL` 常量索引的问题。
+- 基准（同一进程交替 A/B，自适应迭代至约 120ms/轮、7 轮取最小，HEAD → 新构建）：
+
+  | 场景                    | 比例（越小越好） |
+  | ----------------------- | ---------------- |
+  | `arithmetic-sum`        | 0.863            |
+  | `array-sum`             | 0.894            |
+  | `nested-loop`           | 0.823            |
+  | `string-concat`         | 0.876            |
+  | `bitwise-ops`           | 0.866            |
+  | `exponentiation`        | 0.879            |
+  | `deep-recursion`        | 0.742            |
+  | `arithmetic-two-locals` | ~1.00            |
+
+- 负收益教训（已回退，勿重复）：
+  1. 把新增 `PLAIN_MARK_*` / `PLAIN_ADD_LOCALS` 等 335–357 号指令走 `OP_HANDLERS` 表驱动后，
+     多个 let 循环场景回退 30%+（每指令多一次 default 分支 + 表查 + 函数调用 + 上下文写回）。
+     最终不新增 opcode，只在原 case 内联裸值分支。
+  2. 给 `INCREMENT_LOCAL` / `DECREMENT_LOCAL` 也加平坦分支后重建，所有 let 循环基准整体
+     回退约 30%（大 `step()` 函数代码量变化影响 V8 优化决策）；已撤回，`while` 循环中的
+     `i++` 暂留受保护路径。
+- 验证：`pnpm run test` 1578 通过；`pnpm run typecheck`、`pnpm run lint`、
+  `pnpm run format:check`、`pnpm run check:runtime` 通过；Test262 17006/17006。

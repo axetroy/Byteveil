@@ -3,8 +3,8 @@
  *
  * 编译期给函数打上 constFree / tdzFree 标志后，热路径会跳过对应 Cell 检查。
  * 这里锁定：
- * - 无 let/const 的函数（tdzFree）执行结果与原生一致；
- * - 仅有 let 的函数（constFree）仍保留 TDZ 检查；
+ * - 无 let/const 的函数与可证明无保护的 let/const 函数（tdzFree）执行结果与原生一致；
+ * - 仍有 TDZ 读取 / const 写入风险的形态照常抛错，不被静态化绕过；
  * - 闭包 / 上值 / 全局词法绑定不因调用帧的 tdzFree 而误跳过检查；
  * - 函数标志位只对静态可证明的函数置位。
  */
@@ -78,7 +78,7 @@ describe("差分：绑定保护检查静态化", () => {
     );
   });
 
-  it("仅有 let 的函数（constFree）循环与读写结果一致", () => {
+  it("带 let 的函数（可证明时）循环与读写结果一致", () => {
     expectMatchesNative(
       "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
       "f",
@@ -174,11 +174,21 @@ describe("差分：绑定保护检查静态化", () => {
       "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
     );
     expect(hasConstFree(sum)).toBe(true);
-    expect(hasTdzFree(sum)).toBe(false);
+    // must-initialized 分析能证明 let 循环里的读写都在初始化之后。
+    expect(hasTdzFree(sum)).toBe(true);
 
     const withConst = flagsOf("function f() { const x = 1; return x; }");
-    expect(hasConstFree(withConst)).toBe(false);
-    expect(hasTdzFree(withConst)).toBe(false);
+    expect(hasConstFree(withConst)).toBe(true);
+    expect(hasTdzFree(withConst)).toBe(true);
+
+    // 真正存在 TDZ 读取 / 非法写入风险的形态不得置位。
+    const tdzRead = flagsOf("function f() { return x; let x = 1; }");
+    expect(hasTdzFree(tdzRead)).toBe(false);
+    const constWrite = flagsOf(
+      "function f() { const c = 1; c = 2; return c; }",
+    );
+    expect(hasConstFree(constWrite)).toBe(false);
+    expect(hasTdzFree(constWrite)).toBe(false);
 
     const generator = flagsOf("function* f() { var x = 1; yield x; }");
     expect(hasTdzFree(generator)).toBe(false);

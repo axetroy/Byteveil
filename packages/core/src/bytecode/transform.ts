@@ -101,6 +101,12 @@ function constantOperandPositions(
       // 全局词法声明的第一个操作数是名字索引，其余混合布局的常量都在第二位。
       if (op === OP.DECLARE_GLOBAL_LEXICAL) return [0];
       if (
+        op === OP.PLAIN_GET_PROPERTY_LOCAL_CONST ||
+        op === OP.PLAIN_GET_PROPERTY_CONST_LOCAL
+      ) {
+        return [1];
+      }
+      if (
         (op >= OP.ADD_CONST_ACCUMULATE_LOCAL &&
           op <= OP.GET_PROPERTY_LOCAL_CONST) ||
         (op >= OP.BIT_AND_CONST_ACCUMULATE_LOCAL &&
