@@ -872,6 +872,7 @@ function emitInstruction(
       builder.iteratorNext(
         requireSlot(slotOf, instruction.iterator),
         requireSlot(slotOf, instruction.next),
+        instruction.unchecked === true,
       );
       return;
     case "spread-next":

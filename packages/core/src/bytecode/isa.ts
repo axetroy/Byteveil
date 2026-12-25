@@ -1069,6 +1069,11 @@ export const OP = {
   MAKE_CLASS_NO_BRAND: 339,
   /** 与 MAKE_DERIVED_CLASS 同形，但跳过品牌安装与私有名作用域登记。 */
   MAKE_DERIVED_CLASS_NO_BRAND: 340,
+  /**
+   * 与 ITERATOR_NEXT 同形，但编译期已证明迭代器与 next 两个临时槽在循环前
+   * 初始化且循环内不再改写，运行时直接读 `cell.value`，跳过 TDZ 检查。
+   */
+  ITERATOR_NEXT_UNCHECKED: 341,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

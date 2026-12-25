@@ -409,6 +409,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 338 DEFINE_CLASS_CONSTRUCTOR */ LAYOUT_NONE,
   /* 339 MAKE_CLASS_NO_BRAND */ LAYOUT_CTOR,
   /* 340 MAKE_DERIVED_CLASS_NO_BRAND */ LAYOUT_CTOR,
+  /* 341 ITERATOR_NEXT_UNCHECKED */ LAYOUT_SLOT2,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

@@ -209,4 +209,38 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     stPush(frame, Reflect.get(result, "value"));
     stPush(frame, false);
   },
+  // ITERATOR_NEXT_UNCHECKED：与 126 同形，但编译期已证明两槽在循环前初始化
+  // 且循环内不再改写，直接读 cell.value 跳过每轮两次 initialized 检查。
+  // 内建数组快速路径根本用不到 next，只读其操作数下标、不访问环境槽。
+  341: (ctx) => {
+    const { frame, reader } = ctx;
+    const iterator = frame.environment[reader.readOperand()]!.value;
+    const nextSlot = reader.readOperand();
+    if (isFastIterator(iterator)) {
+      const idx = iterator.idx++;
+      if (idx < iterator.arr.length) {
+        stPush(frame, iterator.arr[idx]);
+        stPush(frame, false);
+      } else {
+        stPush(frame, undefined);
+        stPush(frame, true);
+      }
+      return;
+    }
+    const next: Value = frame.environment[nextSlot]!.value;
+    const result = Reflect.apply(next, iterator, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      throw new TypeError("Iterator result is not an object");
+    }
+    if (Reflect.get(result, "done")) {
+      stPush(frame, undefined);
+      stPush(frame, true);
+      return;
+    }
+    stPush(frame, Reflect.get(result, "value"));
+    stPush(frame, false);
+  },
 };

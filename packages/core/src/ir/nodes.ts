@@ -668,6 +668,8 @@ export type IRInstruction =
       readonly op: "iterator-next";
       readonly iterator: BindingId;
       readonly next: BindingId;
+      /** 编译期已证明两槽在循环前已初始化且循环内不改写，运行时跳过 TDZ 检查。 */
+      readonly unchecked?: boolean;
     }
   | { readonly op: "iterator-close" }
   | { readonly op: "iterator-close-throw" }

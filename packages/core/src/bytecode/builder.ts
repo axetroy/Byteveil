@@ -1469,8 +1469,8 @@ export class BytecodeBuilder {
     return this;
   }
   /** for-of 专用的 IteratorStep + IteratorValue：压入 done 与 value。 */
-  iteratorNext(iterator: number, next: number): this {
-    this.emit(OP.ITERATOR_NEXT);
+  iteratorNext(iterator: number, next: number, unchecked = false): this {
+    this.emit(unchecked ? OP.ITERATOR_NEXT_UNCHECKED : OP.ITERATOR_NEXT);
     this.emitOperand(iterator);
     this.emitOperand(next);
     return this;

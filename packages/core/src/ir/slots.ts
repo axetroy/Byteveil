@@ -23,7 +23,7 @@ import {
   type FunctionIR,
   type IRInstruction,
 } from "./nodes.js";
-import { blockSuccessors } from "./successors.js";
+import { blockSuccessors, controlSuccessors } from "./successors.js";
 
 /** 单个函数内可用的临时槽位数上限（ID 分配按 id * 0x10000 划分空间）。 */
 export const MAX_TEMP_SLOTS = 0x10000;
@@ -446,4 +446,161 @@ export function shareLocalSlots(ir: FunctionIR): FunctionIR {
   }));
 
   return { ...ir, locals: [...userLocals, ...slotBinding], blocks };
+}
+
+/**
+ * 证明 `iterator-next` 的两个槽可以跳过运行时的 `initialized` 检查。
+ *
+ * `for…of` 的迭代器与 `next` 是编译器生成的临时槽：循环前置块一次性赋值，
+ * 循环内只读。两条条件联合即可排除 TDZ 与循环内改写：
+ * 1. 全函数内该临时绑定恰好只有一个定值（slotAccess 覆盖的写槽指令）；
+ * 2. 必达初始化数据流证明到达 `iterator-next` 时该定值已经执行。
+ * 被闭包捕获或被绑定状态类指令（TDZ / 初始化标记等）触及的槽一律保守排除。
+ *
+ * 必须在 `shareLocalSlots` 之前运行：槽位复用会把多个互不重叠的临时绑定
+ * 合并成同一个 BindingId，合并后就无法按「单一定值」证明了。
+ */
+export function proveIteratorNextSlots(
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId>,
+): FunctionIR {
+  let hasCandidate = false;
+  for (const block of ir.blocks) {
+    for (const instruction of block.instructions) {
+      if (instruction.op === "iterator-next" && !instruction.unchecked) {
+        hasCandidate = true;
+      }
+    }
+  }
+  if (!hasCandidate) return ir;
+
+  const defCount = new Map<BindingId, number>();
+  const stateTouched = new Set<BindingId>();
+  for (const block of ir.blocks) {
+    for (const instruction of block.instructions) {
+      const access = slotAccess(instruction);
+      if (access !== undefined) {
+        for (const def of access.defs) {
+          defCount.set(def, (defCount.get(def) ?? 0) + 1);
+        }
+      }
+      // 这些指令会改写 cell 的初始化状态或经上值间接改写，保守排除其绑定。
+      switch (instruction.op) {
+        case "mark-tdz":
+        case "refresh-binding":
+        case "init-binding":
+        case "init-fn-name":
+        case "mark-const":
+        case "declare-global-lex":
+        case "store-up":
+          stateTouched.add(instruction.binding);
+          break;
+      }
+    }
+  }
+
+  const safeSlot = (binding: BindingId): boolean =>
+    isTempBinding(binding) &&
+    !captured.has(binding) &&
+    !stateTouched.has(binding) &&
+    defCount.get(binding) === 1;
+
+  // 必达初始化的最大不动点：非入口块从「全部已初始化」向下收敛，
+  // 循环回边才能把循环头之前已执行的定值传播回循环体（与
+  // collectUninitializedReads 的数据流方向一致）。异常处理器入口不参与注解，
+  // 也不把入口处「全部已初始化」的乐观假设传播给正常后继。
+  const handlerIds = new Set<BlockId>();
+  for (const block of ir.blocks) {
+    if (block.handler !== undefined) handlerIds.add(block.handler);
+    if (block.finallyHandler !== undefined)
+      handlerIds.add(block.finallyHandler);
+  }
+  const preds = new Map<BlockId, BlockId[]>();
+  for (const block of ir.blocks) {
+    if (handlerIds.has(block.id)) continue;
+    for (const next of controlSuccessors(block)) {
+      const list = preds.get(next) ?? [];
+      list.push(block.id);
+      preds.set(next, list);
+    }
+  }
+  const all = new Set<BindingId>([...ir.params, ...ir.locals]);
+  const entryState = new Map<BlockId, Set<BindingId>>();
+  const exitState = new Map<BlockId, Set<BindingId>>();
+  for (const block of ir.blocks) {
+    entryState.set(
+      block.id,
+      block.id === ir.entry ? new Set(ir.params) : new Set(all),
+    );
+    exitState.set(
+      block.id,
+      block.id === ir.entry ? new Set(ir.params) : new Set(all),
+    );
+  }
+  let changed = true;
+  let rounds = 0;
+  while (changed && rounds++ < 100) {
+    changed = false;
+    for (const block of ir.blocks) {
+      let incoming: Set<BindingId>;
+      if (block.id === ir.entry) {
+        incoming = new Set(ir.params);
+      } else {
+        const list = preds.get(block.id) ?? [];
+        incoming =
+          list.length === 0
+            ? new Set(all)
+            : new Set(exitState.get(list[0]!) ?? []);
+        for (let i = 1; i < list.length; i++) {
+          const other = exitState.get(list[i]!) ?? new Set<BindingId>();
+          for (const id of [...incoming])
+            if (!other.has(id)) incoming.delete(id);
+        }
+      }
+      entryState.set(block.id, incoming);
+      const outgoing = new Set(incoming);
+      for (const instruction of block.instructions) {
+        const access = slotAccess(instruction);
+        if (access !== undefined) {
+          for (const def of access.defs) outgoing.add(def);
+        }
+      }
+      const prev = exitState.get(block.id)!;
+      if (
+        prev.size !== outgoing.size ||
+        [...prev].some((id) => !outgoing.has(id))
+      ) {
+        exitState.set(block.id, outgoing);
+        changed = true;
+      }
+    }
+  }
+
+  let annotated = false;
+  const newBlocks = ir.blocks.map((block) => {
+    const current = new Set(entryState.get(block.id)!);
+    let blockChanged = false;
+    const instructions = block.instructions.map((instruction) => {
+      if (
+        instruction.op === "iterator-next" &&
+        !instruction.unchecked &&
+        !handlerIds.has(block.id) &&
+        safeSlot(instruction.iterator) &&
+        safeSlot(instruction.next) &&
+        current.has(instruction.iterator) &&
+        current.has(instruction.next)
+      ) {
+        blockChanged = true;
+        return { ...instruction, unchecked: true };
+      }
+      const access = slotAccess(instruction);
+      if (access !== undefined) {
+        for (const def of access.defs) current.add(def);
+      }
+      return instruction;
+    });
+    if (blockChanged) annotated = true;
+    return blockChanged ? { ...block, instructions } : block;
+  });
+  return annotated ? { ...ir, blocks: newBlocks } : ir;
 }

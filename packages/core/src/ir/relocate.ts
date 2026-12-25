@@ -390,7 +390,7 @@ export function remapInstruction(
       };
     case "iterator-next":
       return {
-        op: "iterator-next",
+        ...instruction,
         iterator: mapBinding(instruction.iterator),
         next: mapBinding(instruction.next),
       };
