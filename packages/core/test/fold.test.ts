@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { BinaryOperator } from "../src/ir/nodes.js";
-import { foldConstantBinary, isTruthyConstant } from "../src/ir/fold.js";
+import type { BinaryOperator, UnaryOperator } from "../src/ir/nodes.js";
+import {
+  NO_FOLD,
+  foldConstantBinary,
+  foldConstantUnary,
+  isTruthyConstant,
+} from "../src/ir/fold.js";
 
 describe("常量折叠", () => {
   it("null 是原始值，可安全参与比较折叠", () => {
@@ -58,6 +63,60 @@ describe("常量折叠", () => {
     expect(foldConstantBinary("in" as BinaryOperator, 1, 2)).toBeUndefined();
     // BigInt 与 Number 混用运行时抛错，保留运行时语义。
     expect(foldConstantBinary("+", 1n, 1)).toBeUndefined();
+  });
+
+  it("一元常量折叠覆盖各运算符与边界值", () => {
+    const cases: readonly [UnaryOperator, unknown, unknown][] = [
+      ["!", undefined, true],
+      ["!", null, true],
+      ["!", false, true],
+      ["!", 0, true],
+      ["!", -0, true],
+      ["!", Number.NaN, true],
+      ["!", 0n, true],
+      ["!", "", true],
+      ["!", "0", false],
+      ["!", 1n, false],
+      ["!", /a/, false],
+      ["typeof", undefined, "undefined"],
+      ["typeof", null, "object"],
+      ["typeof", true, "boolean"],
+      ["typeof", 1, "number"],
+      ["typeof", Number.NaN, "number"],
+      ["typeof", 1n, "bigint"],
+      ["typeof", "x", "string"],
+      ["typeof", /a/, "object"],
+      ["void", undefined, undefined],
+      ["void", 0, undefined],
+      ["void", /a/, undefined],
+      ["+", 1, 1],
+      ["+", "-3.5", -3.5],
+      ["+", "", 0],
+      ["+", "0x10", 16],
+      ["+", null, 0],
+      ["+", true, 1],
+      ["+", false, 0],
+      ["+", undefined, Number.NaN],
+      ["-", 3, -3],
+      ["-", -0, 0],
+      ["-", "4", -4],
+      ["-", null, -0],
+      ["-", 5n, -5n],
+      ["~", 0, -1],
+      ["~", 1, -2],
+      ["~", -1, 0],
+      ["~", 1n, -2n],
+    ];
+    for (const [operator, value, expected] of cases) {
+      const result = foldConstantUnary(operator, value as never);
+      expect(result).not.toBe(NO_FOLD);
+      expect(Object.is(result, expected)).toBe(true);
+    }
+    // 保留运行时抛错 / 对象转换副作用的情形不折叠。
+    expect(foldConstantUnary("+", 1n)).toBe(NO_FOLD);
+    expect(foldConstantUnary("+", /a/)).toBe(NO_FOLD);
+    expect(foldConstantUnary("-", /a/)).toBe(NO_FOLD);
+    expect(foldConstantUnary("~", /a/)).toBe(NO_FOLD);
   });
 
   it("常量真值判定覆盖各原始值", () => {

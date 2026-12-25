@@ -24,15 +24,14 @@
 
 ### 1. 一元常量折叠
 
-- [ ] `ir/fold.ts` 新增 `foldUnary(operator, value)`，精确覆盖
-      `!`、`typeof`、`void`、`+`、`-`、`~`：
-      - 注意 `-0`、`NaN`、`±Infinity`、`BigInt`（`~`/`-` 对 BigInt 合法，`+` 不可）、
-      `Symbol`（`typeof` 合法，其余抛 TypeError）；
-      - 拿不准时返回 `undefined` 表示不折，绝不猜；
-      - 折叠结果必须与原生表达式逐位一致（含 `Object.is` 级 -0 区分）。
-- [ ] 接两处：`ir/constant-prop.ts` 的块内常量传播，以及 `ir/optimizer.ts` 的
-      `simplifyBlock`（覆盖 `load-local` 后接一元运算、但绑定已知为常量槽的形状）。
-- [ ] 补差分用例：`-0`、`1/0`、`typeof null`、`!"0"`、`~(-1)`、`void 0`、BigInt 各形态。
+- [x] `ir/fold.ts` 新增 `foldConstantUnary(operator, value)`，覆盖
+      `!`、`typeof`、`void`、`+`、`-`、`~`；对象常量只折叠不触发 ToPrimitive 的
+      `!` / `typeof` / `void`，`+1n` 等运行期抛错情形返回 `NO_FOLD` 保留运行时抛错；
+      `void` 的合法结果 `undefined` 用 `NO_FOLD` 哨兵与失败区分。
+- [x] 接两处：`ir/constant-prop.ts` 的块内常量传播（含已知常量绑定的 `load-local` 后接一元
+      运算时让替换「值得做」），以及 `ir/optimizer.ts` 的 `simplifyBlock`。
+- [x] 补差分用例：`-0`、`1/0`、`typeof null`、`!"0"`、`~(-1)`、`void 0`、BigInt 各形态、
+      RegExp 转换、`void` 不吞副作用、参数动态值。
 
 ### 2. 返回指令融合（已实施）
 
@@ -69,11 +68,13 @@
       `>` / `>=` 不能用反转 `<=` / `<` 分支代替（NaN 下不等价），因此新增
       `CMP_GREATER_THAN_LOCAL_CONST(_SHORT)` / `CMP_GREATER_EQUAL_LOCAL_CONST(_SHORT)`
       及对应 PLAIN 短跳变体；相等比较没有对应常量 opcode，仍不融合。
-- [ ] 新增或复用现有 opcode 时同步 5 处：`opcodes.ts`、`isa.ts`、`interpreter.ts`、
+- [x] 新增或复用现有 opcode 时同步 5 处：`opcodes.ts`、`isa.ts`、`interpreter.ts`、
       `collectUsedOpcodes`、反汇编器。（本轮新增 opcode 已同步并更新 ISA 快照。）
-- [ ] `compile.ts`：在 `optimizeFunctionIR` 之后补一轮（或最多 2 轮固定点）`propagateConstants`
-      → 再简化；设置迭代上限，避免无界震荡；第二轮不得撤销第一轮成果。
-- [ ] 检查第二轮不会把 `protectedBindings`（const/TDZ 绑定）折穿写保护。
+- [x] `compile.ts`：在 `optimizeFunctionIR` 之后补一轮 `propagateConstants` → 再简化
+      （固定两轮上限，不循环到不动点）。
+- [x] 检查第二轮不会把 `protectedBindings`（const/TDZ 绑定）折穿写保护：两轮都沿用
+      `propagateConstants` 内基于 `mark-const` / `mark-tdz` 的 `immutable` 判定，
+      `optimizeFunctionIR` 也会从当前 IR 重新收集保护绑定；经全量测试与 Test262 验证。
 
 ## 风险与注意
 

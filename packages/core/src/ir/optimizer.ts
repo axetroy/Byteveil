@@ -28,7 +28,12 @@ import {
 } from "./nodes.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { stackEffect } from "./verifier.js";
-import { foldConstantBinary, isTruthyConstant } from "./fold.js";
+import {
+  NO_FOLD,
+  foldConstantBinary,
+  foldConstantUnary,
+  isTruthyConstant,
+} from "./fold.js";
 import { blockSuccessors } from "./successors.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
@@ -160,6 +165,27 @@ function simplifyBlock(
         );
         if (folded !== undefined) {
           output.push({ op: "push-const", value: folded });
+          i += 1;
+          changed = true;
+          continue;
+        }
+      }
+
+      // `push-const / push-undefined v; unary op` → `push-const (op v)`
+      // （结果恰为 undefined 时保持 push-undefined 的 IR 约定）。
+      if (
+        (current.op === "push-const" || current.op === "push-undefined") &&
+        next?.op === "unary"
+      ) {
+        const operandValue =
+          current.op === "push-const" ? current.value : undefined;
+        const folded = foldConstantUnary(next.operator, operandValue);
+        if (folded !== NO_FOLD) {
+          output.push(
+            folded === undefined
+              ? { op: "push-undefined" }
+              : { op: "push-const", value: folded },
+          );
           i += 1;
           changed = true;
           continue;

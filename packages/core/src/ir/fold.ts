@@ -13,7 +13,7 @@
  */
 
 import type { Constant } from "../bytecode/container.js";
-import type { BinaryOperator } from "./nodes.js";
+import type { BinaryOperator, UnaryOperator } from "./nodes.js";
 
 /** 可作为运行时原生运算直接折叠的二元运算符。 */
 export const FOLDABLE = new Set<BinaryOperator>([
@@ -166,4 +166,57 @@ export function foldConstantBinary(
 ): Constant | undefined {
   const result = foldBinary(operator, a, b);
   return result === NO_FOLD ? undefined : result;
+}
+
+/**
+ * 一元常量折叠：在编译期计算 `operator value`。
+ *
+ * 无法安全折叠时返回 {@link NO_FOLD}：`void` 等合法折叠结果可以是 `undefined`，
+ * 因此不能像二元版本那样用 `undefined` 表示失败。安全边界：
+ * - `+` / `-` / `~` 对对象常量（如 RegExp）可能调用被用户改写的 ToPrimitive，
+ *   一律跳过；`+bigint` 会在运行期抛 TypeError，同样保留运行时抛错。
+ * - `!` / `typeof` / `void` 不触发用户代码（对象恒为真、typeof 固定为 object），
+ *   对原始常量与对象常量都可以直接折叠。
+ * - 结果必须与原生表达式逐位一致，包括 `-0`、`NaN`、`Infinity`。
+ */
+export function foldConstantUnary(
+  operator: UnaryOperator,
+  value: Constant,
+): Constant | typeof NO_FOLD {
+  const isObject = typeof value === "object" && value !== null;
+  if (isObject) {
+    switch (operator) {
+      case "!":
+        return false;
+      case "typeof":
+        return "object";
+      case "void":
+        return undefined;
+      default:
+        return NO_FOLD;
+    }
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const x = value as any;
+    switch (operator) {
+      case "!":
+        return !x;
+      case "typeof":
+        return typeof value;
+      case "void":
+        return undefined;
+      case "+":
+        return +x;
+      case "-":
+        return -x;
+      case "~":
+        return ~x;
+      default:
+        return NO_FOLD;
+    }
+  } catch {
+    // 例如一元 + 作用于 BigInt：保留运行时抛错。
+    return NO_FOLD;
+  }
 }

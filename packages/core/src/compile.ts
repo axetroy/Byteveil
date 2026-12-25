@@ -139,9 +139,16 @@ function lowerFunction(
   }
 
   // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
+  // 跑两轮：第一轮融合 / 折叠会暴露新的常量邻接（如 load-local 后接常量运算、
+  // 常量比较分支），再传播一次才能继续收紧；上限固定为两轮，避免震荡或无界迭代。
   const optimized = rawIrs
-    .map((ir) => propagateConstants(ir, captured))
-    .map((ir) => optimizeFunctionIR(ir, captured))
+    .map((ir) => {
+      const first = optimizeFunctionIR(
+        propagateConstants(ir, captured),
+        captured,
+      );
+      return optimizeFunctionIR(propagateConstants(first, captured), captured);
+    })
     .map(shareLocalSlots);
   // 只保留从根函数沿闭包 / 类引用可达的函数；不可达函数不进入函数表与常量池。
   const irs = pruneUnreachableFunctions(optimized, root.id);

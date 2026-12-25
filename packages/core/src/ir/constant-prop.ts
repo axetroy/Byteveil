@@ -26,7 +26,12 @@
 import type { BindingId } from "../analysis/binding.js";
 import type { Constant } from "../bytecode/container.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
-import { foldConstantBinary, isTruthyConstant } from "./fold.js";
+import {
+  NO_FOLD,
+  foldConstantBinary,
+  foldConstantUnary,
+  isTruthyConstant,
+} from "./fold.js";
 import { removeUnreachableBlocks, threadJumps } from "./optimizer.js";
 import { blockSuccessors } from "./successors.js";
 import {
@@ -205,13 +210,37 @@ function transferBlock(
           }
         }
       }
+      // 一元运算作用在常量装载上：折叠成结果常量，避免再发一条一元指令。
+      // `void` 的结果就是 undefined，用 push-undefined 表示以保持 IR 约定。
+      if (current.op === "unary" && constantRun >= 1) {
+        const operand = instructions[instructions.length - 1]!;
+        let folded: Constant | typeof NO_FOLD = NO_FOLD;
+        if (operand.op === "push-const") {
+          folded = foldConstantUnary(current.operator, operand.value);
+        } else if (operand.op === "push-undefined") {
+          folded = foldConstantUnary(current.operator, undefined);
+        }
+        if (folded !== NO_FOLD) {
+          instructions.length -= 1;
+          if (folded === undefined) {
+            instructions.push({ op: "push-undefined" });
+          } else {
+            instructions.push({ op: "push-const", value: folded });
+          }
+          constantRun = 1;
+          pendingKnown = true;
+          pendingValue = folded;
+          changed = true;
+          continue;
+        }
+      }
       // 已知常量的读取要不要换成字面量，取决于替换之后能不能省字节：
       //
       // - 换成 `push-const` 本身是 2 字节换 2 字节，但会让窥孔融合失去
       //   `add-locals a b`（3 字节，含两个槽索引），变成 `load-local` +
       //   `add-const`（4 字节）。所以「单边常量」的二元运算**不换**。
       // - 只有当另一个操作数也是常量（能一路折成一条 push-const）、
-      //   或结果立刻落槽（体积不变但下游拿到事实）时才换。
+      //   或紧接一元运算能折叠、或结果立刻落槽（体积不变但下游拿到事实）时才换。
       if (current.op === "load-local" && facts.has(current.binding)) {
         const value = facts.get(current.binding)!;
         const next = source[index + 1];
@@ -219,6 +248,8 @@ function transferBlock(
         const worthIt =
           constantRun >= 1 ||
           (isConstantLoad(next, facts) && nextNext?.op === "binary") ||
+          (next?.op === "unary" &&
+            foldConstantUnary(next.operator, value) !== NO_FOLD) ||
           (next !== undefined && SINK_OPS.has(next.op));
         if (worthIt) {
           instructions.push({ op: "push-const", value });
