@@ -11,9 +11,86 @@ import {
   type FunctionLikeNode,
   type Node,
 } from "../../frontend/parser/ast-types.js";
+import { walk } from "../../frontend/ast/visitor.js";
 import type { ClassInfo, FuncContext, Scope } from "./types.js";
 import { synNode } from "./helpers.js";
 import { PatternScope } from "./patterns.js";
+
+/**
+ * 键表达式是否为编译期已知且不会撞上 `__bvP*` 私有 mangled 键的静态键。
+ * 只有这类键才不需要运行时借助 frame.brand 做 `__bvP` 兼容兜底。
+ */
+function isSafeStaticKey(node: Node | undefined): boolean {
+  if (!node || node.type !== "Literal") return false;
+  const value = field(node, "value");
+  return typeof value !== "string" || !value.startsWith("__bvP");
+}
+
+/** 静态键是否可能命中 `__bvP*` 私有 mangled 键（字符串字面量或标识符）。 */
+function isPrivateLikeKey(node: Node | undefined): boolean {
+  if (!node) return false;
+  if (node.type === "Identifier") {
+    return String(field(node, "name")).startsWith("__bvP");
+  }
+  if (node.type === "Literal") {
+    const value = field(node, "value");
+    return typeof value === "string" && value.startsWith("__bvP");
+  }
+  return false;
+}
+
+/**
+ * 判断类子树是否可以完全跳过品牌（brand）安装与类作用域登记。
+ *
+ * 必须同时满足：
+ * - 子树内没有任何私有名（声明与引用都不含，嵌套类 / 函数保守计入）；
+ * - 没有 `super`（静态方法的 super 基对象依赖帧品牌在调用时动态刷新）；
+ * - 没有动态计算属性访问（键在运行时才确定，可能拼出 `__bvP*` 私有 mangled
+ *   键，运行时属性读取会走 frame.brand 兼容分支）；显式 `__bvP*` 键访问与
+ *   计算类成员名同样保留品牌，避免改变该兼容路径或合成初始化代码的行为。
+ */
+function classCanSkipBrand(node: Node): boolean {
+  let canSkip = true;
+  walk(node, (n) => {
+    if (!canSkip) return;
+    if (n.type === "PrivateIdentifier") {
+      canSkip = false;
+      return;
+    }
+    if (n.type === "Super") {
+      canSkip = false;
+      return;
+    }
+    if (n.type === "MemberExpression") {
+      const computed = field(n, "computed") === true;
+      const property = asNode(field(n, "property"));
+      if (computed) {
+        if (!isSafeStaticKey(property)) canSkip = false;
+      } else if (isPrivateLikeKey(property)) {
+        canSkip = false;
+      }
+      return;
+    }
+    if (n.type === "Property") {
+      if (field(n, "computed") === true) {
+        // 对象字面量 / 解构模式中的计算键保守按动态键处理。
+        if (!isSafeStaticKey(asNode(field(n, "key")))) canSkip = false;
+      } else if (isPrivateLikeKey(asNode(field(n, "key")))) {
+        canSkip = false;
+      }
+      return;
+    }
+    if (n.type === "MethodDefinition" || n.type === "PropertyDefinition") {
+      if (field(n, "computed") === true) {
+        // 计算类成员名会生成以运行时键访问字段 / 方法的合成代码。
+        canSkip = false;
+      } else if (isPrivateLikeKey(asNode(field(n, "key")))) {
+        canSkip = false;
+      }
+    }
+  });
+  return canSkip;
+}
 
 export abstract class ClassScope extends PatternScope {
   /** 分析类体：构造 / 方法 / 访问器 / 静态字段，并把实例字段初始化注入构造器。 */
@@ -26,6 +103,7 @@ export abstract class ClassScope extends PatternScope {
       privates: [],
       computedKeys: [],
       parent: ctx.analyzed.classInfo,
+      noBrand: classCanSkipBrand(node),
     };
     // 类体在“类定义作用域”中分析：类名绑定 + 私有名环境。静态初始化与计算键
     // 都在此作用域求值，可访问本类（及外层类）的私有名。

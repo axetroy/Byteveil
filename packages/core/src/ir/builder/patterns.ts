@@ -67,7 +67,11 @@ export abstract class PatternBuilder extends BuilderBase {
           this.emit({ op: "store-local", binding: this.analyzed.thisBinding });
         }
         // 基类构造器：初始化实例品牌（私有成员访问凭此区分多次求值）。
-        if (this.analyzed.classInfo?.ctor === this.analyzed.id) {
+        // 类子树内无私有名 / super / 动态计算键时，编译器已判定无需品牌。
+        if (
+          this.analyzed.classInfo?.ctor === this.analyzed.id &&
+          this.analyzed.classInfo.noBrand !== true
+        ) {
           this.emit({ op: "init-brand" });
         }
       }

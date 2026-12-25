@@ -1250,13 +1250,13 @@ export class BytecodeBuilder {
     this.emitOperand(start);
     return this;
   }
-  makeClass(ctor: number): this {
-    this.emit(OP.MAKE_CLASS);
+  makeClass(ctor: number, noBrand = false): this {
+    this.emit(noBrand ? OP.MAKE_CLASS_NO_BRAND : OP.MAKE_CLASS);
     this.emitCtor(ctor);
     return this;
   }
-  makeDerivedClass(ctor: number): this {
-    this.emit(OP.MAKE_DERIVED_CLASS);
+  makeDerivedClass(ctor: number, noBrand = false): this {
+    this.emit(noBrand ? OP.MAKE_DERIVED_CLASS_NO_BRAND : OP.MAKE_DERIVED_CLASS);
     this.emitCtor(ctor);
     return this;
   }

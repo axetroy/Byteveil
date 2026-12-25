@@ -1061,6 +1061,14 @@ export const OP = {
    * 原型上 constructor 最先创建的属性顺序；随后由类句柄覆盖其值。
    */
   DEFINE_CLASS_CONSTRUCTOR: 338,
+  // ── 类构造（无私有名子树的类可跳过品牌登记）──
+  /**
+   * 与 MAKE_CLASS 同形，但类子树无私有名 / super / 动态计算键，运行时跳过
+   * 实例品牌（WeakMap）安装与类私有名作用域登记。
+   */
+  MAKE_CLASS_NO_BRAND: 339,
+  /** 与 MAKE_DERIVED_CLASS 同形，但跳过品牌安装与私有名作用域登记。 */
+  MAKE_DERIVED_CLASS_NO_BRAND: 340,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

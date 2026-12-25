@@ -648,6 +648,12 @@ export function isHandle(v: Value): v is FunctionHandle {
 // 对象（实例 / 类句柄）→ 品牌列表。核心构造路径与各特性共用，见文件头说明。
 export const brands = new WeakMap<object, Value[]>();
 
+/**
+ * 显式「无品牌」哨兵：类子树无私有名 / super / 动态计算键时，编译器把该标记
+ * 传给运行时，使 pushFrame 不再回退到环境对象或原型，帧 brand 保持 undefined。
+ */
+export const NO_BRAND = Symbol("byteveil.noBrand");
+
 export function hasBrand(target: Value, brand: Value): boolean {
   if (
     target === null ||

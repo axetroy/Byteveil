@@ -38,6 +38,8 @@ export interface ClassMeta {
   readonly ctor: number;
   readonly ctorEnv?: EnvironmentRecord;
   readonly superCtor?: Value;
+  /** 类子树无私有名 / super / 动态计算键：构造与调用跳过品牌登记。 */
+  readonly noBrand?: boolean;
 }
 
 /** 类句柄：元数据存放在 CLASS_META WeakMap 中，句柄自身只暴露 prototype。 */

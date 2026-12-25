@@ -506,10 +506,10 @@ function emitInstruction(
       builder.rest(instruction.start);
       return;
     case "make-class":
-      builder.makeClass(instruction.ctor);
+      builder.makeClass(instruction.ctor, instruction.noBrand === true);
       return;
     case "make-derived-class":
-      builder.makeDerivedClass(instruction.ctor);
+      builder.makeDerivedClass(instruction.ctor, instruction.noBrand === true);
       return;
     case "make-method":
       if (instruction.nameKey !== undefined) {

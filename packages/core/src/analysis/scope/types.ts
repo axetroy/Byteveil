@@ -98,6 +98,11 @@ export interface ClassInfo {
   superClass?: Node;
   /** 命名类的内部类名绑定（类作用域内不可变）。 */
   classNameBinding?: BindingId;
+  /**
+   * 编译期判定：类子树内无任何私有名且无动态计算属性访问，可跳过品牌安装
+   * （INIT_BRAND / SET_HANDLE_BRAND）与类作用域 / 品牌登记。
+   */
+  readonly noBrand?: boolean;
 }
 
 /** 类定义时按声明序执行的静态初始化项：静态字段求值或静态块语句。 */

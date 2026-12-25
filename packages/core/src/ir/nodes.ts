@@ -164,8 +164,16 @@ export type IRInstruction =
       readonly nameKey?: BindingId;
       readonly namePrefix?: "get" | "set";
     }
-  | { readonly op: "make-class"; readonly ctor: number }
-  | { readonly op: "make-derived-class"; readonly ctor: number }
+  | {
+      readonly op: "make-class";
+      readonly ctor: number;
+      readonly noBrand?: boolean;
+    }
+  | {
+      readonly op: "make-derived-class";
+      readonly ctor: number;
+      readonly noBrand?: boolean;
+    }
   | { readonly op: "construct"; readonly argc: number }
   | { readonly op: "load-home" }
   | { readonly op: "get-proto" }

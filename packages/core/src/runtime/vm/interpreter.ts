@@ -32,6 +32,7 @@ import {
   makeDerivedReturn,
 } from "./completion.js";
 import {
+  NO_BRAND,
   NO_NAME,
   addBrand,
   bindThis,
@@ -952,6 +953,9 @@ OP_HANDLERS[105] = (ctx) => {
       const cmeta = CLASS_META.get(ccallee)!;
       const inst = Object.create(ccallee.prototype);
       const home = Object.getPrototypeOf(ccallee.prototype);
+      // 无品牌类：构造帧不传实例品牌，避免 INIT_BRAND / SET_CONSTRUCT_RESULT
+      // 或品牌回退路径触发任何 WeakMap 写入。
+      const ctorBrand = cmeta.noBrand === true ? NO_BRAND : ccallee.prototype;
       if (cmeta.ctor !== NO_NAME) {
         if (isAsync(ctx.module, cmeta.ctor)) {
           stPush(
@@ -963,7 +967,7 @@ OP_HANDLERS[105] = (ctx) => {
               cmeta.ctorEnv,
               home,
               ccallee,
-              ccallee.prototype,
+              ctorBrand,
             ),
           );
         } else {
@@ -978,7 +982,7 @@ OP_HANDLERS[105] = (ctx) => {
             ccallee,
             undefined,
             undefined,
-            ccallee.prototype,
+            ctorBrand,
             ccallee,
           );
           const ctorFrame = ctx.frames[ctx.frames.length - 1]!;
@@ -1000,14 +1004,14 @@ OP_HANDLERS[105] = (ctx) => {
             cargs,
             sphome,
             ccallee,
-            sp.prototype,
+            spmeta.noBrand === true ? NO_BRAND : sp.prototype,
           );
           const sresObj =
             (typeof sres === "object" && sres !== null) ||
             typeof sres === "function"
               ? sres
               : inst;
-          addBrand(sresObj, ccallee.prototype);
+          if (cmeta.noBrand !== true) addBrand(sresObj, ccallee.prototype);
           stPush(ctx.frame, sresObj);
         } else {
           const nativeRes = Reflect.construct(
@@ -1015,11 +1019,11 @@ OP_HANDLERS[105] = (ctx) => {
             cargs,
             ccallee as unknown as Function,
           );
-          addBrand(nativeRes, ccallee.prototype);
+          if (cmeta.noBrand !== true) addBrand(nativeRes, ccallee.prototype);
           stPush(ctx.frame, nativeRes);
         }
       } else {
-        addBrand(inst, ccallee.prototype);
+        if (cmeta.noBrand !== true) addBrand(inst, ccallee.prototype);
         stPush(ctx.frame, inst);
       }
     } else if (typeof ccallee === "function") {
@@ -1106,7 +1110,9 @@ OP_HANDLERS[96] = (ctx) => {
         ctx.frame.newTarget,
         undefined,
         undefined,
-        (sccallee as { prototype: object }).prototype,
+        smeta.noBrand === true
+          ? NO_BRAND
+          : (sccallee as { prototype: object }).prototype,
         sccallee,
       );
       ctx.frames[ctx.frames.length - 1]!.constructResult =
@@ -2277,7 +2283,10 @@ export function pushFrame(
   };
   if (actualHome !== undefined) newFrame.homeObject = actualHome;
   if (newTarget !== undefined) newFrame.newTarget = newTarget;
-  const actualBrand = brand !== undefined ? brand : captured;
+  // NO_BRAND 显式表示「这一类不需要品牌」，避免回落到环境对象；
+  // 其它情况下沿用历史行为：调用方未传 brand 时以捕获环境作为帧品牌。
+  const actualBrand =
+    brand === NO_BRAND ? undefined : brand !== undefined ? brand : captured;
   if (actualBrand !== undefined) newFrame.brand = actualBrand;
   // 盒子里回指所属构造器帧：箭头经栈帧无法定位词法外层的构造器（中间可能
   // 夹着任意调用帧，例如迭代器的 return()），只能靠盒子自己记住。

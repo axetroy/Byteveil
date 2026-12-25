@@ -15,7 +15,7 @@ import {
   readPrivateField,
   writePrivateField,
 } from "./private.js";
-import type { OpcodeHandler, Value } from "../../types.js";
+import type { OpcodeContext, OpcodeHandler, Value } from "../../types.js";
 
 /**
  * IsConstructor 近似实现：非函数、或带有 VM 非构造器标记（生成器 / 异步函数）
@@ -46,29 +46,40 @@ function isConstructor(v: Value): boolean {
   }
 }
 
+/** MAKE_CLASS / MAKE_DERIVED_CLASS 的共享实现；noBrand 跳过品牌登记。 */
+function makeClassOpcode(
+  ctx: OpcodeContext,
+  derived: boolean,
+  noBrand: boolean,
+): void {
+  const { rt, frame, reader: r } = ctx;
+  const ctor = r.readU32();
+  const superCtor = derived ? stPop(frame) : undefined;
+  const proto = stPop(frame);
+  stPush(
+    frame,
+    buildClass(
+      rt,
+      proto,
+      ctor,
+      superCtor,
+      frame.environment,
+      frame.brand,
+      noBrand,
+    ),
+  );
+}
+
 /** Opcode → 处理器（对应核心解释器 switch 中移除的类相关分支）。 */
 export const classFeatureHandlers: Record<number, OpcodeHandler> = {
   // MAKE_CLASS：弹出原型，构造类句柄。
-  104: (ctx) => {
-    const { rt, frame, reader: r } = ctx;
-    const mc = r.readU32();
-    const proto = stPop(frame);
-    stPush(
-      frame,
-      buildClass(rt, proto, mc, undefined, frame.environment, frame.brand),
-    );
-  },
+  104: (ctx) => makeClassOpcode(ctx, false, false),
+  // MAKE_CLASS_NO_BRAND：类子树无私有名 / super / 动态计算键，跳过品牌登记。
+  339: (ctx) => makeClassOpcode(ctx, false, true),
   // MAKE_DERIVED_CLASS：弹出父类与原型，构造派生类句柄。
-  106: (ctx) => {
-    const { rt, frame, reader: r } = ctx;
-    const c106 = r.readU32();
-    const sc106 = stPop(frame);
-    const pr106 = stPop(frame);
-    stPush(
-      frame,
-      buildClass(rt, pr106, c106, sc106, frame.environment, frame.brand),
-    );
-  },
+  106: (ctx) => makeClassOpcode(ctx, true, false),
+  // MAKE_DERIVED_CLASS_NO_BRAND：同 MAKE_CLASS_NO_BRAND 的派生类版本。
+  340: (ctx) => makeClassOpcode(ctx, true, true),
   // CHECK_CONSTRUCTOR：类继承值必须是构造器或 null，否则抛 TypeError。
   118: (ctx) => {
     const { frame } = ctx;

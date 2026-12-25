@@ -77,6 +77,8 @@ export abstract class ClassBuilder extends ExpressionBuilder {
   ): void {
     const superNode = info.superClass;
     const hasSuper = superNode !== undefined;
+    // 编译器已证明类子树无私有名 / super / 动态计算键：跳过所有品牌安装指令。
+    const skipBrand = info.noBrand === true;
 
     // 命名类的内部类名绑定在整段类定义求值期间未初始化：heritage 里读取它
     // （如 `class x extends x {}`）必须抛 ReferenceError，闭包也只会在初始化后
@@ -176,8 +178,10 @@ export abstract class ClassBuilder extends ExpressionBuilder {
             this.emit({ op: "make-method", function: method.id });
           }
           // 方法句柄品牌：实例方法取声明类原型，用于私有品牌检查。
-          this.emit({ op: "load-local", binding: protoTemp });
-          this.emit({ op: "set-handle-brand" });
+          if (!skipBrand) {
+            this.emit({ op: "load-local", binding: protoTemp });
+            this.emit({ op: "set-handle-brand" });
+          }
         },
       );
     }
@@ -195,7 +199,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
         superProtoTemp,
-        protoTemp,
+        skipBrand ? undefined : protoTemp,
       );
     }
 
@@ -214,8 +218,10 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           this.emit({ op: "load-local", binding: superProtoTemp });
           this.emit({ op: "make-method", function: priv.fnId! });
           // 方法句柄品牌：实例私有方法取声明类原型。
-          this.emit({ op: "load-local", binding: protoTemp });
-          this.emit({ op: "set-handle-brand" });
+          if (!skipBrand) {
+            this.emit({ op: "load-local", binding: protoTemp });
+            this.emit({ op: "set-handle-brand" });
+          }
           // 私有方法名已在分析期设为 `#name`，创建句柄时一次成型。
         },
       );
@@ -234,7 +240,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           priv.getFnId,
           undefined,
           superProtoTemp,
-          protoTemp,
+          skipBrand ? undefined : protoTemp,
         );
       if (priv.setFnId !== undefined)
         this.emitAccessor(
@@ -244,7 +250,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           priv.setFnId,
           undefined,
           superProtoTemp,
-          protoTemp,
+          skipBrand ? undefined : protoTemp,
         );
     }
 
@@ -252,9 +258,17 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     this.emit({ op: "load-local", binding: protoTemp });
     if (hasSuper) {
       this.emit({ op: "load-local", binding: superTemp! });
-      this.emit({ op: "make-derived-class", ctor: info.ctor ?? NO_NAME });
+      this.emit({
+        op: "make-derived-class",
+        ctor: info.ctor ?? NO_NAME,
+        ...(skipBrand ? { noBrand: true } : {}),
+      });
     } else {
-      this.emit({ op: "make-class", ctor: info.ctor ?? NO_NAME });
+      this.emit({
+        op: "make-class",
+        ctor: info.ctor ?? NO_NAME,
+        ...(skipBrand ? { noBrand: true } : {}),
+      });
     }
     const classTemp = this.newTemp();
     this.emit({ op: "store-local", binding: classTemp });
@@ -312,8 +326,10 @@ export abstract class ClassBuilder extends ExpressionBuilder {
             this.emit({ op: "make-method", function: method.id });
           }
           // 静态方法品牌为类句柄。
-          this.emit({ op: "load-local", binding: classTemp });
-          this.emit({ op: "set-handle-brand" });
+          if (!skipBrand) {
+            this.emit({ op: "load-local", binding: classTemp });
+            this.emit({ op: "set-handle-brand" });
+          }
         },
       );
     }
@@ -330,7 +346,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           ? info.computedKeys[accessor.computedIndex]!.binding
           : undefined,
         staticHomeTemp,
-        classTemp,
+        skipBrand ? undefined : classTemp,
       );
     }
 
@@ -375,8 +391,10 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           this.emit({ op: "load-local", binding: staticHomeTemp });
           this.emit({ op: "make-method", function: priv.fnId! });
           // 静态私有方法品牌为类句柄。
-          this.emit({ op: "load-local", binding: classTemp });
-          this.emit({ op: "set-handle-brand" });
+          if (!skipBrand) {
+            this.emit({ op: "load-local", binding: classTemp });
+            this.emit({ op: "set-handle-brand" });
+          }
           // 私有方法名已在分析期设为 `#name`，创建句柄时一次成型。
         },
       );
@@ -394,7 +412,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           priv.getFnId,
           undefined,
           staticHomeTemp,
-          classTemp,
+          skipBrand ? undefined : classTemp,
         );
       if (priv.setFnId !== undefined)
         this.emitAccessor(
@@ -404,7 +422,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
           priv.setFnId,
           undefined,
           staticHomeTemp,
-          classTemp,
+          skipBrand ? undefined : classTemp,
         );
     }
 
