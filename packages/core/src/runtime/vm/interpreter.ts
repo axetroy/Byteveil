@@ -6252,11 +6252,18 @@ function step(vm: ExecState): boolean {
           } else {
             slot291 = r.readOperand();
           }
-          const cell291 = frame.environment[slot291]!;
-          if (!cell291.initialized) {
-            throwTdzError();
+          const env291 = frame.environment;
+          let rv291: Value;
+          if (env291.constructor === EnvironmentRecord) {
+            const cell291 = env291[slot291]!;
+            if (!cell291.initialized) {
+              throwTdzError();
+            }
+            rv291 = cell291.value;
+          } else {
+            // 平坦帧：环境是裸值数组，编译期已证明该函数无 TDZ / 保护标志。
+            rv291 = (env291 as unknown as Value[])[slot291]!;
           }
-          const rv291 = cell291.value;
           const finishedFrame291 = frame;
           frames.length--;
           const resuming291 =
@@ -6285,11 +6292,18 @@ function step(vm: ExecState): boolean {
             slot292 = r.readOperand();
             constIdx292 = r.readOperand();
           }
-          const cell292 = frame.environment[slot292]!;
-          if (!cell292.initialized) {
-            throwTdzError();
+          const env292 = frame.environment;
+          let cell292: any;
+          if (env292.constructor === EnvironmentRecord) {
+            cell292 = env292[slot292]!;
+            if (!cell292.initialized) {
+              throwTdzError();
+            }
+            cell292 = cell292.value;
+          } else {
+            cell292 = (env292 as unknown as Value[])[slot292];
           }
-          stPushNum(frame, (cell292.value as any) + constants[constIdx292]);
+          stPushNum(frame, (cell292 as any) + constants[constIdx292]);
           break;
         }
         case 293: {
@@ -6306,13 +6320,20 @@ function step(vm: ExecState): boolean {
             slot293 = r.readOperand();
             constIdx293 = r.readOperand();
           }
-          const cell293 = frame.environment[slot293]!;
-          if (!cell293.initialized) {
-            throwTdzError();
+          const env293 = frame.environment;
+          let cell293: any;
+          if (env293.constructor === EnvironmentRecord) {
+            cell293 = env293[slot293]!;
+            if (!cell293.initialized) {
+              throwTdzError();
+            }
+            cell293 = cell293.value;
+          } else {
+            cell293 = (env293 as unknown as Value[])[slot293];
           }
           stPushNum(
             frame,
-            (cell293.value as number) - (constants[constIdx293] as number),
+            (cell293 as number) - (constants[constIdx293] as number),
           );
           break;
         }
@@ -6330,13 +6351,20 @@ function step(vm: ExecState): boolean {
             slot294 = r.readOperand();
             constIdx294 = r.readOperand();
           }
-          const cell294 = frame.environment[slot294]!;
-          if (!cell294.initialized) {
-            throwTdzError();
+          const env294 = frame.environment;
+          let cell294: any;
+          if (env294.constructor === EnvironmentRecord) {
+            cell294 = env294[slot294]!;
+            if (!cell294.initialized) {
+              throwTdzError();
+            }
+            cell294 = cell294.value;
+          } else {
+            cell294 = (env294 as unknown as Value[])[slot294];
           }
           stPushNum(
             frame,
-            (cell294.value as number) * (constants[constIdx294] as number),
+            (cell294 as number) * (constants[constIdx294] as number),
           );
           break;
         }
@@ -6354,13 +6382,20 @@ function step(vm: ExecState): boolean {
             slot295 = r.readOperand();
             constIdx295 = r.readOperand();
           }
-          const cell295 = frame.environment[slot295]!;
-          if (!cell295.initialized) {
-            throwTdzError();
+          const env295 = frame.environment;
+          let cell295: any;
+          if (env295.constructor === EnvironmentRecord) {
+            cell295 = env295[slot295]!;
+            if (!cell295.initialized) {
+              throwTdzError();
+            }
+            cell295 = cell295.value;
+          } else {
+            cell295 = (env295 as unknown as Value[])[slot295];
           }
           stPushNum(
             frame,
-            (cell295.value as number) / (constants[constIdx295] as number),
+            (cell295 as number) / (constants[constIdx295] as number),
           );
           break;
         }
@@ -6378,13 +6413,20 @@ function step(vm: ExecState): boolean {
             slot296 = r.readOperand();
             constIdx296 = r.readOperand();
           }
-          const cell296 = frame.environment[slot296]!;
-          if (!cell296.initialized) {
-            throwTdzError();
+          const env296 = frame.environment;
+          let cell296: any;
+          if (env296.constructor === EnvironmentRecord) {
+            cell296 = env296[slot296]!;
+            if (!cell296.initialized) {
+              throwTdzError();
+            }
+            cell296 = cell296.value;
+          } else {
+            cell296 = (env296 as unknown as Value[])[slot296];
           }
           stPushNum(
             frame,
-            (cell296.value as number) % (constants[constIdx296] as number),
+            (cell296 as number) % (constants[constIdx296] as number),
           );
           break;
         }

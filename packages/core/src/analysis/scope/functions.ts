@@ -77,6 +77,7 @@ export abstract class FunctionScope extends ClassScope {
       generator: (fn as { generator?: boolean }).generator === true,
       arrow: fn.type === "ArrowFunctionExpression",
       isDerivedConstructor: false,
+      isClassConstructor: false,
       isNamedFunctionExpression: false,
       // 私有名是词法作用域的：嵌套函数 / 类的方法都能访问外层类的私有名。
       // 显式传入的 classInfo（当前函数正是某个类的方法）优先，否则继承父函数。

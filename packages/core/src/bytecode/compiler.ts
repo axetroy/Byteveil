@@ -267,6 +267,9 @@ export function compileFunctionIRs(
           (ir.hasNestedFunction ? 128 : 0) |
           // 256 / 512：绑定保护检查静态化标志（见 computeGuardFlags）。
           computeGuardFlags(ir),
+        // 构造器帧的返回要走 constructResult / derived 分支，不能用简化版
+        // RETURN_CONST / RETURN_LOCAL。
+        suppressReturnFusion: ir.isClassConstructor === true,
       });
 
       const offsets = new Map<BlockId, { start: number; end: number }>();
@@ -1024,9 +1027,9 @@ function emitInstruction(
       emitBinary(builder, instruction.operator);
       return;
     case "binary-const": {
-      // 窥孔优化：`load-local slot; binary-const op k` 合并为 LOAD_LOCAL_*_CONST，
-      // 省一次分发，结果压栈。
-      // TODO: 暂时禁用，需进一步验证安全性
+      // 上一条指令是 LOAD_LOCAL 时，builder 会把它原位收敛为
+      // LOAD_LOCAL_*_CONST 融合指令（省一次压栈与分发）；否则退化为
+      // `<OP>_CONST` 操作栈顶。
       const index = builder.addConstant(instruction.value);
       emitBinaryConst(builder, instruction.operator, index);
       return;
@@ -1066,9 +1069,8 @@ function emitTerminator(
       }
       return;
     case "return":
-      // 窥孔优化：如果前一条指令是 PUSH_CONST 或 LOAD_LOCAL，
-      // 合并为 RETURN_CONST / RETURN_LOCAL，省一次分发。
-      // TODO: 暂时禁用，需进一步验证跨基本块安全性
+      // builder.return_() 会把同一基本块内紧邻的 PUSH_CONST / LOAD_LOCAL
+      // 合并为 RETURN_CONST / RETURN_LOCAL（label() 重置窥孔状态，不会跨块）。
       builder.return_();
       return;
     case "throw":

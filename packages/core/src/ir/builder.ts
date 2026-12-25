@@ -67,6 +67,7 @@ export class IRBuilder extends StatementBuilder {
       generator: this.analyzed.generator,
       arrow: this.analyzed.arrow,
       derived: this.analyzed.isDerivedConstructor,
+      isClassConstructor: this.analyzed.isClassConstructor,
       nfe: this.analyzed.isNamedFunctionExpression === true,
       mappedArguments:
         !this.analyzed.strict &&

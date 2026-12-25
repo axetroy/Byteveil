@@ -687,6 +687,8 @@ export interface FunctionIR {
   readonly arrow?: boolean;
   /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
   readonly derived?: boolean;
+  /** 是否为类构造器（普通 / 派生均算）。 */
+  readonly isClassConstructor?: boolean;
   /** 是否为命名函数表达式的函数体（名称绑定不泄漏到外层）。 */
   readonly nfe?: boolean;
   /** 是否为可创建映射 arguments 的简单参数列表（非严格、无解构/默认/rest）。 */

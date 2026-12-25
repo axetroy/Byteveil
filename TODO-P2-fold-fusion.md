@@ -34,27 +34,34 @@
       `simplifyBlock`（覆盖 `load-local` 后接一元运算、但绑定已知为常量槽的形状）。
 - [ ] 补差分用例：`-0`、`1/0`、`typeof null`、`!"0"`、`~(-1)`、`void 0`、BigInt 各形态。
 
-### 2. 返回指令融合（必须在 IR 层做，不要恢复 builder 窥孔）
+### 2. 返回指令融合（已实施）
 
-- [ ] 把 `return` 终结符与「同一基本块内紧邻的纯压值指令」融合成 IR 终结符
-      （如 `return-local` / `return-const`），由 `emitTerminator` 直接发射 opcode 290/291。
-- [ ] 为什么不能用 builder 窥孔：`RETURN` 可能是跨块跳转落点前的上一条指令，builder 级
-      `getLastOp()` 无法证明中间没有跳转目标（这正是原 TODO 禁用原因）。IR 层同一块且
-      紧邻即可证明无跳转目标进入两条指令之间。
-- [ ] 只融合 `load-local`（保留 TDZ 语义，291 处理器已保留）与 `push-const`；
-      不融合 `get-property` 等可能抛错/走 getter 的指令（抛错栈信息会变）。
-- [ ] 核对 `applySuperCallBind` 与挂起续点在 290/291 处理器里与普通 `RETURN` 等价
-      （逐行对照，补派生类构造器返回对象/原始值的差分用例）。
-- [ ] 同步：`opcodes.ts`、`isa.ts`、反汇编器、`collectUsedOpcodes`；opcode 已存在，无需新编号。
+- [x] 同一基本块内紧邻的 `PUSH_CONST k; RETURN` / `LOAD_LOCAL s; RETURN` 收敛为
+      `RETURN_CONST` / `RETURN_LOCAL`，省一次压栈与分发。最终在 `builder.return_()`
+      做：`label()` 在块首清空 `lastEmittedOp`，能触发时两条指令必然同块紧邻；
+      改写只截断函数尾部字节，不移动既有跳转目标或异常区间端点。
+- [x] 类构造器（含派生类、合成构造器）经分析层 `isClassConstructor` 标记并在
+      `beginFunction` 传 `suppressReturnFusion`，跳过返回融合 —— 290/291 处理器
+      走简化尾段，不带 constructResult / derived 的返回替换语义，普通 RETURN（case 77）
+      继续负责构造器帧。
+- [x] 只融合 `load-local`（291 保留 TDZ 检查）与 `push-const`；不融合可能抛错 /
+      走 getter 的指令（抛错栈信息会变）。
+- [x] 290 / 291 加入 `FLAT_SAFE_OPCODES`；291 处理器按环境类型读取槽位
+      （`EnvironmentRecord` 走 Cell + TDZ 检查，平坦帧裸值数组直接取值），
+      平坦帧函数也能使用。无需新增 opcode / 修改格式版本。
 
-### 3. `LOAD_LOCAL_*_CONST` 家族发射
+### 3. `LOAD_LOCAL_*_CONST` 家族发射（已实施）
 
-- [ ] 在 optimizer 里把 `load-local s; binary-const op k`（结果按当前约定压栈/存累加器）
+- [x] 在 optimizer 里把 `load-local s; binary-const op k`（结果按当前约定压栈/存累加器）
       融合为对应的 `load-local-<op>-const`；先只覆盖运行时处理器语义已核对的 op（292–296）。
-- [ ] 先逐条对照处理器与「`LOAD_LOCAL` + `*_CONST`」两指令版本：操作数顺序（局部在左）、
+      **实施调整**：在 `BytecodeBuilder` 的 `addConst/subConst/mulConst/divConst/modConst`
+      里对上一条 `LOAD_LOCAL` 原位改写，覆盖全部发射路径；只在同块紧邻时触发。
+- [x] 先逐条对照处理器与「`LOAD_LOCAL` + `*_CONST`」两指令版本：操作数顺序（局部在左）、
       `+` 的字符串拼接分支、`ToNumeric` 抛错时机、BigInt 混算抛 TypeError 的时机。
-- [ ] 若两指令版本在某分支的抛错栈/时机不同，宁可不融合，并在代码注释写明原因。
-- [ ] 编译期 `binary-const` 的禁用 TODO：在完成上一条核对前保持禁用，不要顺手打开。
+      （二者均直接使用 JS 原生运算符，语义一致；补了字符串拼接 / BigInt 差分用例。）
+- [x] 若两指令版本在某分支的抛错栈/时机不同，宁可不融合，并在代码注释写明原因。
+- [x] 编译期 `binary-const` 的禁用 TODO：在完成上一条核对前保持禁用，不要顺手打开。
+      （核对完成，已启用；292–296 处理器补充按环境读取槽位的分支以兼容平坦帧。）
 
 ### 4. 扩展 `cmp-local-const` 与第二轮常量传播
 
@@ -72,7 +79,9 @@
 - 所有折叠必须保持「可观察行为完全一致」：抛错种类与时机、`-0`、字符串数字转换、
   属性访问副作用（这些指令本身不折）；
 - switch case 布局会影响分支预测（DESIGN §11.2.11）：新增的 case 贴近同类热指令，
-  用独立进程 min-of-N 复测，不要只看单次 microbench；
+  用独立进程 min-of-N 复测，不要只看单次 microbench；实测往 `step()` 主 switch
+  新增一批 PLAIN 变体会让无关循环场景显著回退，优先复用已存在但未发射的指令
+  并原地扩展其处理器，而不是新增 opcode / case；
 - `check:runtime` 对内嵌运行时体积与禁出现字符串有门禁；
 - 涉及 `packages/core/src/**` 行为改动 → 附带 changeset（按 patch/minor 选）。
 

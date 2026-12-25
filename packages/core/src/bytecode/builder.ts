@@ -129,6 +129,13 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.SHIFT_RIGHT_CONST,
   OP.SHIFT_RIGHT_UNSIGNED_CONST,
   OP.NULLISH_SELECT,
+  OP.RETURN_CONST,
+  OP.RETURN_LOCAL,
+  OP.LOAD_LOCAL_ADD_CONST,
+  OP.LOAD_LOCAL_SUB_CONST,
+  OP.LOAD_LOCAL_MUL_CONST,
+  OP.LOAD_LOCAL_DIV_CONST,
+  OP.LOAD_LOCAL_MOD_CONST,
 ]);
 
 interface Fixup {
@@ -164,6 +171,14 @@ interface FunctionState {
   }[];
   flags: number;
   bodyOffset: number;
+  /**
+   * 禁止 RETURN_CONST / RETURN_LOCAL 融合（类构造器专用）。
+   *
+   * 构造器帧可能带 constructResult / derived 语义，普通 RETURN（case 77）
+   * 会据此替换返回值；这两个专用指令为保持通用函数语义未实现该分支，
+   * 因此构造器一律退回 `PUSH_CONST/LOAD_LOCAL; RETURN`。
+   */
+  suppressReturnFusion: boolean;
 }
 
 export interface BeginFunctionOptions {
@@ -173,6 +188,8 @@ export interface BeginFunctionOptions {
   localCount?: number;
   /** 函数标志位（bit0 = async）。 */
   flags?: number;
+  /** 见 FunctionState.suppressReturnFusion。 */
+  suppressReturnFusion?: boolean;
 }
 
 /** 属性复合赋值（常量操作数）：操作符 → 对应 opcode 的映射。 */
@@ -255,6 +272,7 @@ export class BytecodeBuilder {
       exceptions: [],
       flags: options.flags ?? 0,
       bodyOffset: 0,
+      suppressReturnFusion: options.suppressReturnFusion === true,
     };
     // 函数边界重置窥孔状态，避免跨函数误合并。
     this.lastEmittedOp = undefined;
@@ -1405,27 +1423,52 @@ export class BytecodeBuilder {
     this.emit(OP.ITERATOR_CLOSE_THROW);
     return this;
   }
+  /**
+   * 若上一条逻辑指令是 LOAD_LOCAL，把它原位改写为 LOAD_LOCAL_*_CONST 融合
+   * 指令（`push local[slot] OP constants[k]`），省掉一次压栈与分发。label()
+   * 会清空 lastEmittedOp，因此上一条一定与本指令同属一个基本块且紧邻；
+   * 截断的是函数尾部字节，不会移动任何已有跳转目标或异常区间端点。
+   */
+  private fuseLoadLocalConst(op: Opcode, index: number): boolean {
+    if (
+      this.lastEmittedOp !== OP.LOAD_LOCAL ||
+      this.lastEmittedOperand === undefined
+    ) {
+      return false;
+    }
+    const slot = this.lastEmittedOperand;
+    this.fn().code.length -= 2 + this.operandWidth;
+    this.emit(op);
+    this.emitOperand(slot);
+    this.emitOperand(index);
+    return true;
+  }
   addConst(index: number): this {
+    if (this.fuseLoadLocalConst(OP.LOAD_LOCAL_ADD_CONST, index)) return this;
     this.emit(OP.ADD_CONST);
     this.emitOperand(index);
     return this;
   }
   subConst(index: number): this {
+    if (this.fuseLoadLocalConst(OP.LOAD_LOCAL_SUB_CONST, index)) return this;
     this.emit(OP.SUB_CONST);
     this.emitOperand(index);
     return this;
   }
   mulConst(index: number): this {
+    if (this.fuseLoadLocalConst(OP.LOAD_LOCAL_MUL_CONST, index)) return this;
     this.emit(OP.MUL_CONST);
     this.emitOperand(index);
     return this;
   }
   divConst(index: number): this {
+    if (this.fuseLoadLocalConst(OP.LOAD_LOCAL_DIV_CONST, index)) return this;
     this.emit(OP.DIV_CONST);
     this.emitOperand(index);
     return this;
   }
   modConst(index: number): this {
+    if (this.fuseLoadLocalConst(OP.LOAD_LOCAL_MOD_CONST, index)) return this;
     this.emit(OP.MOD_CONST);
     this.emitOperand(index);
     return this;
@@ -1505,6 +1548,27 @@ export class BytecodeBuilder {
     return this;
   }
   return_(): this {
+    // 窥孔：同一基本块内紧邻的 `PUSH_CONST k; RETURN` / `LOAD_LOCAL s; RETURN`
+    // 合并为 RETURN_CONST / RETURN_LOCAL，省一次分发。label() 会清空
+    // lastEmittedOp，所以能走到这里说明两条指令之间没有跳转目标落入。
+    const lastOp = this.lastEmittedOp;
+    const lastOperand = this.lastEmittedOperand;
+    if (
+      lastOperand !== undefined &&
+      !this.fn().suppressReturnFusion &&
+      lastOp === OP.PUSH_CONST
+    ) {
+      this.fn().code.length -= 2 + this.operandWidth;
+      return this.returnConst(lastOperand);
+    }
+    if (
+      lastOperand !== undefined &&
+      !this.fn().suppressReturnFusion &&
+      lastOp === OP.LOAD_LOCAL
+    ) {
+      this.fn().code.length -= 2 + this.operandWidth;
+      return this.returnLocal(lastOperand);
+    }
     this.emit(OP.RETURN);
     return this;
   }

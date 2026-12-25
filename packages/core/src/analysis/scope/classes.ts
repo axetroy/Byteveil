@@ -345,6 +345,8 @@ export abstract class ClassScope extends PatternScope {
       );
       // 派生类构造器在 super() 之前 this 未初始化，运行期据此做 TDZ 检查。
       child.isDerivedConstructor = isDerived;
+      // 类构造器（含无显式构造器时的合成构造器）在调用时可能带构造帧状态。
+      child.isClassConstructor = true;
       // 类构造器同样处于严格模式。
       child.strict = true;
       info.ctor = child.id;

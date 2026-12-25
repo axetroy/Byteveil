@@ -213,6 +213,8 @@ export interface AnalyzedFunction {
   newTargetBinding?: BindingId;
   /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */
   isDerivedConstructor: boolean;
+  /** 是否为类构造器（普通 / 派生均算）：仅此类函数需要构造器返回语义。 */
+  isClassConstructor: boolean;
   /** 命名函数表达式名称绑定的 BindingId（若为 NFE）。 */
   fnNameBindingId?: BindingId;
   /** 是否为命名函数表达式。 */
