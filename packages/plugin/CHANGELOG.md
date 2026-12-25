@@ -1,5 +1,70 @@
 # @byteveil/plugin
 
+## 0.4.3
+
+### Patch Changes
+
+- b010378: 编译期消除可静态证明的 `extends` 构造器探测
+
+  - `extends null` 与静态可证明必为构造器的父类表达式（类 / 普通函数表达式、从未改写且初值恒为构造器的局部词法 / 函数绑定）不再发射 `CHECK_CONSTRUCTOR`，省去每次类定义求值时的 Proxy `construct` 探测
+  - 绑定改写（赋值、自增、解构写入、循环目标、与函数声明同名的 `var` 初始化）、可跨脚本改写的全局绑定及动态父类表达式一律保守保留运行时检查；异常与继承语义与原生保持一致
+
+- 55a465d: 无私有名的类跳过品牌安装与登记，减少实例构造的 WeakMap 写入
+
+  - 编译器判定类子树内无私有名、无 `super`、无动态计算键 / `__bvP*` 键访问时，判定为「无需品牌」：跳过构造器入口的 `INIT_BRAND` 与类方法 / 访问器的 `SET_HANDLE_BRAND`，改用新的 `MAKE_CLASS_NO_BRAND` / `MAKE_DERIVED_CLASS_NO_BRAND` 指令
+  - 运行时据此跳过实例 / 类句柄的品牌登记与类私有名作用域登记，`new` 与 `super()` 构造不再为每个实例写 WeakMap；语义不变的类行为保持一致
+  - 字节码格式版本升至 22
+  - 基准实测（修改前 → 后）：`class-basic` 635.98 → 485.50 ms（0.76×）、`class-inherit` 862.79 → 735.72 ms（0.85×）；其余场景在噪声内，无回退
+
+- c885cfd: for-of 循环头跳过迭代器临时槽的 TDZ 检查
+
+  - 编译期证明 `ITERATOR_NEXT` 的迭代器与 `next` 两个临时槽在循环前置块已初始化且循环内不再改写后，发射无检查变体 `ITERATOR_NEXT_UNCHECKED`；运行时直接读取 `cell.value`，每轮省去两次 `initialized` 检查。无法证明的场景保留原指令与检查。
+  - 数组快速路径不再读取 `next` 槽（只读其操作数下标），字节码格式版本升至 24。
+
+- 86f34b4: for 循环回边分支方向反转，热循环每轮省去无条件回跳
+
+  - 循环回边融合指令 `inc-cmp-local` / `inc-cmp-local-prop-const` 改为「比较为真直接跳回循环体、为假落到循环出口」，原先每轮迭代末尾紧跟的无条件 `JUMP_SHORT` 不再生成；比较语义（含 NaN 与强制转换）保持不变。
+  - 回边对应的 `INC_CMP_*` 字节码跳转极性同步反转，字节码格式版本升至 25。
+
+- 19b43e9: 私有成员可见性深度静态化与常量键前缀分类
+
+  - 编译器在访问点计算私有名所属词法类深度，编入 `GET_PRIVATE` / `SET_PRIVATE` / `INIT_PRIVATE` / `HAS_PRIVATE` 的第 2 个操作数；运行时沿 `ClassScope.parent` 精确走该深度后直接比较目标作用域，不再遍历整条作用域链。字节码格式版本升至 23。
+  - 常量池在加载期一次性分类 `__bvP*` 私有 mangled 键，常量键属性读取热路径改用 O(1) 标志表查询取代每次 `startsWith`；动态键保留原运行时判定，与同形字符串键行为保持一致。
+
+- Updated dependencies [0d2af7b]
+- Updated dependencies [9c1fda0]
+- Updated dependencies [b1fde55]
+- Updated dependencies [f1e2e81]
+- Updated dependencies [2c620ef]
+- Updated dependencies [b010378]
+- Updated dependencies [b60e871]
+- Updated dependencies [55a465d]
+- Updated dependencies [7aa4ed7]
+- Updated dependencies [982b1d8]
+- Updated dependencies [d887a0b]
+- Updated dependencies [5a727a4]
+- Updated dependencies [c885cfd]
+- Updated dependencies [86f34b4]
+- Updated dependencies [26e930f]
+- Updated dependencies [19b43e9]
+- Updated dependencies [0ea5105]
+- Updated dependencies [4309516]
+- Updated dependencies [5f5998b]
+- Updated dependencies [eb2b09d]
+- Updated dependencies [93bb8dd]
+- Updated dependencies [887144f]
+- Updated dependencies [6107827]
+- Updated dependencies [3417368]
+- Updated dependencies [5227058]
+- Updated dependencies [3d6d9a4]
+- Updated dependencies [cee81a3]
+- Updated dependencies [b6f72cd]
+- Updated dependencies [0667565]
+- Updated dependencies [42deed6]
+- Updated dependencies [3340b8b]
+  - byteveil@0.6.1
+  - @byteveil/core@0.6.1
+
 ## 0.4.2
 
 ### Patch Changes
