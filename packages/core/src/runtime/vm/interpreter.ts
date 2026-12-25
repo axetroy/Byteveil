@@ -889,6 +889,10 @@ OP_HANDLERS[13] = (ctx) => {
   }
 };
 
+OP_HANDLERS[78] = (ctx) => {
+  throw stPop(ctx.frame);
+};
+
 OP_HANDLERS[79] = (ctx) => {
   ctx.returnValue = undefined;
   return "return";
@@ -1069,6 +1073,102 @@ OP_HANDLERS[84] = (ctx) => {
     // 先转成真数组再切。
     const args = toIterableArgs(ctx.frame.args);
     stPush(ctx.frame, args.slice(rs));
+  }
+};
+
+OP_HANDLERS[105] = (ctx) => {
+  {
+    const cc = ctx.reader.readOperand();
+    const cargs = stTakeTop(ctx.frame, cc);
+    const ccallee = stPop(ctx.frame);
+    if (isClassHandle(ccallee)) {
+      const cmeta = CLASS_META.get(ccallee)!;
+      const inst = Object.create(ccallee.prototype);
+      const home = Object.getPrototypeOf(ccallee.prototype);
+      if (cmeta.ctor !== NO_NAME) {
+        if (isAsync(ctx.module, cmeta.ctor)) {
+          stPush(
+            ctx.frame,
+            ctx.rt.spawn(
+              cmeta.ctor,
+              cargs,
+              inst,
+              cmeta.ctorEnv,
+              home,
+              ccallee,
+              ccallee.prototype,
+            ),
+          );
+        } else {
+          pushFrame(
+            ctx.frames,
+            ctx.module,
+            cmeta.ctor,
+            inst,
+            cargs,
+            cmeta.ctorEnv,
+            home,
+            ccallee,
+            undefined,
+            undefined,
+            ccallee.prototype,
+            ccallee,
+          );
+          const ctorFrame = ctx.frames[ctx.frames.length - 1]!;
+          ctorFrame.isConstruct = true;
+          ctorFrame.constructResult =
+            (ctx.module.functions[cmeta.ctor]!.flags & 16) !== 0
+              ? undefined
+              : inst;
+        }
+      } else if (cmeta.superCtor !== undefined) {
+        const sp = cmeta.superCtor;
+        if (isClassHandle(sp) && CLASS_META.get(sp)!.ctor !== NO_NAME) {
+          const spmeta = CLASS_META.get(sp)!;
+          const sphome = Object.getPrototypeOf(sp.prototype);
+          const sres = ctx.rt.callSync(
+            spmeta.ctor,
+            spmeta.ctorEnv,
+            inst,
+            cargs,
+            sphome,
+            ccallee,
+            sp.prototype,
+          );
+          const sresObj =
+            (typeof sres === "object" && sres !== null) ||
+            typeof sres === "function"
+              ? sres
+              : inst;
+          addBrand(sresObj, ccallee.prototype);
+          stPush(ctx.frame, sresObj);
+        } else {
+          const nativeRes = Reflect.construct(
+            sp as Function,
+            cargs,
+            ccallee as unknown as Function,
+          );
+          addBrand(nativeRes, ccallee.prototype);
+          stPush(ctx.frame, nativeRes);
+        }
+      } else {
+        addBrand(inst, ccallee.prototype);
+        stPush(ctx.frame, inst);
+      }
+    } else if (typeof ccallee === "function") {
+      assertNoDynamicCode(ccallee);
+      // 生成器 / 异步函数不可作为构造器：new g() 抛 TypeError。
+      if (
+        isHandle(ccallee) &&
+        (isGenerator(ctx.module, ccallee.functionId) ||
+          isAsync(ctx.module, ccallee.functionId))
+      ) {
+        throw new TypeError("Byteveil VM: function is not a constructor");
+      }
+      stPush(ctx.frame, Reflect.construct(ccallee, cargs));
+    } else {
+      throw new TypeError("Byteveil VM: construct target is not constructible");
+    }
   }
 };
 
@@ -1874,70 +1974,6 @@ export function makeGeneratorObject(
   };
   Object.setPrototypeOf(it, proto);
   return it;
-}
-
-/** CONSTRUCT 冷路径：异步构造器、默认派生类、非类函数与原生构造。 */
-function constructValue(
-  frame: VMFrame,
-  module: BytecodeModule,
-  rt: Runtime,
-  ccallee: Value,
-  cargs: Value[],
-): void {
-  if (isClassHandle(ccallee)) {
-    const cmeta = CLASS_META.get(ccallee)!;
-    const inst = Object.create(ccallee.prototype);
-    // 同步类构造器已在 CONSTRUCT 热路径处理；异步构造器不是合法 JS 语法，
-    // 因此这里只需处理默认派生类与无显式构造器的类。
-    if (cmeta.superCtor !== undefined) {
-      const sp = cmeta.superCtor;
-      if (isClassHandle(sp) && CLASS_META.get(sp)!.ctor !== NO_NAME) {
-        const spmeta = CLASS_META.get(sp)!;
-        const sphome = Object.getPrototypeOf(sp.prototype);
-        const sres = rt.callSync(
-          spmeta.ctor,
-          spmeta.ctorEnv,
-          inst,
-          cargs,
-          sphome,
-          ccallee,
-          sp.prototype,
-        );
-        const sresObj =
-          (typeof sres === "object" && sres !== null) ||
-          typeof sres === "function"
-            ? sres
-            : inst;
-        addBrand(sresObj, ccallee.prototype);
-        stPush(frame, sresObj);
-      } else {
-        const nativeRes = Reflect.construct(
-          sp as Function,
-          cargs,
-          ccallee as unknown as Function,
-        );
-        addBrand(nativeRes, ccallee.prototype);
-        stPush(frame, nativeRes);
-      }
-    } else {
-      addBrand(inst, ccallee.prototype);
-      stPush(frame, inst);
-    }
-    return;
-  }
-  if (typeof ccallee === "function") {
-    assertNoDynamicCode(ccallee);
-    if (
-      isHandle(ccallee) &&
-      (isGenerator(module, ccallee.functionId) ||
-        isAsync(module, ccallee.functionId))
-    ) {
-      throw new TypeError("Byteveil VM: function is not a constructor");
-    }
-    stPush(frame, Reflect.construct(ccallee, cargs));
-    return;
-  }
-  throw new TypeError("Byteveil VM: construct target is not constructible");
 }
 
 export function pushFrame(
@@ -5927,46 +5963,6 @@ function step(vm: ExecState): boolean {
             frame.sp = sp76h + 1;
           }
           break;
-        }
-        case 105: {
-          // CONSTRUCT：类构造器热路径直接在帧内压入构造帧。
-          const cc = r.readOperand();
-          const cargs = stTakeTop(frame, cc);
-          const ccallee = stPop(frame);
-          if (isClassHandle(ccallee)) {
-            const cmeta = CLASS_META.get(ccallee)!;
-            if (cmeta.ctor !== NO_NAME && !isAsync(module, cmeta.ctor)) {
-              const inst = Object.create(ccallee.prototype);
-              const home = Object.getPrototypeOf(ccallee.prototype);
-              pushFrame(
-                frames,
-                module,
-                cmeta.ctor,
-                inst,
-                cargs,
-                cmeta.ctorEnv,
-                home,
-                ccallee,
-                undefined,
-                undefined,
-                ccallee.prototype,
-                ccallee,
-              );
-              const ctorFrame = frames[frames.length - 1]!;
-              ctorFrame.isConstruct = true;
-              ctorFrame.constructResult =
-                (module.functions[cmeta.ctor]!.flags & 16) !== 0
-                  ? undefined
-                  : inst;
-              break;
-            }
-          }
-          constructValue(frame, module, vm.rt, ccallee, cargs);
-          break;
-        }
-        case 78: {
-          // THROW：弹出异常值并抛出，交由外层异常表或调用方处理。
-          throw stPop(frame);
         }
         case 77: {
           // RETURN：弹出返回值、退帧、把结果压回调用方；没有调用方时结束 VM。
