@@ -19,6 +19,12 @@ import type {
   Value,
 } from "../../types.js";
 
+// Symbol cache for sync/async dispose keys, avoiding repeated lookups of Symbol.dispose / Symbol.asyncDispose.
+let _syncDisposeKey: symbol | null = null;
+let _asyncDisposeKey: symbol | null = null;
+const getSyncDisposeKey = () => (_syncDisposeKey ??= Symbol.dispose);
+const getAsyncDisposeKey = () => (_asyncDisposeKey ??= Symbol.asyncDispose);
+
 /** DISPOSE（op 71）的异步释放等待续点。 */
 export const RESUME_DISPOSE = 3;
 
@@ -39,19 +45,16 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: resource must be an object or null/undefined",
       );
     }
-    const key = isAsync ? Symbol.asyncDispose : Symbol.dispose;
+    const key = isAsync ? getAsyncDisposeKey() : getSyncDisposeKey();
     let dispose = (res as Record<PropertyKey, Value>)[key];
     // await using 在缺少 Symbol.asyncDispose 时回退到 Symbol.dispose，
     // 同步释放方法也满足异步释放协议。
     if (isAsync && (dispose === undefined || dispose === null)) {
-      dispose = (res as Record<PropertyKey, Value>)[Symbol.dispose];
+      dispose = (res as Record<PropertyKey, Value>)[getSyncDisposeKey()];
     }
     if (typeof dispose !== "function") {
-      throw new TypeError(
-        "Byteveil VM: resource has no " +
-          (isAsync ? "Symbol.asyncDispose" : "Symbol.dispose") +
-          " method",
-      );
+      const sym = isAsync ? getAsyncDisposeKey() : getSyncDisposeKey();
+      throw new TypeError("Byteveil VM: resource has no " + sym + " method");
     }
     stPush(ctx.frame, dispose);
   },

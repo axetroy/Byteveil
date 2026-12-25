@@ -620,6 +620,40 @@ export class Runtime {
     // `class X extends fn`、`new fn()` 以及 `fn.bind()` 之后再用作构造目标，
     // 都与原生的「非构造器」判定一致。
     const slot = arity >= 0 && arity <= MAX_NATIVE_ARITY ? arity : 0;
+
+    // Zero‑argument fast path: when the function has no parameters and is not a generator,
+    // not async, and brand is undefined, return a minimal handle that directly invokes callSync.
+    // This avoids the extra wrapper construction overhead.
+    if (
+      (asMethod || nonConstructor) &&
+      arity === 0 &&
+      !isGeneratorFn &&
+      !isAsyncFn &&
+      brand === undefined
+    ) {
+      const fastFn = {
+        [nm]() {
+          return rt.callSync(
+            fid,
+            env,
+            bindThis(flags, this, rt.globalReceiver),
+            copyArgs(arguments),
+            home,
+            undefined,
+            undefined,
+            fastFn,
+          );
+        },
+      }[nm] as unknown as FunctionHandle;
+      fastFn.__byteveilVM = true;
+      fastFn.functionId = fid;
+      fastFn.environment = env;
+      fastFn.home = home;
+      fastFn.brand = brand;
+      if (nonConstructor) fastFn.__byteveilNonConstructor = true;
+      return fastFn;
+    }
+
     const fn = (asMethod || nonConstructor ? METHOD_WRAPPERS : CTOR_WRAPPERS)[
       slot
     ]!(nm, invoke);
