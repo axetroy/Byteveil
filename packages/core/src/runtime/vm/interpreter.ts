@@ -8,6 +8,12 @@ import type { BytecodeModule } from "../../bytecode/container.js";
 import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import type { Cell } from "../frame.js";
+import {
+  throwConstAssignError,
+  throwInvalidGlobalNameError,
+  throwStackUnderflowError,
+  throwTdzError,
+} from "./errors.js";
 import type { OpcodeContext, OpcodeHandler, Value, VMFrame } from "./types.js";
 import { CLASS_META } from "./types.js";
 import {
@@ -273,9 +279,7 @@ function compareLocalProp(
   operator: number,
 ): boolean {
   if (!first.initialized || !second.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const base = second.value;
   // 快路径：非私有字符串键、非 null/undefined 基对象，直接键控读取即可；
@@ -412,7 +416,7 @@ OP_HANDLERS[20] = (ctx) => {
     // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
     const n166 = ctx.module.constants[ctx.reader.readOperand()];
     if (typeof n166 !== "string") {
-      throw new Error("invalid global name index");
+      throwInvalidGlobalNameError();
     }
     Reflect.set(
       ctx.rt.globals,
@@ -429,7 +433,7 @@ OP_HANDLERS[20] = (ctx) => {
 OP_HANDLERS[22] = (ctx) => {
   const name144 = ctx.module.constants[ctx.reader.readOperand()];
   if (typeof name144 !== "string") {
-    throw new Error("invalid global name index");
+    throwInvalidGlobalNameError();
   }
   const found144 =
     name144 in ctx.rt.globals ||
@@ -448,7 +452,7 @@ OP_HANDLERS[22] = (ctx) => {
 OP_HANDLERS[198] = (ctx) => {
   const name = ctx.module.constants[ctx.reader.readOperand()];
   if (typeof name !== "string") {
-    throw new Error("invalid global name index");
+    throwInvalidGlobalNameError();
   }
   const lex = lookupGlobalLex(ctx.rt);
   // 全局词法绑定，以及不在全局对象上的名字（入口函数名、宿主脚本的顶层词法
@@ -480,7 +484,7 @@ OP_HANDLERS[198] = (ctx) => {
 OP_HANDLERS[23] = (ctx) => {
   const name145 = ctx.module.constants[ctx.reader.readOperand()];
   if (typeof name145 !== "string") {
-    throw new Error("invalid global name index");
+    throwInvalidGlobalNameError();
   }
   const value145 = stPop(ctx.frame);
   const globals145 = ctx.rt.globals;
@@ -615,7 +619,7 @@ OP_HANDLERS[19] = (ctx) => {
   {
     const n142 = ctx.module.constants[ctx.reader.readOperand()];
     if (typeof n142 !== "string") {
-      throw new Error("invalid global name index");
+      throwInvalidGlobalNameError();
     }
     declareGlobalVar(ctx.rt, n142);
   }
@@ -630,9 +634,7 @@ OP_HANDLERS[18] = (ctx) => {
       const cell18 = lex18.get(String(tn));
       if (cell18 !== undefined) {
         if (!cell18.initialized) {
-          throw new ReferenceError(
-            "Byteveil VM: cannot access binding before initialization",
-          );
+          throwTdzError();
         }
         stPush(ctx.frame, typeof cell18.value);
         return;
@@ -669,7 +671,7 @@ OP_HANDLERS[21] = (ctx) => {
     const n173 = ctx.module.constants[ctx.reader.readOperand()];
     const slot173 = ctx.reader.readOperand();
     if (typeof n173 !== "string") {
-      throw new Error("invalid global name index");
+      throwInvalidGlobalNameError();
     }
     const lex173 = ensureGlobalLex(ctx.rt);
     if (lex173.has(n173)) {
@@ -811,9 +813,7 @@ OP_HANDLERS[10] = (ctx) => {
     const s10 = ctx.reader.readOperand();
     const c10 = resolveCell(ctx.frame, d10, s10);
     if (!c10.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
+      throwTdzError();
     }
     stPush(ctx.frame, c10.value);
   }
@@ -825,21 +825,19 @@ OP_HANDLERS[11] = (ctx) => {
     const s11 = ctx.reader.readOperand();
     const c11 = resolveCell(ctx.frame, d11, s11);
     if (c11.constant === true) {
-      throw new TypeError("Assignment to constant variable");
+      throwConstAssignError();
     }
     // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
     if (c11.fnNameBinding === true) {
       const v11 = stPop(ctx.frame);
       if (ctx.frame.strict) {
-        throw new TypeError("Assignment to constant variable");
+        throwConstAssignError();
       }
       void v11;
       return;
     }
     if (c11.tdz === true && !c11.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
+      throwTdzError();
     }
     c11.value = stPop(ctx.frame);
     c11.initialized = true;
@@ -2061,9 +2059,7 @@ function bitAccumLocal(frame: VMFrame, r: BytecodeReader, op: number): void {
   const ca = frame.environment[aIdx]!;
   const cb = frame.environment[bIdx]!;
   if (!ca.initialized || !cb.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const a = ca.value as number;
   const b = cb.value as number;
@@ -2089,16 +2085,14 @@ function bitAccumLocal(frame: VMFrame, r: BytecodeReader, op: number): void {
       break;
   }
   if (ca.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (ca.fnNameBinding === true) {
-    if (frame.strict) throw new TypeError("Assignment to constant variable");
+    if (frame.strict) throwConstAssignError();
     return;
   }
   if (ca.tdz === true && !ca.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   ca.value = next;
   ca.initialized = true;
@@ -2120,9 +2114,7 @@ function bitAccumConst(
   const slot = r.readOperand();
   const cell = frame.environment[slot]!;
   if (!cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const a = cell.value as number;
   const b = module.constants[r.readOperand()!] as number;
@@ -2148,16 +2140,14 @@ function bitAccumConst(
       break;
   }
   if (cell.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (cell.fnNameBinding === true) {
-    if (frame.strict) throw new TypeError("Assignment to constant variable");
+    if (frame.strict) throwConstAssignError();
     return;
   }
   if (cell.tdz === true && !cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   cell.value = next;
   cell.initialized = true;
@@ -2182,9 +2172,7 @@ function propAccumulate(
   const thirdIdx = r.readOperand();
   const obj = frame.environment[slot]!;
   if (!obj.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const key = module.constants[keyIdx] as PropertyKey;
   let val: number;
@@ -2193,9 +2181,7 @@ function propAccumulate(
   } else {
     const localCell = frame.environment[thirdIdx]!;
     if (!localCell.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
+      throwTdzError();
     }
     val = localCell.value as number;
   }
@@ -2204,18 +2190,16 @@ function propAccumulate(
   ] as number;
   const next = op(curVal, val);
   if (obj.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (obj.fnNameBinding === true) {
     if (frame.strict) {
-      throw new TypeError("Assignment to constant variable");
+      throwConstAssignError();
     }
     return;
   }
   if (obj.tdz === true && !obj.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   (obj.value as Record<string | number, unknown>)[key as string | number] =
     next;
@@ -2236,32 +2220,26 @@ function incCmpLocals(
   const slot = r.readOperand();
   const cell = frame.environment[slot]!;
   if (!cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const numeric = toNumeric(cell.value);
   if (cell.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (cell.fnNameBinding === true) {
     if (frame.strict) {
-      throw new TypeError("Assignment to constant variable");
+      throwConstAssignError();
     }
     return;
   } else if (cell.tdz === true && !cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   } else {
     cell.value = typeof numeric === "bigint" ? numeric + 1n : numeric + 1;
     cell.initialized = true;
   }
   const second = frame.environment[r.readOperand()]!;
   if (!second.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   if (isShort) {
     const pos = r.pos;
@@ -2291,32 +2269,26 @@ function incCmpLocalsProp(
   const slot = r.readOperand();
   const cell = frame.environment[slot]!;
   if (!cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const numeric = toNumeric(cell.value);
   if (cell.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (cell.fnNameBinding === true) {
     if (frame.strict) {
-      throw new TypeError("Assignment to constant variable");
+      throwConstAssignError();
     }
     return;
   } else if (cell.tdz === true && !cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   } else {
     cell.value = typeof numeric === "bigint" ? numeric + 1n : numeric + 1;
     cell.initialized = true;
   }
   const second = frame.environment[r.readOperand()]!;
   if (!second.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const key = module.constants[r.readOperand()] as PropertyKey;
   const propVal = (second.value as Record<string | number, unknown>)[
@@ -2365,24 +2337,20 @@ function upvalueAccumulateLocal(
   const upCell = resolveCell(frame, depth, bindingIdx);
   const srcCell = frame.environment[sourceIdx]!;
   if (!upCell.initialized || !srcCell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const next = op(upCell.value as number, srcCell.value as number);
   if (upCell.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (upCell.fnNameBinding === true) {
     if (frame.strict) {
-      throw new TypeError("Assignment to constant variable");
+      throwConstAssignError();
     }
     return;
   }
   if (upCell.tdz === true && !upCell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   upCell.value = next;
   upCell.initialized = true;
@@ -2416,24 +2384,20 @@ function upvalueAccumulateUpvalue(
   const upCell = resolveCell(frame, depth, bindingIdx);
   const srcCell = resolveCell(frame, depth, sourceIdx);
   if (!upCell.initialized || !srcCell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   const next = op(upCell.value as number, srcCell.value as number);
   if (upCell.constant === true) {
-    throw new TypeError("Assignment to constant variable");
+    throwConstAssignError();
   }
   if (upCell.fnNameBinding === true) {
     if (frame.strict) {
-      throw new TypeError("Assignment to constant variable");
+      throwConstAssignError();
     }
     return;
   }
   if (upCell.tdz === true && !upCell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   upCell.value = next;
   upCell.initialized = true;
@@ -2536,9 +2500,7 @@ function step(vm: ExecState): boolean {
           }
           const c3 = frame.environment[idx5]!;
           if (!c3.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           frame.stack[frame.sp++] = c3.value;
           break;
@@ -2554,7 +2516,7 @@ function step(vm: ExecState): boolean {
           }
           const c4 = frame.environment[idx6]!;
           if (c4.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           // 命名函数表达式名称绑定：严格模式抛 TypeError，非严格静默忽略。
           if (c4.fnNameBinding === true) {
@@ -2562,18 +2524,16 @@ function step(vm: ExecState): boolean {
             const v4 = frame.stack[sp4 - 1];
             frame.sp = sp4 - 1;
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             void v4;
             break;
           }
           if (c4.tdz === true && !c4.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const sp4 = frame.sp;
-          if (sp4 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp4 < 1) throwStackUnderflowError();
           c4.value = frame.stack[sp4 - 1];
           frame.sp = sp4 - 1;
           c4.initialized = true;
@@ -2582,8 +2542,7 @@ function step(vm: ExecState): boolean {
         case 306: {
           // NULLISH_SELECT：栈 [left, right] → [left ?? right]。
           const sp306 = frame.sp;
-          if (sp306 < 2)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp306 < 2) throwStackUnderflowError();
           const right306 = frame.stack[sp306 - 1];
           const left306 = frame.stack[sp306 - 2];
           frame.stack[sp306 - 2] =
@@ -2594,8 +2553,7 @@ function step(vm: ExecState): boolean {
         case 307: {
           const k307 = constants[r.readOperand()];
           const sp307 = frame.sp;
-          if (sp307 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp307 < 1) throwStackUnderflowError();
           frame.stack[sp307 - 1] =
             (frame.stack[sp307 - 1] as any) & (k307 as any);
           break;
@@ -2603,8 +2561,7 @@ function step(vm: ExecState): boolean {
         case 308: {
           const k308 = constants[r.readOperand()];
           const sp308 = frame.sp;
-          if (sp308 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp308 < 1) throwStackUnderflowError();
           frame.stack[sp308 - 1] =
             (frame.stack[sp308 - 1] as any) | (k308 as any);
           break;
@@ -2612,8 +2569,7 @@ function step(vm: ExecState): boolean {
         case 309: {
           const k309 = constants[r.readOperand()];
           const sp309 = frame.sp;
-          if (sp309 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp309 < 1) throwStackUnderflowError();
           frame.stack[sp309 - 1] =
             (frame.stack[sp309 - 1] as any) ^ (k309 as any);
           break;
@@ -2621,8 +2577,7 @@ function step(vm: ExecState): boolean {
         case 310: {
           const k310 = constants[r.readOperand()];
           const sp310 = frame.sp;
-          if (sp310 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp310 < 1) throwStackUnderflowError();
           frame.stack[sp310 - 1] =
             (frame.stack[sp310 - 1] as any) << (k310 as any);
           break;
@@ -2630,8 +2585,7 @@ function step(vm: ExecState): boolean {
         case 311: {
           const k311 = constants[r.readOperand()];
           const sp311 = frame.sp;
-          if (sp311 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp311 < 1) throwStackUnderflowError();
           frame.stack[sp311 - 1] =
             (frame.stack[sp311 - 1] as any) >> (k311 as any);
           break;
@@ -2639,8 +2593,7 @@ function step(vm: ExecState): boolean {
         case 312: {
           const k312 = constants[r.readOperand()];
           const sp312 = frame.sp;
-          if (sp312 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp312 < 1) throwStackUnderflowError();
           frame.stack[sp312 - 1] =
             (frame.stack[sp312 - 1] as any) >>> (k312 as any);
           break;
@@ -2660,9 +2613,7 @@ function step(vm: ExecState): boolean {
           const source4 = r.readOperand();
           const srcCell4 = frame.environment[source4]!;
           if (!srcCell4.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const dstCell4 = frame.environment[target4]!;
           dstCell4.value = srcCell4.value;
@@ -2680,7 +2631,7 @@ function step(vm: ExecState): boolean {
         case 24: {
           // GET_PROPERTY：[base, key] → [value]，保留 getter 与 receiver 语义。
           const sp24 = frame.sp;
-          if (sp24 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp24 < 2) throwStackUnderflowError();
           const k24 = frame.stack[sp24 - 1];
           const o24 = frame.stack[sp24 - 2];
           if (o24 === null || o24 === undefined) {
@@ -2721,7 +2672,7 @@ function step(vm: ExecState): boolean {
         case 25: {
           // SET_PROPERTY：[base, key, value] → []，严格模式写入失败抛错。
           const sp25 = frame.sp;
-          if (sp25 < 3) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp25 < 3) throwStackUnderflowError();
           const v25 = frame.stack[sp25 - 1];
           const k25 = frame.stack[sp25 - 2];
           const o25 = frame.stack[sp25 - 3];
@@ -2766,18 +2717,16 @@ function step(vm: ExecState): boolean {
           const constIdx256 = r.readOperand();
           const c256 = frame.environment[slot256]!;
           if (c256.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (c256.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (c256.tdz === true && !c256.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           c256.value = constants[constIdx256];
           c256.initialized = true;
@@ -2795,18 +2744,16 @@ function step(vm: ExecState): boolean {
           const val257 = readIndexValue(frame, obj257, key257);
           const c257 = frame.environment[slot257]!;
           if (c257.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (c257.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (c257.tdz === true && !c257.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           c257.value = val257;
           c257.initialized = true;
@@ -2823,26 +2770,22 @@ function step(vm: ExecState): boolean {
           const srcCell258 = frame.environment[source258]!;
           // 与 LOAD_LOCAL 一致：任何未初始化绑定读取都抛 ReferenceError。
           if (!srcCell258.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           // 与 GET_PROPERTY_CONST 共用属性读取语义（null 检查 / 私有成员品牌校验 / 原始值 receiver）。
           const val258 = readIndexValue(frame, srcCell258.value, key258);
           const c258 = frame.environment[target258]!;
           if (c258.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (c258.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (c258.tdz === true && !c258.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           c258.value = val258;
           c258.initialized = true;
@@ -2861,9 +2804,7 @@ function step(vm: ExecState): boolean {
           const const259Idx = r.readOperand();
           const cell259 = frame.environment[first259Idx]!;
           if (!cell259.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const value259 = constants[const259Idx] as number;
           const pos259 = r.pos;
@@ -2887,9 +2828,7 @@ function step(vm: ExecState): boolean {
           const const260Idx = r.readOperand();
           const cell260 = frame.environment[first260Idx]!;
           if (!cell260.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const value260 = constants[const260Idx] as number;
           const target260 =
@@ -2912,9 +2851,7 @@ function step(vm: ExecState): boolean {
           const const261Idx = r.readOperand();
           const cell261 = frame.environment[first261Idx]!;
           if (!cell261.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const value261 = constants[const261Idx] as number;
           const pos261 = r.pos;
@@ -2938,9 +2875,7 @@ function step(vm: ExecState): boolean {
           const const262Idx = r.readOperand();
           const cell262 = frame.environment[first262Idx]!;
           if (!cell262.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const value262 = constants[const262Idx] as number;
           const target262 =
@@ -2961,7 +2896,7 @@ function step(vm: ExecState): boolean {
         }
         case 37: {
           const sp37 = frame.sp;
-          if (sp37 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp37 < 2) throwStackUnderflowError();
           const rhs37 = frame.stack[sp37 - 1];
           const lhs37 = frame.stack[sp37 - 2];
           frame.stack[sp37 - 2] = lhs37 + rhs37;
@@ -2970,7 +2905,7 @@ function step(vm: ExecState): boolean {
         }
         case 38: {
           const sp38 = frame.sp;
-          if (sp38 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp38 < 2) throwStackUnderflowError();
           const rhs38 = frame.stack[sp38 - 1];
           const lhs38 = frame.stack[sp38 - 2];
           frame.stack[sp38 - 2] = (lhs38 as number) - (rhs38 as number);
@@ -2979,7 +2914,7 @@ function step(vm: ExecState): boolean {
         }
         case 39: {
           const sp39 = frame.sp;
-          if (sp39 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp39 < 2) throwStackUnderflowError();
           const rhs39 = frame.stack[sp39 - 1];
           const lhs39 = frame.stack[sp39 - 2];
           frame.stack[sp39 - 2] = (lhs39 as number) * (rhs39 as number);
@@ -2988,7 +2923,7 @@ function step(vm: ExecState): boolean {
         }
         case 40: {
           const sp40 = frame.sp;
-          if (sp40 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp40 < 2) throwStackUnderflowError();
           const rhs40 = frame.stack[sp40 - 1];
           const lhs40 = frame.stack[sp40 - 2];
           frame.stack[sp40 - 2] = (lhs40 as number) / (rhs40 as number);
@@ -2997,7 +2932,7 @@ function step(vm: ExecState): boolean {
         }
         case 64: {
           const sp64 = frame.sp;
-          if (sp64 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp64 < 2) throwStackUnderflowError();
           const rhs64 = frame.stack[sp64 - 1];
           const lhs64 = frame.stack[sp64 - 2];
           frame.stack[sp64 - 2] = lhs64 === rhs64;
@@ -3006,7 +2941,7 @@ function step(vm: ExecState): boolean {
         }
         case 65: {
           const sp65 = frame.sp;
-          if (sp65 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp65 < 2) throwStackUnderflowError();
           const rhs65 = frame.stack[sp65 - 1];
           const lhs65 = frame.stack[sp65 - 2];
           frame.stack[sp65 - 2] = (lhs65 as number) < (rhs65 as number);
@@ -3015,7 +2950,7 @@ function step(vm: ExecState): boolean {
         }
         case 68: {
           const sp68 = frame.sp;
-          if (sp68 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp68 < 2) throwStackUnderflowError();
           const rhs68 = frame.stack[sp68 - 1];
           const lhs68 = frame.stack[sp68 - 2];
           frame.stack[sp68 - 2] = lhs68 !== rhs68;
@@ -3024,7 +2959,7 @@ function step(vm: ExecState): boolean {
         }
         case 69: {
           const sp69 = frame.sp;
-          if (sp69 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp69 < 2) throwStackUnderflowError();
           const rhs69 = frame.stack[sp69 - 1];
           const lhs69 = frame.stack[sp69 - 2];
           frame.stack[sp69 - 2] = lhs69 == rhs69;
@@ -3033,7 +2968,7 @@ function step(vm: ExecState): boolean {
         }
         case 70: {
           const sp70 = frame.sp;
-          if (sp70 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp70 < 2) throwStackUnderflowError();
           const rhs70 = frame.stack[sp70 - 1];
           const lhs70 = frame.stack[sp70 - 2];
           frame.stack[sp70 - 2] = lhs70 != rhs70;
@@ -3042,7 +2977,7 @@ function step(vm: ExecState): boolean {
         }
         case 71: {
           const sp71 = frame.sp;
-          if (sp71 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp71 < 2) throwStackUnderflowError();
           const rhs71 = frame.stack[sp71 - 1];
           const lhs71 = frame.stack[sp71 - 2];
           frame.stack[sp71 - 2] = (lhs71 as number) > (rhs71 as number);
@@ -3051,7 +2986,7 @@ function step(vm: ExecState): boolean {
         }
         case 72: {
           const sp72 = frame.sp;
-          if (sp72 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp72 < 2) throwStackUnderflowError();
           const rhs72 = frame.stack[sp72 - 1];
           const lhs72 = frame.stack[sp72 - 2];
           frame.stack[sp72 - 2] = (lhs72 as number) <= (rhs72 as number);
@@ -3060,7 +2995,7 @@ function step(vm: ExecState): boolean {
         }
         case 73: {
           const sp73 = frame.sp;
-          if (sp73 < 2) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp73 < 2) throwStackUnderflowError();
           const rhs73 = frame.stack[sp73 - 1];
           const lhs73 = frame.stack[sp73 - 2];
           frame.stack[sp73 - 2] = (lhs73 as number) >= (rhs73 as number);
@@ -3069,13 +3004,13 @@ function step(vm: ExecState): boolean {
         }
         case 41: {
           const sp41 = frame.sp;
-          if (sp41 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp41 < 1) throwStackUnderflowError();
           frame.stack[sp41 - 1] = !frame.stack[sp41 - 1];
           break;
         }
         case 42: {
           const sp42 = frame.sp;
-          if (sp42 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp42 < 1) throwStackUnderflowError();
           frame.stack[sp42 - 1] = -(frame.stack[sp42 - 1] as number);
           break;
         }
@@ -3087,7 +3022,7 @@ function step(vm: ExecState): boolean {
         case 67: {
           const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
           const sp67 = frame.sp;
-          if (sp67 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp67 < 1) throwStackUnderflowError();
           if (!frame.stack[sp67 - 1]) r.pos = target;
           frame.sp = sp67 - 1;
           break;
@@ -3107,7 +3042,7 @@ function step(vm: ExecState): boolean {
           r.pos = pos75 + 1;
           const rel75 = (r.bytes[pos75]! << 24) >> 24;
           const sp75 = frame.sp;
-          if (sp75 < 1) throw new Error("Byteveil VM: operand stack underflow");
+          if (sp75 < 1) throwStackUnderflowError();
           if (!frame.stack[sp75 - 1]) r.pos = r.pos + rel75;
           frame.sp = sp75 - 1;
           break;
@@ -3128,9 +3063,7 @@ function step(vm: ExecState): boolean {
           const ca165 = frame.environment[ca165Idx]!;
           const cb165 = frame.environment[cb165Idx]!;
           if (!ca165.initialized || !cb165.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           frame.stack[frame.sp++] =
             (ca165.value as number) + (cb165.value as number);
@@ -3152,9 +3085,7 @@ function step(vm: ExecState): boolean {
           const ca176 = frame.environment[ca176Idx]!;
           const cb176 = frame.environment[cb176Idx]!;
           if (!ca176.initialized || !cb176.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           frame.stack[frame.sp++] =
             (ca176.value as number) - (cb176.value as number);
@@ -3176,9 +3107,7 @@ function step(vm: ExecState): boolean {
           const ca177 = frame.environment[ca177Idx]!;
           const cb177 = frame.environment[cb177Idx]!;
           if (!ca177.initialized || !cb177.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           frame.stack[frame.sp++] =
             (ca177.value as number) * (cb177.value as number);
@@ -3188,26 +3117,22 @@ function step(vm: ExecState): boolean {
           const slot110 = r.readOperand();
           const cell110 = frame.environment[slot110]!;
           if (!cell110.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const value110 = toNumeric(cell110.value);
           const next110: Value =
             typeof value110 === "bigint" ? value110 + 1n : value110 + 1;
           if (cell110.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell110.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell110.tdz === true && !cell110.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell110.value = next110;
           cell110.initialized = true;
@@ -3217,26 +3142,22 @@ function step(vm: ExecState): boolean {
           const slot111 = r.readOperand();
           const cell111 = frame.environment[slot111]!;
           if (!cell111.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const value111 = toNumeric(cell111.value);
           const next111: Value =
             typeof value111 === "bigint" ? value111 - 1n : value111 - 1;
           if (cell111.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell111.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell111.tdz === true && !cell111.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell111.value = next111;
           cell111.initialized = true;
@@ -3255,22 +3176,18 @@ function step(vm: ExecState): boolean {
           }
           const cell18 = frame.environment[slotIdx193]!;
           if (!cell18.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric18 = toNumeric(cell18.value);
           if (cell18.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell18.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell18.tdz === true && !cell18.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell18.value =
               typeof numeric18 === "bigint" ? numeric18 + 1n : numeric18 + 1;
@@ -3286,9 +3203,7 @@ function step(vm: ExecState): boolean {
           }
           const second18 = frame.environment[secondIdx193]!;
           if (!second18.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos193c = r.pos;
           r.pos = pos193c + 1;
@@ -3304,22 +3219,18 @@ function step(vm: ExecState): boolean {
           const slot174 = r.readOperand();
           const cell174 = frame.environment[slot174]!;
           if (!cell174.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric174 = toNumeric(cell174.value);
           if (cell174.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell174.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell174.tdz === true && !cell174.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell174.value =
               typeof numeric174 === "bigint" ? numeric174 + 1n : numeric174 + 1;
@@ -3327,9 +3238,7 @@ function step(vm: ExecState): boolean {
           }
           const second174 = frame.environment[r.readOperand()]!;
           if (!second174.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target174 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3344,22 +3253,18 @@ function step(vm: ExecState): boolean {
           const slot175 = r.readOperand();
           const cell175 = frame.environment[slot175]!;
           if (!cell175.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric175 = toNumeric(cell175.value);
           if (cell175.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell175.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell175.tdz === true && !cell175.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell175.value =
               typeof numeric175 === "bigint" ? numeric175 + 1n : numeric175 + 1;
@@ -3367,9 +3272,7 @@ function step(vm: ExecState): boolean {
           }
           const second175 = frame.environment[r.readOperand()]!;
           if (!second175.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos175 = r.pos;
           r.pos = pos175 + 1;
@@ -3385,22 +3288,18 @@ function step(vm: ExecState): boolean {
           const slot1102 = r.readOperand();
           const cell1102 = frame.environment[slot1102]!;
           if (!cell1102.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric1102 = toNumeric(cell1102.value);
           if (cell1102.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell1102.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell1102.tdz === true && !cell1102.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell1102.value =
               typeof numeric1102 === "bigint"
@@ -3410,9 +3309,7 @@ function step(vm: ExecState): boolean {
           }
           const second1102 = frame.environment[r.readOperand()]!;
           if (!second1102.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target1102 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3607,26 +3504,22 @@ function step(vm: ExecState): boolean {
           const cb197 = frame.environment[idx197b]!;
           const cc197 = frame.environment[idx197c]!;
           if (!ca197.initialized || !cb197.initialized || !cc197.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next197 =
             (ca197.value as number) +
             (cb197.value as number) * (cc197.value as number);
           if (ca197.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (ca197.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (ca197.tdz === true && !ca197.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           ca197.value = next197;
           ca197.initialized = true;
@@ -3640,22 +3533,18 @@ function step(vm: ExecState): boolean {
           const slot1115 = r.readOperand();
           const cell1115 = frame.environment[slot1115]!;
           if (!cell1115.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric1115 = toNumeric(cell1115.value);
           if (cell1115.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell1115.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell1115.tdz === true && !cell1115.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell1115.value =
               typeof numeric1115 === "bigint"
@@ -3680,22 +3569,18 @@ function step(vm: ExecState): boolean {
           const slot1116 = r.readOperand();
           const cell1116 = frame.environment[slot1116]!;
           if (!cell1116.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric1116 = toNumeric(cell1116.value);
           if (cell1116.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell1116.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell1116.tdz === true && !cell1116.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell1116.value =
               typeof numeric1116 === "bigint"
@@ -3719,22 +3604,18 @@ function step(vm: ExecState): boolean {
           const slot17 = r.readOperand();
           const cell17 = frame.environment[slot17]!;
           if (!cell17.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric17 = toNumeric(cell17.value);
           if (cell17.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell17.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell17.tdz === true && !cell17.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell17.value =
               typeof numeric17 === "bigint" ? numeric17 + 1n : numeric17 + 1;
@@ -3757,22 +3638,18 @@ function step(vm: ExecState): boolean {
           const slot131 = r.readOperand();
           const cell131 = frame.environment[slot131]!;
           if (!cell131.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const numeric131 = toNumeric(cell131.value);
           if (cell131.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell131.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
           } else if (cell131.tdz === true && !cell131.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           } else {
             cell131.value =
               typeof numeric131 === "bigint" ? numeric131 + 1n : numeric131 + 1;
@@ -3803,9 +3680,7 @@ function step(vm: ExecState): boolean {
           const first183 = frame.environment[firstIdx139]!;
           const second183 = frame.environment[secondIdx139]!;
           if (!first183.initialized || !second183.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos139c = r.pos;
           r.pos = pos139c + 1;
@@ -3832,9 +3707,7 @@ function step(vm: ExecState): boolean {
           const first184 = frame.environment[first184Idx]!;
           const second184 = frame.environment[second184Idx]!;
           if (!first184.initialized || !second184.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target184 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3861,9 +3734,7 @@ function step(vm: ExecState): boolean {
           const first1104 = frame.environment[first1104Idx]!;
           const second1104 = frame.environment[second1104Idx]!;
           if (!first1104.initialized || !second1104.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos1104 = r.pos;
           r.pos = pos1104 + 1;
@@ -3891,9 +3762,7 @@ function step(vm: ExecState): boolean {
           const first1105 = frame.environment[first1105Idx]!;
           const second1105 = frame.environment[second1105Idx]!;
           if (!first1105.initialized || !second1105.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target1105 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3920,9 +3789,7 @@ function step(vm: ExecState): boolean {
           const first1127 = frame.environment[first1127Idx]!;
           const second1127 = frame.environment[second1127Idx]!;
           if (!first1127.initialized || !second1127.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos1127 = r.pos;
           r.pos = pos1127 + 1;
@@ -3949,9 +3816,7 @@ function step(vm: ExecState): boolean {
           const first146 = frame.environment[first146Idx]!;
           const second146 = frame.environment[second146Idx]!;
           if (!first146.initialized || !second146.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target146 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -3977,9 +3842,7 @@ function step(vm: ExecState): boolean {
           const first147 = frame.environment[first147Idx]!;
           const second147 = frame.environment[second147Idx]!;
           if (!first147.initialized || !second147.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos147 = r.pos;
           r.pos = pos147 + 1;
@@ -4006,9 +3869,7 @@ function step(vm: ExecState): boolean {
           const first148 = frame.environment[first148Idx]!;
           const second148 = frame.environment[second148Idx]!;
           if (!first148.initialized || !second148.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target148 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -4034,9 +3895,7 @@ function step(vm: ExecState): boolean {
           const first149 = frame.environment[first149Idx]!;
           const second149 = frame.environment[second149Idx]!;
           if (!first149.initialized || !second149.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos149 = r.pos;
           r.pos = pos149 + 1;
@@ -4063,9 +3922,7 @@ function step(vm: ExecState): boolean {
           const first150 = frame.environment[first150Idx]!;
           const second150 = frame.environment[second150Idx]!;
           if (!first150.initialized || !second150.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target150 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -4091,9 +3948,7 @@ function step(vm: ExecState): boolean {
           const first151 = frame.environment[first151Idx]!;
           const second151 = frame.environment[second151Idx]!;
           if (!first151.initialized || !second151.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos151 = r.pos;
           r.pos = pos151 + 1;
@@ -4120,9 +3975,7 @@ function step(vm: ExecState): boolean {
           const first152 = frame.environment[first152Idx]!;
           const second152 = frame.environment[second152Idx]!;
           if (!first152.initialized || !second152.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target152 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -4148,9 +4001,7 @@ function step(vm: ExecState): boolean {
           const first153 = frame.environment[first153Idx]!;
           const second153 = frame.environment[second153Idx]!;
           if (!first153.initialized || !second153.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos153 = r.pos;
           r.pos = pos153 + 1;
@@ -4177,9 +4028,7 @@ function step(vm: ExecState): boolean {
           const first154 = frame.environment[first154Idx]!;
           const second154 = frame.environment[second154Idx]!;
           if (!first154.initialized || !second154.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target154 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -4205,9 +4054,7 @@ function step(vm: ExecState): boolean {
           const first155 = frame.environment[first155Idx]!;
           const second155 = frame.environment[second155Idx]!;
           if (!first155.initialized || !second155.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const pos155 = r.pos;
           r.pos = pos155 + 1;
@@ -4234,9 +4081,7 @@ function step(vm: ExecState): boolean {
           const first156 = frame.environment[first156Idx]!;
           const second156 = frame.environment[second156Idx]!;
           if (!first156.initialized || !second156.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const target156 =
             module.targetWidth === 2 ? r.readU16() : r.readU32();
@@ -4260,9 +4105,7 @@ function step(vm: ExecState): boolean {
           const ca157 = frame.environment[ca157Idx]!;
           const cb157 = frame.environment[cb157Idx]!;
           if (!ca157.initialized || !cb157.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           frame.stack[frame.sp++] =
             (ca157.value as number) / (cb157.value as number);
@@ -4284,9 +4127,7 @@ function step(vm: ExecState): boolean {
           const ca158 = frame.environment[ca158Idx]!;
           const cb158 = frame.environment[cb158Idx]!;
           if (!ca158.initialized || !cb158.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           frame.stack[frame.sp++] =
             (ca158.value as number) % (cb158.value as number);
@@ -4311,24 +4152,20 @@ function step(vm: ExecState): boolean {
           const ca126 = frame.environment[idx126a]!;
           const cb126 = frame.environment[idx126b]!;
           if (!ca126.initialized || !cb126.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next126 = (ca126.value as number) + (cb126.value as number);
           if (ca126.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (ca126.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (ca126.tdz === true && !ca126.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           ca126.value = next126;
           ca126.initialized = true;
@@ -4354,24 +4191,20 @@ function step(vm: ExecState): boolean {
           const ca127 = frame.environment[ca127Idx]!;
           const cb127 = frame.environment[cb127Idx]!;
           if (!ca127.initialized || !cb127.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next127 = (ca127.value as number) - (cb127.value as number);
           if (ca127.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (ca127.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (ca127.tdz === true && !ca127.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           ca127.value = next127;
           ca127.initialized = true;
@@ -4397,24 +4230,20 @@ function step(vm: ExecState): boolean {
           const ca192 = frame.environment[ca192Idx]!;
           const cb192 = frame.environment[cb192Idx]!;
           if (!ca192.initialized || !cb192.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next192 = (ca192.value as number) * (cb192.value as number);
           if (ca192.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (ca192.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (ca192.tdz === true && !ca192.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           ca192.value = next192;
           ca192.initialized = true;
@@ -4440,24 +4269,20 @@ function step(vm: ExecState): boolean {
           const ca159 = frame.environment[ca159Idx]!;
           const cb159 = frame.environment[cb159Idx]!;
           if (!ca159.initialized || !cb159.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next159 = (ca159.value as number) / (cb159.value as number);
           if (ca159.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (ca159.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (ca159.tdz === true && !ca159.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           ca159.value = next159;
           ca159.initialized = true;
@@ -4483,24 +4308,20 @@ function step(vm: ExecState): boolean {
           const ca160 = frame.environment[ca160Idx]!;
           const cb160 = frame.environment[cb160Idx]!;
           if (!ca160.initialized || !cb160.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next160 = (ca160.value as number) % (cb160.value as number);
           if (ca160.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (ca160.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (ca160.tdz === true && !ca160.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           ca160.value = next160;
           ca160.initialized = true;
@@ -4523,25 +4344,21 @@ function step(vm: ExecState): boolean {
           const ci1128 = r.readOperand();
           const cell1128 = frame.environment[ci1128]!;
           if (!cell1128.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1128 =
             (cell1128.value as number) + (constants[r.readOperand()] as number);
           if (cell1128.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell1128.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell1128.tdz === true && !cell1128.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell1128.value = next1128;
           cell1128.initialized = true;
@@ -4551,25 +4368,21 @@ function step(vm: ExecState): boolean {
           const ci193 = r.readOperand();
           const cell193 = frame.environment[ci193]!;
           if (!cell193.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next193 =
             (cell193.value as number) - (constants[r.readOperand()] as number);
           if (cell193.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell193.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell193.tdz === true && !cell193.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell193.value = next193;
           cell193.initialized = true;
@@ -4579,25 +4392,21 @@ function step(vm: ExecState): boolean {
           const ci194 = r.readOperand();
           const cell194 = frame.environment[ci194]!;
           if (!cell194.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next194 =
             (cell194.value as number) * (constants[r.readOperand()] as number);
           if (cell194.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell194.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell194.tdz === true && !cell194.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell194.value = next194;
           cell194.initialized = true;
@@ -4607,25 +4416,21 @@ function step(vm: ExecState): boolean {
           const ci128 = r.readOperand();
           const cell128 = frame.environment[ci128]!;
           if (!cell128.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next128 =
             (cell128.value as number) / (constants[r.readOperand()] as number);
           if (cell128.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell128.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell128.tdz === true && !cell128.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell128.value = next128;
           cell128.initialized = true;
@@ -4635,25 +4440,21 @@ function step(vm: ExecState): boolean {
           const ci1106 = r.readOperand();
           const cell1106 = frame.environment[ci1106]!;
           if (!cell1106.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1106 =
             (cell1106.value as number) % (constants[r.readOperand()] as number);
           if (cell1106.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell1106.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell1106.tdz === true && !cell1106.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell1106.value = next1106;
           cell1106.initialized = true;
@@ -4676,9 +4477,7 @@ function step(vm: ExecState): boolean {
           const constIdx213 = r.readOperand();
           const obj213 = frame.environment[slot213]!;
           if (!obj213.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const key213 = constants[keyIdx213] as PropertyKey;
           const constVal213 = constants[constIdx213] as number;
@@ -4687,18 +4486,16 @@ function step(vm: ExecState): boolean {
           ] as number;
           const next213 = curVal213 + constVal213;
           if (obj213.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (obj213.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (obj213.tdz === true && !obj213.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           (obj213.value as Record<string | number, unknown>)[
             key213 as string | number
@@ -4715,16 +4512,12 @@ function step(vm: ExecState): boolean {
           const localIdx214 = r.readOperand();
           const obj214 = frame.environment[slot214]!;
           if (!obj214.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const key214 = constants[keyIdx214] as PropertyKey;
           const localCell214 = frame.environment[localIdx214]!;
           if (!localCell214.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const localVal214 = localCell214.value as number;
           const curVal214 = (obj214.value as Record<string | number, unknown>)[
@@ -4732,18 +4525,16 @@ function step(vm: ExecState): boolean {
           ] as number;
           const next214 = curVal214 + localVal214;
           if (obj214.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (obj214.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (obj214.tdz === true && !obj214.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           (obj214.value as Record<string | number, unknown>)[
             key214 as string | number
@@ -4798,9 +4589,7 @@ function step(vm: ExecState): boolean {
           const gpSlot1107 = r.readOperand();
           const gpCell1107 = frame.environment[gpSlot1107]!;
           if (!gpCell1107.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           // 显式标注为 Value：否则 null/undefined 检查会把类型收窄成 `{}`，
           // 后面的键控读取过不了类型检查。
@@ -4849,16 +4638,12 @@ function step(vm: ExecState): boolean {
           const gpKeySlot223 = r.readOperand();
           const gpObjCell223 = frame.environment[gpSlot223]!;
           if (!gpObjCell223.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const gpObj223: Value = gpObjCell223.value;
           const gpKeyCell223 = frame.environment[gpKeySlot223]!;
           if (!gpKeyCell223.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const gpKey223: PropertyKey = gpKeyCell223.value as PropertyKey;
           if (gpObj223 === null || gpObj223 === undefined) {
@@ -4917,25 +4702,20 @@ function step(vm: ExecState): boolean {
           const b1108 = frame.environment[b1108Idx]!;
           const i1108 = frame.environment[r.readOperand()]!;
           if (!t1108.initialized || !b1108.initialized || !i1108.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1108 =
             (t1108.value as number) +
             (readIndexValue(frame, b1108.value, i1108.value) as number);
           if (t1108.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (t1108.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (t1108.tdz === true && !t1108.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           t1108.value = next1108;
           t1108.initialized = true;
@@ -4965,23 +4745,18 @@ function step(vm: ExecState): boolean {
           const upCell = resolveCell(frame, depth199, bindingIdx199);
           const srcCell = frame.environment[sourceIdx199]!;
           if (!upCell.initialized || !srcCell.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next199 = (upCell.value as number) + (srcCell.value as number);
           if (upCell.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (upCell.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (upCell.tdz === true && !upCell.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           upCell.value = next199;
           upCell.initialized = true;
@@ -5010,24 +4785,19 @@ function step(vm: ExecState): boolean {
           const upCell200 = resolveCell(frame, depth200, bindingIdx200);
           const srcCell200 = resolveCell(frame, depth200, sourceIdx200);
           if (!upCell200.initialized || !srcCell200.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next200 =
             (upCell200.value as number) + (srcCell200.value as number);
           if (upCell200.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (upCell200.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (upCell200.tdz === true && !upCell200.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           upCell200.value = next200;
           upCell200.initialized = true;
@@ -5050,25 +4820,20 @@ function step(vm: ExecState): boolean {
           const b1109 = frame.environment[b1109Idx]!;
           const i1109 = frame.environment[r.readOperand()]!;
           if (!t1109.initialized || !b1109.initialized || !i1109.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1109 =
             (t1109.value as number) -
             (readIndexValue(frame, b1109.value, i1109.value) as number);
           if (t1109.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (t1109.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (t1109.tdz === true && !t1109.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           t1109.value = next1109;
           t1109.initialized = true;
@@ -5091,25 +4856,20 @@ function step(vm: ExecState): boolean {
           const b1110 = frame.environment[b1110Idx]!;
           const i1110 = frame.environment[r.readOperand()]!;
           if (!t1110.initialized || !b1110.initialized || !i1110.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1110 =
             (t1110.value as number) *
             (readIndexValue(frame, b1110.value, i1110.value) as number);
           if (t1110.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (t1110.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (t1110.tdz === true && !t1110.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           t1110.value = next1110;
           t1110.initialized = true;
@@ -5132,25 +4892,20 @@ function step(vm: ExecState): boolean {
           const b1130 = frame.environment[b1130Idx]!;
           const i1130 = frame.environment[r.readOperand()]!;
           if (!t1130.initialized || !b1130.initialized || !i1130.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1130 =
             (t1130.value as number) /
             (readIndexValue(frame, b1130.value, i1130.value) as number);
           if (t1130.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (t1130.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (t1130.tdz === true && !t1130.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           t1130.value = next1130;
           t1130.initialized = true;
@@ -5173,25 +4928,20 @@ function step(vm: ExecState): boolean {
           const b1131 = frame.environment[b1131Idx]!;
           const i1131 = frame.environment[r.readOperand()]!;
           if (!t1131.initialized || !b1131.initialized || !i1131.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const next1131 =
             (t1131.value as number) %
             (readIndexValue(frame, b1131.value, i1131.value) as number);
           if (t1131.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (t1131.fnNameBinding === true) {
-            if (frame.strict)
-              throw new TypeError("Assignment to constant variable");
+            if (frame.strict) throwConstAssignError();
             break;
           }
           if (t1131.tdz === true && !t1131.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           t1131.value = next1131;
           t1131.initialized = true;
@@ -5597,9 +5347,7 @@ function step(vm: ExecState): boolean {
           const ca8 = frame.environment[a8b]!;
           const cb8 = frame.environment[b8b]!;
           if (!ca8.initialized || !cb8.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const sp8 = frame.sp;
           frame.stack[sp8] = ca8.value;
@@ -5611,16 +5359,14 @@ function step(vm: ExecState): boolean {
           const ni5 = r.readOperand();
           const gname5 = constants[ni5];
           if (typeof gname5 !== "string") {
-            throw new Error("invalid global name index");
+            throwInvalidGlobalNameError();
           }
           const lex5 = lookupGlobalLex(vm.rt);
           if (lex5 !== undefined) {
             const cell5 = lex5.get(gname5);
             if (cell5 !== undefined) {
               if (!cell5.initialized) {
-                throw new ReferenceError(
-                  "Byteveil VM: cannot access binding before initialization",
-                );
+                throwTdzError();
               }
               frame.stack[frame.sp++] = cell5.value;
               break;
@@ -5672,9 +5418,7 @@ function step(vm: ExecState): boolean {
             !nxCell.initialized ||
             !tarCell.initialized
           ) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const iterator = itCell.value;
           let value: Value;
@@ -5716,8 +5460,7 @@ function step(vm: ExecState): boolean {
         }
         case 302: {
           const sp302 = frame.sp;
-          if (sp302 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp302 < 1) throwStackUnderflowError();
           const arr302 = frame.stack[sp302 - 1] as unknown[];
           Object.setPrototypeOf(arr302, Array.prototype);
           break;
@@ -5892,9 +5635,7 @@ function step(vm: ExecState): boolean {
           }
           const cell264 = frame.environment[slot264]!;
           if (!cell264.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = cell264.value;
           break;
@@ -5912,18 +5653,16 @@ function step(vm: ExecState): boolean {
           }
           const c265 = frame.environment[slot265]!;
           if (c265.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (c265.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (c265.tdz === true && !c265.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           c265.value = acc;
           c265.initialized = true;
@@ -5946,9 +5685,7 @@ function step(vm: ExecState): boolean {
           }
           const cell267 = frame.environment[slot267]!;
           if (!cell267.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (acc as number) + (cell267.value as number);
           break;
@@ -5970,9 +5707,7 @@ function step(vm: ExecState): boolean {
           }
           const cell269 = frame.environment[slot269]!;
           if (!cell269.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (acc as number) - (cell269.value as number);
           break;
@@ -5994,9 +5729,7 @@ function step(vm: ExecState): boolean {
           }
           const cell271 = frame.environment[slot271]!;
           if (!cell271.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (acc as number) * (cell271.value as number);
           break;
@@ -6018,9 +5751,7 @@ function step(vm: ExecState): boolean {
           }
           const cell273 = frame.environment[slot273]!;
           if (!cell273.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (acc as number) / (cell273.value as number);
           break;
@@ -6042,9 +5773,7 @@ function step(vm: ExecState): boolean {
           }
           const cell275 = frame.environment[slot275]!;
           if (!cell275.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (acc as number) % (cell275.value as number);
           break;
@@ -6057,8 +5786,7 @@ function step(vm: ExecState): boolean {
         case 277: {
           // POP_TO_ACC：弹出栈顶到累加器。
           const sp277 = frame.sp;
-          if (sp277 < 1)
-            throw new Error("Byteveil VM: operand stack underflow");
+          if (sp277 < 1) throwStackUnderflowError();
           acc = frame.stack[sp277 - 1];
           frame.sp = sp277 - 1;
           break;
@@ -6100,18 +5828,16 @@ function step(vm: ExecState): boolean {
           acc = constants[constIdx279];
           const c279 = frame.environment[slot279]!;
           if (c279.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (c279.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (c279.tdz === true && !c279.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           c279.value = acc;
           c279.initialized = true;
@@ -6134,24 +5860,20 @@ function step(vm: ExecState): boolean {
           const cellA280 = frame.environment[slotA280]!;
           const cellB280 = frame.environment[slotB280]!;
           if (!cellA280.initialized || !cellB280.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cellA280.value as any) + (cellB280.value as any);
           if (cellA280.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cellA280.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cellA280.tdz === true && !cellA280.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cellA280.value = acc;
           cellA280.initialized = true;
@@ -6174,24 +5896,20 @@ function step(vm: ExecState): boolean {
           const cellA281 = frame.environment[slotA281]!;
           const cellB281 = frame.environment[slotB281]!;
           if (!cellA281.initialized || !cellB281.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cellA281.value as number) - (cellB281.value as number);
           if (cellA281.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cellA281.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cellA281.tdz === true && !cellA281.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cellA281.value = acc;
           cellA281.initialized = true;
@@ -6214,24 +5932,20 @@ function step(vm: ExecState): boolean {
           const cellA282 = frame.environment[slotA282]!;
           const cellB282 = frame.environment[slotB282]!;
           if (!cellA282.initialized || !cellB282.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cellA282.value as number) * (cellB282.value as number);
           if (cellA282.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cellA282.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cellA282.tdz === true && !cellA282.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cellA282.value = acc;
           cellA282.initialized = true;
@@ -6254,24 +5968,20 @@ function step(vm: ExecState): boolean {
           const cellA283 = frame.environment[slotA283]!;
           const cellB283 = frame.environment[slotB283]!;
           if (!cellA283.initialized || !cellB283.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cellA283.value as number) / (cellB283.value as number);
           if (cellA283.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cellA283.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cellA283.tdz === true && !cellA283.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cellA283.value = acc;
           cellA283.initialized = true;
@@ -6294,24 +6004,20 @@ function step(vm: ExecState): boolean {
           const cellA284 = frame.environment[slotA284]!;
           const cellB284 = frame.environment[slotB284]!;
           if (!cellA284.initialized || !cellB284.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cellA284.value as number) % (cellB284.value as number);
           if (cellA284.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cellA284.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cellA284.tdz === true && !cellA284.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cellA284.value = acc;
           cellA284.initialized = true;
@@ -6333,24 +6039,20 @@ function step(vm: ExecState): boolean {
           }
           const cell285 = frame.environment[slot285]!;
           if (!cell285.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cell285.value as any) + constants[constIdx285];
           if (cell285.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell285.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell285.tdz === true && !cell285.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell285.value = acc;
           cell285.initialized = true;
@@ -6372,24 +6074,20 @@ function step(vm: ExecState): boolean {
           }
           const cell286 = frame.environment[slot286]!;
           if (!cell286.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cell286.value as number) - (constants[constIdx286] as number);
           if (cell286.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell286.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell286.tdz === true && !cell286.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell286.value = acc;
           cell286.initialized = true;
@@ -6411,24 +6109,20 @@ function step(vm: ExecState): boolean {
           }
           const cell287 = frame.environment[slot287]!;
           if (!cell287.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cell287.value as number) * (constants[constIdx287] as number);
           if (cell287.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell287.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell287.tdz === true && !cell287.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell287.value = acc;
           cell287.initialized = true;
@@ -6450,24 +6144,20 @@ function step(vm: ExecState): boolean {
           }
           const cell288 = frame.environment[slot288]!;
           if (!cell288.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cell288.value as number) / (constants[constIdx288] as number);
           if (cell288.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell288.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell288.tdz === true && !cell288.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell288.value = acc;
           cell288.initialized = true;
@@ -6489,24 +6179,20 @@ function step(vm: ExecState): boolean {
           }
           const cell289 = frame.environment[slot289]!;
           if (!cell289.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = (cell289.value as number) % (constants[constIdx289] as number);
           if (cell289.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cell289.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cell289.tdz === true && !cell289.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cell289.value = acc;
           cell289.initialized = true;
@@ -6549,9 +6235,7 @@ function step(vm: ExecState): boolean {
           }
           const cell291 = frame.environment[slot291]!;
           if (!cell291.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const rv291 = cell291.value;
           const finishedFrame291 = frame;
@@ -6584,9 +6268,7 @@ function step(vm: ExecState): boolean {
           }
           const cell292 = frame.environment[slot292]!;
           if (!cell292.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           stPushNum(frame, (cell292.value as any) + constants[constIdx292]);
           break;
@@ -6607,9 +6289,7 @@ function step(vm: ExecState): boolean {
           }
           const cell293 = frame.environment[slot293]!;
           if (!cell293.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           stPushNum(
             frame,
@@ -6633,9 +6313,7 @@ function step(vm: ExecState): boolean {
           }
           const cell294 = frame.environment[slot294]!;
           if (!cell294.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           stPushNum(
             frame,
@@ -6659,9 +6337,7 @@ function step(vm: ExecState): boolean {
           }
           const cell295 = frame.environment[slot295]!;
           if (!cell295.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           stPushNum(
             frame,
@@ -6685,9 +6361,7 @@ function step(vm: ExecState): boolean {
           }
           const cell296 = frame.environment[slot296]!;
           if (!cell296.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           stPushNum(
             frame,
@@ -6712,24 +6386,20 @@ function step(vm: ExecState): boolean {
           const cellA297 = frame.environment[slotA297]!;
           const cellB297 = frame.environment[slotB297]!;
           if (!cellA297.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           acc = cellA297.value;
           if (cellB297.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (cellB297.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (cellB297.tdz === true && !cellB297.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           cellB297.value = acc;
           cellB297.initialized = true;
@@ -6741,24 +6411,20 @@ function step(vm: ExecState): boolean {
           const dst7 = r.readOperand();
           const srcCell7 = frame.environment[src7]!;
           if (!srcCell7.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const dstCell7 = frame.environment[dst7]!;
           if (dstCell7.constant === true) {
-            throw new TypeError("Assignment to constant variable");
+            throwConstAssignError();
           }
           if (dstCell7.fnNameBinding === true) {
             if (frame.strict) {
-              throw new TypeError("Assignment to constant variable");
+              throwConstAssignError();
             }
             break;
           }
           if (dstCell7.tdz === true && !dstCell7.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           dstCell7.value = srcCell7.value;
           dstCell7.initialized = true;
@@ -6843,9 +6509,7 @@ function step(vm: ExecState): boolean {
           const prefix298 = r.readOperand();
           const keyCell298 = frame.environment[keySlot298]!;
           if (!keyCell298.initialized) {
-            throw new ReferenceError(
-              "Byteveil VM: cannot access binding before initialization",
-            );
+            throwTdzError();
           }
           const fn298 = stPop(frame);
           applyFunctionName(

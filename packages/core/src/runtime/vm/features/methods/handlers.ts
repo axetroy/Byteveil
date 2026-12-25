@@ -8,6 +8,7 @@
  * 只是压入一个标记，亦留在核心。
  */
 
+import { throwTdzError } from "../../errors.js";
 import {
   functionNameFromKey,
   isClassHandle,
@@ -99,9 +100,7 @@ export const methodsFeatureHandlers: Record<number, OpcodeHandler> = {
     const prefix = r.readOperand();
     const keyCell = frame.environment[keySlot]!;
     if (!keyCell.initialized) {
-      throw new ReferenceError(
-        "Byteveil VM: cannot access binding before initialization",
-      );
+      throwTdzError();
     }
     let home = stPop(frame);
     if (home === rt.__byteveilDynamicHome) {

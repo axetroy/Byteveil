@@ -7,6 +7,7 @@
  */
 
 import { ReturnSignal } from "../../completion.js";
+import { throwTdzError } from "../../errors.js";
 import {
   FAST_ITER,
   isFastIterator,
@@ -29,9 +30,7 @@ const ARRAY_ITERATOR = Array.prototype[Symbol.iterator];
 function readCellValue(frame: VMFrame, slot: number): Value {
   const cell = frame.environment[slot]!;
   if (!cell.initialized) {
-    throw new ReferenceError(
-      "Byteveil VM: cannot access binding before initialization",
-    );
+    throwTdzError();
   }
   return cell.value;
 }

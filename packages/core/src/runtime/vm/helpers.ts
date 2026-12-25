@@ -21,6 +21,7 @@ import type {
 import { createBareArray } from "../bare-array.js";
 import { envParent } from "../frame.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
+import { throwStackUnderflowError } from "./errors.js";
 import { CLASS_META } from "./types.js";
 import type { Value, FunctionHandle, ClassHandle, VMFrame } from "./types.js";
 
@@ -78,7 +79,7 @@ export function stPush2(f: VMFrame, a: Value, b: Value): void {
 export function stPop(f: VMFrame): Value {
   const sp = f.sp - 1;
   if (sp < 0) {
-    throw new Error("Byteveil VM: operand stack underflow");
+    throwStackUnderflowError();
   }
   f.sp = sp;
   return f.stack[sp];
@@ -106,7 +107,7 @@ export function stPeek(f: VMFrame): Value {
 export function stTakeTop(f: VMFrame, n: number): Value[] {
   const base = f.sp - n;
   if (base < 0) {
-    throw new Error("Byteveil VM: operand stack underflow");
+    throwStackUnderflowError();
   }
   f.sp = base;
   const stack = f.stack;
