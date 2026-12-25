@@ -286,7 +286,7 @@ function writePayload(
     writer.varUint(fn.localCount);
     writer.varUint(fn.codeOffset);
     writer.varUint(fn.codeLength);
-    writer.u8(fn.flags);
+    writer.varUint(fn.flags);
     writer.varUint(fn.bodyOffset);
   }
 

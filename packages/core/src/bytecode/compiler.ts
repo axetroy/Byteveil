@@ -184,6 +184,44 @@ const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
   "%": OP.MOD_ACCUMULATE_LOCAL_INDEX,
 };
 
+/**
+ * 计算绑定保护静态化标志（P0 阶段 A）。
+ *
+ * 编译期已经知道函数体内是否存在会置位 Cell 保护标志的指令：
+ * - mark-const / init-fn-name（以及复制旧 Cell 标志的 refresh-binding）是
+ *   constant / fnNameBinding 标记的唯一来源，全部不存在时写路径可跳过这两项检查；
+ * - mark-tdz 是 tdz / 未初始化状态的来源；异步 / 生成器 / 派生构造器的帧可能
+ *   从 bodyOffset 开始执行（跳过 prologue）或依赖隐藏绑定状态，保守排除。
+ */
+function computeGuardFlags(ir: FunctionIR): number {
+  let hasConstMark = false;
+  let hasTdzMark = false;
+  for (const block of ir.blocks) {
+    for (const instruction of block.instructions) {
+      switch (instruction.op) {
+        case "mark-const":
+        case "init-fn-name":
+          hasConstMark = true;
+          hasTdzMark = true;
+          break;
+        case "mark-tdz":
+          hasTdzMark = true;
+          break;
+        case "refresh-binding":
+          hasConstMark = true;
+          hasTdzMark = true;
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  let flags = 0;
+  if (!hasConstMark) flags |= 256;
+  if (!hasTdzMark && !ir.async && !ir.generator && !ir.derived) flags |= 512;
+  return flags;
+}
+
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
   [...ir.params, ...ir.locals].forEach((binding, index) =>
@@ -226,7 +264,9 @@ export function compileFunctionIRs(
           (ir.mappedArguments ? 64 : 0) |
           // 128：本函数体内创建了嵌套函数，其环境可能被闭包持有（见
           // FunctionIR.hasNestedFunction 与 DESIGN §11.2.10）。
-          (ir.hasNestedFunction ? 128 : 0),
+          (ir.hasNestedFunction ? 128 : 0) |
+          // 256 / 512：绑定保护检查静态化标志（见 computeGuardFlags）。
+          computeGuardFlags(ir),
       });
 
       const offsets = new Map<BlockId, { start: number; end: number }>();

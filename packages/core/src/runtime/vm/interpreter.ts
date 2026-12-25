@@ -1865,13 +1865,29 @@ export function pushFrame(
   //    所以每帧只有一次分配，而不是「对象 + 内部数组」两次。
   const localCount = fn.localCount;
   const paramCount = fn.paramCount;
-  const cells: EnvironmentRecord = new EnvironmentRecord(captured, localCount);
-  for (let i = 0; i < paramCount; i++) {
-    // 参数槽直接以初值建 Cell，省掉「先建空 Cell 再回填」的一次写。
-    cells[i] = { value: argv[i], initialized: true };
-  }
-  for (let i = paramCount; i < localCount; i++) {
-    cells[i] = { value: undefined, initialized: false };
+  // flatEnvironment（bit 1024）：编译期已证明槽位不会触发 JS 可见的保护检查，
+  // 且字节码只包含 PLAIN_* 或不触碰槽位的指令；环境直接用裸值数组，省掉每帧
+  // 逐槽 Cell 对象分配，PLAIN_* 处理器也无需解引用 .value。
+  const flatEnv = (fn.flags & 1024) !== 0;
+  const cells: EnvironmentRecord = flatEnv
+    ? (createBareArray<Value>(localCount) as unknown as EnvironmentRecord)
+    : new EnvironmentRecord(captured, localCount);
+  if (flatEnv) {
+    const values = cells as unknown as Value[];
+    for (let i = 0; i < paramCount; i++) {
+      values[i] = argv[i]!;
+    }
+    for (let i = paramCount; i < localCount; i++) {
+      values[i] = undefined;
+    }
+  } else {
+    for (let i = 0; i < paramCount; i++) {
+      // 参数槽直接以初值建 Cell，省掉「先建空 Cell 再回填」的一次写。
+      cells[i] = { value: argv[i], initialized: true };
+    }
+    for (let i = paramCount; i < localCount; i++) {
+      cells[i] = { value: undefined, initialized: false };
+    }
   }
   const dynamicHome = home as { __byteveilDynamicHome?: unknown } | undefined;
   const actualHome =
@@ -6526,6 +6542,177 @@ function step(vm: ExecState): boolean {
           const source299 = stPop(frame);
           const target299 = stPop(frame);
           copyDataPropertiesTo(target299, source299);
+          break;
+        }
+        // ── 无保护变体（仅由 constFree + tdzFree 函数的编译期改写产生） ──
+        // 与对应的受保护指令语义一致，只是省去 Cell 的 TDZ / const / 命名函数
+        // 表达式检查。编译期已经证明这些函数的所有槽位都不会带保护标志，
+        // 因此运行时不必再逐条读取帧标志或判断 Cell 属性。
+        case 317: {
+          let idx317: number;
+          if (r.operandWidth === 2) {
+            const pos317 = r.pos;
+            r.pos = pos317 + 2;
+            idx317 = r.bytes[pos317]! | (r.bytes[pos317 + 1]! << 8);
+          } else {
+            idx317 = r.readOperand();
+          }
+          frame.stack[frame.sp++] = (frame.environment as unknown as Value[])[
+            idx317
+          ]!;
+          break;
+        }
+        case 318: {
+          let idx318: number;
+          if (r.operandWidth === 2) {
+            const pos318 = r.pos;
+            r.pos = pos318 + 2;
+            idx318 = r.bytes[pos318]! | (r.bytes[pos318 + 1]! << 8);
+          } else {
+            idx318 = r.readOperand();
+          }
+          const sp318 = frame.sp;
+          if (sp318 < 1) throwStackUnderflowError();
+          (frame.environment as unknown as Value[])[idx318] =
+            frame.stack[sp318 - 1]!;
+          frame.sp = sp318 - 1;
+          break;
+        }
+        case 319: {
+          const src319 = r.readOperand();
+          const dst319 = r.readOperand();
+          const env319 = frame.environment as unknown as Value[];
+          env319[dst319] = env319[src319]!;
+          break;
+        }
+        case 320: {
+          let a320: number, b320: number;
+          if (r.operandWidth === 2) {
+            const pos320a = r.pos;
+            r.pos = pos320a + 2;
+            a320 = r.bytes[pos320a]! | (r.bytes[pos320a + 1]! << 8);
+            const pos320b = r.pos;
+            r.pos = pos320b + 2;
+            b320 = r.bytes[pos320b]! | (r.bytes[pos320b + 1]! << 8);
+          } else {
+            a320 = r.readOperand();
+            b320 = r.readOperand();
+          }
+          const env320 = frame.environment as unknown as Value[];
+          const sp320 = frame.sp;
+          frame.stack[sp320] = env320[a320]!;
+          frame.stack[sp320 + 1] = env320[b320]!;
+          frame.sp = sp320 + 2;
+          break;
+        }
+        case 321: {
+          const slot321 = r.readOperand();
+          const obj321 = (frame.environment as unknown as Value[])[slot321]!;
+          const key321 = constants[r.readOperand()] as PropertyKey;
+          if (
+            typeof key321 === "string" &&
+            !key321.startsWith("__bvP") &&
+            obj321 != null
+          ) {
+            frame.stack[frame.sp++] = (obj321 as Record<PropertyKey, Value>)[
+              key321
+            ];
+          } else {
+            frame.stack[frame.sp++] = readIndexValue(frame, obj321, key321);
+          }
+          break;
+        }
+        case 322: {
+          const slot322 = r.readOperand();
+          const key322 = constants[r.readOperand()] as PropertyKey;
+          const obj322 = stPop(frame);
+          (frame.environment as unknown as Value[])[slot322] = readIndexValue(
+            frame,
+            obj322,
+            key322,
+          );
+          break;
+        }
+        case 323: {
+          const target323 = r.readOperand();
+          const source323 = r.readOperand();
+          const key323 = constants[r.readOperand()] as PropertyKey;
+          const env323 = frame.environment as unknown as Value[];
+          env323[target323] = readIndexValue(frame, env323[source323]!, key323);
+          break;
+        }
+        case 324: {
+          let slot324: number, constIdx324: number;
+          if (r.operandWidth === 2) {
+            const pos324a = r.pos;
+            r.pos = pos324a + 2;
+            slot324 = r.bytes[pos324a]! | (r.bytes[pos324a + 1]! << 8);
+            const pos324b = r.pos;
+            r.pos = pos324b + 2;
+            constIdx324 = r.bytes[pos324b]! | (r.bytes[pos324b + 1]! << 8);
+          } else {
+            slot324 = r.readOperand();
+            constIdx324 = r.readOperand();
+          }
+          acc = constants[constIdx324];
+          (frame.environment as unknown as Value[])[slot324] = acc;
+          break;
+        }
+        case 325: {
+          const target325 = r.readOperand();
+          const source325 = r.readOperand();
+          const env325 = frame.environment as unknown as Value[];
+          env325[target325] = env325[source325]!;
+          break;
+        }
+        case 326: {
+          let first326Idx: number;
+          if (r.operandWidth === 2) {
+            const pos326a = r.pos;
+            r.pos = pos326a + 2;
+            first326Idx = r.bytes[pos326a]! | (r.bytes[pos326a + 1]! << 8);
+          } else {
+            first326Idx = r.readOperand();
+          }
+          const const326Idx = r.readOperand();
+          const value326 = constants[const326Idx] as number;
+          const pos326 = r.pos;
+          r.pos = pos326 + 1;
+          const rel326 = (r.bytes[pos326]! << 24) >> 24;
+          if (
+            !(
+              ((frame.environment as unknown as Value[])[
+                first326Idx
+              ]! as number) < value326
+            )
+          ) {
+            r.pos = r.pos + rel326;
+          }
+          break;
+        }
+        case 327: {
+          let first327Idx: number;
+          if (r.operandWidth === 2) {
+            const pos327a = r.pos;
+            r.pos = pos327a + 2;
+            first327Idx = r.bytes[pos327a]! | (r.bytes[pos327a + 1]! << 8);
+          } else {
+            first327Idx = r.readOperand();
+          }
+          const const327Idx = r.readOperand();
+          const value327 = constants[const327Idx] as number;
+          const pos327 = r.pos;
+          r.pos = pos327 + 1;
+          const rel327 = (r.bytes[pos327]! << 24) >> 24;
+          if (
+            !(
+              ((frame.environment as unknown as Value[])[
+                first327Idx
+              ]! as number) <= value327
+            )
+          ) {
+            r.pos = r.pos + rel327;
+          }
           break;
         }
         default: {

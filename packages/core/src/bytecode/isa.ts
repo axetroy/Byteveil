@@ -992,6 +992,31 @@ export const OP = {
    * 操作数为 functionId，按键推导最终方法名并创建 `{ [key]: method }`。
    */
   MAKE_OBJECT_METHOD: 316,
+
+  // ── 无保护变体（编译期静态证明后替换受保护指令，运行时无需检查 Cell 标志） ──
+  // 只会在 constFree + tdzFree 函数中出现；语义与对应基础指令一致，操作数形状相同。
+  /** LOAD_LOCAL 的无保护变体：跳过 TDZ 检查。 */
+  PLAIN_LOAD_LOCAL: 317,
+  /** STORE_LOCAL 的无保护变体：跳过 const / 命名函数表达式 / TDZ 检查。 */
+  PLAIN_STORE_LOCAL: 318,
+  /** COPY_LOCAL 的无保护变体。 */
+  PLAIN_COPY_LOCAL: 319,
+  /** LOAD_LOCAL_PAIR 的无保护变体。 */
+  PLAIN_LOAD_LOCAL_PAIR: 320,
+  /** GET_PROPERTY_LOCAL_CONST 的无保护变体。 */
+  PLAIN_GET_PROPERTY_LOCAL_CONST: 321,
+  /** GET_PROPERTY_CONST_LOCAL 的无保护变体。 */
+  PLAIN_GET_PROPERTY_CONST_LOCAL: 322,
+  /** GET_PROPERTY_LOCAL_CONST_STORE 的无保护变体。 */
+  PLAIN_GET_PROPERTY_LOCAL_CONST_STORE: 323,
+  /** LOAD_CONST_TO_ACC_AND_STORE 的无保护变体。 */
+  PLAIN_LOAD_CONST_TO_ACC_AND_STORE: 324,
+  /** INIT_LOCAL_BINDING 的无保护变体。 */
+  PLAIN_INIT_LOCAL_BINDING: 325,
+  /** CMP_LESS_THAN_LOCAL_CONST_SHORT 的无保护变体。 */
+  PLAIN_CMP_LESS_THAN_LOCAL_CONST_SHORT: 326,
+  /** CMP_LESS_EQUAL_LOCAL_CONST_SHORT 的无保护变体。 */
+  PLAIN_CMP_LESS_EQUAL_LOCAL_CONST_SHORT: 327,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

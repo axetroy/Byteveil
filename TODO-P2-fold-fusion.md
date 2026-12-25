@@ -1,0 +1,86 @@
+# TODO P2：补齐中端已有但未接通的折叠 / 融合
+
+> 来源：编译期优化评估（P2，低风险、确定收益的一批小项）。
+> 目标：把编译器已经算出的常量信息与相邻指令形状转成更少、更专的字节码，减少运行时分发；不引入新的运行时状态。
+
+## 现状证据
+
+- 一元运算不折叠：`function k() { return !"x" + (typeof 1) + (1 + 2 * 3); }` 仍产出
+  `PUSH_CONST "x"; NOT; PUSH_CONST 1; TYPEOF; ADD; ADD_CONST 7`。
+  `packages/core/src/ir/fold.ts` 只有 `foldBinary`（约 55 行）与 `foldConstantBinary`（约 162 行）。
+- `RETURN_LOCAL` / `RETURN_CONST`（opcode 290 / 291）运行时处理器已完整
+  （`interpreter.ts` 约 6204 / 6229 行，`RETURN_LOCAL` 保留 TDZ 检查），但
+  `bytecode/compiler.ts` 约 1030–1032 行 `emitTerminator` 的 `return` 分支仍以
+  `TODO: 暂时禁用，需进一步验证跨基本块安全性` 直接 `builder.return_()`。
+- `LOAD_LOCAL_*_CONST`（opcode 292–296）运行时已实现（`interpreter.ts` 约 6258 行起），
+  但编译器从不发射；`binary-const` 的 emitted 路径也被禁（`compiler.ts` 约 985–991 行 TODO）。
+- 常量传播只在 `optimizeFunctionIR` **之前**跑一轮：`compile.ts` 约 143–144 行
+  `propagateConstants` → `optimizeFunctionIR`；融合产生的 `cmp-local-const` /
+  `inc-cmp-*` 不再回灌常量折叠。
+- `fuseCompareConstBranch`（`ir/optimizer.ts` 约 1010 行）目前只覆盖有限的比较形态
+  （`<` / `<=` 且槽位在左），`x > 0`、`x === 0` 等常见条件仍多指令。
+
+## 实施清单
+
+### 1. 一元常量折叠
+
+- [ ] `ir/fold.ts` 新增 `foldUnary(operator, value)`，精确覆盖
+      `!`、`typeof`、`void`、`+`、`-`、`~`：
+      - 注意 `-0`、`NaN`、`±Infinity`、`BigInt`（`~`/`-` 对 BigInt 合法，`+` 不可）、
+      `Symbol`（`typeof` 合法，其余抛 TypeError）；
+      - 拿不准时返回 `undefined` 表示不折，绝不猜；
+      - 折叠结果必须与原生表达式逐位一致（含 `Object.is` 级 -0 区分）。
+- [ ] 接两处：`ir/constant-prop.ts` 的块内常量传播，以及 `ir/optimizer.ts` 的
+      `simplifyBlock`（覆盖 `load-local` 后接一元运算、但绑定已知为常量槽的形状）。
+- [ ] 补差分用例：`-0`、`1/0`、`typeof null`、`!"0"`、`~(-1)`、`void 0`、BigInt 各形态。
+
+### 2. 返回指令融合（必须在 IR 层做，不要恢复 builder 窥孔）
+
+- [ ] 把 `return` 终结符与「同一基本块内紧邻的纯压值指令」融合成 IR 终结符
+      （如 `return-local` / `return-const`），由 `emitTerminator` 直接发射 opcode 290/291。
+- [ ] 为什么不能用 builder 窥孔：`RETURN` 可能是跨块跳转落点前的上一条指令，builder 级
+      `getLastOp()` 无法证明中间没有跳转目标（这正是原 TODO 禁用原因）。IR 层同一块且
+      紧邻即可证明无跳转目标进入两条指令之间。
+- [ ] 只融合 `load-local`（保留 TDZ 语义，291 处理器已保留）与 `push-const`；
+      不融合 `get-property` 等可能抛错/走 getter 的指令（抛错栈信息会变）。
+- [ ] 核对 `applySuperCallBind` 与挂起续点在 290/291 处理器里与普通 `RETURN` 等价
+      （逐行对照，补派生类构造器返回对象/原始值的差分用例）。
+- [ ] 同步：`opcodes.ts`、`isa.ts`、反汇编器、`collectUsedOpcodes`；opcode 已存在，无需新编号。
+
+### 3. `LOAD_LOCAL_*_CONST` 家族发射
+
+- [ ] 在 optimizer 里把 `load-local s; binary-const op k`（结果按当前约定压栈/存累加器）
+      融合为对应的 `load-local-<op>-const`；先只覆盖运行时处理器语义已核对的 op（292–296）。
+- [ ] 先逐条对照处理器与「`LOAD_LOCAL` + `*_CONST`」两指令版本：操作数顺序（局部在左）、
+      `+` 的字符串拼接分支、`ToNumeric` 抛错时机、BigInt 混算抛 TypeError 的时机。
+- [ ] 若两指令版本在某分支的抛错栈/时机不同，宁可不融合，并在代码注释写明原因。
+- [ ] 编译期 `binary-const` 的禁用 TODO：在完成上一条核对前保持禁用，不要顺手打开。
+
+### 4. 扩展 `cmp-local-const` 与第二轮常量传播
+
+- [ ] `fuseCompareConstBranch` 扩到全部比较符与常量在左的形态（无对应 runtime opcode 的组合
+      通过交换操作数映射到已有 opcode，注意 `>`/`>=` 交换后是 `<`/`<=`，`===`/`!==` 对称，
+      `+0/-0`、`NaN` 对比较结果无影响但 `Object.is` 不参与这里）。
+- [ ] 新增或复用现有 opcode 时同步 5 处：`opcodes.ts`、`isa.ts`、`interpreter.ts`、
+      `collectUsedOpcodes`、反汇编器。
+- [ ] `compile.ts`：在 `optimizeFunctionIR` 之后补一轮（或最多 2 轮固定点）`propagateConstants`
+      → 再简化；设置迭代上限，避免无界震荡；第二轮不得撤销第一轮成果。
+- [ ] 检查第二轮不会把 `protectedBindings`（const/TDZ 绑定）折穿写保护。
+
+## 风险与注意
+
+- 所有折叠必须保持「可观察行为完全一致」：抛错种类与时机、`-0`、字符串数字转换、
+  属性访问副作用（这些指令本身不折）；
+- switch case 布局会影响分支预测（DESIGN §11.2.11）：新增的 case 贴近同类热指令，
+  用独立进程 min-of-N 复测，不要只看单次 microbench；
+- `check:runtime` 对内嵌运行时体积与禁出现字符串有门禁；
+- 涉及 `packages/core/src/**` 行为改动 → 附带 changeset（按 patch/minor 选）。
+
+## 验收标准
+
+- [ ] 上述 4 个子项各有差分用例（`tests/` + `packages/core/test/`），覆盖异常与副作用次序。
+- [ ] 反汇编确认：`abs`/`fib`/`sum` 等典型函数不再以 `LOAD_LOCAL; RETURN` 收尾，
+      `x > 0`、`x === 0` 为单条比较分支指令，递归里不再出现 `LOAD_LOCAL; SUB_CONST`。
+- [ ] `pnpm run test`、`format:check`、`lint`、`typecheck` 全绿；
+      Test262 `--baseline tests/test262/baseline.json` 无 `[REGRESSION]`。
+- [ ] 基准：`fib`/`sum`/`array-sum` 有可复现实测改善或至少不退化（记录数字）。

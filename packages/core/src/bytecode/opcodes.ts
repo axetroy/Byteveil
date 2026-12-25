@@ -381,6 +381,21 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 314 SPREAD_TO_ARRAY                      */ LAYOUT_NONE,
   /* 315 SPREAD_APPEND                        */ LAYOUT_NONE,
   /* 316 MAKE_OBJECT_METHOD                  */ LAYOUT_SLOT,
+  // ── 无保护变体（仅供 constFree + tdzFree 函数的编译期改写使用） ──
+  // 语义与对应的受保护指令相同，只是省去 Cell 的 initialized / constant /
+  // fnNameBinding 检查。编译期通过函数 flags 静态证明后由 BytecodeBuilder
+  // 在原位替换，操作数形状必须与对应指令一致，长度不变。
+  /* 317 PLAIN_LOAD_LOCAL                    */ LAYOUT_SLOT,
+  /* 318 PLAIN_STORE_LOCAL                   */ LAYOUT_SLOT,
+  /* 319 PLAIN_COPY_LOCAL                    */ LAYOUT_SLOT2,
+  /* 320 PLAIN_LOAD_LOCAL_PAIR               */ LAYOUT_SLOT2,
+  /* 321 PLAIN_GET_PROPERTY_LOCAL_CONST      */ LAYOUT_SLOT2,
+  /* 322 PLAIN_GET_PROPERTY_CONST_LOCAL      */ LAYOUT_SLOT2,
+  /* 323 PLAIN_GET_PROPERTY_LOCAL_CONST_STORE*/ LAYOUT_SLOT2_CONST,
+  /* 324 PLAIN_LOAD_CONST_TO_ACC_AND_STORE   */ LAYOUT_SLOT_CONST,
+  /* 325 PLAIN_INIT_LOCAL_BINDING            */ LAYOUT_SLOT2,
+  /* 326 PLAIN_CMP_LESS_THAN_LOCAL_CONST_SHORT */ LAYOUT_SLOT_CONST_TARGET_I8,
+  /* 327 PLAIN_CMP_LESS_EQUAL_LOCAL_CONST_SHORT */ LAYOUT_SLOT_CONST_TARGET_I8,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

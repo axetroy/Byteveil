@@ -9,7 +9,7 @@
 export const MAGIC = [0x42, 0x56, 0x42, 0x43] as const;
 
 /** 当前字节码格式版本。解码器只接受此版本。 */
-export const FORMAT_VERSION = 16;
+export const FORMAT_VERSION = 17;
 
 /** 跳转目标操作数的位宽：代码段可容纳 u16 绝对偏移时用 2，否则回退 4。 */
 export type TargetWidth = 2 | 4;
@@ -36,9 +36,14 @@ export interface FunctionEntry {
   /** 代码段内的字节长度。 */
   readonly codeLength: number;
   /**
-   * 函数标志位（u8）：
+   * 函数标志位（u16，v17 起序列化为 varUint）：
    * 1 async / 2 strict / 4 generator / 8 arrow / 16 derived / 32 nfe /
-   * 64 mappedArguments / 128 hasNestedFunction（体内创建嵌套函数，环境可能逃逸）。
+   * 64 mappedArguments / 128 hasNestedFunction（体内创建嵌套函数，环境可能逃逸）/
+   * 256 constGuardFree（函数内无 mark-const / init-fn-name / refresh-binding，
+   * 槽位永远不会带 constant / fnNameBinding 标记）/ 512 tdzGuardFree（函数内无
+   * mark-tdz / refresh-binding 且非 async / generator / derived，槽位读取不会
+   * 触发 TDZ 检查）/ 1024 flatEnvironment（函数无嵌套函数与 arguments 映射，
+   * 字节码已全部改写为 PLAIN_* 或无槽位敏感指令，运行时帧环境用裸值数组）。
    */
   readonly flags: number;
   /** 生成器函数体起始偏移（prologue 之后的字节偏移）。非生成器为 0。 */

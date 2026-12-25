@@ -15,7 +15,7 @@ import {
   type OperandWidth,
   type TargetWidth,
 } from "./container.js";
-import { OP, type Opcode } from "./isa.js";
+import { OP, instructionSize, type Opcode } from "./isa.js";
 
 /** 跳转目标超出所选位宽时抛出，用于触发宽编码重建。 */
 export class JumpTargetOverflowError extends Error {
@@ -32,6 +32,104 @@ export class OperandOverflowError extends Error {
     this.name = "OperandOverflowError";
   }
 }
+
+/**
+ * 无保护变体替换表：函数同时满足 constFree 与 tdzFree 时，编译期已证明其
+ * 所有槽位都不会触发 TDZ / const / 命名函数表达式写保护，把受保护指令原位
+ * 改写为无保护变体，运行时无需逐条检查 Cell 属性。布局与基础指令一致，
+ * 替换不改变指令长度、跳转偏移或异常表位置。
+ */
+const PLAIN_OPCODE_ALIAS = new Map<number, number>([
+  [OP.LOAD_LOCAL, OP.PLAIN_LOAD_LOCAL],
+  [OP.STORE_LOCAL, OP.PLAIN_STORE_LOCAL],
+  [OP.COPY_LOCAL, OP.PLAIN_COPY_LOCAL],
+  [OP.LOAD_LOCAL_PAIR, OP.PLAIN_LOAD_LOCAL_PAIR],
+  [OP.GET_PROPERTY_LOCAL_CONST, OP.PLAIN_GET_PROPERTY_LOCAL_CONST],
+  [OP.GET_PROPERTY_CONST_LOCAL, OP.PLAIN_GET_PROPERTY_CONST_LOCAL],
+  [OP.GET_PROPERTY_LOCAL_CONST_STORE, OP.PLAIN_GET_PROPERTY_LOCAL_CONST_STORE],
+  [OP.LOAD_CONST_TO_ACC_AND_STORE, OP.PLAIN_LOAD_CONST_TO_ACC_AND_STORE],
+  [OP.INIT_LOCAL_BINDING, OP.PLAIN_INIT_LOCAL_BINDING],
+  [
+    OP.CMP_LESS_THAN_LOCAL_CONST_SHORT,
+    OP.PLAIN_CMP_LESS_THAN_LOCAL_CONST_SHORT,
+  ],
+  [
+    OP.CMP_LESS_EQUAL_LOCAL_CONST_SHORT,
+    OP.PLAIN_CMP_LESS_EQUAL_LOCAL_CONST_SHORT,
+  ],
+]);
+
+/**
+ * 平坦帧（flat frame）允许的非槽位敏感指令：这些指令只操作操作数栈 / 常量 /
+ * 宿主对象，不读写当前帧的槽位环境，因此把环境换成裸值数组也不会影响语义。
+ * 不在白名单里的指令（闭包、类、迭代器、异常清理等）一律保守放弃平坦帧。
+ */
+const FLAT_SAFE_OPCODES = new Set<number>([
+  OP.NOP,
+  OP.PUSH_CONST,
+  OP.PUSH_UNDEFINED,
+  OP.DUP,
+  OP.POP,
+  OP.ADD,
+  OP.SUB,
+  OP.MUL,
+  OP.DIV,
+  OP.MOD,
+  OP.NOT,
+  OP.NEGATE,
+  OP.TYPEOF,
+  OP.VOID,
+  OP.ADD_CONST,
+  OP.SUB_CONST,
+  OP.MUL_CONST,
+  OP.DIV_CONST,
+  OP.MOD_CONST,
+  OP.BITWISE_AND,
+  OP.BITWISE_OR,
+  OP.BITWISE_XOR,
+  OP.SHIFT_LEFT,
+  OP.SHIFT_RIGHT,
+  OP.SHIFT_RIGHT_UNSIGNED,
+  OP.BITWISE_NOT,
+  OP.EXP,
+  OP.EQUAL_STRICT,
+  OP.NOT_EQUAL_STRICT,
+  OP.LESS_THAN,
+  OP.GREATER_THAN,
+  OP.LESS_EQUAL,
+  OP.GREATER_EQUAL,
+  OP.EQUAL_LOOSE,
+  OP.NOT_EQUAL_LOOSE,
+  OP.JUMP,
+  OP.JUMP_IF_FALSE,
+  OP.JUMP_SHORT,
+  OP.JUMP_IF_FALSE_SHORT,
+  OP.CALL,
+  OP.RETURN,
+  OP.THROW,
+  OP.HALT,
+  OP.LOAD_GLOBAL,
+  OP.LOAD_THIS,
+  OP.GET_PROPERTY,
+  OP.SET_PROPERTY,
+  OP.GET_PROPERTY_CONST,
+  OP.DEFINE_FIELD,
+  OP.DEFINE_DATA_PROPERTY,
+  OP.ARRAY_PUSH,
+  OP.NEW_ARRAY,
+  OP.NEW_OBJECT,
+  OP.MAKE_ARRAY,
+  OP.MAKE_OBJECT,
+  OP.NEW_BARE_ARRAY,
+  OP.FINALIZE_ARRAY,
+  OP.BITWISE_AND_CONST,
+  OP.BITWISE_OR_CONST,
+  OP.BITWISE_XOR_CONST,
+  OP.SHIFT_LEFT_CONST,
+  OP.SHIFT_RIGHT_CONST,
+  OP.SHIFT_RIGHT_UNSIGNED_CONST,
+  OP.NULLISH_SELECT,
+]);
 
 interface Fixup {
   /** 跳转目标操作数在函数代码中的起始下标。 */
@@ -1559,6 +1657,36 @@ export class BytecodeBuilder {
       );
 
     this.relaxShortJumps();
+
+    // 无保护 + 平坦帧：仅当函数同时满足 constFree + tdzFree、没有嵌套函数 /
+    // arguments 映射，且所有指令要么有 PLAIN 变体、要么不触碰槽位环境时，
+    // 才把基础指令原位改写为 PLAIN 变体并标记 flatEnvironment（bit 1024）。
+    // 这样运行时帧可以直接用裸值数组存槽位，无需 Cell 分配与解引用。
+    for (const fn of this.functions) {
+      if ((fn.flags & 768) !== 768) continue;
+      if ((fn.flags & 128) !== 0) continue;
+      const code = fn.code;
+      let flat = true;
+      for (let pos = 0; pos < code.length;) {
+        const op = code[pos]! | (code[pos + 1]! << 8);
+        if (!PLAIN_OPCODE_ALIAS.has(op) && !FLAT_SAFE_OPCODES.has(op)) {
+          flat = false;
+          break;
+        }
+        pos += instructionSize(op, this.targetWidth, this.operandWidth);
+      }
+      if (!flat) continue;
+      fn.flags |= 1024;
+      for (let pos = 0; pos < code.length;) {
+        const op = code[pos]! | (code[pos + 1]! << 8);
+        const plain = PLAIN_OPCODE_ALIAS.get(op);
+        if (plain !== undefined) {
+          code[pos] = plain & 0xff;
+          code[pos + 1] = (plain >>> 8) & 0xff;
+        }
+        pos += instructionSize(op, this.targetWidth, this.operandWidth);
+      }
+    }
 
     const functions: FunctionEntry[] = [];
     const exceptions: {

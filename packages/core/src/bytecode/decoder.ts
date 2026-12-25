@@ -255,7 +255,7 @@ function decodePayload(
     const localCount = reader.readVarUint();
     const codeOffset = reader.readVarUint();
     const codeLength = reader.readVarUint();
-    const flags = reader.readU8();
+    const flags = reader.readVarUint();
     const bodyOffset = reader.readVarUint();
     functions.push({
       nameIndex: nameIndex === 0 ? NO_NAME : nameIndex - 1,
