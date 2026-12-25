@@ -1017,6 +1017,23 @@ export const OP = {
   PLAIN_CMP_LESS_THAN_LOCAL_CONST_SHORT: 326,
   /** CMP_LESS_EQUAL_LOCAL_CONST_SHORT 的无保护变体。 */
   PLAIN_CMP_LESS_EQUAL_LOCAL_CONST_SHORT: 327,
+  /**
+   * 槽位与常量比较 + 「为假短跳转」：`slot > 常量` 为假时相对跳转。
+   *
+   * 与 CMP_LESS_THAN_LOCAL_CONST_SHORT 同形，但比较方向不能靠取反 `<=`
+   * 得到（NaN 等情形下 `!(x <= c)` 与 `x > c` 不等价），因此单独成指令。
+   */
+  CMP_GREATER_THAN_LOCAL_CONST_SHORT: 328,
+  /** 槽位与常量比较 + 「为假绝对跳转」：`slot > 常量`。 */
+  CMP_GREATER_THAN_LOCAL_CONST: 329,
+  /** 槽位与常量比较 + 「为假短跳转」：`slot >= 常量`。 */
+  CMP_GREATER_EQUAL_LOCAL_CONST_SHORT: 330,
+  /** 槽位与常量比较 + 「为假绝对跳转」：`slot >= 常量`。 */
+  CMP_GREATER_EQUAL_LOCAL_CONST: 331,
+  /** CMP_GREATER_THAN_LOCAL_CONST_SHORT 的无保护变体。 */
+  PLAIN_CMP_GREATER_THAN_LOCAL_CONST_SHORT: 332,
+  /** CMP_GREATER_EQUAL_LOCAL_CONST_SHORT 的无保护变体。 */
+  PLAIN_CMP_GREATER_EQUAL_LOCAL_CONST_SHORT: 333,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

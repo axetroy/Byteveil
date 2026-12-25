@@ -6,16 +6,16 @@ import { execute } from "@byteveil/core/advanced";
 import { expectVMThrows, expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `CMP_LESS_THAN_LOCAL_CONST` / `CMP_LESS_EQUAL_LOCAL_CONST`：
+ * 槽位-常量有序比较（`<` / `<=` / `>` / `>=`）：
  * 槽位与常量比较 + 「为假则跳转」。
  *
  * `if (n <= 1)` 原本是
  * `LOAD_LOCAL a; PUSH_CONST k; LESS_EQUAL; JUMP_IF_FALSE_SHORT`（四次分发），
  * 优化器把「读槽 + 压常量 + 比较」与条件跳转融进一条指令。
  *
- * 这里守住四件事：该融合的融合（`<` / `<=`）、比较结果被使用或顺序颠倒时不融合、
- * 语义与抛错时机不变（读槽 TDZ 检查在前，比较可能调用用户代码，然后才跳转）、
- * 短跳越界升格为长跳转后仍正确。
+ * 这里守住四件事：该融合的融合（四个有序运算符，含常量在左的原始常量）、
+ * 比较结果被使用或顺序不符时不融合、语义与抛错时机不变（读槽 TDZ 检查在前，
+ * 比较可能调用用户代码，然后才跳转）、短跳越界升格为长跳转后仍正确。
  */
 
 function ops(source: string): string[] {
@@ -26,8 +26,8 @@ function ops(source: string): string[] {
 }
 
 describe("槽位-常量比较 + 条件跳转融合", () => {
-  it("< 与 <= 融合为 cmp-local-const，并保留原运算符与常量", () => {
-    for (const operator of ["<", "<="] as const) {
+  it("< / <= / > / >= 融合为 cmp-local-const，并保留原运算符与常量", () => {
+    for (const operator of ["<", "<=", ">", ">="] as const) {
       const { ir } = compile(
         `function f(n) { if (n ${operator} 10) return 1; return 0; }`,
         { functionName: "f", sourceType: "script" },
@@ -45,10 +45,34 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
     }
   });
 
+  it("常量在左的原始常量比较融合为槽位在左的等价方向", () => {
+    const cases: [string, string][] = [
+      ["10 < n", ">"],
+      ["10 <= n", ">="],
+      ["10 > n", "<"],
+      ["10 >= n", "<="],
+    ];
+    for (const [condition, expectedOperator] of cases) {
+      const source = `function f(n) { if (${condition}) return 1; return 0; }`;
+      const { ir } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      const fused = ir.blocks.flatMap((block) =>
+        block.instructions.filter((i) => i.op === "cmp-local-const"),
+      ) as { operator: string; value: unknown }[];
+      expect(fused).toHaveLength(1);
+      expect(fused[0]!.operator).toBe(expectedOperator);
+      expect(fused[0]!.value).toBe(10);
+      expect(ops(source)).not.toContain("binary");
+    }
+  });
+
   it("比较结果被使用时不做融合", () => {
     for (const source of [
       `function f(n) { const ok = n < 10; return ok; }`,
       `function f(n) { return n <= 1; }`,
+      `function f(n) { return n > 1; }`,
       `function f(n) { return (n < 10) + 0; }`,
       `function f(n) { if (!(n < 10)) return 1; return 0; }`,
       `function f(n) { const list = [n < 10]; return list[0]; }`,
@@ -57,15 +81,15 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
     }
   });
 
-  it("常量在左、或与表达式混在一起时不融合", () => {
+  it("表达式在左、属性读取或对象常量时不融合", () => {
     for (const source of [
-      // 常量在左：IR 是 push-const; load-local; binary，不是「读槽 + 压常量」。
-      `function f(n) { if (10 < n) return 1; return 0; }`,
-      `function f(n) { if (1 <= n) return 1; return 0; }`,
       // 左侧是表达式：比较前的指令不是一条 load-local。
       `function f(n) { if (n + 1 < 10) return 1; return 0; }`,
+      `function f(n) { if (n * 2 > 10) return 1; return 0; }`,
       // 属性读取：不是常量比较。
       `function f(o) { if (o.n <= 1) return 1; return 0; }`,
+      // 对象常量在左：交换两侧可能改变 ToPrimitive 的可观察顺序，保守跳过。
+      `function f(n) { if (/a/ < n) return 1; return 0; }`,
     ]) {
       expect(ops(source)).not.toContain("cmp-local-const");
     }
@@ -79,27 +103,50 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
       [`function f(n) { if (n <= 1) return "le"; return "gt"; }`, [2]],
       [`function f(n) { if (n < 10) return "lt"; return "ge"; }`, [9]],
       [`function f(n) { if (n < 10) return "lt"; return "ge"; }`, [10]],
-      // NaN：`<` 与 `<=` 都为假。
+      [`function f(n) { if (n > 10) return "gt"; return "le"; }`, [9]],
+      [`function f(n) { if (n > 10) return "gt"; return "le"; }`, [10]],
+      [`function f(n) { if (n > 10) return "gt"; return "le"; }`, [11]],
+      [`function f(n) { if (n >= 10) return "ge"; return "lt"; }`, [9]],
+      [`function f(n) { if (n >= 10) return "ge"; return "lt"; }`, [10]],
+      // 常量在左：结果与原生一致。
+      [`function f(n) { if (10 < n) return "gt"; return "le"; }`, [9]],
+      [`function f(n) { if (10 < n) return "gt"; return "le"; }`, [10]],
+      [`function f(n) { if (10 < n) return "gt"; return "le"; }`, [11]],
+      [`function f(n) { if (10 <= n) return "ge"; return "lt"; }`, [9]],
+      [`function f(n) { if (10 <= n) return "ge"; return "lt"; }`, [10]],
+      [`function f(n) { if (10 > n) return "lt"; return "ge"; }`, [9]],
+      [`function f(n) { if (10 > n) return "lt"; return "ge"; }`, [10]],
+      [`function f(n) { if (10 >= n) return "le"; return "gt"; }`, [10]],
+      [`function f(n) { if (10 >= n) return "le"; return "gt"; }`, [11]],
+      // NaN：四个有序比较全部为假。
       [
-        `function f(n) { if (n < 5) return "a"; if (n <= 5) return "b"; return "c"; }`,
+        `function f(n) { if (n < 5) return "a"; if (n <= 5) return "b"; if (n > 5) return "c"; if (n >= 5) return "d"; return "e"; }`,
         [NaN],
       ],
-      // 字符串比较按字符序。
-      [`function f(s) { return s <= "b" ? "le" : "gt"; }`, ["10"]],
-      [`function f(s) { return s <= "b" ? "le" : "gt"; }`, ["b"]],
-      [`function f(s) { return s <= "b" ? "le" : "gt"; }`, ["c"]],
+      [
+        `function f(n) { if (5 < n) return "a"; if (5 <= n) return "b"; if (5 > n) return "c"; if (5 >= n) return "d"; return "e"; }`,
+        [NaN],
+      ],
+      // NaN 混在字符串 / undefined 比较里同样走原生语义。
+      [`function f(s) { return s > "b" ? "gt" : "le"; }`, ["10"]],
+      [`function f(s) { return "b" >= s ? "ge" : "lt"; }`, ["10"]],
       // null / undefined / boolean 走完整 JS 比较语义。
       [`function f(x) { return x <= 1 ? "le" : "gt"; }`, [null]],
       [`function f(x) { return x <= 1 ? "le" : "gt"; }`, [undefined]],
-      [`function f(x) { return x < 1 ? "lt" : "ge"; }`, [true]],
-      // 循环内每轮求值（阈值比较是动态条件的固定形态）。
+      [`function f(x) { return x > 1 ? "gt" : "le"; }`, [true]],
+      [`function f(x) { return 1 < x ? "gt" : "le"; }`, [undefined]],
+      // 循环内每轮求值（升序 / 降序循环都是固定形态）。
       [
         `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i < 3) s += 1; else s += 2; } return s; }`,
         [5],
       ],
+      [
+        `function f(n) { let s = 0; for (let i = n; i > 0; i--) { s += i; } return s; }`,
+        [5],
+      ],
       // 比较可能调用用户 valueOf，调用次数与顺序必须与展开形态一致。
       [
-        `function f() { let calls = 0; const o = { valueOf() { calls++; return 1; } }; const a = o < 2; const b = o <= 2; return [a, b, calls]; }`,
+        `function f() { let calls = 0; const o = { valueOf() { calls++; return 1; } }; const a = o < 2; const b = o <= 2; const c = o > 2; const d = o >= 2; return [a, b, c, d, calls]; }`,
         [],
       ],
       // 阈值两侧都参与用户的 valueOf（常量是对象时不走本融合，见下）。
@@ -113,9 +160,36 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
           },
         ],
       ],
+      [
+        `function f(x) { return x > 3 ? "gt" : "le"; }`,
+        [
+          {
+            valueOf() {
+              return 4;
+            },
+          },
+        ],
+      ],
     ];
     for (const [source, args] of cases) {
       expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("平坦帧函数使用无保护短跳变体", () => {
+    for (const [operator, opcodeName] of [
+      [">", "PLAIN_CMP_GREATER_THAN_LOCAL_CONST_SHORT"],
+      [">=", "PLAIN_CMP_GREATER_EQUAL_LOCAL_CONST_SHORT"],
+    ] as const) {
+      const source = `function f(n) { if (n ${operator} 5) return 1; return 0; }`;
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(disassemble(module)).toContain(opcodeName);
+      expectVMMatchesNative(source, "f", [4]);
+      expectVMMatchesNative(source, "f", [5]);
+      expectVMMatchesNative(source, "f", [6]);
     }
   });
 
@@ -141,18 +215,24 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
 
   it("短跳越界时升格为长跳转并保持语义", () => {
     // 条件体足够长，使假分支跳转超过 i8 范围；builder 应把 opcode 升格为
-    // 不带 _SHORT 的绝对跳转形态。
+    // 不带 _SHORT 的绝对跳转形态（四个有向比较共用同一套升格机制）。
     const body = Array.from({ length: 48 }, (_, i) => `s += ${i};`).join(" ");
-    const source = `function f(n) { let s = 0; if (n <= 1) { ${body} } return s; }`;
-    const { module } = compile(source, {
-      functionName: "f",
-      sourceType: "script",
-    });
-    const dis = disassemble(module);
-    expect(dis).toContain("CMP_LESS_EQUAL_LOCAL_CONST ");
-    expect(dis).not.toContain("CMP_LESS_EQUAL_LOCAL_CONST_SHORT");
-    expectVMMatchesNative(source, "f", [0]);
-    expectVMMatchesNative(source, "f", [2]);
+    for (const [operator, longName, args] of [
+      ["<=", "CMP_LESS_EQUAL_LOCAL_CONST ", [0, 2]],
+      [">=", "CMP_GREATER_EQUAL_LOCAL_CONST ", [3, 2]],
+    ] as const) {
+      const source = `function f(n) { let s = 0; if (n ${operator} 1) { ${body} } return s; }`;
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      const dis = disassemble(module);
+      expect(dis).toContain(longName);
+      expect(dis).not.toContain(`${longName.trim()}_SHORT`);
+      for (const arg of args) {
+        expectVMMatchesNative(source, "f", [arg]);
+      }
+    }
   });
 
   it("序列化、解码后仍可执行（紧凑单字节编码）", () => {

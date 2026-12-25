@@ -65,11 +65,12 @@
 
 ### 4. 扩展 `cmp-local-const` 与第二轮常量传播
 
-- [ ] `fuseCompareConstBranch` 扩到全部比较符与常量在左的形态（无对应 runtime opcode 的组合
-      通过交换操作数映射到已有 opcode，注意 `>`/`>=` 交换后是 `<`/`<=`，`===`/`!==` 对称，
-      `+0/-0`、`NaN` 对比较结果无影响但 `Object.is` 不参与这里）。
+- [x] 有序比较（`<` / `<=` / `>` / `>=`）全部覆盖，常量在左的原始常量形态交换为等价方向。
+      `>` / `>=` 不能用反转 `<=` / `<` 分支代替（NaN 下不等价），因此新增
+      `CMP_GREATER_THAN_LOCAL_CONST(_SHORT)` / `CMP_GREATER_EQUAL_LOCAL_CONST(_SHORT)`
+      及对应 PLAIN 短跳变体；相等比较没有对应常量 opcode，仍不融合。
 - [ ] 新增或复用现有 opcode 时同步 5 处：`opcodes.ts`、`isa.ts`、`interpreter.ts`、
-      `collectUsedOpcodes`、反汇编器。
+      `collectUsedOpcodes`、反汇编器。（本轮新增 opcode 已同步并更新 ISA 快照。）
 - [ ] `compile.ts`：在 `optimizeFunctionIR` 之后补一轮（或最多 2 轮固定点）`propagateConstants`
       → 再简化；设置迭代上限，避免无界震荡；第二轮不得撤销第一轮成果。
 - [ ] 检查第二轮不会把 `protectedBindings`（const/TDZ 绑定）折穿写保护。

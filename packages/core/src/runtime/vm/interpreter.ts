@@ -1376,6 +1376,32 @@ OP_HANDLERS[16] = (ctx) => {
   }
 };
 
+// 槽位-常量有序比较（`>` / `>=` 及其短跳形态、平坦帧无保护短跳形态）。
+// 走表驱动分发，不扩大主循环 switch 的指令面积；语义与 `<` / `<=` 版本对称。
+OP_HANDLERS[328] = (ctx) => {
+  cmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, false, true);
+};
+
+OP_HANDLERS[329] = (ctx) => {
+  cmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, false, false);
+};
+
+OP_HANDLERS[330] = (ctx) => {
+  cmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, true, true);
+};
+
+OP_HANDLERS[331] = (ctx) => {
+  cmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, true, false);
+};
+
+OP_HANDLERS[332] = (ctx) => {
+  plainCmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, false);
+};
+
+OP_HANDLERS[333] = (ctx) => {
+  plainCmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, true);
+};
+
 /**
  * 读取宿主 realm 的全局词法绑定。
  *
@@ -2223,6 +2249,63 @@ function propAccumulate(
   (obj.value as Record<string | number, unknown>)[key as string | number] =
     next;
   obj.initialized = true;
+}
+
+/**
+ * 槽位-常量有序比较（`>` / `>=`）辅助：读槽（TDZ 检查）→ 取常量 →
+ * 原生 JS 比较 → 为假时按短 / 长形态跳转。直接使用 `>` / `>=` 而不是反转
+ * `<=` / `<` 的分支，保证 NaN、字符串与对象 ToPrimitive 语义与原生完全一致。
+ */
+function cmpLocalConstGreater(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  orEqual: boolean,
+  isShort: boolean,
+): void {
+  const slot = r.readOperand();
+  const cell = frame.environment[slot]!;
+  if (!cell.initialized) {
+    throwTdzError();
+  }
+  const bound = module.constants[r.readOperand()] as number;
+  const value = cell.value as number;
+  const result = orEqual ? value >= bound : value > bound;
+  if (isShort) {
+    const pos = r.pos;
+    r.pos = pos + 1;
+    const rel = (r.bytes[pos]! << 24) >> 24;
+    if (!result) {
+      r.pos = r.pos + rel;
+    }
+  } else {
+    const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
+    if (!result) {
+      r.pos = target;
+    }
+  }
+}
+
+/**
+ * 平坦帧（裸值数组环境）版本的槽位-常量有序比较短跳转。
+ * 编译期已证明函数 constFree + tdzFree，槽位无需 TDZ 检查。
+ */
+function plainCmpLocalConstGreater(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  orEqual: boolean,
+): void {
+  const slot = r.readOperand();
+  const bound = module.constants[r.readOperand()] as number;
+  const value = (frame.environment as unknown as Value[])[slot]! as number;
+  const result = orEqual ? value >= bound : value > bound;
+  const pos = r.pos;
+  r.pos = pos + 1;
+  const rel = (r.bytes[pos]! << 24) >> 24;
+  if (!result) {
+    r.pos = r.pos + rel;
+  }
 }
 
 /**

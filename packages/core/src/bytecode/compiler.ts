@@ -38,10 +38,18 @@ const COMPARE_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
   "!=": [OP.CMP_LOOSE_NOT_EQUAL_LOCALS_SHORT, OP.CMP_LOOSE_NOT_EQUAL_LOCALS],
 };
 
-/** 槽位-常量比较运算符 → 融合后「比较 + 为假跳转」的短 / 长 opcode 对（仅 `<` / `<=`）。 */
-const COMPARE_CONST_JUMP: Record<"<" | "<=", readonly [Opcode, Opcode]> = {
+/** 槽位-常量比较运算符 → 融合后「比较 + 为假跳转」的短 / 长 opcode 对。 */
+const COMPARE_CONST_JUMP: Record<
+  "<" | "<=" | ">" | ">=",
+  readonly [Opcode, Opcode]
+> = {
   "<": [OP.CMP_LESS_THAN_LOCAL_CONST_SHORT, OP.CMP_LESS_THAN_LOCAL_CONST],
   "<=": [OP.CMP_LESS_EQUAL_LOCAL_CONST_SHORT, OP.CMP_LESS_EQUAL_LOCAL_CONST],
+  ">": [OP.CMP_GREATER_THAN_LOCAL_CONST_SHORT, OP.CMP_GREATER_THAN_LOCAL_CONST],
+  ">=": [
+    OP.CMP_GREATER_EQUAL_LOCAL_CONST_SHORT,
+    OP.CMP_GREATER_EQUAL_LOCAL_CONST,
+  ],
 };
 
 /** 比较运算符 → 属性比较 + 为假跳转的「短 / 长」opcode 对。 */
