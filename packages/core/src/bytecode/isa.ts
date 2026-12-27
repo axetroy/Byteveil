@@ -1098,6 +1098,11 @@ export const OP = {
    * 未篡改则直接作为展开结果，否则回退宿主原生展开。
    */
   SPREAD_ARRAY_LITERAL: 347,
+  /**
+   * 连续整数 case 的 switch 跳转表：槽位读判别值，常量池索引指向
+   * `"min;target0,target1,...,default"` 的绝对跳转目标表。
+   */
+  SWITCH_INT_TABLE: 348,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

@@ -416,6 +416,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 345 PLAIN_INCREMENT_LOCAL */ LAYOUT_SLOT,
   /* 346 PLAIN_DECREMENT_LOCAL */ LAYOUT_SLOT,
   /* 347 SPREAD_ARRAY_LITERAL */ LAYOUT_ARGC,
+  /* 348 SWITCH_INT_TABLE */ LAYOUT_SLOT_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

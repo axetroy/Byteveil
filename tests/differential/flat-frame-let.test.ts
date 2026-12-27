@@ -193,8 +193,10 @@ describe("差分：let / const 平坦帧", () => {
         functionName: "f",
         sourceType: "script",
       });
-      // `i++` 形态由 PLAIN_INCREMENT_LOCAL 支持平坦帧，其余仍保持受保护路径。
-      expect(isFlat(module.functions[0]!.flags)).toBe(src.includes("i++"));
+      // while 中 `i++` 形态由 PLAIN_INCREMENT_LOCAL 支持平坦帧，其余保持受保护路径。
+      expect(isFlat(module.functions[0]!.flags), src).toBe(
+        src.includes("while (i < n)"),
+      );
     }
   });
 

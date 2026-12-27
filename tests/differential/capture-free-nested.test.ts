@@ -84,4 +84,17 @@ describe("差分：无捕获嵌套函数与平坦帧", () => {
     expect(module.functions[0]!.flags & 1024).toBe(0);
     expectMatchesNative(src, "f", [5]);
   });
+
+  it("三级嵌套中孙函数捕获祖父绑定时祖父帧仍保持非平坦", () => {
+    const cases = [
+      `function f() { var a = 1; function g() { var b = 2; function h() { return a + b; } return h(); } return g(); }`,
+      `function f() { var n = 10; function make() { return function () { n += 5; return n; }; } var g = make(); return [g(), g()]; }`,
+    ];
+    for (const src of cases) {
+      const { module } = compile(src, { functionName: "f" });
+      expect(module.functions[0]!.flags & 128).not.toBe(0);
+      expect(module.functions[0]!.flags & 1024).toBe(0);
+      expectMatchesNative(src, "f", []);
+    }
+  });
 });

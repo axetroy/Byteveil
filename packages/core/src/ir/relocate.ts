@@ -231,6 +231,11 @@ export function remapInstruction(
     case "load-local":
     case "get-property-local-const":
       return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "switch-int-table":
+      return {
+        ...instruction,
+        discriminant: mapBinding(instruction.discriminant),
+      };
     case "get-property-local-dynamic":
       return {
         op: "get-property-local-dynamic",

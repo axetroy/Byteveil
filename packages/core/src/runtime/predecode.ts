@@ -11,6 +11,7 @@
 
 import type {
   BytecodeModule,
+  Constant,
   ExceptionEntry,
   FunctionEntry,
   TargetWidth,
@@ -104,6 +105,7 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
 
   // 第二遍：生成新代码段并重映射绝对 / 相对跳转目标。
   const out = new Uint8Array(newPos);
+  const switchTableIndices: number[] = [];
   for (const item of planned) {
     const { oldStart, oldLayout } = item;
     const oldSize = layoutSize(oldLayout, targetWidth, 1);
@@ -151,6 +153,10 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
       continue;
     }
     const n = operandCount(oldLayout);
+    // SWITCH_INT_TABLE（348，LAYOUT_SLOT_CONST）：常量池内的绝对跳转表也要重映射。
+    if (readU16(code, oldStart) === 348) {
+      switchTableIndices.push(code[oldCursor + 1]!);
+    }
     for (let i = 0; i < n; i++) {
       writeU16(out, cursor, code[oldCursor]!);
       cursor += 2;
@@ -189,9 +195,25 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     exceptions.push({ ...ex, start, end, handler });
   }
 
+  let constants: Constant[] | undefined;
+  for (const index of switchTableIndices) {
+    const raw = (constants ?? module.constants)[index];
+    if (typeof raw !== "string") return module;
+    const sep = raw.indexOf(";");
+    const targets = raw
+      .slice(sep + 1)
+      .split(",")
+      .map(Number);
+    const mapped = targets.map((t) => starts.get(t));
+    if (mapped.some((t) => t === undefined)) return module;
+    if (constants === undefined) constants = module.constants.slice();
+    constants[index] = raw.slice(0, sep + 1) + mapped.join(",");
+  }
+
   return {
     ...module,
     operandWidth: 2,
+    constants: constants ?? module.constants,
     functions,
     exceptions,
     code: out,

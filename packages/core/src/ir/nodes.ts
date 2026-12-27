@@ -698,6 +698,18 @@ export type IRInstruction =
       /** 编译期已证明两槽在循环前已初始化且循环内不改写，运行时跳过 TDZ 检查。 */
       readonly unchecked?: boolean;
     }
+  /**
+   * 连续整数 case 的 `switch` 跳转表：编译期已证明所有 case 是唯一且连续的
+   * 安全整数，运行时只需一次整数范围检查即可按下标跳转，未命中落到 default。
+   * 作为块内最后一条指令携带出边（与 `cmp-branch` 同构）。
+   */
+  | {
+      readonly op: "switch-int-table";
+      readonly discriminant: BindingId;
+      readonly min: number;
+      readonly targets: readonly BlockId[];
+      readonly defaultTarget: BlockId;
+    }
   | { readonly op: "iterator-close" }
   | { readonly op: "iterator-close-throw" }
   /** 同步迭代器 → AsyncFromSyncIterator（for-await 回退路径）。 */

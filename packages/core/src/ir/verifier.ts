@@ -99,6 +99,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-prop-local-local-div":
     case "accum-prop-local-local-mod":
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
+    case "switch-int-table":
     case "cmp-branch":
     case "cmp-local-prop-const":
     case "cmp-local-const":
@@ -414,6 +415,16 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.second, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的条件跳转`);
       }
+      if (instruction.op === "switch-int-table") {
+        assertBinding(instruction.discriminant, `块 ${block.id}`);
+        for (const t of instruction.targets) {
+          requireBlock(t, `块 ${block.id} 的跳转表项`);
+        }
+        requireBlock(
+          instruction.defaultTarget,
+          `块 ${block.id} 的跳转表默认项`,
+        );
+      }
     }
     if (block.handler !== undefined) {
       requireBlock(block.handler, `块 ${block.id} 的处理器`);
@@ -478,6 +489,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         last.op === "cmp-local-const")
     ) {
       propagate(last.target, depth);
+    }
+    if (last?.op === "switch-int-table") {
+      for (const t of last.targets) propagate(t, depth);
+      propagate(last.defaultTarget, depth);
     }
     switch (term.op) {
       case "jump":

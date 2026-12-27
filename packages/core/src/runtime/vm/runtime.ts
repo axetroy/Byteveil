@@ -262,6 +262,10 @@ export class Runtime {
    * 结果缓存在这里（按常量索引下标存取，热路径只需一次数组读取）。
    */
   bitwisePlans: (number[] | undefined)[] = [];
+  /** 连续整数 switch 跳转表解码缓存：常量索引 → { min, targets }。 */
+  switchTables: (
+    { readonly min: number; readonly targets: readonly number[] } | undefined
+  )[] = [];
   /**
    * realm 的全局词法环境：脚本顶层 let / const / class 的绑定槽。
    *

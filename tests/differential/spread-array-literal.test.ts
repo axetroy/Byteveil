@@ -96,6 +96,7 @@ describe("差分：数组字面量展开折叠", () => {
       Array.prototype[Symbol.iterator] = function* (this: number[]) {
         yield this.length;
         yield "tampered";
+        return undefined;
       };
       check("generator tamper");
       Array.prototype[Symbol.iterator] = null as unknown as typeof original;

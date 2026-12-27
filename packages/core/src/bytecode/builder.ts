@@ -270,6 +270,13 @@ export class BytecodeBuilder {
   private lastEmittedOp: Opcode | undefined = undefined;
   /** 最后发射指令的首个操作数，供窥孔优化使用。 */
   private lastEmittedOperand: number | undefined = undefined;
+  /** 跳转表常量池回填记录：标签偏移在 relaxShortJumps 之后才确定。 */
+  private readonly switchTablePatches: Array<{
+    readonly functionId: number;
+    readonly constIndex: number;
+    readonly min: number;
+    readonly labels: string[];
+  }> = [];
 
   constructor(
     private readonly targetWidth: TargetWidth = 4,
@@ -1218,6 +1225,30 @@ export class BytecodeBuilder {
     this.emit(OP.SPREAD_TO_ARRAY);
     return this;
   }
+  /**
+   * 连续整数 switch 跳转表：槽位读判别值，常量池保存 `"min;t0,t1,...,default"`。
+   * 表内为模块绝对偏移，在 build() 解析完所有标签后回填。
+   */
+  switchIntTable(
+    slot: number,
+    min: number,
+    targets: readonly number[],
+    defaultTarget: number,
+  ): this {
+    const constIndex = this.addConstant(
+      `__switch_table_${this.switchTablePatches.length}`,
+    );
+    this.switchTablePatches.push({
+      functionId: this.functions.length,
+      constIndex,
+      min,
+      labels: [...targets.map((id) => `B${id}`), `B${defaultTarget}`],
+    });
+    this.emit(OP.SWITCH_INT_TABLE);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
+    return this;
+  }
   /** 弹出 [target, iterable]，把展开项追加到 target 裸数组。 */
   spreadAppend(): this {
     this.emit(OP.SPREAD_APPEND);
@@ -1845,7 +1876,7 @@ export class BytecodeBuilder {
     // 这样运行时帧可以直接用裸值数组存槽位，无需 Cell 分配与解引用。
     for (const fn of this.functions) {
       if ((fn.flags & 768) !== 768) continue;
-      if ((fn.flags & 128) !== 0) continue;
+      if ((fn.flags & 128) !== 0 && (fn.flags & 2048) === 0) continue;
       const code = fn.code;
       let flat = true;
       for (let pos = 0; pos < code.length;) {
@@ -1904,6 +1935,15 @@ export class BytecodeBuilder {
           fn.code[fix.pos + 2] = (absolute >>> 16) & 0xff;
           fn.code[fix.pos + 3] = (absolute >>> 24) & 0xff;
         }
+      }
+      for (const patch of this.switchTablePatches) {
+        if (patch.functionId !== functionId) continue;
+        const offsets = patch.labels.map((label) => {
+          const pos = fn.labels.get(label);
+          if (pos === undefined) throw new Error(`undefined label: ${label}`);
+          return (base + pos) >>> 0;
+        });
+        this.constants[patch.constIndex] = `${patch.min};${offsets.join(",")}`;
       }
       functions.push({
         nameIndex: fn.nameIndex,

@@ -244,23 +244,41 @@ function computeGuardFlags(ir: FunctionIR, nestedCapturesOuter = true): number {
 }
 
 /**
- * 本函数创建的嵌套函数是否捕获外层绑定。
+ * 计算每个函数「自身或其任意嵌套后代是否捕获外层绑定」。
  *
- * 全为无捕获时，本帧的环境记录不会被任何闭包持有，可以安全清除 128 标志并
- * 进入平坦帧 / 无保护路径（`MAKE_CLOSURE` 传入的 parent 环境永不被解引用）。
+ * 三级嵌套 `f → g → h` 中，即便 g 自身不捕获，h 仍可能经 g 的环境链读取 f 的
+ * 槽位。因此必须递归整个 make-closure 子树；全为无捕获时，本帧环境永不会被
+ * 闭包解引用，可额外置位 2048 参与平坦帧 / 无保护路径（128 语义保持不变）。
  */
-function nestedFunctionsCaptureOuter(
-  ir: FunctionIR,
-  irs: FunctionIR[],
-): boolean {
-  for (const block of ir.blocks) {
-    for (const instruction of block.instructions) {
-      if (instruction.op === "make-closure") {
-        if (irs[instruction.function]?.capturesOuter === true) return true;
+function computeSubtreeCapturesOuter(irs: FunctionIR[]): boolean[] {
+  const children: number[][] = irs.map(() => []);
+  for (let fi = 0; fi < irs.length; fi++) {
+    for (const block of irs[fi]!.blocks) {
+      for (const instruction of block.instructions) {
+        if (instruction.op === "make-closure") {
+          children[fi]!.push(instruction.function);
+        }
       }
     }
   }
-  return false;
+  const memo = new Map<number, boolean>();
+  const visit = (fi: number): boolean => {
+    const cached = memo.get(fi);
+    if (cached !== undefined) return cached;
+    memo.set(fi, false);
+    let captures = irs[fi]?.capturesOuter === true;
+    if (!captures) {
+      for (const child of children[fi] ?? []) {
+        if (visit(child)) {
+          captures = true;
+          break;
+        }
+      }
+    }
+    memo.set(fi, captures);
+    return captures;
+  };
+  return irs.map((_, fi) => visit(fi));
 }
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
@@ -286,12 +304,10 @@ export function compileFunctionIRs(
   ): BytecodeModule => {
     const builder = new BytecodeBuilder(targetWidth, operandWidth);
 
-    const capturesOuterByFn = irs.map((ir) =>
-      nestedFunctionsCaptureOuter(ir, irs),
-    );
+    const subtreeCapturesOuter = computeSubtreeCapturesOuter(irs);
     for (let fii = 0; fii < irs.length; fii++) {
       const ir = irs[fii]!;
-      const nestedCapturesOuter = capturesOuterByFn[fii]!;
+      const nestedCapturesOuter = subtreeCapturesOuter[fii]!;
       // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
       const slotOf = slotMap ?? buildSlotOf(ir);
 
@@ -308,10 +324,12 @@ export function compileFunctionIRs(
           (ir.derived ? 16 : 0) |
           (ir.nfe ? 32 : 0) |
           (ir.mappedArguments ? 64 : 0) |
-          // 128：本函数体内创建了会捕获外层环境的嵌套函数（见
+          // 128：本函数体内创建了嵌套函数，环境可能被闭包持有（见
           // FunctionIR.hasNestedFunction 与 DESIGN §11.2.10）。
-          // 若所有嵌套函数均无捕获，本帧环境不会被闭包持有，可安全参与平坦帧。
-          (ir.hasNestedFunction && nestedCapturesOuter ? 128 : 0) |
+          (ir.hasNestedFunction ? 128 : 0) |
+          // 2048：本函数及全部嵌套后代均不捕获外层绑定，环境不会被闭包解引用，
+          // 允许在 128 置位时仍参与平坦帧 / 无保护路径。
+          (!nestedCapturesOuter ? 2048 : 0) |
           // 256 / 512：绑定保护检查静态化标志（见 computeGuardFlags）。
           computeGuardFlags(ir, nestedCapturesOuter),
         // 构造器帧的返回要走 constructResult / derived 分支，不能用简化版
@@ -527,6 +545,14 @@ function emitInstruction(
       return;
     case "make-closure":
       builder.makeClosure(instruction.function);
+      return;
+    case "switch-int-table":
+      builder.switchIntTable(
+        requireSlot(slotOf, instruction.discriminant),
+        instruction.min,
+        instruction.targets,
+        instruction.defaultTarget,
+      );
       return;
     case "rest":
       builder.rest(instruction.start);

@@ -20,6 +20,9 @@ export function instructionTargets(block: BasicBlock): BlockId[] {
     if (last.op === "cmp-local-const") return [last.target];
     if (last.op === "inc-cmp-local-prop-const") return [last.target];
     if (last.op === "inc-cmp-local") return [last.target];
+    if (last.op === "switch-int-table") {
+      return [...last.targets, last.defaultTarget];
+    }
   }
   return [];
 }

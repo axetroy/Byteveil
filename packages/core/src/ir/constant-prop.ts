@@ -448,6 +448,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "get-property-local-const":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           break;
+        case "switch-int-table":
+          if (isTemp(instruction.discriminant)) {
+            reads.add(instruction.discriminant);
+          }
+          break;
         case "set-function-name-key":
           if (isTemp(instruction.key)) reads.add(instruction.key);
           break;

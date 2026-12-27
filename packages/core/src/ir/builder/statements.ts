@@ -7,10 +7,47 @@
 
 import { asNode, field, type Node } from "../../frontend/parser/ast-types.js";
 import { asStatement, assertNever } from "../../frontend/ast/nodes.js";
-import { type BlockId } from "../nodes.js";
+import { type BasicBlock, type BlockId } from "../nodes.js";
 import { ClassBuilder } from "./classes.js";
 import type { UsingResource } from "./types.js";
 import { isAnonymousFunctionLike } from "./helpers.js";
+import type { BindingId } from "../../analysis/binding.js";
+
+/** 取 switch case 的安全整数字面量（其他形态回退线性比较链）。 */
+function switchIntLiteral(test: Node | undefined): number | undefined {
+  if (!test || test.type !== "Literal") return undefined;
+  if (field(test, "regex") !== undefined) return undefined;
+  const v = field(test, "value");
+  return typeof v === "number" && Number.isSafeInteger(v) ? v : undefined;
+}
+
+/** 连续唯一整数 case 编译为跳转表；否则返回 undefined 走线性比较。 */
+function switchIntTable(
+  testCases: readonly {
+    readonly caseIndex: number;
+    readonly test: Node | undefined;
+  }[],
+  caseBlocks: readonly BasicBlock[],
+  discriminant: BindingId,
+  defaultTarget: BlockId,
+): { min: number; targets: BlockId[]; defaultTarget: BlockId } | undefined {
+  if (testCases.length < 3 || testCases.length > 256) return undefined;
+  const values: number[] = [];
+  for (const tc of testCases) {
+    const v = switchIntLiteral(tc.test);
+    if (v === undefined) return undefined;
+    values.push(v);
+  }
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  // max - min === length - 1 同时保证连续且无重复（每个值占据唯一槽位）。
+  if (max - min !== values.length - 1) return undefined;
+  const targets = new Array<BlockId>(values.length);
+  for (let i = 0; i < values.length; i++) {
+    targets[values[i]! - min] = caseBlocks[testCases[i]!.caseIndex]!.id;
+  }
+  return { min, targets, defaultTarget };
+}
 
 export abstract class StatementBuilder extends ClassBuilder {
   /** 判断节点是否为 using / await using 声明。 */
@@ -1117,29 +1154,35 @@ export abstract class StatementBuilder extends ClassBuilder {
       (c) => asNode(field(c, "test")) === undefined,
     );
 
-    // 逐个比较：相等跳对应 case，否则下一个比较 / defaultOrExit。
-    let nextCheck: BlockId | null = null;
-    for (let i = 0; i < testCases.length; i++) {
-      if (nextCheck !== null) this.start(nextCheck);
-      const tc = testCases[i]!;
-      const caseIndex = tc.caseIndex;
-      this.emit({ op: "load-local", binding: tmp });
-      this.compileExpression(tc.test!);
-      this.emit({ op: "binary", operator: "===" });
-      const falseTarget =
-        i + 1 < testCases.length ? this.newBlock().id : defaultOrExit.id;
-      this.terminate({
-        op: "branch",
-        then: caseBlocks[caseIndex]!.id,
-        else: falseTarget,
-      });
-      nextCheck = i + 1 < testCases.length ? falseTarget : null;
-    }
-
-    // 没有 case 子句（只有 default 或空 switch）：入口块还没有终结指令，
-    // 必须显式跳到 defaultOrExit，否则整个 switch 及其后续语句会被判为不可达。
-    if (testCases.length === 0 && !this.isClosed(this.current.id)) {
+    // 连续整数 case 编译为一次范围检查 + 跳转表；其余形态保持逐个比较。
+    const table = switchIntTable(testCases, caseBlocks, tmp, defaultOrExit.id);
+    if (table !== undefined) {
+      this.emit({ op: "switch-int-table", discriminant: tmp, ...table });
       this.terminate({ op: "jump", target: defaultOrExit.id });
+    } else {
+      let nextCheck: BlockId | null = null;
+      for (let i = 0; i < testCases.length; i++) {
+        if (nextCheck !== null) this.start(nextCheck);
+        const tc = testCases[i]!;
+        const caseIndex = tc.caseIndex;
+        this.emit({ op: "load-local", binding: tmp });
+        this.compileExpression(tc.test!);
+        this.emit({ op: "binary", operator: "===" });
+        const falseTarget =
+          i + 1 < testCases.length ? this.newBlock().id : defaultOrExit.id;
+        this.terminate({
+          op: "branch",
+          then: caseBlocks[caseIndex]!.id,
+          else: falseTarget,
+        });
+        nextCheck = i + 1 < testCases.length ? falseTarget : null;
+      }
+
+      // 没有 case 子句（只有 default 或空 switch）：入口块还没有终结指令，
+      // 必须显式跳到 defaultOrExit，否则整个 switch 及其后续语句会被判为不可达。
+      if (testCases.length === 0 && !this.isClosed(this.current.id)) {
+        this.terminate({ op: "jump", target: defaultOrExit.id });
+      }
     }
 
     // 无匹配：跳 default 或 exit。

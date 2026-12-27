@@ -1753,6 +1753,44 @@ OP_HANDLERS[347] = (ctx) => {
   stPush(frame, isUntamperedArrayIterator(arr) ? arr : [...arr]);
 };
 
+// SWITCH_INT_TABLE：连续整数 case 的一次分发跳转表。
+// 操作数 = (slot, constIndex)，常量池项为 `"min;t0,t1,...,default"`（模块绝对偏移）。
+// 未命中时保持 reader.pos 不变，由块终结符跳到 defaultOrExit。
+OP_HANDLERS[348] = (ctx) => {
+  const { frame, rt, module, reader } = ctx;
+  const slot = reader.readOperand();
+  const constIndex = reader.readOperand();
+  let table = rt.switchTables[constIndex];
+  if (table === undefined) {
+    const raw = module.constants[constIndex];
+    if (typeof raw !== "string") throw new Error("invalid switch table");
+    const sep = raw.indexOf(";");
+    table = {
+      min: Number(raw.slice(0, sep)),
+      targets: raw
+        .slice(sep + 1)
+        .split(",")
+        .map(Number),
+    };
+    rt.switchTables[constIndex] = table;
+  }
+  const env = frame.environment;
+  let value: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    value = (env as unknown as Value[])[slot];
+  } else {
+    const cell = env[slot]!;
+    if (!cell.initialized) throwTdzError();
+    value = cell.value;
+  }
+  if (typeof value === "number" && value >= table.min) {
+    const idx = value - table.min;
+    if (idx < table.targets.length - 1 && idx === (idx | 0)) {
+      reader.pos = table.targets[idx]!;
+    }
+  }
+};
+
 /**
  * 读取宿主 realm 的全局词法绑定。
  *
