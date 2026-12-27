@@ -354,13 +354,13 @@ export type IRInstruction =
    * `target`，为真时落到终结符指定的块。
    *
    * 由 `load-local a; push-const k; binary op` + `branch` 融合而来（常量在左时
-   * 交换为等价方向），覆盖 `<` / `<=` / `>` / `>=`。与 `cmp-branch` 同样是一条
-   * **带出边**的指令；语义与展开形态逐项一致：读槽（TDZ 检查）→ 取常量 →
-   * 比较（可能触发用户 valueOf）→ 为假跳转。
+   * 交换为等价方向），覆盖有序比较与相等比较（`==` / `!=` / `===` / `!==`）。
+   * 与 `cmp-branch` 同样是一条**带出边**的指令；语义与展开形态逐项一致：
+   * 读槽（TDZ 检查）→ 取常量 → 比较（可能触发用户 valueOf）→ 为假跳转。
    */
   | {
       readonly op: "cmp-local-const";
-      readonly operator: "<" | "<=" | ">" | ">=";
+      readonly operator: "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
       readonly first: BindingId;
       readonly value: Constant;
       readonly target: BlockId;

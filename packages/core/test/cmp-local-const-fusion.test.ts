@@ -176,6 +176,103 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
     }
   });
 
+  it("相等比较（== / != / === / !==）也融合并保留运算符", () => {
+    for (const operator of ["==", "!=", "===", "!=="] as const) {
+      const source = `function f(n) { if (n ${operator} 10) return 1; return 0; }`;
+      const { ir } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      const fused = ir.blocks.flatMap((block) =>
+        block.instructions.filter((i) => i.op === "cmp-local-const"),
+      ) as { operator: string; value: unknown }[];
+      expect(fused).toHaveLength(1);
+      expect(fused[0]!.operator).toBe(operator);
+      expect(fused[0]!.value).toBe(10);
+      expect(ops(source)).not.toContain("binary");
+    }
+    // 常量在左的相等比较同样对称交换（undefined 不进常量池，不参与融合）。
+    for (const [condition, expected] of [
+      ["10 == n", "=="],
+      ["null === n", "==="],
+      ["null != n", "!="],
+      ["undefined === n", "==="],
+    ] as const) {
+      const source = `function f(n) { if (${condition}) return 1; return 0; }`;
+      const { ir } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      const fused = ir.blocks.flatMap((block) =>
+        block.instructions.filter((i) => i.op === "cmp-local-const"),
+      ) as { operator: string }[];
+      if (condition.startsWith("undefined")) {
+        expect(fused).toHaveLength(0);
+        continue;
+      }
+      expect(fused).toHaveLength(1);
+      expect(fused[0]!.operator).toBe(expected);
+      expect(ops(source)).not.toContain("binary");
+    }
+  });
+
+  it("undefined 常量不融合但语义正确", () => {
+    for (const condition of ["undefined === n", "undefined != n"]) {
+      const source = `function f(n) { if (${condition}) return 1; return 0; }`;
+      expect(ops(source)).not.toContain("cmp-local-const");
+      for (const arg of [undefined, null, 0]) {
+        expectVMMatchesNative(source, "f", [arg]);
+      }
+    }
+  });
+
+  it("可选链 / 空值合并在平坦帧融合判空且语义一致", () => {
+    const source =
+      "function f(objs) { let s = 0; for (let i = 0; i < objs.length; i++) { s += objs[i]?.a ?? 0; } return s; }";
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    const dis = disassemble(module);
+    expect(dis).toContain("PLAIN_CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT");
+    expect(dis).not.toContain("PLAIN_COPY_LOCAL");
+    expectVMMatchesNative(source, "f", [[null, undefined, { a: 1 }, { a: 2 }]]);
+    // `?.` 短路值就是原值：null / undefined 走默认值，falsy 的 0 / "" 保留。
+    expectVMMatchesNative(
+      "function f(o) { let x = o?.v ?? 7; return x; }",
+      "f",
+      [null],
+    );
+    expectVMMatchesNative(
+      "function f(o) { let x = o?.v ?? 7; return x; }",
+      "f",
+      [undefined],
+    );
+    expectVMMatchesNative(
+      "function f(o) { let x = o?.v ?? 7; return x; }",
+      "f",
+      [{ v: 0 }],
+    );
+    // 相等比较可能调用用户 valueOf / toString，比较次数与结果保持不变。
+    expectVMMatchesNative("function f(x) { return x == null ? 1 : 0; }", "f", [
+      {
+        toString() {
+          return "null";
+        },
+      },
+    ]);
+    // 短跳越界升格为长跳转。
+    const body = Array.from({ length: 48 }, (_, i) => `s += ${i};`).join(" ");
+    const longSource = `function g(v) { let s = 0; if (v === null) { ${body} } return s; }`;
+    const longModule = compile(longSource, {
+      functionName: "g",
+      sourceType: "script",
+    }).module;
+    expect(disassemble(longModule)).toContain("CMP_STRICT_EQUAL_LOCAL_CONST ");
+    expectVMMatchesNative(longSource, "g", [null]);
+    expectVMMatchesNative(longSource, "g", [0]);
+  });
+
   it("平坦帧函数使用无保护短跳变体", () => {
     for (const [operator, opcodeName] of [
       [">", "PLAIN_CMP_GREATER_THAN_LOCAL_CONST_SHORT"],

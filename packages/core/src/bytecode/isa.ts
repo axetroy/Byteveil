@@ -1109,6 +1109,26 @@ export const OP = {
    * 解析入口句柄（含词法遮蔽回退），再读槽并减常量，最后按 CALL_SELF 分派。
    */
   CALL_SELF_LOCAL_SUB_CONST: 362,
+  /**
+   * 槽位与常量相等比较 + 「为假则短跳转」：`[op][slot][constIndex][rel i8]`。
+   *
+   * 由 `load-local a; push-const k; binary ==` + `branch` 融合而来（`?.` / `??`
+   * 判空的固定形状）。展开形态是读槽 + 压常量 + 比较 + 条件跳转四次分发。
+   * 运行时同样先读槽（TDZ 检查）再取常量比较；越界时升格为长跳转形态。
+   */
+  CMP_STRICT_EQUAL_LOCAL_CONST_SHORT: 363,
+  CMP_STRICT_EQUAL_LOCAL_CONST: 364,
+  CMP_STRICT_NOT_EQUAL_LOCAL_CONST_SHORT: 365,
+  CMP_STRICT_NOT_EQUAL_LOCAL_CONST: 366,
+  CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT: 367,
+  CMP_LOOSE_EQUAL_LOCAL_CONST: 368,
+  CMP_LOOSE_NOT_EQUAL_LOCAL_CONST_SHORT: 369,
+  CMP_LOOSE_NOT_EQUAL_LOCAL_CONST: 370,
+  /** 相等比较短跳的平坦帧无保护变体（槽位无需 TDZ 检查）。 */
+  PLAIN_CMP_STRICT_EQUAL_LOCAL_CONST_SHORT: 371,
+  PLAIN_CMP_STRICT_NOT_EQUAL_LOCAL_CONST_SHORT: 372,
+  PLAIN_CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT: 373,
+  PLAIN_CMP_LOOSE_NOT_EQUAL_LOCAL_CONST_SHORT: 374,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

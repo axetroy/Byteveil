@@ -7,15 +7,16 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
-import type {
-  ArithAccumOperator,
-  BinaryOperator,
-  BlockId,
-  CompareOperator,
-  FunctionIR,
-  IRInstruction,
-  Terminator,
-  UnaryOperator,
+import {
+  TEMP_BINDING_BASE,
+  type ArithAccumOperator,
+  type BinaryOperator,
+  type BlockId,
+  type CompareOperator,
+  type FunctionIR,
+  type IRInstruction,
+  type Terminator,
+  type UnaryOperator,
 } from "../ir/nodes.js";
 import {
   BytecodeBuilder,
@@ -46,7 +47,7 @@ const COMPARE_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
 
 /** 槽位-常量比较运算符 → 融合后「比较 + 为假跳转」的短 / 长 opcode 对。 */
 const COMPARE_CONST_JUMP: Record<
-  "<" | "<=" | ">" | ">=",
+  "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=",
   readonly [Opcode, Opcode]
 > = {
   "<": [OP.CMP_LESS_THAN_LOCAL_CONST_SHORT, OP.CMP_LESS_THAN_LOCAL_CONST],
@@ -55,6 +56,19 @@ const COMPARE_CONST_JUMP: Record<
   ">=": [
     OP.CMP_GREATER_EQUAL_LOCAL_CONST_SHORT,
     OP.CMP_GREATER_EQUAL_LOCAL_CONST,
+  ],
+  "===": [
+    OP.CMP_STRICT_EQUAL_LOCAL_CONST_SHORT,
+    OP.CMP_STRICT_EQUAL_LOCAL_CONST,
+  ],
+  "!==": [
+    OP.CMP_STRICT_NOT_EQUAL_LOCAL_CONST_SHORT,
+    OP.CMP_STRICT_NOT_EQUAL_LOCAL_CONST,
+  ],
+  "==": [OP.CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT, OP.CMP_LOOSE_EQUAL_LOCAL_CONST],
+  "!=": [
+    OP.CMP_LOOSE_NOT_EQUAL_LOCAL_CONST_SHORT,
+    OP.CMP_LOOSE_NOT_EQUAL_LOCAL_CONST,
   ],
 };
 
@@ -1160,12 +1174,21 @@ function emitInstruction(
         requireSlot(slotOf, instruction.key),
       );
       return;
-    case "copy-local":
-      builder.copyLocal(
-        requireSlot(slotOf, instruction.source),
-        requireSlot(slotOf, instruction.target),
-      );
+    case "copy-local": {
+      const sourceSlot = requireSlot(slotOf, instruction.source);
+      const targetSlot = requireSlot(slotOf, instruction.target);
+      // shareLocalSlots 会把生命周期不重叠的临时槽合并到同一槽；临时槽自拷贝
+      // 没有写保护 / TDZ 语义，直接省略一次分发。
+      if (
+        sourceSlot === targetSlot &&
+        instruction.source >= TEMP_BINDING_BASE &&
+        instruction.target >= TEMP_BINDING_BASE
+      ) {
+        return;
+      }
+      builder.copyLocal(sourceSlot, targetSlot);
       return;
+    }
     case "load-local2":
       builder.loadLocal2(
         requireSlot(slotOf, instruction.first),

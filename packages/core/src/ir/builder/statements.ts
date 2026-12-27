@@ -858,11 +858,10 @@ export abstract class StatementBuilder extends ClassBuilder {
       this.emit({ op: "pop" });
       this.terminate({ op: "jump", target: exitBlock.id as number });
 
-      // 循环体：栈顶即迭代值
+      // 循环体：栈顶即迭代值。快路径不需要 valueTemp 中转：直接把栈顶值赋给
+      // 循环目标，避免每轮多余的 DUP + STORE_LOCAL（且该临时写入在快路径上无人读取）。
       this.start(loopBody.id as number);
-      this.emit({ op: "store-local", binding: valueTemp });
       this.emitLoopFreshBindings(left);
-      this.emit({ op: "load-local", binding: valueTemp });
       this.assignLoopTarget(left, left.type === "VariableDeclaration");
       this.emitFreshBindings(this.blockFreshBindings(body));
       this.breakStack.push(exitBlock.id as number);

@@ -264,6 +264,18 @@ function simplifyBlock(
         continue;
       }
 
+      // 临时槽位自拷贝（`copy-local t t`）没有可观察效果，直接删除。
+      // 典型来源：`?.` / `??` 的临时量回写自身；正式绑定仍保留拷贝的写检查语义。
+      if (
+        current.op === "copy-local" &&
+        current.source === current.target &&
+        current.source >= TEMP_BINDING_BASE
+      ) {
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       // 空操作剔除：`dup; pop`、`push-const; pop`、`push-undefined; pop`
       if (
         (current.op === "dup" ||
@@ -1102,30 +1114,38 @@ function fuseCompareBranch(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
-/** 可融合进 `cmp-local-const` 的有序比较运算符。 */
-function isOrderedCompare(
+type ConstCompareOperator =
+  "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
+
+/** 可融合进 `cmp-local-const` 的大部分比较运算符（相等族与有序族）。 */
+function isConstCompare(
   operator: BinaryOperator,
-): operator is "<" | "<=" | ">" | ">=" {
+): operator is ConstCompareOperator {
   return (
     operator === "<" ||
     operator === "<=" ||
     operator === ">" ||
-    operator === ">="
+    operator === ">=" ||
+    operator === "===" ||
+    operator === "!==" ||
+    operator === "==" ||
+    operator === "!="
   );
 }
 
 /**
- * 常量在左的有序比较交换成「槽位在左」的等价方向：
- * `c < x` ≡ `x > c`、`c <= x` ≡ `x >= c`、`c > x` ≡ `x < c`、`c >= x` ≡ `x <= c`。
+ * 常量在左时交换成「槽位在左」的等价方向：
+ * 有序比较方向翻转（`c < x` ≡ `x > c` 等）；相等族对称，方向不变。
  */
-const SWAP_ORDERED_COMPARE: Record<
-  "<" | "<=" | ">" | ">=",
-  "<" | "<=" | ">" | ">="
-> = {
+const SWAP_COMPARE: Record<ConstCompareOperator, ConstCompareOperator> = {
   "<": ">",
   "<=": ">=",
   ">": "<",
   ">=": "<=",
+  "===": "===",
+  "!==": "!==",
+  "==": "==",
+  "!=": "!=",
 };
 
 /**
@@ -1134,7 +1154,8 @@ const SWAP_ORDERED_COMPARE: Record<
  * → `cmp-local-const a k` + `jump then`。
  *
  * 这是 `cmp-branch` 的常量版：`if (n <= 1)` 这类「槽位 vs 常量」的条件原本是
- * 「读槽 + 压常量 + 比较 + 条件跳转」四次分发，覆盖 `<` / `<=` / `>` / `>=`。
+ * 「读槽 + 压常量 + 比较 + 条件跳转」四次分发，覆盖有序比较与相等比较
+ * （`?.` / `??` 的 null 判空是 `temp == null` 的固定形状）。
  * 常量在左时交换成等价方向（仅限原始常量：对象常量可能与局部值发生可观察的
  * ToPrimitive 顺序差异，保守跳过）。比较本身不在 `FUSABLE` 里，所以
  * `push-const; binary` 不会被提前融成 `binary-const`，到这里仍是原始三条指令。
@@ -1147,16 +1168,43 @@ function fuseCompareConstBranch(blocks: BasicBlock[]): BasicBlock[] {
     const compare = block.instructions[count - 1];
     if (
       compare?.op !== "binary" ||
-      !isOrderedCompare(compare.operator) ||
+      !isConstCompare(compare.operator) ||
       count < 3
     ) {
       return block;
     }
     const second = block.instructions[count - 2];
     const first = block.instructions[count - 3];
+    // 短路求值形状：`dup; store-local t; push-const k; binary op` + `branch`。
+    // 栈顶值与保存到临时槽的值相同，写成 `store-local t; cmp-local-const t k`
+    // 既保留临时值又消掉重复装载与条件跳转（`?.` 判空的固定形状）。
+    if (
+      count >= 4 &&
+      first?.op === "store-local" &&
+      second?.op === "push-const"
+    ) {
+      const dup = block.instructions[count - 4];
+      if (dup?.op === "dup" && first.binding >= TEMP_BINDING_BASE) {
+        return {
+          ...block,
+          instructions: [
+            ...block.instructions.slice(0, count - 4),
+            first,
+            {
+              op: "cmp-local-const",
+              operator: compare.operator,
+              first: first.binding,
+              value: second.value,
+              target: term.else,
+            },
+          ],
+          terminator: { op: "jump", target: term.then },
+        };
+      }
+    }
     let load: Extract<IRInstruction, { op: "load-local" }>;
     let constant: Constant;
-    let operator: "<" | "<=" | ">" | ">=";
+    let operator: ConstCompareOperator;
     if (first?.op === "load-local" && second?.op === "push-const") {
       load = first;
       constant = second.value;
@@ -1166,7 +1214,7 @@ function fuseCompareConstBranch(blocks: BasicBlock[]): BasicBlock[] {
       if (typeof first.value === "object" && first.value !== null) return block;
       load = second;
       constant = first.value;
-      operator = SWAP_ORDERED_COMPARE[compare.operator];
+      operator = SWAP_COMPARE[compare.operator];
     } else {
       return block;
     }

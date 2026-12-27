@@ -1472,6 +1472,24 @@ OP_HANDLERS[333] = (ctx) => {
   plainCmpLocalConstGreater(ctx.frame, ctx.reader, ctx.module, true);
 };
 
+// 槽位-常量相等比较：短跳变体内联在主循环 switch（热路径少一次间接调用），
+// 长跳变体仍走表驱动分发。
+OP_HANDLERS[364] = (ctx) => {
+  cmpLocalConstEquality(ctx.frame, ctx.reader, ctx.module, "===", false, false);
+};
+
+OP_HANDLERS[366] = (ctx) => {
+  cmpLocalConstEquality(ctx.frame, ctx.reader, ctx.module, "!==", false, false);
+};
+
+OP_HANDLERS[368] = (ctx) => {
+  cmpLocalConstEquality(ctx.frame, ctx.reader, ctx.module, "==", false, false);
+};
+
+OP_HANDLERS[370] = (ctx) => {
+  cmpLocalConstEquality(ctx.frame, ctx.reader, ctx.module, "!=", false, false);
+};
+
 /**
  * BITWISE_CHAIN：执行编译期编排好的位运算计划。
  *
@@ -3073,6 +3091,55 @@ function plainCmpLocalConstGreater(
   const rel = (r.bytes[pos]! << 24) >> 24;
   if (!result) {
     r.pos = r.pos + rel;
+  }
+}
+
+/**
+ * 槽位-常量相等比较辅助：读槽（非平坦帧做 TDZ 检查）→ 取常量 →
+ * 原生 JS 相等比较 → 为假时按短 / 长形态跳转。
+ */
+function cmpLocalConstEquality(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: "===" | "!==" | "==" | "!=",
+  isShort: boolean,
+  plain: boolean,
+): void {
+  const slot = r.readOperand();
+  let value: Value;
+  if (plain) {
+    value = (frame.environment as unknown as Value[])[slot]!;
+  } else {
+    const cell = frame.environment[slot]!;
+    if (!cell.initialized) {
+      throwTdzError();
+    }
+    value = cell.value;
+  }
+  const expected = module.constants[r.readOperand()];
+  let result: boolean;
+  if (operator === "===") {
+    result = value === expected;
+  } else if (operator === "!==") {
+    result = value !== expected;
+  } else if (operator === "==") {
+    result = value == expected;
+  } else {
+    result = value != expected;
+  }
+  if (isShort) {
+    const pos = r.pos;
+    r.pos = pos + 1;
+    const rel = (r.bytes[pos]! << 24) >> 24;
+    if (!result) {
+      r.pos = r.pos + rel;
+    }
+  } else {
+    const target = module.targetWidth === 2 ? r.readU16() : r.readU32();
+    if (!result) {
+      r.pos = target;
+    }
   }
 }
 
@@ -7510,6 +7577,30 @@ function step(vm: ExecState): boolean {
           }
           break;
         }
+        case 363:
+          cmpLocalConstEquality(frame, r, module, "===", true, false);
+          break;
+        case 365:
+          cmpLocalConstEquality(frame, r, module, "!==", true, false);
+          break;
+        case 367:
+          cmpLocalConstEquality(frame, r, module, "==", true, false);
+          break;
+        case 369:
+          cmpLocalConstEquality(frame, r, module, "!=", true, false);
+          break;
+        case 371:
+          cmpLocalConstEquality(frame, r, module, "===", true, true);
+          break;
+        case 372:
+          cmpLocalConstEquality(frame, r, module, "!==", true, true);
+          break;
+        case 373:
+          cmpLocalConstEquality(frame, r, module, "==", true, true);
+          break;
+        case 374:
+          cmpLocalConstEquality(frame, r, module, "!=", true, true);
+          break;
         default: {
           // 核心与特性处理器已合并为单一密集表：一次索引读取即可分发；
           // frame / reader / frames 在跨帧时已同步到 vm 本体，无需逐条写回。
