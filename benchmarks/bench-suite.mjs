@@ -28,7 +28,7 @@ import { createExecutor } from "../packages/core/dist/advanced.js";
 const SELF_PATH = fileURLToPath(import.meta.url);
 const RESULT_PREFIX = "__BENCH_RESULT__";
 
-const COMPILE_ITERS = 100;
+const COMPILE_ITERS = 50;
 /** 名义执行迭代数：自适应采样后折算回该迭代数，保持基线与历史数据可比。 */
 const RUN_ITERS = 5000;
 
@@ -571,12 +571,20 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+function scaleIters(elapsed, sampleMs, iters) {
+  return clamp(
+    Math.ceil((sampleMs / elapsed) * iters),
+    MIN_SAMPLE_ITERS,
+    MAX_RUN_ITERS,
+  );
+}
+
 /**
  * 按时间预算预热并自适应采样，最后把耗时折算回名义 RUN_ITERS 次调用。
  *
  * 固定 5000 次迭代时，快场景每轮只有几毫秒、慢场景却要几百毫秒；前者
  * 噪声大、后者拖垮总耗时。这里让每轮采样目标时长一致，快场景多跑迭代，
- * 慢场景少跑迭代；预热和采样轮次使用固定迭代数，避免测量途中改变 JIT
+ * 慢场景少跑迭代；每个采样窗口使用固定迭代数，避免测量途中改变 JIT
  * 热点阈值引入额外波动。
  */
 function measureAdaptive(runBatch, warmupMs, sampleMs) {
@@ -612,11 +620,7 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
   }
   const convergedInWarmup = stableBatches >= 2;
   const perCall = lastElapsed / batch;
-  let iters = clamp(
-    Math.ceil(sampleMs / perCall),
-    MIN_SAMPLE_ITERS,
-    MAX_RUN_ITERS,
-  );
+  let iters = scaleIters(perCall, sampleMs, 1);
   // 预热估算可能包含 JIT 优化切换期；先跑校准轮丢弃并修正迭代数，
   // 未收敛或迭代数变化明显时再确认一轮，避免正式采样窗口过短。
   for (let calibration = 0; calibration < 3; calibration++) {
@@ -624,17 +628,12 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
     runBatch(iters);
     const elapsed = performance.now() - start;
     if (!(elapsed > 0)) break;
-    const next = clamp(
-      Math.ceil((sampleMs / elapsed) * iters),
-      MIN_SAMPLE_ITERS,
-      MAX_RUN_ITERS,
-    );
+    const next = scaleIters(elapsed, sampleMs, iters);
     const close = Math.abs(next - iters) <= iters * 0.1;
     const floorReached =
       iters === MIN_SAMPLE_ITERS && next === MIN_SAMPLE_ITERS;
     iters = next;
-    if (calibration >= 1 && close) break;
-    if (calibration === 0 && close && (convergedInWarmup || floorReached)) {
+    if (close && (calibration > 0 || convergedInWarmup || floorReached)) {
       break;
     }
   }
@@ -642,22 +641,25 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
   // 单轮窗口不足目标一半说明 JIT 在测量途中换档，重新缩放迭代数并丢弃该轮。
   for (
     let attempt = 0;
-    samples.length < ROUNDS && attempt < ROUNDS + 4;
+    samples.length < ROUNDS && attempt < ROUNDS * 3;
     attempt++
   ) {
     const start = performance.now();
     runBatch(iters);
     const elapsed = performance.now() - start;
     if (elapsed > 0 && elapsed < sampleMs * 0.5 && iters < MAX_RUN_ITERS) {
-      const next = clamp(
-        Math.ceil((sampleMs / elapsed) * iters),
-        MIN_SAMPLE_ITERS,
-        MAX_RUN_ITERS,
-      );
+      const next = scaleIters(elapsed, sampleMs, iters);
       if (next > iters) {
+        // JIT 升档后速度变了，按旧档位采到的样本作废，避免不同档位混入最小值。
+        samples.length = 0;
         iters = next;
         continue;
       }
+    }
+    // 超过目标两倍说明 JIT 尚未升档或外部抢占，丢弃重采；不要缩小迭代数，
+    // 否则速度恢复后窗口又会过短。已到下限时无法再调，直接接受。
+    if (elapsed > sampleMs * 2 && iters > MIN_SAMPLE_ITERS) {
+      continue;
     }
     samples.push((elapsed / iters) * RUN_ITERS);
   }
@@ -733,7 +735,7 @@ function benchScenario(scenario) {
   // 一次性成本，与解释器执行分开统计——短场景里它能占「executeFunction 总耗时」
   // 的 70% 以上，混进 vmMs 会让热路径优化的效果完全失真。
   // 冷启动噪声大且不是 VM 执行成本，只记录、不参与回退门禁。
-  const COLD_ITERS = 1000;
+  const COLD_ITERS = 300;
   const coldSamples = [];
   for (let round = 0; round < ROUNDS; round++) {
     const start = performance.now();
