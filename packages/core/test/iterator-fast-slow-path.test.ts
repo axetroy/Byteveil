@@ -8,7 +8,7 @@ import { expectVMMatchesNative } from "./helpers.js";
  * `for-of` 快 / 慢双路径版本化。
  *
  * `ITERATOR_OPEN` 之后只做一次 `ITERATOR_IS_FAST` 判定，循环体编译成
- * `ITERATOR_NEXT_FAST` 与 `ITERATOR_NEXT_SLOW` 两份专用路径，逐轮不再
+ * `ITERATOR_NEXT_FAST_BRANCH` 与 `ITERATOR_NEXT_SLOW_BRANCH` 两份专用路径，逐轮不再
  * 判 `isFastIterator`；两条路径必须共享同样的 break / continue / 异常关闭语义。
  */
 
@@ -26,9 +26,9 @@ describe("for-of 快/慢双路径", () => {
       `function f(arr) { let s = 0; for (const x of arr) s += x; return s; }`,
     );
     expect(asm).toContain("ITERATOR_IS_FAST");
-    expect(asm).toContain("ITERATOR_NEXT_FAST");
-    expect(asm).toContain("ITERATOR_NEXT_SLOW");
-    expect(asm).not.toMatch(/^\s*\d+: ITERATOR_NEXT(_UNCHECKED)? /m);
+    expect(asm).toContain("ITERATOR_NEXT_FAST_BRANCH");
+    expect(asm).toContain("ITERATOR_NEXT_SLOW_BRANCH");
+    expect(asm).not.toMatch(/^\s*\d+: ITERATOR_NEXT(_UNCHECKED)?_BRANCH /m);
     expect(asm.match(/ITERATOR_IS_FAST/g)).toHaveLength(1);
   });
 
@@ -71,7 +71,7 @@ describe("for-of 快/慢双路径", () => {
       }`,
     );
     expect(asm).toContain("ITERATOR_IS_FAST");
-    expect(asm).toContain("ITERATOR_NEXT_SLOW");
+    expect(asm).toContain("ITERATOR_NEXT_SLOW_BRANCH");
     expectVMMatchesNative(
       `function f(a) {
         const old = Array.prototype[Symbol.iterator];
@@ -196,8 +196,8 @@ describe("for-of 快/慢双路径", () => {
       `async function f(a) { let s = 0; for await (const x of a) s += x; return s; }`,
     );
     expect(asm).not.toContain("ITERATOR_IS_FAST");
-    expect(asm).not.toContain("ITERATOR_NEXT_FAST");
-    expect(asm).not.toContain("ITERATOR_NEXT_SLOW");
+    expect(asm).not.toContain("ITERATOR_NEXT_FAST_BRANCH");
+    expect(asm).not.toContain("ITERATOR_NEXT_SLOW_BRANCH");
   });
 
   it("过大的循环体保守退回单路径，避免产物膨胀", () => {
@@ -205,7 +205,7 @@ describe("for-of 快/慢双路径", () => {
     const asm = asmFor(
       `function f(a) { let s = 0; let t = 0; for (const x of a) { ${body} s += x; } return s; }`,
     );
-    expect(asm).toContain("ITERATOR_NEXT_UNCHECKED");
+    expect(asm).toContain("ITERATOR_NEXT_UNCHECKED_BRANCH");
     expect(asm).not.toContain("ITERATOR_IS_FAST");
   });
 });

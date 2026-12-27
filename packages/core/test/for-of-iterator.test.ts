@@ -5,10 +5,10 @@ import { compile } from "@byteveil/core";
 import { expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `for…of` 专用指令：`ITERATOR_OPEN` + `ITERATOR_NEXT`。
+ * `for…of` 专用指令：`ITERATOR_OPEN` + `ITERATOR_NEXT_*_BRANCH`。
  *
  * 展开形态的循环头是「CALL next + 对象检查（8 条）+ 读 done + 分支 + 读
- * value」，十余条指令；融合后循环头只剩 `ITERATOR_NEXT` 与一次 `branch`。
+ * value」，十余条指令；融合后循环头只剩一条 `ITERATOR_NEXT_*_BRANCH`。
  * 语义必须与展开形态逐项一致：next 只读一次、done 先于 value 求值、
  * done 为真时不读 value、next() 返回非对象抛 TypeError、IteratorClose 时机。
  */
@@ -26,10 +26,10 @@ describe("for-of 专用指令", () => {
     const list = ops(source);
     expect(list).toContain("iterator-open");
     expect(list).toContain("iterator-is-fast");
-    expect(list).toContain("iterator-next-fast");
-    expect(list).toContain("iterator-next-slow");
+    expect(list).toContain("iterator-next-fast-branch");
+    expect(list).toContain("iterator-next-slow-branch");
     expect(list).not.toContain("iterator-step");
-    expect(list).not.toContain("iterator-next");
+    expect(list).not.toContain("iterator-next-branch");
     expectVMMatchesNative(source, "f", [[1, 2, 3, 4]]);
   });
 
@@ -201,6 +201,8 @@ describe("for-of 专用指令", () => {
 
   it("for-await 仍走原先的异步路径", () => {
     const source = `async function f(a) { let s = 0; for await (const x of a) s += x; return s; }`;
-    expect(ops(source)).not.toContain("iterator-next");
+    expect(ops(source)).not.toContain("iterator-next-branch");
+    expect(ops(source)).not.toContain("iterator-next-fast-branch");
+    expect(ops(source)).not.toContain("iterator-next-slow-branch");
   });
 });

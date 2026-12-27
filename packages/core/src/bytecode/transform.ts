@@ -107,8 +107,7 @@ function constantOperandPositions(
         return [1];
       }
       if (
-        (op >= OP.ADD_CONST_ACCUMULATE_LOCAL &&
-          op <= OP.GET_PROPERTY_LOCAL_CONST) ||
+        op === OP.GET_PROPERTY_LOCAL_CONST ||
         (op >= OP.BIT_AND_CONST_ACCUMULATE_LOCAL &&
           op <= OP.SHIFT_RIGHT_UNSIGNED_CONST_ACCUMULATE_LOCAL)
       ) {

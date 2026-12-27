@@ -11,7 +11,6 @@ import { type BasicBlock, type BlockId } from "../nodes.js";
 import { ClassBuilder } from "./classes.js";
 import type { UsingResource } from "./types.js";
 import { isAnonymousFunctionLike } from "./helpers.js";
-import type { BindingId } from "../../analysis/binding.js";
 
 /** 取 switch case 的安全整数字面量（其他形态回退线性比较链）。 */
 function switchIntLiteral(test: Node | undefined): number | undefined {
@@ -28,7 +27,6 @@ function switchIntTable(
     readonly test: Node | undefined;
   }[],
   caseBlocks: readonly BasicBlock[],
-  discriminant: BindingId,
   defaultTarget: BlockId,
 ): { min: number; targets: BlockId[]; defaultTarget: BlockId } | undefined {
   if (testCases.length < 3 || testCases.length > 256) return undefined;
@@ -926,26 +924,32 @@ export abstract class StatementBuilder extends ClassBuilder {
       this.handlerStack.push(closeHandlerBlock.id);
 
       if (!isAwait) {
-        // 迭代器与 next 都在 prologue 求值完毕：一条指令拿到 done 与 value。
-        // 栈序 [value, done]——done 在栈顶，直接作为 branch 的条件；紧接着的块
-        // 消费 value。正常结束的那条边上把 value 弹掉，让 exitBlock 的栈高度与
-        // break 路径一致。
+        // 迭代器与 next 都在 prologue 求值完毕：一条融合指令完成「取下一步 +
+        // 判断结束 + 分支」。迭代未结束时压入 value 并跳到 stepBodyBlock
+        // （消费 value）；结束时压入 undefined 占位并落空，经 stepExitBlock
+        // 弹掉占位后离开循环（两条路径栈深一致）。
         this.emit(
           fast
-            ? { op: "iterator-next-fast", iterator: itTemp }
+            ? {
+                op: "iterator-next-fast-branch",
+                iterator: itTemp,
+                target: stepBodyBlock.id,
+              }
             : versionLoops
               ? {
-                  op: "iterator-next-slow",
+                  op: "iterator-next-slow-branch",
                   iterator: itTemp,
                   next: nextTemp,
+                  target: stepBodyBlock.id,
                 }
-              : { op: "iterator-next", iterator: itTemp, next: nextTemp },
+              : {
+                  op: "iterator-next-branch",
+                  iterator: itTemp,
+                  next: nextTemp,
+                  target: stepBodyBlock.id,
+                },
         );
-        this.terminate({
-          op: "branch",
-          then: stepExitBlock.id,
-          else: stepBodyBlock.id,
-        });
+        this.terminate({ op: "jump", target: stepExitBlock.id });
         this.start(stepExitBlock.id);
         this.emit({ op: "pop" });
         this.terminate({ op: "jump", target: exitBlock.id });
@@ -1163,10 +1167,9 @@ export abstract class StatementBuilder extends ClassBuilder {
       ? (cases.map(asNode).filter(Boolean) as Node[])
       : [];
 
-    // 判别值存入临时槽，供逐个比较。
-    const tmp = this.newTemp();
+    // 判别式求值后结果留在操作数栈顶：「跳转表」形态由 SWITCH_INT_TABLE
+    // 直接消费栈顶值（不落临时槽），「线性比较链」形态才落临时槽供反复读取。
     this.compileExpression(discriminant);
-    this.emit({ op: "store-local", binding: tmp });
 
     // switch 的 CaseBlock 只有一个词法环境（各 case 共享）：判别式在环境外求值，
     // 进入 CaseBlock 后直接声明的 let/const/class 先重置 TDZ；被捕获的绑定换新
@@ -1176,12 +1179,6 @@ export abstract class StatementBuilder extends ClassBuilder {
       return Array.isArray(list) ? list : [];
     });
     const lexical = this.blockLexicalBindings(caseStatements);
-    this.emitFreshBindings(
-      lexical.filter((id) => this.analyzed.bindings.get(id)?.captured),
-    );
-    for (const binding of lexical) {
-      this.emit({ op: "mark-tdz", binding });
-    }
 
     const exitBlock = this.newBlock();
     const caseBlocks = caseList.map(() => this.newBlock());
@@ -1200,9 +1197,21 @@ export abstract class StatementBuilder extends ClassBuilder {
     );
 
     // 连续整数 case 编译为一次范围检查 + 跳转表；其余形态保持逐个比较。
-    const table = switchIntTable(testCases, caseBlocks, tmp, defaultOrExit.id);
+    const table = switchIntTable(testCases, caseBlocks, defaultOrExit.id);
+    const tmp = table === undefined ? this.newTemp() : undefined;
+    if (tmp !== undefined) {
+      this.emit({ op: "store-local", binding: tmp });
+    }
+    // 刷新绑定与 TDZ 标记都不触碰操作数栈，跳转表形态的判别值留在栈顶不受影响。
+    this.emitFreshBindings(
+      lexical.filter((id) => this.analyzed.bindings.get(id)?.captured),
+    );
+    for (const binding of lexical) {
+      this.emit({ op: "mark-tdz", binding });
+    }
+
     if (table !== undefined) {
-      this.emit({ op: "switch-int-table", discriminant: tmp, ...table });
+      this.emit({ op: "switch-int-table", ...table });
       this.terminate({ op: "jump", target: defaultOrExit.id });
     } else {
       let nextCheck: BlockId | null = null;
@@ -1210,7 +1219,7 @@ export abstract class StatementBuilder extends ClassBuilder {
         if (nextCheck !== null) this.start(nextCheck);
         const tc = testCases[i]!;
         const caseIndex = tc.caseIndex;
-        this.emit({ op: "load-local", binding: tmp });
+        this.emit({ op: "load-local", binding: tmp! });
         this.compileExpression(tc.test!);
         this.emit({ op: "binary", operator: "===" });
         const falseTarget =

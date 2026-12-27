@@ -138,7 +138,7 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "cmp-local-const":
       return { defs: [], uses: [instruction.first] };
     case "switch-int-table":
-      return { defs: [], uses: [instruction.discriminant] };
+      return { defs: [], uses: [] };
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
       // first 先自增（读改写），再与 second 比较（只读）。
@@ -147,10 +147,10 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         uses: [instruction.first, instruction.second],
       };
     case "iterator-is-fast":
-    case "iterator-next-fast":
+    case "iterator-next-fast-branch":
       return { defs: [], uses: [instruction.iterator] };
-    case "iterator-next":
-    case "iterator-next-slow":
+    case "iterator-next-branch":
+    case "iterator-next-slow-branch":
       return { defs: [], uses: [instruction.iterator, instruction.next] };
     case "spread-next":
       return {
@@ -361,7 +361,7 @@ function rewriteInstruction(
         first: remap(instruction.first),
       };
     case "switch-int-table":
-      return { ...instruction, discriminant: remap(instruction.discriminant) };
+      return instruction;
     case "accum-local-index-local":
       return {
         ...instruction,
@@ -399,10 +399,10 @@ function rewriteInstruction(
       // 两个操作数都是父函数上值，不涉及本帧槽位。
       return instruction;
     case "iterator-is-fast":
-    case "iterator-next-fast":
+    case "iterator-next-fast-branch":
       return { ...instruction, iterator: remap(instruction.iterator) };
-    case "iterator-next":
-    case "iterator-next-slow":
+    case "iterator-next-branch":
+    case "iterator-next-slow-branch":
       return {
         ...instruction,
         iterator: remap(instruction.iterator),
@@ -473,12 +473,12 @@ export function shareLocalSlots(ir: FunctionIR): FunctionIR {
 }
 
 /**
- * 证明 `iterator-next` 的两个槽可以跳过运行时的 `initialized` 检查。
+ * 证明 `iterator-next-branch` 的两个槽可以跳过运行时的 `initialized` 检查。
  *
  * `for…of` 的迭代器与 `next` 是编译器生成的临时槽：循环前置块一次性赋值，
  * 循环内只读。两条条件联合即可排除 TDZ 与循环内改写：
  * 1. 全函数内该临时绑定恰好只有一个定值（slotAccess 覆盖的写槽指令）；
- * 2. 必达初始化数据流证明到达 `iterator-next` 时该定值已经执行。
+ * 2. 必达初始化数据流证明到达 `iterator-next-branch` 时该定值已经执行。
  * 被闭包捕获或被绑定状态类指令（TDZ / 初始化标记等）触及的槽一律保守排除。
  *
  * 必须在 `shareLocalSlots` 之前运行：槽位复用会把多个互不重叠的临时绑定
@@ -491,7 +491,7 @@ export function proveIteratorNextSlots(
   let hasCandidate = false;
   for (const block of ir.blocks) {
     for (const instruction of block.instructions) {
-      if (instruction.op === "iterator-next" && !instruction.unchecked) {
+      if (instruction.op === "iterator-next-branch" && !instruction.unchecked) {
         hasCandidate = true;
       }
     }
@@ -606,7 +606,7 @@ export function proveIteratorNextSlots(
     let blockChanged = false;
     const instructions = block.instructions.map((instruction) => {
       if (
-        instruction.op === "iterator-next" &&
+        instruction.op === "iterator-next-branch" &&
         !instruction.unchecked &&
         !handlerIds.has(block.id) &&
         safeSlot(instruction.iterator) &&

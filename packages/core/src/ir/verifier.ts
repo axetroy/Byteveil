@@ -105,6 +105,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-prop-local-local-mod":
       return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
     case "switch-int-table":
+      return -1; // 弹出栈顶判别值后按下标跳转
     case "cmp-branch":
     case "cmp-local-prop-const":
     case "cmp-local-const":
@@ -252,10 +253,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出可迭代对象，压入迭代器
     case "iterator-is-fast":
       return 1; // 只读槽位，压入是否为内建数组快速迭代器
-    case "iterator-next":
-    case "iterator-next-fast":
-    case "iterator-next-slow":
-      return 2; // 直接读槽位，压入 done 与 value
+    case "iterator-next-branch":
+    case "iterator-next-fast-branch":
+    case "iterator-next-slow-branch":
+      return 1; // 读槽位/调用 next；压入 value（结束时为 undefined 占位）
     case "spread-next":
       return 1; // 直接读三个槽位，只压入 done（value 已追加进目标数组）
     case "async-from-sync":
@@ -378,17 +379,21 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.second, `块 ${block.id}`);
       }
       if (
-        instruction.op === "iterator-next" ||
-        instruction.op === "iterator-next-slow"
+        instruction.op === "iterator-next-branch" ||
+        instruction.op === "iterator-next-slow-branch"
       ) {
         assertBinding(instruction.iterator, `块 ${block.id}`);
         assertBinding(instruction.next, `块 ${block.id}`);
+        requireBlock(instruction.target, `块 ${block.id} 的迭代器分支`);
       }
       if (
         instruction.op === "iterator-is-fast" ||
-        instruction.op === "iterator-next-fast"
+        instruction.op === "iterator-next-fast-branch"
       ) {
         assertBinding(instruction.iterator, `块 ${block.id}`);
+        if (instruction.op === "iterator-next-fast-branch") {
+          requireBlock(instruction.target, `块 ${block.id} 的迭代器分支`);
+        }
       }
       if (instruction.op === "spread-next") {
         assertBinding(instruction.iterator, `块 ${block.id}`);
@@ -421,7 +426,6 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         requireBlock(instruction.target, `块 ${block.id} 的条件跳转`);
       }
       if (instruction.op === "switch-int-table") {
-        assertBinding(instruction.discriminant, `块 ${block.id}`);
         for (const t of instruction.targets) {
           requireBlock(t, `块 ${block.id} 的跳转表项`);
         }
@@ -498,6 +502,14 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     if (last?.op === "switch-int-table") {
       for (const t of last.targets) propagate(t, depth);
       propagate(last.defaultTarget, depth);
+    }
+    if (
+      last !== undefined &&
+      (last.op === "iterator-next-branch" ||
+        last.op === "iterator-next-fast-branch" ||
+        last.op === "iterator-next-slow-branch")
+    ) {
+      propagate(last.target, depth);
     }
     switch (term.op) {
       case "jump":
@@ -619,15 +631,15 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
-          case "iterator-next":
-          case "iterator-next-slow":
+          case "iterator-next-branch":
+          case "iterator-next-slow-branch":
             // 两个槽位都只读：迭代器与循环前置块缓存下来的 next。
             for (const binding of [ins.iterator, ins.next]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
           case "iterator-is-fast":
-          case "iterator-next-fast":
+          case "iterator-next-fast-branch":
             if (!current.has(ins.iterator))
               issues.push({ block: b.id, binding: ins.iterator });
             break;

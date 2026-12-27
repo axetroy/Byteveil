@@ -5,7 +5,8 @@ import { compile } from "@byteveil/core";
 import { expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `ADD/SUB/MUL/DIV/MOD_ACCUMULATE_LOCAL`：算术赋值的读改写融合。
+ * 算术赋值累加融合（IR `accum-local` → `*LocalToAccAndStore` /
+ * `*ConstToAccAndStore` 超级指令）。
  *
  * 语句位置的 `s += i` 原本是 `add-locals s i; store-local s`（5B + 3B，两次
  * 分发）。优化器把「`*-locals a b` + `store-local a`」融合成一条 5B 指令，

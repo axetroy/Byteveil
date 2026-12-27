@@ -453,11 +453,6 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           if (isTemp(instruction.target)) reads.add(instruction.target);
           break;
-        case "switch-int-table":
-          if (isTemp(instruction.discriminant)) {
-            reads.add(instruction.discriminant);
-          }
-          break;
         case "set-function-name-key":
           if (isTemp(instruction.key)) reads.add(instruction.key);
           break;
@@ -523,11 +518,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.source)) reads.add(instruction.source);
           break;
         case "iterator-is-fast":
-        case "iterator-next-fast":
+        case "iterator-next-fast-branch":
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
           break;
-        case "iterator-next":
-        case "iterator-next-slow":
+        case "iterator-next-branch":
+        case "iterator-next-slow-branch":
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
           if (isTemp(instruction.next)) reads.add(instruction.next);
           break;

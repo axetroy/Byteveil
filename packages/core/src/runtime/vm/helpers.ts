@@ -31,7 +31,7 @@ export const NO_NAME = 4294967295;
  * 内部快速迭代器：标记对象，不被用户代码观察到。
  *
  * `ITERATOR_OPEN` / `GET_ITERATOR` 在内建数组且 Symbol.iterator 未被篡改时压入它，
- * `ITERATOR_NEXT` / `SPREAD_NEXT` 识别后直接按下标取值，跳过 next() 调用与结果对象。
+ * `ITERATOR_NEXT_*_BRANCH` / `SPREAD_NEXT` 识别后直接按下标取值，跳过 next() 调用与结果对象。
  */
 export const FAST_ITER: symbol = Symbol("byteveil.fastIterator");
 export interface FastIter {

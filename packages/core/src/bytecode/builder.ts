@@ -1167,11 +1167,10 @@ export class BytecodeBuilder {
     return this;
   }
   /**
-   * 连续整数 switch 跳转表：槽位读判别值，常量池保存 `"min;t0,t1,...,default"`。
+   * 连续整数 switch 跳转表：弹出栈顶判别值，常量池保存 `"min;t0,t1,...,default"`。
    * 表内为模块绝对偏移，在 build() 解析完所有标签后回填。
    */
   switchIntTable(
-    slot: number,
     min: number,
     targets: readonly number[],
     defaultTarget: number,
@@ -1186,7 +1185,6 @@ export class BytecodeBuilder {
       labels: [...targets.map((id) => `B${id}`), `B${defaultTarget}`],
     });
     this.emit(OP.SWITCH_INT_TABLE);
-    this.emitOperand(slot);
     this.emitOperand(constIndex);
     return this;
   }
@@ -1460,12 +1458,37 @@ export class BytecodeBuilder {
     this.emit(OP.ITERATOR_OPEN);
     return this;
   }
-  /** for-of 专用的 IteratorStep + IteratorValue：压入 done 与 value。 */
-  iteratorNext(iterator: number, next: number, unchecked = false): this {
-    this.emit(unchecked ? OP.ITERATOR_NEXT_UNCHECKED : OP.ITERATOR_NEXT);
-    this.emitOperand(iterator);
-    this.emitOperand(next);
+  /**
+   * for-of 迭代步 + 分支融合：写操作数后跟绝对跳转目标。
+   * `stack` 为操作数槽位列表（1 个或 2 个）；未结束时压入 value 并跳到
+   * `label`，结束时压入 undefined 占位并落空。
+   */
+  private iteratorNextBranchOp(
+    op: Opcode,
+    operands: readonly number[],
+    label: string,
+  ): this {
+    this.emit(op);
+    for (const operand of operands) {
+      this.emitOperand(operand);
+    }
+    const fn = this.fn();
+    fn.fixups.push({ pos: fn.code.length, label });
+    this.emitTarget(0); // 先占位，build() 时回填绝对偏移
     return this;
+  }
+  /** for-of 迭代步 + 分支：两槽（迭代器与缓存的 next），未结束时跳到循环体。 */
+  iteratorNextBranch(
+    iterator: number,
+    next: number,
+    target: string,
+    unchecked = false,
+  ): this {
+    return this.iteratorNextBranchOp(
+      unchecked ? OP.ITERATOR_NEXT_UNCHECKED_BRANCH : OP.ITERATOR_NEXT_BRANCH,
+      [iterator, next],
+      target,
+    );
   }
   /** 循环入口一次性判定迭代器是否为内建数组快速迭代器，压入布尔值。 */
   iteratorIsFast(iterator: number): this {
@@ -1473,18 +1496,21 @@ export class BytecodeBuilder {
     this.emitOperand(iterator);
     return this;
   }
-  /** for-of 快路径专用迭代步：只读迭代器槽。 */
-  iteratorNextFast(iterator: number): this {
-    this.emit(OP.ITERATOR_NEXT_FAST);
-    this.emitOperand(iterator);
-    return this;
+  /** for-of 快路径融合迭代步 + 分支：只读迭代器槽，未结束时跳到循环体。 */
+  iteratorNextFastBranch(iterator: number, target: string): this {
+    return this.iteratorNextBranchOp(
+      OP.ITERATOR_NEXT_FAST_BRANCH,
+      [iterator],
+      target,
+    );
   }
-  /** for-of 慢路径专用迭代步：只读迭代器与缓存的 next。 */
-  iteratorNextSlow(iterator: number, next: number): this {
-    this.emit(OP.ITERATOR_NEXT_SLOW);
-    this.emitOperand(iterator);
-    this.emitOperand(next);
-    return this;
+  /** for-of 慢路径融合迭代步 + 分支：读迭代器与缓存的 next，未结束时跳到循环体。 */
+  iteratorNextSlowBranch(iterator: number, next: number, target: string): this {
+    return this.iteratorNextBranchOp(
+      OP.ITERATOR_NEXT_SLOW_BRANCH,
+      [iterator, next],
+      target,
+    );
   }
   asyncFromSync(): this {
     this.emit(OP.ASYNC_FROM_SYNC);

@@ -22,6 +22,7 @@ import {
   LAYOUT_SLOT2_CONST_TARGET,
   LAYOUT_SLOT2_TARGET,
   LAYOUT_SLOT_CONST_TARGET,
+  LAYOUT_SLOT_TARGET,
   LAYOUT_TARGET,
   isShortTarget,
   layoutSize,
@@ -136,6 +137,7 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     }
     if (
       oldLayout === LAYOUT_TARGET ||
+      oldLayout === LAYOUT_SLOT_TARGET ||
       oldLayout === LAYOUT_SLOT2_TARGET ||
       oldLayout === LAYOUT_SLOT_CONST_TARGET ||
       oldLayout === LAYOUT_SLOT2_CONST_TARGET
@@ -153,9 +155,9 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
       continue;
     }
     const n = operandCount(oldLayout);
-    // SWITCH_INT_TABLE（348，LAYOUT_SLOT_CONST）：常量池内的绝对跳转表也要重映射。
+    // SWITCH_INT_TABLE（348，LAYOUT_CONST）：常量池内的绝对跳转表也要重映射。
     if (readU16(code, oldStart) === 348) {
-      switchTableIndices.push(code[oldCursor + 1]!);
+      switchTableIndices.push(code[oldCursor]!);
     }
     for (let i = 0; i < n; i++) {
       writeU16(out, cursor, code[oldCursor]!);

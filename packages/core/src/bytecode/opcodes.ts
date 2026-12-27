@@ -50,6 +50,8 @@ export const LAYOUT_SLOT2_CONST = 15;
 export const LAYOUT_SLOT_CONST_TARGET = 16;
 /** 一个 u16 槽位 + 一个 u16 常量池下标 + i8 相对跳转。 */
 export const LAYOUT_SLOT_CONST_TARGET_I8 = 17;
+/** 一个 u16 槽位 + 绝对跳转目标。 */
+export const LAYOUT_SLOT_TARGET = 18;
 /** 空闲编号（编号空间里未使用的槽，`isOpcode` 判否）。 */
 export const LAYOUT_INVALID = 0xffff;
 
@@ -186,7 +188,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 123 ITERATOR_CLOSE_THROW           */ LAYOUT_NONE,
   /* 124 ASYNC_FROM_SYNC                */ LAYOUT_NONE,
   /* 125 ITERATOR_OPEN                  */ LAYOUT_NONE,
-  /* 126 ITERATOR_NEXT                  */ LAYOUT_SLOT2,
+  /* 126 (removed: ITERATOR_NEXT)      */ LAYOUT_INVALID,
   /* 127 AWAIT                          */ LAYOUT_NONE,
   /* 128 YIELD                          */ LAYOUT_NONE,
   /* 129 YIELD_DELEGATE                 */ LAYOUT_NONE,
@@ -217,16 +219,16 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 154 CMP_LOOSE_NOT_EQUAL_LOCALS     */ LAYOUT_SLOT2_TARGET,
   /* 155 DIV_LOCALS                     */ LAYOUT_SLOT2,
   /* 156 MOD_LOCALS                     */ LAYOUT_SLOT2,
-  /* 157 ADD_ACCUMULATE_LOCAL           */ LAYOUT_SLOT2,
-  /* 158 SUB_ACCUMULATE_LOCAL           */ LAYOUT_SLOT2,
-  /* 159 MUL_ACCUMULATE_LOCAL           */ LAYOUT_SLOT2,
-  /* 160 DIV_ACCUMULATE_LOCAL           */ LAYOUT_SLOT2,
-  /* 161 MOD_ACCUMULATE_LOCAL           */ LAYOUT_SLOT2,
-  /* 162 ADD_CONST_ACCUMULATE_LOCAL     */ LAYOUT_SLOT2,
-  /* 163 SUB_CONST_ACCUMULATE_LOCAL     */ LAYOUT_SLOT2,
-  /* 164 MUL_CONST_ACCUMULATE_LOCAL     */ LAYOUT_SLOT2,
-  /* 165 DIV_CONST_ACCUMULATE_LOCAL     */ LAYOUT_SLOT2,
-  /* 166 MOD_CONST_ACCUMULATE_LOCAL     */ LAYOUT_SLOT2,
+  /* 157 (removed: ADD_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 158 (removed: SUB_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 159 (removed: MUL_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 160 (removed: DIV_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 161 (removed: MOD_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 162 (removed: ADD_CONST_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 163 (removed: SUB_CONST_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 164 (removed: MUL_CONST_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 165 (removed: DIV_CONST_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
+  /* 166 (removed: MOD_CONST_ACCUMULATE_LOCAL) */ LAYOUT_INVALID,
   /* 167 GET_PROPERTY_LOCAL_CONST       */ LAYOUT_SLOT2,
   /* 168 ADD_ACCUMULATE_LOCAL_INDEX     */ LAYOUT_SLOT3,
   /* 169 SUB_ACCUMULATE_LOCAL_INDEX     */ LAYOUT_SLOT3,
@@ -409,20 +411,27 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 338 DEFINE_CLASS_CONSTRUCTOR */ LAYOUT_NONE,
   /* 339 MAKE_CLASS_NO_BRAND */ LAYOUT_CTOR,
   /* 340 MAKE_DERIVED_CLASS_NO_BRAND */ LAYOUT_CTOR,
-  /* 341 ITERATOR_NEXT_UNCHECKED */ LAYOUT_SLOT2,
+  /* 341 (removed: ITERATOR_NEXT_UNCHECKED) */ LAYOUT_INVALID,
   /* 342 ITERATOR_IS_FAST */ LAYOUT_SLOT,
-  /* 343 ITERATOR_NEXT_FAST */ LAYOUT_SLOT,
-  /* 344 ITERATOR_NEXT_SLOW */ LAYOUT_SLOT2,
+  /* 343 (removed: ITERATOR_NEXT_FAST)        */ LAYOUT_INVALID,
+  /* 344 (removed: ITERATOR_NEXT_SLOW)        */ LAYOUT_INVALID,
   /* 345 PLAIN_INCREMENT_LOCAL */ LAYOUT_SLOT,
   /* 346 PLAIN_DECREMENT_LOCAL */ LAYOUT_SLOT,
   /* 347 SPREAD_ARRAY_LITERAL */ LAYOUT_ARGC,
-  /* 348 SWITCH_INT_TABLE */ LAYOUT_SLOT_CONST,
+  /* 348 SWITCH_INT_TABLE */ LAYOUT_CONST,
   /* 349 LOAD_ENTRY_FUNC */ LAYOUT_NONE,
   /* 350 RESOLVE_ARRAY_SPREAD */ LAYOUT_ARGC,
   /* 351 LOAD_WELL_KNOWN_SYMBOL */ LAYOUT_NAME,
   /* 352 IS_INTRINSIC_SYMBOL_DISPOSE */ LAYOUT_NONE,
   /* 353 CACHE_BIGINT_CALL */ LAYOUT_SLOT2,
   /* 354 CALL_SELF */ LAYOUT_ARGC,
+  // ── for-of 迭代步 + 分支融合（取代 ITERATOR_NEXT / _UNCHECKED / _FAST / _SLOW） ──
+  // 语义 = 原迭代步压入 value 并按 done 结果跳转：迭代未结束时跳到目标（循环体），
+  // 结束时落空继续执行（done 路径）。目标为模块绝对偏移。
+  /* 355 ITERATOR_NEXT_BRANCH */ LAYOUT_SLOT2_TARGET,
+  /* 356 ITERATOR_NEXT_UNCHECKED_BRANCH */ LAYOUT_SLOT2_TARGET,
+  /* 357 ITERATOR_NEXT_FAST_BRANCH */ LAYOUT_SLOT_TARGET,
+  /* 358 ITERATOR_NEXT_SLOW_BRANCH */ LAYOUT_SLOT2_TARGET,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */
@@ -483,6 +492,8 @@ export function layoutSize(
       return opcodeBytes + 3 * operandWidth;
     case LAYOUT_SLOT3:
       return opcodeBytes + 3 * operandWidth;
+    case LAYOUT_SLOT_TARGET:
+      return opcodeBytes + operandWidth + targetWidth;
     case LAYOUT_SLOT2_TARGET:
       return opcodeBytes + 2 * operandWidth + targetWidth;
     case LAYOUT_SLOT2_TARGET_I8:
@@ -511,6 +522,8 @@ export function targetOffset(layout: number, operandWidth: number): number {
     case LAYOUT_TARGET:
     case LAYOUT_TARGET_I8:
       return 1;
+    case LAYOUT_SLOT_TARGET:
+      return 1 + operandWidth;
     case LAYOUT_SLOT2_TARGET:
     case LAYOUT_SLOT2_TARGET_I8:
     case LAYOUT_SLOT_CONST_TARGET:
@@ -541,6 +554,7 @@ export function operandCount(layout: number): number {
     case LAYOUT_CONST:
     case LAYOUT_NAME:
     case LAYOUT_ARGC:
+    case LAYOUT_SLOT_TARGET:
       return 1;
     case LAYOUT_SLOT2:
     case LAYOUT_SLOT2_TARGET:

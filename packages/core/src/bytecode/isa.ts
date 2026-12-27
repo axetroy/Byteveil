@@ -39,6 +39,7 @@ import {
   LAYOUT_SLOT2_TARGET,
   LAYOUT_SLOT2_TARGET_I8,
   LAYOUT_SLOT3,
+  LAYOUT_SLOT_TARGET,
   LAYOUT_TARGET,
   LAYOUT_TARGET_I8,
   OPCODE_COUNT,
@@ -338,17 +339,10 @@ export const OP = {
    *
    * 完整实现 GetIterator 的三个抛错点（方法缺失 / 不可调用 / 返回值非对象），
    * 与 `GET_ITERATOR` 的差别就在这份完整性；内建数组且 `Symbol.iterator` 未被
-   * 篡改时压入内部快速迭代器，后续 `ITERATOR_NEXT` 直接按下标取值。
+   * 篡改时压入内部快速迭代器，后续 `ITERATOR_NEXT_*_BRANCH` 直接按下标取值。
    */
   ITERATOR_OPEN: 125,
-  /**
-   * `for…of` 专用的 IteratorStep + IteratorValue：`[op][iterator][next]`。
-   *
-   * 直接读两个槽位（循环前置块缓存的迭代器与 next），按「先 value、后 done」
-   * 压入两个值（done 在栈顶，供 branch 直接消费）。展开形态是 CALL + 对象检查 + done 读取 + 分支 + value 读取
-   * 共十余条指令，融合后一条。done 为真时不读 `value`，与规范的求值顺序一致。
-   */
-  ITERATOR_NEXT: 126,
+  // ITERATOR_NEXT: 126 (removed) —— 与紧随的 branch 合并为 ITERATOR_NEXT_BRANCH (355)
 
   // ── 生成器与 async ──
   /** await：挂起当前帧，Promise 兑现后带结果恢复。 */
@@ -420,34 +414,20 @@ export const OP = {
   DIV_LOCALS: 155,
   /** 读取两个局部槽并取模压栈：栈 [] → [a % b]。 */
   MOD_LOCALS: 156,
-  /**
-   * 累加：`[op][first][second]`，把 `first = first op second` 合成一条指令。
-   *
-   * 由 `*-locals first second; store-local first` 融合而来（`s += i` 的形态）。
-   * 展开形态是 8 字节（ADD_LOCALS 5B + STORE_LOCAL 3B）两次分发，融合后 5B。
-   *
-   * 运行时顺序：读 first / second（TDZ 检查）→ 计算（可能调用用户 valueOf）
-   * → 检查 first 的 constant / fnNameBinding / tdz → 写回。顺序换了会改变
-   * 抛错时机，例如 const 赋值必须在 valueOf 之后抛 TypeError。
-   */
-  ADD_ACCUMULATE_LOCAL: 157,
-  SUB_ACCUMULATE_LOCAL: 158,
-  MUL_ACCUMULATE_LOCAL: 159,
-  DIV_ACCUMULATE_LOCAL: 160,
-  MOD_ACCUMULATE_LOCAL: 161,
-  /**
-   * 常量累加：`[op][slot][constIndex]`，把
-   * `load-local slot; <op>_CONST constIndex; store-local slot` 合成一条。
-   *
-   * 操作数布局与 `*_ACCUMULATE_LOCAL` 相同（两个 u16），运行时顺序也一致：
-   * 读槽（TDZ）→ `slot op constant`（可能触发用户 valueOf）→ constant /
-   * fnNameBinding / tdz 检查 → 写回。
-   */
-  ADD_CONST_ACCUMULATE_LOCAL: 162,
-  SUB_CONST_ACCUMULATE_LOCAL: 163,
-  MUL_CONST_ACCUMULATE_LOCAL: 164,
-  DIV_CONST_ACCUMULATE_LOCAL: 165,
-  MOD_CONST_ACCUMULATE_LOCAL: 166,
+  // ── 算术累加指令 —— 已移除 ──
+  // 算术复合赋值（`s += i` 等）已改用 *LocalToAccAndStore / *ConstToAccAndStore
+  // 超级指令；位运算复合赋值仍走下方的 BIT_*_ACCUMULATE_LOCAL 族。保留编号
+  // 空间不重排，避免牵连后续 opcode 编号。
+  // ADD_ACCUMULATE_LOCAL: 157 (removed)
+  // SUB_ACCUMULATE_LOCAL: 158 (removed)
+  // MUL_ACCUMULATE_LOCAL: 159 (removed)
+  // DIV_ACCUMULATE_LOCAL: 160 (removed)
+  // MOD_ACCUMULATE_LOCAL: 161 (removed)
+  // ADD_CONST_ACCUMULATE_LOCAL: 162 (removed)
+  // SUB_CONST_ACCUMULATE_LOCAL: 163 (removed)
+  // MUL_CONST_ACCUMULATE_LOCAL: 164 (removed)
+  // DIV_CONST_ACCUMULATE_LOCAL: 165 (removed)
+  // MOD_CONST_ACCUMULATE_LOCAL: 166 (removed)
   /**
    * 从局部槽位读常量键属性：`[op][slot][constIndex]`，压入属性值。
    *
@@ -1023,25 +1003,41 @@ export const OP = {
   /** 与 MAKE_DERIVED_CLASS 同形，但跳过品牌安装与私有名作用域登记。 */
   MAKE_DERIVED_CLASS_NO_BRAND: 340,
   /**
-   * 与 ITERATOR_NEXT 同形，但编译期已证明迭代器与 next 两个临时槽在循环前
-   * 初始化且循环内不再改写，运行时直接读 `cell.value`，跳过 TDZ 检查。
-   */
-  ITERATOR_NEXT_UNCHECKED: 341,
-  /**
    * `for-of` 循环入口的一次性快/慢分支判据：读迭代器槽，压入是否为内建数组
    * 快速迭代器；循环体据此进入专用路径，不再每轮判 `isFastIterator`。
    */
   ITERATOR_IS_FAST: 342,
+  // ITERATOR_NEXT_UNCHECKED: 341 (removed) —— 合并为 ITERATOR_NEXT_UNCHECKED_BRANCH (356)
+  // ITERATOR_NEXT_FAST: 343 (removed) —— 合并为 ITERATOR_NEXT_FAST_BRANCH (357)
+  // ITERATOR_NEXT_SLOW: 344 (removed) —— 合并为 ITERATOR_NEXT_SLOW_BRANCH (358)
   /**
-   * `for-of` 快路径专用迭代步：只读迭代器槽，直接按下标取值并压入 [value, done]。
+   * `for…of` 迭代步 + 循环退出分支融合：`[op][iterator][next][target]`。
+   *
+   * 由 `ITERATOR_NEXT` + `JUMP_IF_FALSE`（比较 done 后跳到循环体）融合而来，
+   * 一次分发完成「取下一步 + 判断结束 + 跳转」。语义对照展开形态：
+   * - 迭代未结束：压入 value，跳到 target（循环体入口，消费 value）；
+   * - 迭代结束：压入 undefined，落空继续（done 路径弹出 value 后离开循环）。
+   * 结束路径多出的占位值保持两条路径栈深一致，与原 `iterator-next; branch`
+   * 的净栈效应相同。done 为真时不读 `value`，next 只读一次，求值顺序不变。
+   */
+  ITERATOR_NEXT_BRANCH: 355,
+  /**
+   * 与 ITERATOR_NEXT_BRANCH 同形，但编译期已证明迭代器与 next 两个临时槽在
+   * 循环前初始化且循环内不再改写，运行时直接读 `cell.value`，跳过 TDZ 检查。
+   */
+  ITERATOR_NEXT_UNCHECKED_BRANCH: 356,
+  /**
+   * `for-of` 快路径迭代步 + 分支：`[op][iterator][target]`。
+   * 只读迭代器槽，直接按下标取值；未结束时压入 value 并跳到 target。
    * 仅在 ITERATOR_IS_FAST 为真时发射，且槽位已由编译期证明初始化。
    */
-  ITERATOR_NEXT_FAST: 343,
+  ITERATOR_NEXT_FAST_BRANCH: 357,
   /**
-   * `for-of` 慢路径专用迭代步：直接调用缓存的 next 并压入 [value, done]。
-   * 仅在 ITERATOR_IS_FAST 为假时发射，省去每轮 `isFastIterator` 检查。
+   * `for-of` 慢路径迭代步 + 分支：`[op][iterator][next][target]`。
+   * 直接调用缓存的 next；未结束时压入 value 并跳到 target，省去每轮
+   * `isFastIterator` 检查。仅在 ITERATOR_IS_FAST 为假时发射。
    */
-  ITERATOR_NEXT_SLOW: 344,
+  ITERATOR_NEXT_SLOW_BRANCH: 358,
   /** 平坦帧无保护自增：裸值数组直接 toNumeric + 1 写回。 */
   PLAIN_INCREMENT_LOCAL: 345,
   /** 平坦帧无保护自减：裸值数组直接 toNumeric - 1 写回。 */
@@ -1052,7 +1048,7 @@ export const OP = {
    */
   SPREAD_ARRAY_LITERAL: 347,
   /**
-   * 连续整数 case 的 switch 跳转表：槽位读判别值，常量池索引指向
+   * 连续整数 case 的 switch 跳转表：弹出栈顶判别值，常量池索引指向
    * `"min;target0,target1,...,default"` 的绝对跳转目标表。
    */
   SWITCH_INT_TABLE: 348,
@@ -1137,6 +1133,8 @@ export function layoutLabel(layout: number): string {
       return "slot,const,target";
     case LAYOUT_SLOT_CONST_TARGET_I8:
       return "slot,const,target:i8";
+    case LAYOUT_SLOT_TARGET:
+      return "slot,target";
     case LAYOUT_SLOT_CONST:
       return "slot,const";
     case LAYOUT_SLOT2_CONST:

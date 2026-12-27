@@ -1961,6 +1961,12 @@ function remapInstructionTargets(
       const target = map.get(instruction.target);
       return target === undefined ? instruction : { ...instruction, target };
     }
+    case "iterator-next-branch":
+    case "iterator-next-fast-branch":
+    case "iterator-next-slow-branch": {
+      const target = map.get(instruction.target);
+      return target === undefined ? instruction : { ...instruction, target };
+    }
     case "switch-int-table": {
       const targets = instruction.targets.map((t) => map.get(t) ?? t);
       const defaultTarget =

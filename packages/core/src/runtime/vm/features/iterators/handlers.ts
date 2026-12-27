@@ -168,22 +168,24 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     stPush(frame, iterator);
   },
-  // ITERATOR_NEXT：for-of 的 IteratorStep + IteratorValue。
-  // 读两个槽位（迭代器与只读一次的 next），压入 value 与 done；done 为真时
-  // 不读 value，与规范的求值顺序一致（多读一次 value 会触发额外的 getter）。
-  // 栈序为 [..., value, done]：done 在栈顶，直接作为 branch 的条件。
-  126: (ctx) => {
-    const { frame, reader } = ctx;
+  // ITERATOR_NEXT_BRANCH：for-of 的 IteratorStep + IteratorValue + 分支融合。
+  // 读两个槽位（迭代器与只读一次的 next），读绝对跳转目标；迭代未结束时压入
+  // value 并跳到循环体入口，结束时压入 undefined 占位并落空（消费占位后退出）。
+  // done 为真时不读 value，与规范的求值顺序一致（多读一次 value 会触发额外
+  // getter）。两槽读的是 cell.value，未初始化时抛 TDZ 错。
+  355: (ctx) => {
+    const { frame, reader, module } = ctx;
     const iterator = readCellValue(frame, reader.readOperand());
     const next = readCellValue(frame, reader.readOperand());
+    const target =
+      module.targetWidth === 2 ? reader.readU16() : reader.readU32();
     if (isFastIterator(iterator)) {
       const idx = iterator.idx++;
       if (idx < iterator.arr.length) {
         stPush(frame, iterator.arr[idx]);
-        stPush(frame, false);
+        reader.pos = target;
       } else {
         stPush(frame, undefined);
-        stPush(frame, true);
       }
       return;
     }
@@ -196,27 +198,27 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     if (Reflect.get(result, "done")) {
       stPush(frame, undefined);
-      stPush(frame, true);
       return;
     }
     stPush(frame, Reflect.get(result, "value"));
-    stPush(frame, false);
+    reader.pos = target;
   },
-  // ITERATOR_NEXT_UNCHECKED：与 126 同形，但编译期已证明两槽在循环前初始化
-  // 且循环内不再改写，直接读 cell.value 跳过每轮两次 initialized 检查。
+  // ITERATOR_NEXT_UNCHECKED_BRANCH：与 355 同形，但编译期已证明两槽在循环前
+  // 初始化且循环内不再改写，直接读 cell.value 跳过每轮两次 initialized 检查。
   // 内建数组快速路径根本用不到 next，只读其操作数下标、不访问环境槽。
-  341: (ctx) => {
-    const { frame, reader } = ctx;
+  356: (ctx) => {
+    const { frame, reader, module } = ctx;
     const iterator = frame.environment[reader.readOperand()]!.value;
     const nextSlot = reader.readOperand();
+    const target =
+      module.targetWidth === 2 ? reader.readU16() : reader.readU32();
     if (isFastIterator(iterator)) {
       const idx = iterator.idx++;
       if (idx < iterator.arr.length) {
         stPush(frame, iterator.arr[idx]);
-        stPush(frame, false);
+        reader.pos = target;
       } else {
         stPush(frame, undefined);
-        stPush(frame, true);
       }
       return;
     }
@@ -230,11 +232,10 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     if (Reflect.get(result, "done")) {
       stPush(frame, undefined);
-      stPush(frame, true);
       return;
     }
     stPush(frame, Reflect.get(result, "value"));
-    stPush(frame, false);
+    reader.pos = target;
   },
   // ITERATOR_IS_FAST：循环入口一次性判定，压入是否为内建数组快速迭代器。
   342: (ctx) => {
@@ -242,24 +243,29 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     const iterator = frame.environment[reader.readOperand()]!.value;
     stPush(frame, isFastIterator(iterator));
   },
-  // ITERATOR_NEXT_FAST：快路径专用迭代步，直接按下标取值，不读 next、不判类型。
-  343: (ctx) => {
-    const { frame, reader } = ctx;
+  // ITERATOR_NEXT_FAST_BRANCH：快路径融合迭代步 + 分支，直接按下标取值，
+  // 不读 next、不判类型；未结束时压入 value 并跳到循环体，结束压入占位落空。
+  357: (ctx) => {
+    const { frame, reader, module } = ctx;
     const iterator = frame.environment[reader.readOperand()]!.value as FastIter;
+    const target =
+      module.targetWidth === 2 ? reader.readU16() : reader.readU32();
     const idx = iterator.idx++;
     if (idx < iterator.arr.length) {
       stPush(frame, iterator.arr[idx]);
-      stPush(frame, false);
+      reader.pos = target;
     } else {
       stPush(frame, undefined);
-      stPush(frame, true);
     }
   },
-  // ITERATOR_NEXT_SLOW：慢路径专用迭代步，直接调用缓存的 next，不判类型。
-  344: (ctx) => {
-    const { frame, reader } = ctx;
+  // ITERATOR_NEXT_SLOW_BRANCH：慢路径融合迭代步 + 分支，直接调用缓存的 next，
+  // 不判类型；未结束时压入 value 并跳到循环体，结束压入占位落空。
+  358: (ctx) => {
+    const { frame, reader, module } = ctx;
     const iterator = frame.environment[reader.readOperand()]!.value;
     const next: Value = frame.environment[reader.readOperand()]!.value;
+    const target =
+      module.targetWidth === 2 ? reader.readU16() : reader.readU32();
     const result = Reflect.apply(next, iterator, []);
     if (
       result === null ||
@@ -269,10 +275,9 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     if (Reflect.get(result, "done")) {
       stPush(frame, undefined);
-      stPush(frame, true);
       return;
     }
     stPush(frame, Reflect.get(result, "value"));
-    stPush(frame, false);
+    reader.pos = target;
   },
 };

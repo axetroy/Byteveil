@@ -13,10 +13,10 @@ import { proveIteratorNextSlots } from "../src/ir/slots.js";
 import { expectVMMatchesNative } from "./helpers.js";
 
 /**
- * `ITERATOR_NEXT` 的两槽 TDZ 检查消除。
+ * `ITERATOR_NEXT_BRANCH` 的两槽 TDZ 检查消除。
  *
  * 编译器生成的迭代器 / next 槽在循环前置块一次性赋值、循环内只读；
- * 静态证明成立后发射 `ITERATOR_NEXT_UNCHECKED`，运行时直接读 cell.value。
+ * 静态证明成立后发射 `ITERATOR_NEXT_UNCHECKED_BRANCH`，运行时直接读 cell.value。
  * 这里同时锁定「能Prove时必须发射」与「证明不成立时必须保守」两侧。
  */
 
@@ -47,12 +47,13 @@ function hasUnchecked(ir: FunctionIR): boolean {
   return ir.blocks.some((block) =>
     block.instructions.some(
       (instruction) =>
-        instruction.op === "iterator-next" && instruction.unchecked === true,
+        instruction.op === "iterator-next-branch" &&
+        instruction.unchecked === true,
     ),
   );
 }
 
-describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
+describe("ITERATOR_NEXT_BRANCH 两槽 TDZ 检查消除", () => {
   it("for-of 的编译器临时槽发射免 TDZ 的快/慢专用指令", () => {
     const source = `function f(arr) { let s = 0; for (const x of arr) s += x; return s; }`;
     const { ir, module } = compile(source, {
@@ -61,12 +62,14 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
     });
     const asm = disassemble(module);
     expect(asm).toContain("ITERATOR_IS_FAST");
-    expect(asm).toContain("ITERATOR_NEXT_FAST");
-    expect(asm).toContain("ITERATOR_NEXT_SLOW");
-    expect(asm).not.toMatch(/^\s*\d+: ITERATOR_NEXT(_UNCHECKED)? \d+ \d+$/m);
+    expect(asm).toContain("ITERATOR_NEXT_FAST_BRANCH");
+    expect(asm).toContain("ITERATOR_NEXT_SLOW_BRANCH");
+    expect(asm).not.toMatch(
+      /^\s*\d+: ITERATOR_NEXT(_UNCHECKED)?_BRANCH \d+ \d+ \d+$/m,
+    );
     expect(
       ir.blocks.some((b) =>
-        b.instructions.some((i) => i.op === "iterator-next"),
+        b.instructions.some((i) => i.op === "iterator-next-branch"),
       ),
     ).toBe(false);
   });
@@ -123,7 +126,9 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
       },
       {
         id: 1,
-        instructions: [{ op: "iterator-next", iterator: T1, next: T2 }],
+        instructions: [
+          { op: "iterator-next-branch", iterator: T1, next: T2, target: 1 },
+        ],
         terminator: { op: "jump", target: 1 },
       },
     ]);
@@ -140,7 +145,7 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
       {
         id: 1,
         instructions: [
-          { op: "iterator-next", iterator: T1, next: T2 },
+          { op: "iterator-next-branch", iterator: T1, next: T2, target: 1 },
           store(T2),
         ],
         terminator: { op: "jump", target: 1 },
@@ -163,7 +168,9 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
       },
       {
         id: 2,
-        instructions: [{ op: "iterator-next", iterator: T1, next: T2 }],
+        instructions: [
+          { op: "iterator-next-branch", iterator: T1, next: T2, target: 1 },
+        ],
         terminator: { op: "jump", target: 2 },
       },
     ]);
@@ -176,7 +183,7 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
       {
         id: 0,
         instructions: [
-          { op: "iterator-next", iterator: T1, next: T2 },
+          { op: "iterator-next-branch", iterator: T1, next: T2, target: 1 },
           store(T1),
           store(T2),
         ],
@@ -195,7 +202,9 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
       },
       {
         id: 1,
-        instructions: [{ op: "iterator-next", iterator: T1, next: T2 }],
+        instructions: [
+          { op: "iterator-next-branch", iterator: T1, next: T2, target: 1 },
+        ],
         terminator: { op: "jump", target: 1 },
       },
     ];
@@ -213,7 +222,9 @@ describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
       userBlocks[0]!,
       {
         id: 1,
-        instructions: [{ op: "iterator-next", iterator: T1, next: 5 }],
+        instructions: [
+          { op: "iterator-next-branch", iterator: T1, next: 5, target: 1 },
+        ],
         terminator: { op: "jump", target: 1 },
       },
     ]);

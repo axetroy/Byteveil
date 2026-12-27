@@ -687,48 +687,54 @@ export type IRInstruction =
    */
   | { readonly op: "iterator-is-fast"; readonly iterator: BindingId }
   /**
-   * `for…of` 快路径专用IteratorStep + IteratorValue：仅读迭代器槽，按下标
-   * 取值并压入「先 value、后 done」两个值（done 在栈顶）。
+   * `for…of` 快路径迭代步 + 分支融合：仅读迭代器槽，按下标取值；迭代未结束
+   * 时压入 value 并跳到 `target`（循环体入口），结束压入 undefined 并落空继续。
    *
    * 只在 `iterator-is-fast` 为真时进入，且两槽由循环前置块定值、循环内不改写，
    * 因此无需 TDZ 检查与 `next` 槽。
    */
-  | { readonly op: "iterator-next-fast"; readonly iterator: BindingId }
+  | {
+      readonly op: "iterator-next-fast-branch";
+      readonly iterator: BindingId;
+      readonly target: BlockId;
+    }
   /**
-   * `for…of` 慢路径专用IteratorStep + IteratorValue：直接读迭代器与缓存的
-   * `next`，压入「先 value、后 done」两个值。
+   * `for…of` 慢路径迭代步 + 分支融合：直接读迭代器与缓存的 `next`；迭代
+   * 未结束时压入 value 并跳到 `target`，结束压入 undefined 并落空继续。
    *
    * 只在 `iterator-is-fast` 为假时进入，因此不再判 `isFastIterator`；两槽
    * 同样由循环前置块定值、循环内不改写，无需 TDZ 检查。
    */
   | {
-      readonly op: "iterator-next-slow";
+      readonly op: "iterator-next-slow-branch";
       readonly iterator: BindingId;
       readonly next: BindingId;
+      readonly target: BlockId;
     }
   /**
-   * `for…of` 专用的 IteratorStep + IteratorValue：直接读两个槽位的迭代器与
-   * `next`，压入「先 value、后 done」两个值（done 在栈顶）。
+   * `for…of` 专用迭代步 + 分支融合：读两个槽位的迭代器与 `next`；迭代未结束
+   * 时压入 value 并跳到 `target`（循环体入口），结束压入 undefined 并落空继续。
    *
    * done 由 Get(result, "done") 转布尔得到；done 为真时不读 `value`（与规范
    * 一致，避免触发多余的 value getter）。`next` 由循环前置块只读一次后传入，
    * 保证每轮迭代不会重新触发 next getter。
    */
   | {
-      readonly op: "iterator-next";
+      readonly op: "iterator-next-branch";
       readonly iterator: BindingId;
       readonly next: BindingId;
+      readonly target: BlockId;
       /** 编译期已证明两槽在循环前已初始化且循环内不改写，运行时跳过 TDZ 检查。 */
       readonly unchecked?: boolean;
     }
   /**
    * 连续整数 case 的 `switch` 跳转表：编译期已证明所有 case 是唯一且连续的
    * 安全整数，运行时只需一次整数范围检查即可按下标跳转，未命中落到 default。
-   * 作为块内最后一条指令携带出边（与 `cmp-branch` 同构）。
+   * 判别值取自操作数栈顶（不占临时槽）；作为块内最后一条指令携带出边
+   * （与 `cmp-branch` 同构）。
    */
   | {
       readonly op: "switch-int-table";
-      readonly discriminant: BindingId;
       readonly min: number;
       readonly targets: readonly BlockId[];
       readonly defaultTarget: BlockId;

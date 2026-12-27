@@ -8,7 +8,6 @@
 
 import type { BindingId } from "../analysis/binding.js";
 import type {
-  AccumOperator,
   ArithAccumOperator,
   BinaryOperator,
   BlockId,
@@ -135,15 +134,10 @@ const INC_COMPARE_LOCALS_JUMP: Record<
   ],
 };
 
-/** 算术运算符 → 累加（读改写同槽）opcode。 */ const ACCUM_OPCODE: Record<
-  AccumOperator,
-  Opcode
-> = {
-  "+": OP.ADD_ACCUMULATE_LOCAL,
-  "-": OP.SUB_ACCUMULATE_LOCAL,
-  "*": OP.MUL_ACCUMULATE_LOCAL,
-  "/": OP.DIV_ACCUMULATE_LOCAL,
-  "%": OP.MOD_ACCUMULATE_LOCAL,
+/** 位运算复合赋值 → 累加（读改写同槽）opcode。算术运算走 *LocalToAccAndStore。 */
+type BitwiseAccumOperator = "&" | "|" | "^" | "<<" | ">>" | ">>>";
+
+const ACCUM_OPCODE: Record<BitwiseAccumOperator, Opcode> = {
   "&": OP.BIT_AND_ACCUMULATE_LOCAL,
   "|": OP.BIT_OR_ACCUMULATE_LOCAL,
   "^": OP.BIT_XOR_ACCUMULATE_LOCAL,
@@ -152,13 +146,8 @@ const INC_COMPARE_LOCALS_JUMP: Record<
   ">>>": OP.SHIFT_RIGHT_UNSIGNED_ACCUMULATE_LOCAL,
 };
 
-/** 算术运算符 → 常量累加（右操作数为常量池项）opcode。 */
-const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
-  "+": OP.ADD_CONST_ACCUMULATE_LOCAL,
-  "-": OP.SUB_CONST_ACCUMULATE_LOCAL,
-  "*": OP.MUL_CONST_ACCUMULATE_LOCAL,
-  "/": OP.DIV_CONST_ACCUMULATE_LOCAL,
-  "%": OP.MOD_CONST_ACCUMULATE_LOCAL,
+/** 位运算常量复合赋值（右操作数为常量池项）→ opcode。 */
+const ACCUM_CONST_OPCODE: Record<BitwiseAccumOperator, Opcode> = {
   "&": OP.BIT_AND_CONST_ACCUMULATE_LOCAL,
   "|": OP.BIT_OR_CONST_ACCUMULATE_LOCAL,
   "^": OP.BIT_XOR_CONST_ACCUMULATE_LOCAL,
@@ -166,10 +155,6 @@ const ACCUM_CONST_OPCODE: Record<AccumOperator, Opcode> = {
   ">>": OP.SHIFT_RIGHT_CONST_ACCUMULATE_LOCAL,
   ">>>": OP.SHIFT_RIGHT_UNSIGNED_CONST_ACCUMULATE_LOCAL,
 };
-
-/** 算术运算符 → 累加器加局部槽：`acc OP= local[slot]`。仅覆盖算术运算符，位运算保留旧融合指令。 */
-
-/** 算术运算符 → 累加器加常量：`acc OP= constants[k]`。仅覆盖算术运算符。 */
 
 /** 算术运算符 → 索引元素累加 opcode。 */
 const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
@@ -617,7 +602,6 @@ function emitInstruction(
       return;
     case "switch-int-table":
       builder.switchIntTable(
-        requireSlot(slotOf, instruction.discriminant),
         instruction.min,
         instruction.targets,
         instruction.defaultTarget,
@@ -739,7 +723,7 @@ function emitInstruction(
       return;
     case "accum-local": {
       // 窥孔优化：`first = first op second` 合并为单条超级指令
-      // *LocalToAccAndStore，省去多次分发。位运算符保留旧融合指令。
+      // *LocalToAccAndStore，省去多次分发。位运算符走 BIT_*_ACCUMULATE_LOCAL。
       const firstSlot = requireSlot(slotOf, instruction.first);
       const secondSlot = requireSlot(slotOf, instruction.second);
       const op = instruction.operator;
@@ -768,7 +752,7 @@ function emitInstruction(
     }
     case "accum-const-local": {
       // 窥孔优化：`slot = slot op constant` 合并为单条超级指令
-      // *ConstToAccAndStore，省去多次分发。位运算符保留旧融合指令。
+      // *ConstToAccAndStore，省去多次分发。位运算符走 BIT_*_CONST_ACCUMULATE_LOCAL。
       const slot = requireSlot(slotOf, instruction.binding);
       const constIndex = builder.addConstant(instruction.value);
       const op = instruction.operator;
@@ -972,19 +956,24 @@ function emitInstruction(
     case "iterator-is-fast":
       builder.iteratorIsFast(requireSlot(slotOf, instruction.iterator));
       return;
-    case "iterator-next-fast":
-      builder.iteratorNextFast(requireSlot(slotOf, instruction.iterator));
-      return;
-    case "iterator-next-slow":
-      builder.iteratorNextSlow(
+    case "iterator-next-fast-branch":
+      builder.iteratorNextFastBranch(
         requireSlot(slotOf, instruction.iterator),
-        requireSlot(slotOf, instruction.next),
+        blockLabel(instruction.target),
       );
       return;
-    case "iterator-next":
-      builder.iteratorNext(
+    case "iterator-next-slow-branch":
+      builder.iteratorNextSlowBranch(
         requireSlot(slotOf, instruction.iterator),
         requireSlot(slotOf, instruction.next),
+        blockLabel(instruction.target),
+      );
+      return;
+    case "iterator-next-branch":
+      builder.iteratorNextBranch(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.next),
+        blockLabel(instruction.target),
         instruction.unchecked === true,
       );
       return;

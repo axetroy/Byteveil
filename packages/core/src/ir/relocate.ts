@@ -143,10 +143,10 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "get-property-local-const-store":
       return [instruction.target, instruction.source];
     case "iterator-is-fast":
-    case "iterator-next-fast":
+    case "iterator-next-fast-branch":
       return [instruction.iterator];
-    case "iterator-next":
-    case "iterator-next-slow":
+    case "iterator-next-branch":
+    case "iterator-next-slow-branch":
       return [instruction.iterator, instruction.next];
     case "spread-next":
       return [instruction.iterator, instruction.next, instruction.target];
@@ -238,11 +238,6 @@ export function remapInstruction(
         ...instruction,
         binding: mapBinding(instruction.binding),
         target: mapBinding(instruction.target),
-      };
-    case "switch-int-table":
-      return {
-        ...instruction,
-        discriminant: mapBinding(instruction.discriminant),
       };
     case "get-property-local-dynamic":
       return {
@@ -406,13 +401,13 @@ export function remapInstruction(
         target: mapBinding(instruction.target),
       };
     case "iterator-is-fast":
-    case "iterator-next-fast":
+    case "iterator-next-fast-branch":
       return {
         ...instruction,
         iterator: mapBinding(instruction.iterator),
       };
-    case "iterator-next":
-    case "iterator-next-slow":
+    case "iterator-next-branch":
+    case "iterator-next-slow-branch":
       return {
         ...instruction,
         iterator: mapBinding(instruction.iterator),
