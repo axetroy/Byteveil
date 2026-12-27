@@ -189,6 +189,8 @@ export type IRInstruction =
   | { readonly op: "load-arguments" }
   | { readonly op: "rest"; readonly start: number }
   | { readonly op: "load-global"; readonly name: string }
+  /** 读取全局内建 Symbol 的 well-known 属性（如 Symbol.dispose）。 */
+  | { readonly op: "load-well-known-symbol"; readonly name: string }
   | { readonly op: "declare-global-var"; readonly name: string }
   /** 全局代码顶层的 let / const / class：登记到 realm 的全局词法环境。 */
   | {

@@ -166,6 +166,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.PLAIN_DECREMENT_LOCAL,
   OP.SPREAD_ARRAY_LITERAL,
   OP.RESOLVE_ARRAY_SPREAD,
+  OP.LOAD_WELL_KNOWN_SYMBOL,
   OP.LOAD_ENTRY_FUNC,
   // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
@@ -715,6 +716,12 @@ export class BytecodeBuilder {
   }
   loadGlobal(name: string): this {
     this.emit(OP.LOAD_GLOBAL);
+    this.emitOperand(this.addConstant(name));
+    return this;
+  }
+  /** 读取内建 Symbol 的 well-known 属性；操作数为属性名常量索引。 */
+  loadWellKnownSymbol(name: string): this {
+    this.emit(OP.LOAD_WELL_KNOWN_SYMBOL);
     this.emitOperand(this.addConstant(name));
     return this;
   }

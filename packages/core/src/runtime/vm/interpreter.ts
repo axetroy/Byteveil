@@ -82,6 +82,30 @@ const LEXICAL_NOT_FOUND: unique symbol = Symbol("byteveil.lexicalNotFound");
 // 否则 callee 恰好为 undefined 的正常 TypeError 会被误报成动态代码。
 const HOST_EVAL: Value = typeof eval === "function" ? eval : null;
 const HOST_FUNCTION: Value = Function;
+/** 宿主 realm 的内建 Symbol 构造器：LOAD_WELL_KNOWN_SYMBOL 快路径的守卫基准。 */
+const HOST_SYMBOL_CTOR = Symbol;
+/**
+ * 内建 Symbol 上不可变 well-known 属性的值缓存。
+ * 规范里这些属性不可写、不可配置；只有拿到这样的描述符才缓存，
+ * 缺失或被替换时退回实时属性读取，保持与普通属性读取一致。
+ */
+const immutableWellKnownSymbols = new Map<string, { value: Value }>();
+function readFastWellKnownSymbol(name: string): Value {
+  const cached = immutableWellKnownSymbols.get(name);
+  if (cached !== undefined) return cached.value;
+  const desc = Object.getOwnPropertyDescriptor(HOST_SYMBOL_CTOR, name);
+  if (
+    desc !== undefined &&
+    "value" in desc &&
+    desc.writable === false &&
+    desc.configurable === false
+  ) {
+    const entry = { value: desc.value as Value };
+    immutableWellKnownSymbols.set(name, entry);
+    return entry.value;
+  }
+  return (HOST_SYMBOL_CTOR as unknown as Record<string, Value>)[name];
+}
 
 function assertNoDynamicCode(callee: Value): void {
   if (HOST_EVAL !== null && callee === HOST_EVAL) {
@@ -1913,6 +1937,34 @@ OP_HANDLERS[350] = (ctx) => {
   const values = stTakeTopArray(frame, count);
   const spread = [...values];
   for (let i = 0; i < count; i++) stPush(frame, spread[i] as Value);
+};
+
+// LOAD_WELL_KNOWN_SYMBOL：`load-global "Symbol"; get-property <wellKnown>` 的专化。
+// 默认全局对象（globalThis）且无全局词法遮蔽 / 无同名入口函数时：
+// - 全局 Symbol 仍是内建构造器 → 直接压入该 well-known 符号（不可变缓存）；
+// - 全局 Symbol 被改写 → 用已取到的值做一次属性读取，不重复求值；
+// 其它全局环境按 LOAD_GLOBAL + 属性读取的完整语义回退。
+OP_HANDLERS[351] = (ctx) => {
+  const { rt, frame, reader, module } = ctx;
+  const key = module.constants[reader.readOperand()];
+  if (typeof key !== "string") throwInvalidGlobalNameError();
+  const globals = rt.globals as Record<string, unknown>;
+  if (
+    globals === (globalThis as object) &&
+    (globals as Record<symbol, unknown>)[GLOBAL_LEX_KEY] === undefined &&
+    rt.nameToFunc["Symbol"] === undefined &&
+    "Symbol" in globals
+  ) {
+    const base = (globals as { Symbol?: unknown }).Symbol;
+    if (base === HOST_SYMBOL_CTOR) {
+      stPush(frame, readFastWellKnownSymbol(key));
+    } else {
+      stPush(frame, readIndexValue(frame, base as Value, key));
+    }
+    return;
+  }
+  resolveEntryGlobalSlow(ctx, "Symbol");
+  stPush(frame, readIndexValue(frame, stPop(frame), key));
 };
 
 /**

@@ -38,6 +38,25 @@ import { blockSuccessors } from "./successors.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
 
+/** 内建 Symbol 上规范固定的 well-known 符号名称。 */
+const WELL_KNOWN_SYMBOL_NAMES = new Set([
+  "asyncDispose",
+  "asyncIterator",
+  "dispose",
+  "hasInstance",
+  "isConcatSpreadable",
+  "iterator",
+  "match",
+  "matchAll",
+  "replace",
+  "search",
+  "species",
+  "split",
+  "toPrimitive",
+  "toStringTag",
+  "unscopables",
+]);
+
 /** 可融合进 `accum-local` 的位运算符（无独立 `*-locals` 节点，需单独识别）。 */
 const BIT_ACCUM = new Set<BinaryOperator>(["&", "|", "^", "<<", ">>", ">>>"]);
 
@@ -101,6 +120,38 @@ function simplifyBlock(
         recentTdz.add(current.binding);
       } else if (current.op !== "mark-const") {
         recentTdz.clear();
+      }
+
+      // `load-global "Symbol"; push-const "dispose"; get-property`
+      //   → `load-well-known-symbol "dispose"`
+      // 全局 Symbol 未被遮蔽 / 改写时走单条快路径，读取内建 well-known 符号；
+      // 否则处理器按 LOAD_GLOBAL + 属性读取的完整语义回退。
+      if (
+        current.op === "load-global" &&
+        current.name === "Symbol" &&
+        ((next?.op === "push-const" &&
+          typeof next.value === "string" &&
+          WELL_KNOWN_SYMBOL_NAMES.has(next.value) &&
+          third?.op === "get-property") ||
+          (next?.op === "get-property-const" &&
+            typeof next.key === "string" &&
+            WELL_KNOWN_SYMBOL_NAMES.has(next.key)))
+      ) {
+        if (next.op === "push-const") {
+          output.push({
+            op: "load-well-known-symbol",
+            name: next.value as string,
+          });
+          i += 2;
+        } else {
+          output.push({
+            op: "load-well-known-symbol",
+            name: next.key as string,
+          });
+          i += 1;
+        }
+        changed = true;
+        continue;
       }
 
       // 声明初始化融合：`push-const/load-local/push-undefined; init-binding`

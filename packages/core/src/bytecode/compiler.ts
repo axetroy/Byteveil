@@ -966,6 +966,9 @@ function emitInstruction(
     case "load-arguments":
       builder.loadArguments();
       return;
+    case "load-well-known-symbol":
+      builder.loadWellKnownSymbol(instruction.name);
+      return;
     case "load-global":
       // 入口函数名的读取（典型是递归自调用）走入口句柄专化指令；运行时对
       // 全局词法遮蔽做守卫，其余全局名维持通用查找。

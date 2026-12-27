@@ -23,6 +23,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "push-undefined":
     case "load-local":
     case "load-global":
+    case "load-well-known-symbol":
     case "load-this":
     case "new-object":
     case "new-array":

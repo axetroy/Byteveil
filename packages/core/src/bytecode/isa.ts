@@ -1114,6 +1114,8 @@ export const OP = {
    * 被篡改时按原语义展开并把结果前 count 个下标值写回栈上。
    */
   RESOLVE_ARRAY_SPREAD: 350,
+  /** 读取内建 Symbol 的 well-known 属性（如 Symbol.dispose），带全局守卫与快路径。 */
+  LOAD_WELL_KNOWN_SYMBOL: 351,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
