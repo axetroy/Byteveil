@@ -1416,6 +1416,8 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
       return instruction.target;
     case "get-property-local-dynamic":
       return instruction.target;
+    case "array-index-step-branch":
+      return instruction.index;
     default:
       return undefined;
   }
@@ -1963,7 +1965,8 @@ function remapInstructionTargets(
     }
     case "iterator-next-branch":
     case "iterator-next-fast-branch":
-    case "iterator-next-slow-branch": {
+    case "iterator-next-slow-branch":
+    case "array-index-step-branch": {
       const target = map.get(instruction.target);
       return target === undefined ? instruction : { ...instruction, target };
     }

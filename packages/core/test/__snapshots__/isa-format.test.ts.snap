@@ -359,5 +359,7 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 355 ITERATOR_NEXT_BRANCH slot,slot,target
 356 ITERATOR_NEXT_UNCHECKED_BRANCH slot,slot,target
 357 ITERATOR_NEXT_FAST_BRANCH slot,target
-358 ITERATOR_NEXT_SLOW_BRANCH slot,slot,target"
+358 ITERATOR_NEXT_SLOW_BRANCH slot,slot,target
+359 CHECK_ARRAY_ITERABLE slot
+360 ARRAY_INDEX_STEP_BRANCH slot,slot,target"
 `;

@@ -977,6 +977,16 @@ function emitInstruction(
         instruction.unchecked === true,
       );
       return;
+    case "check-array-iterable":
+      builder.checkArrayIterable(requireSlot(slotOf, instruction.arr));
+      return;
+    case "array-index-step-branch":
+      builder.arrayIndexStepBranch(
+        requireSlot(slotOf, instruction.arr),
+        requireSlot(slotOf, instruction.index),
+        blockLabel(instruction.target),
+      );
+      return;
     case "spread-next":
       builder.spreadNext(
         requireSlot(slotOf, instruction.iterator),

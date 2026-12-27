@@ -152,6 +152,14 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "iterator-next-branch":
     case "iterator-next-slow-branch":
       return { defs: [], uses: [instruction.iterator, instruction.next] };
+    case "check-array-iterable":
+      return { defs: [], uses: [instruction.arr] };
+    case "array-index-step-branch":
+      // index 为读改写（原地自增），arr 只读。
+      return {
+        defs: [instruction.index],
+        uses: [instruction.arr, instruction.index],
+      };
     case "spread-next":
       return {
         defs: [],
@@ -398,6 +406,14 @@ function rewriteInstruction(
     case "accum-up-up":
       // 两个操作数都是父函数上值，不涉及本帧槽位。
       return instruction;
+    case "check-array-iterable":
+      return { ...instruction, arr: remap(instruction.arr) };
+    case "array-index-step-branch":
+      return {
+        ...instruction,
+        arr: remap(instruction.arr),
+        index: remap(instruction.index),
+      };
     case "iterator-is-fast":
     case "iterator-next-fast-branch":
       return { ...instruction, iterator: remap(instruction.iterator) };

@@ -11,6 +11,7 @@ import { throwTdzError } from "../../errors.js";
 import {
   FAST_ITER,
   isFastIterator,
+  isUntamperedArrayIterator,
   makeFastIterator,
   stPop,
   stPush,
@@ -279,5 +280,30 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     stPush(frame, Reflect.get(result, "value"));
     reader.pos = target;
+  },
+  // CHECK_ARRAY_ITERABLE：数组 for-of 下标访问守卫，一条取代 11 条基础指令。
+  // 用模块加载时定型的迭代器引用判定，原型被篡改时返回 false 回退迭代协议。
+  359: (ctx) => {
+    const { frame, reader } = ctx;
+    const arr = frame.environment[reader.readOperand()]!.value;
+    stPush(frame, isUntamperedArrayIterator(arr));
+  },
+  // ARRAY_INDEX_STEP_BRANCH：数组 for-of 下标访问迭代步 + 分支融合。
+  // 每轮读 arr.length（与原生数组迭代器的 LengthOfArrayLike 一致），
+  // i < len 时读 arr[i]、i++、压入元素并跳到 target；否则压入占位落空。
+  360: (ctx) => {
+    const { frame, reader, module } = ctx;
+    const arr = frame.environment[reader.readOperand()]!.value as Value[];
+    const indexCell = frame.environment[reader.readOperand()]!;
+    const target =
+      module.targetWidth === 2 ? reader.readU16() : reader.readU32();
+    const i = indexCell.value as number;
+    if (i < arr.length) {
+      indexCell.value = i + 1;
+      stPush(frame, arr[i]);
+      reader.pos = target;
+    } else {
+      stPush(frame, undefined);
+    }
   },
 };

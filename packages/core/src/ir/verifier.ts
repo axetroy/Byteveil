@@ -257,6 +257,10 @@ export function stackEffect(instruction: IRInstruction): number {
     case "iterator-next-fast-branch":
     case "iterator-next-slow-branch":
       return 1; // 读槽位/调用 next；压入 value（结束时为 undefined 占位）
+    case "check-array-iterable":
+      return 1; // 只读槽位，压入守卫布尔值
+    case "array-index-step-branch":
+      return 1; // 读槽位并压入 value（结束时为 undefined 占位）
     case "spread-next":
       return 1; // 直接读三个槽位，只压入 done（value 已追加进目标数组）
     case "async-from-sync":
@@ -395,6 +399,14 @@ export function verifyFunctionIR(ir: FunctionIR): void {
           requireBlock(instruction.target, `块 ${block.id} 的迭代器分支`);
         }
       }
+      if (instruction.op === "check-array-iterable") {
+        assertBinding(instruction.arr, `块 ${block.id}`);
+      }
+      if (instruction.op === "array-index-step-branch") {
+        assertBinding(instruction.arr, `块 ${block.id}`);
+        assertBinding(instruction.index, `块 ${block.id}`);
+        requireBlock(instruction.target, `块 ${block.id} 的数组分支`);
+      }
       if (instruction.op === "spread-next") {
         assertBinding(instruction.iterator, `块 ${block.id}`);
         assertBinding(instruction.next, `块 ${block.id}`);
@@ -507,7 +519,8 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       last !== undefined &&
       (last.op === "iterator-next-branch" ||
         last.op === "iterator-next-fast-branch" ||
-        last.op === "iterator-next-slow-branch")
+        last.op === "iterator-next-slow-branch" ||
+        last.op === "array-index-step-branch")
     ) {
       propagate(last.target, depth);
     }
@@ -642,6 +655,17 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "iterator-next-fast-branch":
             if (!current.has(ins.iterator))
               issues.push({ block: b.id, binding: ins.iterator });
+            break;
+          case "check-array-iterable":
+            if (!current.has(ins.arr))
+              issues.push({ block: b.id, binding: ins.arr });
+            break;
+          case "array-index-step-branch":
+            // arr 与 index 均由循环前置块定值；index 由此指令原地自增。
+            for (const binding of [ins.arr, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.index);
             break;
           case "spread-next":
             for (const binding of [ins.iterator, ins.next, ins.target]) {

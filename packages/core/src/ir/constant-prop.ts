@@ -113,6 +113,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "accum-prop-local-local-div":
     case "accum-prop-local-local-mod":
       return instruction.target;
+    case "array-index-step-branch":
+      return instruction.index;
     default:
       return undefined;
   }
@@ -525,6 +527,13 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "iterator-next-slow-branch":
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
           if (isTemp(instruction.next)) reads.add(instruction.next);
+          break;
+        case "check-array-iterable":
+          if (isTemp(instruction.arr)) reads.add(instruction.arr);
+          break;
+        case "array-index-step-branch":
+          if (isTemp(instruction.arr)) reads.add(instruction.arr);
+          if (isTemp(instruction.index)) reads.add(instruction.index);
           break;
         case "spread-next":
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);

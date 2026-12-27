@@ -23,6 +23,7 @@ export function instructionTargets(block: BasicBlock): BlockId[] {
     if (last.op === "iterator-next-branch") return [last.target];
     if (last.op === "iterator-next-fast-branch") return [last.target];
     if (last.op === "iterator-next-slow-branch") return [last.target];
+    if (last.op === "array-index-step-branch") return [last.target];
     if (last.op === "switch-int-table") {
       return [...last.targets, last.defaultTarget];
     }

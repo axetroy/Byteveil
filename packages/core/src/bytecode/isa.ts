@@ -1038,6 +1038,23 @@ export const OP = {
    * `isFastIterator` 检查。仅在 ITERATOR_IS_FAST 为假时发射。
    */
   ITERATOR_NEXT_SLOW_BRANCH: 358,
+  /**
+   * 数组 `for-of` 下标访问守卫：`[op][arrSlot]` → 压入 boolean。
+   *
+   * 一次判定 `Array.isArray(arr) && arr[Symbol.iterator] === 内建数组迭代器`，
+   * 取代连续 11 条基础指令；用模块加载时定型的迭代器引用守卫，原型被篡改
+   * 时会正确回退迭代协议，与 `isUntamperedArrayIterator` 同口径。
+   */
+  CHECK_ARRAY_ITERABLE: 359,
+  /**
+   * 数组 `for-of` 下标访问迭代步 + 分支：`[op][arrSlot][indexSlot][target]`。
+   *
+   * 每轮读取 `arr.length`（与原生数组迭代器的 LengthOfArrayLike 一致，循环体
+   * 改动数组长度时语义正确）：`i < len` 时读 `arr[i]`、自增 `i`、压入元素并
+   * 跳到 target；否则压入 undefined 占位落空（与快路径栈深一致）。
+   * arrSlot 与 indexSlot 由编译期证明已初始化且循环内不改写。
+   */
+  ARRAY_INDEX_STEP_BRANCH: 360,
   /** 平坦帧无保护自增：裸值数组直接 toNumeric + 1 写回。 */
   PLAIN_INCREMENT_LOCAL: 345,
   /** 平坦帧无保护自减：裸值数组直接 toNumeric - 1 写回。 */

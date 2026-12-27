@@ -815,6 +815,68 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.compileExpression(right);
     this.emit({ op: "store-local", binding: iterTemp });
 
+    // ── 数组下标访问优化（for...of → for (let i = 0; i < arr.length; i++)） ──
+    // 仅对同步 for-of 启用，两条超级指令把守卫与每轮迭代步各压成一次分发：
+    //   CHECK_ARRAY_ITERABLE：一次判定内建未篡改数组，替代 11 条基础指令
+    //   ARRAY_INDEX_STEP_BRANCH：每轮读 arr.length + 取值 + i++ + 分支
+    // 守卫失败时回退到原生迭代器协议（下方 slowPath）。
+    // exitBlock 与慢路径共享，保证两条路径在循环正常结束后汇合到同一出口。
+    const exitBlock: BasicBlock = this.newBlock();
+    if (!isAwait) {
+      const iTemp2 = this.newTemp();
+      const fastPath: BasicBlock = this.newBlock();
+      const slowPath: BasicBlock = this.newBlock();
+      const loopTest: BasicBlock = this.newBlock();
+      const loopBody: BasicBlock = this.newBlock();
+      const fastExit: BasicBlock = this.newBlock();
+
+      // 单条守卫指令，压入布尔值供 branch 消费
+      this.emit({ op: "check-array-iterable", arr: iterTemp });
+      this.terminate({
+        op: "branch",
+        then: fastPath.id as number,
+        else: slowPath.id as number,
+      });
+
+      // ── 快路径：i = 0 后进入融合迭代步 ──
+      this.start(fastPath.id as number);
+      this.emit({ op: "push-const", value: 0 });
+      this.emit({ op: "store-local", binding: iTemp2 });
+      this.terminate({ op: "jump", target: loopTest.id as number });
+
+      // 融合迭代步：i < arr.length 时压入 arr[i]、i++、跳到循环体；
+      // 结束时压入占位并落空到 fastExit（弹掉占位后汇入共享出口）。
+      this.start(loopTest.id as number);
+      this.emit({
+        op: "array-index-step-branch",
+        arr: iterTemp,
+        index: iTemp2,
+        target: loopBody.id as number,
+      });
+      this.terminate({ op: "jump", target: fastExit.id as number });
+      this.start(fastExit.id as number);
+      this.emit({ op: "pop" });
+      this.terminate({ op: "jump", target: exitBlock.id as number });
+
+      // 循环体：栈顶即迭代值
+      this.start(loopBody.id as number);
+      this.emit({ op: "store-local", binding: valueTemp });
+      this.emitLoopFreshBindings(left);
+      this.emit({ op: "load-local", binding: valueTemp });
+      this.assignLoopTarget(left, left.type === "VariableDeclaration");
+      this.emitFreshBindings(this.blockFreshBindings(body));
+      this.breakStack.push(exitBlock.id as number);
+      this.continueStack.push(loopTest.id as number);
+      this.compileStatement(body);
+      this.breakStack.pop();
+      this.continueStack.pop();
+      if (!this.isClosed(this.current.id))
+        this.terminate({ op: "jump", target: loopTest.id as number });
+
+      // ── 慢路径标签：原生 for...of 迭代器 ──
+      this.start(slowPath.id as number);
+    }
+
     if (isAwait) {
       // for await：优先 Symbol.asyncIterator，缺失时回退 Symbol.iterator（同步可迭代对象）。
       const asyncMethod = this.newTemp();
@@ -884,7 +946,6 @@ export abstract class StatementBuilder extends ClassBuilder {
     // 注意不要改写当前块（含 GetIterator 指令）的处理器，否则 GetIterator 抛错
     // 时会误进入关闭逻辑而访问尚未初始化的迭代器临时量。
     const prevHandler = this.current.handler;
-    const exitBlock = this.newBlock();
     const closeHandlerBlock = this.newBlock();
     this.setHandler(exitBlock, prevHandler);
     this.setHandler(closeHandlerBlock, prevHandler);

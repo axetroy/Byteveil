@@ -33,6 +33,20 @@ describe("for-of 专用指令", () => {
     expectVMMatchesNative(source, "f", [[1, 2, 3, 4]]);
   });
 
+  it("数组 for-of 走下标访问快路径，守卫失败回退迭代协议", () => {
+    const source = `function f(arr) { let s = 0; for (const x of arr) s += x; return s; }`;
+    const list = ops(source);
+    // 两条超级指令把守卫与每轮迭代步各压成一次分发
+    expect(list).toContain("check-array-iterable");
+    expect(list).toContain("array-index-step-branch");
+    // 守卫只做一次，快路径不再逐轮调用 next
+    expect(list.filter((op) => op === "check-array-iterable")).toHaveLength(1);
+    expectVMMatchesNative(source, "f", [[1, 2, 3, 4]]);
+    // 自定义迭代器走慢路径，语义不变
+    expectVMMatchesNative(source, "f", ["abc"]);
+    expectVMMatchesNative(source, "f", [new Set([1, 2, 3])]);
+  });
+
   it("数组 / 字符串 / Map / Set 与原生一致", () => {
     expectVMMatchesNative(
       `function f(a) { let s = 0; for (const x of a) s += x; return s; }`,

@@ -1512,6 +1512,20 @@ export class BytecodeBuilder {
       target,
     );
   }
+  /** 数组 for-of 守卫：一次判定是否为内建未篡改数组，压入布尔值。 */
+  checkArrayIterable(arr: number): this {
+    this.emit(OP.CHECK_ARRAY_ITERABLE);
+    this.emitOperand(arr);
+    return this;
+  }
+  /** 数组 for-of 下标访问迭代步 + 分支：读 arr.length，未结束时跳到循环体。 */
+  arrayIndexStepBranch(arr: number, index: number, target: string): this {
+    return this.iteratorNextBranchOp(
+      OP.ARRAY_INDEX_STEP_BRANCH,
+      [arr, index],
+      target,
+    );
+  }
   asyncFromSync(): this {
     this.emit(OP.ASYNC_FROM_SYNC);
     return this;

@@ -728,6 +728,22 @@ export type IRInstruction =
       readonly unchecked?: boolean;
     }
   /**
+   * 数组 `for-of` 下标访问守卫：压入 `arr` 是否为内建未篡改数组。
+   * 用模块加载时定型的迭代器引用判定，取代连续 11 条基础指令。
+   */
+  | { readonly op: "check-array-iterable"; readonly arr: BindingId }
+  /**
+   * 数组 `for-of` 下标访问迭代步 + 分支：每轮读 `arr.length`，
+   * `i < len` 时压入 `arr[i]`、自增 `i` 并跳到 `target`（循环体入口），
+   * 否则压入 undefined 占位落空。两槽由编译期证明已初始化且 index 仅由此改写。
+   */
+  | {
+      readonly op: "array-index-step-branch";
+      readonly arr: BindingId;
+      readonly index: BindingId;
+      readonly target: BlockId;
+    }
+  /**
    * 连续整数 case 的 `switch` 跳转表：编译期已证明所有 case 是唯一且连续的
    * 安全整数，运行时只需一次整数范围检查即可按下标跳转，未命中落到 default。
    * 判别值取自操作数栈顶（不占临时槽）；作为块内最后一条指令携带出边

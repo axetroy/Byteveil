@@ -432,6 +432,10 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 356 ITERATOR_NEXT_UNCHECKED_BRANCH */ LAYOUT_SLOT2_TARGET,
   /* 357 ITERATOR_NEXT_FAST_BRANCH */ LAYOUT_SLOT_TARGET,
   /* 358 ITERATOR_NEXT_SLOW_BRANCH */ LAYOUT_SLOT2_TARGET,
+  // ── 数组 for-of 下标访问专用超级指令 ──
+  // 守卫一次判定 + 每轮迭代步融合，避免连续 emit 十条基础指令的 dispatch。
+  /* 359 CHECK_ARRAY_ITERABLE */ LAYOUT_SLOT,
+  /* 360 ARRAY_INDEX_STEP_BRANCH */ LAYOUT_SLOT2_TARGET,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */
