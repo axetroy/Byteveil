@@ -422,6 +422,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 351 LOAD_WELL_KNOWN_SYMBOL */ LAYOUT_NAME,
   /* 352 IS_INTRINSIC_SYMBOL_DISPOSE */ LAYOUT_NONE,
   /* 353 CACHE_BIGINT_CALL */ LAYOUT_SLOT2,
+  /* 354 CALL_SELF */ LAYOUT_ARGC,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

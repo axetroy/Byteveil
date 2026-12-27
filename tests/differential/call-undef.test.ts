@@ -127,13 +127,22 @@ describe("差分：无接收者调用融合", () => {
   });
 
   it("反汇编确认无接收者调用发射 CALL_UNDEF", () => {
-    const { module } = compile(
-      `function f(n) { if (n <= 0) return 0; return f(n - 1) + 1; }`,
-      { functionName: "f", sourceType: "script" },
-    );
-    // 无接收者调用应发射 CALL_UNDEF；递归调用的栈上不再出现 PUSH_UNDEFINED。
+    const { module } = compile(`function f(g) { return g(1); }`, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    // 无接收者调用应发射 CALL_UNDEF；栈上不再出现 PUSH_UNDEFINED。
     const text = disassemble(module);
     expect(text).toContain("CALL_UNDEF");
     expect(text).not.toContain("PUSH_UNDEFINED");
+
+    // 入口名自递归调用专化为 CALL_SELF，同样不需要 PUSH_UNDEFINED。
+    const recursive = compile(
+      `function f(n) { if (n <= 0) return 0; return f(n - 1) + 1; }`,
+      { functionName: "f", sourceType: "script" },
+    );
+    const recursiveText = disassemble(recursive.module);
+    expect(recursiveText).toContain("CALL_SELF");
+    expect(recursiveText).not.toContain("PUSH_UNDEFINED");
   });
 });

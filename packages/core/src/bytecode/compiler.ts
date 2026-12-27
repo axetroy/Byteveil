@@ -355,6 +355,7 @@ export function compileFunctionIRs(
         const start = builder.currentFunctionLength;
         builder.label(blockLabel(block.id));
         const instructions = block.instructions;
+        const selfCalls = findSelfCalls(instructions, entryGlobalName);
         for (let ii = 0; ii < instructions.length;) {
           const instruction = instructions[ii]!;
           // prologue-end：生成器函数标记，记录 bodyOffset；同时发射 PAUSE
@@ -380,7 +381,13 @@ export function compileFunctionIRs(
             ii += chain.consumed;
             continue;
           }
-          emitInstruction(builder, instruction, slotOf, entryGlobalName);
+          emitInstruction(
+            builder,
+            instruction,
+            slotOf,
+            entryGlobalName,
+            selfCalls.get(ii),
+          );
           ii++;
         }
         // 无条件跳转到紧邻的下一个块时可直接落下（fall-through），省去跳转指令。
@@ -461,11 +468,80 @@ export function compileIR(ir: FunctionIR): BytecodeModule {
   return compileFunctionIRs([ir]);
 }
 
+/**
+ * 识别基本块内「入口函数名作为被调用者」的调用位置。
+ *
+ * 返回：调用指令下标 → 实参个数。`LOAD_ENTRY_FUNC` 仍按原位置发射，从而保持
+ * 「先解析被调用者、再求值实参」的求值顺序与遮蔽 / TDZ 语义；只是把调用点
+ * 换成 `CALL_SELF`，运行时若栈上的被调用者就是入口函数句柄则直接建帧。
+ * 为避免误判栈上来源，只跟踪参数求值过程中明确已知栈效果的指令形态。
+ */
+function findSelfCalls(
+  instructions: readonly IRInstruction[],
+  entryGlobalName: string | undefined,
+): Map<number, number> {
+  const result = new Map<number, number>();
+  if (entryGlobalName === undefined) return result;
+  const arity = (instruction: IRInstruction): [number, number] | undefined => {
+    switch (instruction.op) {
+      case "push-const":
+      case "push-undefined":
+      case "load-local":
+      case "load-this":
+      case "load-global":
+      case "load-up":
+      case "load-well-known-symbol":
+      case "get-property-local-const":
+        return [0, 1];
+      case "load-local2":
+        return [0, 2];
+      case "binary-const":
+      case "unary":
+      case "to-numeric":
+      case "get-property-const":
+        return [1, 1];
+      case "binary":
+      case "nullish-select":
+        return [2, 1];
+      default:
+        return undefined;
+    }
+  };
+  for (let i = 0; i < instructions.length; i++) {
+    const callee = instructions[i]!;
+    if (callee.op !== "load-global" || callee.name !== entryGlobalName) {
+      continue;
+    }
+    let above = 0;
+    for (let j = i + 1; j < instructions.length; j++) {
+      const cur = instructions[j]!;
+      if (cur.op === "call") {
+        if (cur.undefThis !== true) break;
+        const pops = cur.argc + 1;
+        if (pops === above + 1) {
+          result.set(j, cur.argc);
+          break;
+        }
+        if (pops > above) break;
+        above = above - pops + 1;
+        continue;
+      }
+      const span = arity(cur);
+      if (span === undefined) break;
+      const [pop, push] = span;
+      if (pop > above) break;
+      above = above - pop + push;
+    }
+  }
+  return result;
+}
+
 function emitInstruction(
   builder: BytecodeBuilder,
   instruction: IRInstruction,
   slotOf: Map<BindingId, number>,
   entryGlobalName: string | undefined,
+  selfCallArgc: number | undefined,
 ): void {
   switch (instruction.op) {
     case "push-const":
@@ -1190,7 +1266,9 @@ function emitInstruction(
       builder.pop();
       return;
     case "call":
-      if (instruction.undefThis === true) {
+      if (selfCallArgc !== undefined && instruction.undefThis === true) {
+        builder.callSelf(instruction.argc);
+      } else if (instruction.undefThis === true) {
         builder.callUndef(instruction.argc);
       } else {
         builder.call(instruction.argc);

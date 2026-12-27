@@ -354,5 +354,6 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 350 RESOLVE_ARRAY_SPREAD argc
 351 LOAD_WELL_KNOWN_SYMBOL name
 352 IS_INTRINSIC_SYMBOL_DISPOSE none
-353 CACHE_BIGINT_CALL slot,slot"
+353 CACHE_BIGINT_CALL slot,slot
+354 CALL_SELF argc"
 `;

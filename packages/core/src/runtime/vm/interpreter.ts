@@ -2030,6 +2030,117 @@ OP_HANDLERS[353] = (ctx) => {
   stPush(frame, fast);
 };
 
+// CALL_SELF：入口函数递归自调用的专化调用（无接收者）。栈 [callee, args…]；
+// callee 来自 LOAD_ENTRY_FUNC，未遮蔽时恒为入口函数句柄，直接用模块第 0 个
+// 函数的元数据建帧，省去通用 CALL 的句柄判定与实参个数标志解码。
+OP_HANDLERS[354] = (ctx) => {
+  const { rt, frame, reader, module, frames } = ctx;
+  const argc = reader.readOperand();
+  const argv = stTakeTop(frame, argc);
+  const callee = stPop(frame);
+  if (callee === rt.entryFuncHandle) {
+    const fn = module.functions[0]!;
+    const flags = fn.flags;
+    if ((flags & 4) !== 0) {
+      const sp = frame.sp;
+      frame.stack[sp] = makeGeneratorObject(
+        rt,
+        0,
+        callee.environment,
+        undefined,
+        argv,
+        callee.brand,
+        callee,
+        callee.home,
+      );
+      frame.sp = sp + 1;
+    } else if ((flags & 1) !== 0) {
+      const sp = frame.sp;
+      frame.stack[sp] = rt.spawn(
+        0,
+        argv,
+        bindThis(flags, undefined, rt.globalReceiver),
+        callee.environment,
+        callee.home,
+        undefined,
+        callee.brand,
+        callee,
+      );
+      frame.sp = sp + 1;
+    } else {
+      const thisArg = bindThis(flags, undefined, rt.globalReceiver);
+      pushFrame(
+        frames,
+        module,
+        0,
+        thisArg,
+        argv,
+        callee.environment,
+        callee.home,
+        undefined,
+        undefined,
+        undefined,
+        callee.brand,
+        callee,
+      );
+    }
+    return;
+  }
+  // 慢路径：词法遮蔽等使 callee 不再是入口句柄，按 CALL 完整语义处理。
+  if (isHandle(callee)) {
+    const fnMeta = module.functions[callee.functionId];
+    const flags = fnMeta !== undefined ? fnMeta.flags : 0;
+    if ((flags & 4) !== 0) {
+      const sp = frame.sp;
+      frame.stack[sp] = makeGeneratorObject(
+        rt,
+        callee.functionId,
+        callee.environment,
+        undefined,
+        argv,
+        callee.brand,
+        callee,
+        callee.home,
+      );
+      frame.sp = sp + 1;
+    } else if ((flags & 1) !== 0) {
+      const sp = frame.sp;
+      frame.stack[sp] = rt.spawn(
+        callee.functionId,
+        argv,
+        bindThis(flags, undefined, rt.globalReceiver),
+        callee.environment,
+        callee.home,
+        undefined,
+        callee.brand,
+        callee,
+      );
+      frame.sp = sp + 1;
+    } else {
+      const thisArg = bindThis(flags, undefined, rt.globalReceiver);
+      pushFrame(
+        frames,
+        module,
+        callee.functionId,
+        thisArg,
+        argv,
+        callee.environment,
+        callee.home,
+        undefined,
+        undefined,
+        undefined,
+        callee.brand,
+        callee,
+      );
+    }
+  } else {
+    assertNoDynamicCode(callee);
+    const sp = frame.sp;
+    frame.stack[sp] = callHost(callee, undefined, argv);
+    frame.sp = sp + 1;
+  }
+};
+
 /**
  * 读取宿主 realm 的全局词法绑定。
  *
@@ -7816,6 +7927,7 @@ function step(vm: ExecState): boolean {
         default: {
           // 核心与特性处理器已合并为单一密集表：一次索引读取即可分发；
           // frame / reader / frames 在跨帧时已同步到 vm 本体，无需逐条写回。
+          if (op === 354) frame.acc = acc;
           const handler = vm.rt.opcodeHandlers[op];
           if (handler === undefined) {
             throw new Error("invalid opcode: " + op);

@@ -169,6 +169,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.LOAD_WELL_KNOWN_SYMBOL,
   OP.LOAD_ENTRY_FUNC,
   OP.CACHE_BIGINT_CALL,
+  OP.CALL_SELF,
   // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
   OP.MAKE_CLOSURE,
@@ -1714,6 +1715,12 @@ export class BytecodeBuilder {
   }
   call(argc: number): this {
     this.emit(OP.CALL);
+    this.emitOperand(argc);
+    return this;
+  }
+  /** 入口函数递归自调用：栈 [callee, args…]，callee 来自 LOAD_ENTRY_FUNC。 */
+  callSelf(argc: number): this {
+    this.emit(OP.CALL_SELF);
     this.emitOperand(argc);
     return this;
   }
