@@ -1089,6 +1089,10 @@ export const OP = {
    * 仅在 ITERATOR_IS_FAST 为假时发射，省去每轮 `isFastIterator` 检查。
    */
   ITERATOR_NEXT_SLOW: 344,
+  /** 平坦帧无保护自增：裸值数组直接 toNumeric + 1 写回。 */
+  PLAIN_INCREMENT_LOCAL: 345,
+  /** 平坦帧无保护自减：裸值数组直接 toNumeric - 1 写回。 */
+  PLAIN_DECREMENT_LOCAL: 346,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

@@ -1726,6 +1726,23 @@ OP_HANDLERS[334] = (ctx) => {
   frame.sp = sp;
 };
 
+// 平坦帧无保护自增/自减：只由 PLAIN_OPCODE_ALIAS 在编译期改写发射，
+// 因此槽位环境必定是裸值数组，无 TDZ / const / fnNameBinding 检查。
+// 走表驱动分发，不扩大主循环 switch 的指令面积。
+OP_HANDLERS[345] = (ctx) => {
+  const slots = ctx.frame.environment as unknown as Value[];
+  const slot = ctx.reader.readOperand();
+  const value = toNumeric(slots[slot]!);
+  slots[slot] = typeof value === "bigint" ? value + 1n : value + 1;
+};
+
+OP_HANDLERS[346] = (ctx) => {
+  const slots = ctx.frame.environment as unknown as Value[];
+  const slot = ctx.reader.readOperand();
+  const value = toNumeric(slots[slot]!);
+  slots[slot] = typeof value === "bigint" ? value - 1n : value - 1;
+};
+
 /**
  * 读取宿主 realm 的全局词法绑定。
  *

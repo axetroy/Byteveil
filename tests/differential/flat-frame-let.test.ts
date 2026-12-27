@@ -193,7 +193,20 @@ describe("差分：let / const 平坦帧", () => {
         functionName: "f",
         sourceType: "script",
       });
-      expect(isFlat(module.functions[0]!.flags)).toBe(false);
+      // `i++` 形态由 PLAIN_INCREMENT_LOCAL 支持平坦帧，其余仍保持受保护路径。
+      expect(isFlat(module.functions[0]!.flags)).toBe(src.includes("i++"));
+    }
+  });
+
+  it("平坦帧 i++ / i-- 与 BigInt 及数值转换语义一致", () => {
+    for (const src of [
+      "function f(n) { let s = 0; for (let i = n; i > 0; i--) s += i; return s; }",
+      "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
+      "function f(n) { let x = n; x++; x--; return x; }",
+    ]) {
+      expectMatchesNative(src, "f", [5]);
+      expectMatchesNative(src, "f", [5n]);
+      expectMatchesNative(src, "f", ["3"]);
     }
   });
 
