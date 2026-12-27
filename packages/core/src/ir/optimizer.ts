@@ -25,6 +25,7 @@ import {
   type FunctionIR,
   type IRInstruction,
   type Terminator,
+  type UnaryOperator,
 } from "./nodes.js";
 import { fnNameBindingIds } from "../analysis/binding.js";
 import { stackEffect } from "./verifier.js";
@@ -1650,12 +1651,673 @@ function hoistInvariantNullish(
   };
 }
 
+/** 抽象值类型：只区分「可证明是 bigint」「可证明是其它原始值」与未知。 */
+type PurityType = "bigint" | "prim" | "unknown";
+
+/** 常量对应的抽象类型。 */
+function constantPurityType(value: Constant): PurityType {
+  if (typeof value === "bigint") return "bigint";
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "number" ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
+    return "prim";
+  }
+  return "unknown";
+}
+
+/**
+ * 二元运算的抽象结果类型；返回 undefined 表示不能证明其无副作用（可能触发
+ * 用户代码 / 属性访问），循环纯度证明必须放弃。
+ */
+function pureBinaryType(
+  op: BinaryOperator,
+  a: PurityType,
+  b: PurityType,
+): PurityType | undefined {
+  if (a === "unknown" || b === "unknown") return undefined;
+  if (op === "instanceof" || op === "in") return undefined;
+  if (
+    op === "===" ||
+    op === "!==" ||
+    op === "==" ||
+    op === "!=" ||
+    op === "<" ||
+    op === "<=" ||
+    op === ">" ||
+    op === ">="
+  ) {
+    return "prim";
+  }
+  // 算术 / 位运算：两侧同为 bigint 或同为其它原始值时才不会触发用户代码。
+  if (a !== b) return undefined;
+  return a;
+}
+
+/** 一元运算的抽象结果类型；未知即放弃。 */
+function pureUnaryType(
+  op: UnaryOperator,
+  a: PurityType,
+): PurityType | undefined {
+  if (a === "unknown") return undefined;
+  if (op === "typeof" || op === "!" || op === "void") return "prim";
+  return a === "bigint" ? "bigint" : "prim";
+}
+
+/** 不变量抽象类型的合并：只有完全一致才保留，否则退化为未知。 */
+function joinPurityType(a: PurityType, b: PurityType): PurityType {
+  return a === b ? a : "unknown";
+}
+
+/**
+ * 线性模拟前置块的绑定类型。前置块内按顺序执行、无内部回边；未知输入一律
+ * 视为 unknown（不会高估），用于得知进入循环前循环变量的静态类型。
+ */
+function inferPreBlockTypes(block: BasicBlock): Map<BindingId, PurityType> {
+  const types = new Map<BindingId, PurityType>();
+  const stack: PurityType[] = [];
+  const set = (id: BindingId, t: PurityType): void => {
+    if (t === "unknown") types.delete(id);
+    else types.set(id, t);
+  };
+  const read = (id: BindingId): PurityType => types.get(id) ?? "unknown";
+  for (const ins of block.instructions) {
+    switch (ins.op) {
+      case "push-const":
+        stack.push(constantPurityType(ins.value));
+        break;
+      case "push-undefined":
+        stack.push("prim");
+        break;
+      case "load-local":
+        stack.push(read(ins.binding));
+        break;
+      case "load-this":
+        stack.push("unknown");
+        break;
+      case "to-numeric":
+      case "update-numeric": {
+        const t = stack.pop() ?? "unknown";
+        stack.push(t);
+        break;
+      }
+      case "dup":
+        stack.push(stack[stack.length - 1] ?? "unknown");
+        break;
+      case "pop":
+        stack.pop();
+        break;
+      case "store-local":
+      case "init-binding":
+        set(ins.binding, stack.pop() ?? "unknown");
+        break;
+      case "store-const-local":
+      case "init-const-binding":
+        set(ins.binding, constantPurityType(ins.value));
+        break;
+      case "init-undefined-binding":
+        set(ins.binding, "prim");
+        break;
+      case "copy-local":
+      case "init-local-binding":
+        set(ins.target, read(ins.source));
+        break;
+      case "inc-local": {
+        const t = read(ins.binding);
+        if (t !== "unknown") set(ins.binding, t);
+        break;
+      }
+      case "accum-local": {
+        const r = pureBinaryType(
+          ins.operator,
+          read(ins.first),
+          read(ins.second),
+        );
+        set(ins.first, r ?? "unknown");
+        break;
+      }
+      case "accum-const-local": {
+        const r = pureBinaryType(
+          ins.operator,
+          read(ins.binding),
+          constantPurityType(ins.value),
+        );
+        set(ins.binding, r ?? "unknown");
+        break;
+      }
+      case "mark-const":
+      case "refresh-binding":
+      case "mark-tdz":
+        set(ins.binding, "unknown");
+        break;
+      default: {
+        // 其它指令可能消耗/产生任意栈值；清空栈并保守标记其写目标未知。
+        stack.length = 0;
+        const w = writtenBinding(ins);
+        if (w !== undefined) set(w, "unknown");
+        break;
+      }
+    }
+  }
+  return types;
+}
+
+/**
+ * 验证循环内一个块只含无副作用、不会执行用户代码的纯 bigint 运算，同时用
+ * 单调下降的抽象类型更新绑定类型（只收敛到更保守的 unknown）。
+ */
+function validatePureLoopBlock(
+  instructions: readonly IRInstruction[],
+  terminator: Terminator,
+  types: Map<BindingId, PurityType>,
+): { ok: boolean; changed: boolean } {
+  const stack: PurityType[] = [];
+  let changed = false;
+  const read = (id: BindingId): PurityType => types.get(id) ?? "unknown";
+  const joinSet = (id: BindingId, t: PurityType): void => {
+    const prev = read(id);
+    const next = joinPurityType(prev, t);
+    if (next !== prev) {
+      if (next === "unknown") types.delete(id);
+      else types.set(id, next);
+      changed = true;
+    }
+  };
+  for (const ins of instructions) {
+    switch (ins.op) {
+      case "push-const":
+        stack.push(constantPurityType(ins.value));
+        break;
+      case "push-undefined":
+        stack.push("prim");
+        break;
+      case "load-this":
+        stack.push("unknown");
+        break;
+      case "load-local":
+        stack.push(read(ins.binding));
+        break;
+      case "load-local2":
+        stack.push(read(ins.first), read(ins.second));
+        break;
+      case "to-numeric":
+      case "update-numeric": {
+        if (stack.length === 0) return { ok: false, changed };
+        const t = stack.pop()!;
+        if (t === "unknown") return { ok: false, changed };
+        stack.push(t);
+        break;
+      }
+      case "dup": {
+        if (stack.length === 0) return { ok: false, changed };
+        stack.push(stack[stack.length - 1]!);
+        break;
+      }
+      case "pop": {
+        if (stack.length === 0) return { ok: false, changed };
+        stack.pop();
+        break;
+      }
+      case "store-local":
+      case "init-binding": {
+        if (stack.length === 0) return { ok: false, changed };
+        joinSet(ins.binding, stack.pop()!);
+        break;
+      }
+      case "store-const-local":
+      case "init-const-binding":
+        joinSet(ins.binding, constantPurityType(ins.value));
+        break;
+      case "init-undefined-binding":
+        joinSet(ins.binding, "prim");
+        break;
+      case "copy-local":
+      case "init-local-binding":
+        joinSet(ins.target, read(ins.source));
+        break;
+      case "inc-local": {
+        const t = read(ins.binding);
+        if (t === "unknown") return { ok: false, changed };
+        joinSet(ins.binding, t);
+        break;
+      }
+      case "accum-local": {
+        const r = pureBinaryType(
+          ins.operator,
+          read(ins.first),
+          read(ins.second),
+        );
+        if (r === undefined) return { ok: false, changed };
+        joinSet(ins.first, r);
+        break;
+      }
+      case "accum-const-local": {
+        const r = pureBinaryType(
+          ins.operator,
+          read(ins.binding),
+          constantPurityType(ins.value),
+        );
+        if (r === undefined) return { ok: false, changed };
+        joinSet(ins.binding, r);
+        break;
+      }
+      case "binary": {
+        if (stack.length < 2) return { ok: false, changed };
+        const b = stack.pop()!;
+        const a = stack.pop()!;
+        const r = pureBinaryType(ins.operator, a, b);
+        if (r === undefined) return { ok: false, changed };
+        stack.push(r);
+        break;
+      }
+      case "binary-const": {
+        if (stack.length < 1) return { ok: false, changed };
+        const a = stack.pop()!;
+        const r = pureBinaryType(
+          ins.operator,
+          a,
+          constantPurityType(ins.value),
+        );
+        if (r === undefined) return { ok: false, changed };
+        stack.push(r);
+        break;
+      }
+      case "unary": {
+        if (stack.length < 1) return { ok: false, changed };
+        const a = stack.pop()!;
+        const r = pureUnaryType(ins.operator, a);
+        if (r === undefined) return { ok: false, changed };
+        stack.push(r);
+        break;
+      }
+      default:
+        return { ok: false, changed };
+    }
+  }
+  if (terminator.op === "jump") {
+    if (stack.length !== 0) return { ok: false, changed };
+  } else if (terminator.op === "branch") {
+    if (stack.length !== 1) return { ok: false, changed };
+  } else {
+    return { ok: false, changed };
+  }
+  return { ok: true, changed };
+}
+
+/** 复制块时重映射指令里携带的块目标（带出边指令）。 */
+function remapInstructionTargets(
+  instruction: IRInstruction,
+  map: ReadonlyMap<BlockId, BlockId>,
+): IRInstruction {
+  switch (instruction.op) {
+    case "cmp-branch":
+    case "cmp-local-prop-const":
+    case "cmp-local-const":
+    case "inc-cmp-local":
+    case "inc-cmp-local-prop-const": {
+      const target = map.get(instruction.target);
+      return target === undefined ? instruction : { ...instruction, target };
+    }
+    case "switch-int-table": {
+      const targets = instruction.targets.map((t) => map.get(t) ?? t);
+      const defaultTarget =
+        map.get(instruction.defaultTarget) ?? instruction.defaultTarget;
+      if (
+        defaultTarget === instruction.defaultTarget &&
+        targets.every((t, i) => t === instruction.targets[i])
+      ) {
+        return instruction;
+      }
+      return { ...instruction, targets, defaultTarget };
+    }
+    default:
+      return instruction;
+  }
+}
+
+/** 复制块时重映射终结符目标。 */
+function remapTerminator(
+  terminator: Terminator,
+  map: ReadonlyMap<BlockId, BlockId>,
+): Terminator {
+  if (terminator.op === "jump") {
+    const target = map.get(terminator.target);
+    return target === undefined ? terminator : { op: "jump", target };
+  }
+  if (terminator.op === "branch") {
+    const then = map.get(terminator.then) ?? terminator.then;
+    const elseTarget = map.get(terminator.else) ?? terminator.else;
+    if (then === terminator.then && elseTarget === terminator.else) {
+      return terminator;
+    }
+    return { op: "branch", then, else: elseTarget };
+  }
+  return terminator;
+}
+
+/**
+ * 循环不变量纯内建调用外提（循环版本化）。
+ *
+ * 当循环头条件含 `BigInt(x)`、参数绑定在循环内不变且已初始化，且循环体可以
+ * 证明为纯 bigint 运算（不会执行任何用户代码、不会改写全局对象）时：
+ * - 前置块末尾加入一次守卫 `cache-bigint-call`：确认全局 `BigInt` 仍是宿主
+ *   内建构造器的数据属性且参数为原始值后，用内建 `BigInt` 计算并缓存结果；
+ * - 整个循环复制一份快路径版本，循环头改用缓存槽位，循环体内不再逐轮调用
+ *   与守卫；
+ * - 守卫失败则走原始循环（保留逐轮调用语义：全局被改写、对象参数触发
+ *   ToPrimitive、抛错等行为完全一致）。
+ */
+function hoistInvariantBigintCalls(
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId>,
+): FunctionIR {
+  let usesArguments = false;
+  let hasBigIntGlobal = false;
+  for (const b of ir.blocks) {
+    for (const ins of b.instructions) {
+      if (ins.op === "load-arguments") usesArguments = true;
+      if (ins.op === "load-global" && ins.name === "BigInt") {
+        hasBigIntGlobal = true;
+      }
+    }
+  }
+  if (!hasBigIntGlobal) return ir;
+  if (ir.mappedArguments && usesArguments) return ir;
+  const prefix = TEMP_BINDING_BASE + ir.id * 0x10000;
+  let nextTempIndex = 0;
+  for (const id of ir.locals) {
+    if (id >= prefix && id < prefix + 0x10000) {
+      nextTempIndex = Math.max(nextTempIndex, id - prefix + 1);
+    }
+  }
+  const addedLocals: BindingId[] = [];
+  const allocateTemp = (): BindingId => {
+    const probeCache = prefix + nextTempIndex;
+    nextTempIndex++;
+    addedLocals.push(probeCache);
+    return probeCache;
+  };
+  let blocks = ir.blocks;
+  let changed = false;
+
+  for (let guard = 0; guard <= blocks.length; guard++) {
+    const byId = new Map<BlockId, BasicBlock>();
+    for (const b of blocks) byId.set(b.id, b);
+    const preds = new Map<BlockId, BlockId[]>();
+    for (const b of blocks) {
+      for (const s of blockSuccessors(b)) {
+        const list = preds.get(s);
+        if (list) list.push(b.id);
+        else preds.set(s, [b.id]);
+      }
+    }
+    let transformed = false;
+    for (const header of blocks) {
+      const term = header.terminator;
+      if (term.op !== "branch") continue;
+      const bodyId = term.then;
+      if (bodyId === header.id) continue;
+      // 自然循环识别：从循环体出发不越过 header 可达，且能回到 header。
+      const reachable = new Set<BlockId>();
+      const stack = [bodyId];
+      while (stack.length > 0) {
+        const id = stack.pop()!;
+        if (id === header.id || reachable.has(id)) continue;
+        const b = byId.get(id);
+        if (!b) continue;
+        reachable.add(id);
+        for (const s of blockSuccessors(b)) stack.push(s);
+      }
+      if (reachable.size === 0) continue;
+      const loop = new Set<BlockId>();
+      const work: BlockId[] = [];
+      for (const id of reachable) {
+        const b = byId.get(id);
+        if (b && blockSuccessors(b).includes(header.id)) work.push(id);
+      }
+      while (work.length > 0) {
+        const id = work.pop()!;
+        if (loop.has(id)) continue;
+        loop.add(id);
+        for (const pid of preds.get(id) ?? []) {
+          if (pid !== header.id && reachable.has(pid) && !loop.has(pid)) {
+            work.push(pid);
+          }
+        }
+      }
+      if (loop.size === 0) continue;
+      const headerPreds = preds.get(header.id) ?? [];
+      const external = headerPreds.filter(
+        (pid) => pid !== header.id && !loop.has(pid),
+      );
+      if (external.length !== 1) continue;
+      const preId = external[0]!;
+      const preBlock = byId.get(preId);
+      if (
+        !preBlock ||
+        preBlock.terminator.op !== "jump" ||
+        preBlock.terminator.target !== header.id
+      ) {
+        continue;
+      }
+      let singleEntry = true;
+      for (const id of loop) {
+        for (const pid of preds.get(id) ?? []) {
+          if (pid !== header.id && !loop.has(pid)) {
+            singleEntry = false;
+            break;
+          }
+        }
+        if (!singleEntry) break;
+      }
+      if (!singleEntry) continue;
+
+      // 定位循环头中的 `load-global "BigInt"; load-local n; call 1 undefThis`。
+      let callIndex = -1;
+      let argBinding: BindingId | undefined;
+      for (let i = 0; i + 2 < header.instructions.length; i++) {
+        const a = header.instructions[i]!;
+        const b = header.instructions[i + 1]!;
+        const c = header.instructions[i + 2]!;
+        if (
+          a.op === "load-global" &&
+          a.name === "BigInt" &&
+          b.op === "load-local" &&
+          c.op === "call" &&
+          c.argc === 1 &&
+          c.undefThis === true
+        ) {
+          callIndex = i;
+          argBinding = b.binding;
+          break;
+        }
+      }
+      if (callIndex < 0 || argBinding === undefined) continue;
+
+      // 前置块结束后已初始化的局部（参数天然已初始化）。
+      const initialized = new Set<BindingId>(ir.params);
+      for (const ins of preBlock.instructions) {
+        const w = writtenBinding(ins);
+        if (w === undefined) continue;
+        if (ins.op === "mark-tdz") initialized.delete(w);
+        else initialized.add(w);
+      }
+      const written = new Set<BindingId>();
+      const markTdzInLoop = new Set<BindingId>();
+      for (const id of loop) {
+        const b = byId.get(id);
+        if (!b) continue;
+        for (const ins of b.instructions) {
+          if (ins.op === "mark-tdz") markTdzInLoop.add(ins.binding);
+          const w = writtenBinding(ins);
+          if (w !== undefined) written.add(w);
+        }
+      }
+      for (const ins of header.instructions) {
+        if (ins.op === "mark-tdz") markTdzInLoop.add(ins.binding);
+        const w = writtenBinding(ins);
+        if (w !== undefined) written.add(w);
+      }
+      if (
+        !initialized.has(argBinding) ||
+        captured.has(argBinding) ||
+        written.has(argBinding) ||
+        markTdzInLoop.has(argBinding)
+      ) {
+        continue;
+      }
+      // 被提升的调用原先排在循环头前缀指令之后；只有前缀无副作用且不会抛错时，
+      // 把它提前到前置块才不会改变异常时机。
+      let prefixSafe = true;
+      for (let i = 0; i < callIndex; i++) {
+        const ins = header.instructions[i]!;
+        if (
+          ins.op === "push-const" ||
+          ins.op === "push-undefined" ||
+          ins.op === "dup" ||
+          ins.op === "load-this"
+        ) {
+          continue;
+        }
+        if (ins.op === "load-local") {
+          if (
+            !initialized.has(ins.binding) ||
+            captured.has(ins.binding) ||
+            markTdzInLoop.has(ins.binding)
+          ) {
+            prefixSafe = false;
+          }
+          continue;
+        }
+        prefixSafe = false;
+      }
+      if (!prefixSafe) continue;
+      // 处理器/清理处理器不能指向循环头（否则跳转重写会改变异常路由）。
+      let headerIsHandler = false;
+      for (const b of blocks) {
+        if (b.handler === header.id || b.finallyHandler === header.id) {
+          headerIsHandler = true;
+          break;
+        }
+      }
+      if (headerIsHandler) continue;
+
+      // 循环纯度证明：循环内（含循环头虚拟替换后的指令）只能是 bigint 等原始值
+      // 运算，不能执行用户代码，因此一遍守卫通过后全局与循环内状态都不会变化。
+      const probeCache = prefix + nextTempIndex;
+      const types = inferPreBlockTypes(preBlock);
+      types.set(probeCache, "bigint");
+      const loopBlockIds = [header.id, ...loop];
+      const virtualHeader = [
+        ...header.instructions.slice(0, callIndex),
+        { op: "load-local" as const, binding: probeCache },
+        ...header.instructions.slice(callIndex + 3),
+      ];
+      let pure = true;
+      for (let round = 0; round < 8 && pure; round++) {
+        let changedRounds = false;
+        for (const id of loopBlockIds) {
+          const b = byId.get(id);
+          if (!b) {
+            pure = false;
+            break;
+          }
+          const result = validatePureLoopBlock(
+            id === header.id ? virtualHeader : b.instructions,
+            b.terminator,
+            types,
+          );
+          if (!result.ok) {
+            pure = false;
+            break;
+          }
+          if (result.changed) changedRounds = true;
+        }
+        if (!changedRounds) break;
+        if (round === 7) pure = false;
+      }
+      if (!pure) continue;
+
+      const cache = allocateTemp();
+      const loopIds = [header.id, ...loop];
+      let nextBlockId =
+        blocks.reduce((max, b) => (b.id > max ? b.id : max), -1) + 1;
+      const copyMap = new Map<BlockId, BlockId>();
+      for (const id of loopIds) copyMap.set(id, nextBlockId++);
+      const preGuardId = nextBlockId++;
+      const copyHandlerFields = (b: BasicBlock) => ({
+        handler:
+          b.handler !== undefined
+            ? (copyMap.get(b.handler) ?? b.handler)
+            : undefined,
+        handlerKind: b.handlerKind,
+        finallyHandler:
+          b.finallyHandler !== undefined
+            ? (copyMap.get(b.finallyHandler) ?? b.finallyHandler)
+            : undefined,
+      });
+      const newBlocks: BasicBlock[] = [];
+      for (const id of loopIds) {
+        const original = byId.get(id)!;
+        const instructions =
+          id === header.id
+            ? ([
+                ...header.instructions.slice(0, callIndex),
+                { op: "load-local", binding: cache },
+                ...header.instructions.slice(callIndex + 3),
+              ] as IRInstruction[])
+            : original.instructions;
+        newBlocks.push({
+          id: copyMap.get(id)!,
+          instructions: instructions.map((ins) =>
+            remapInstructionTargets(ins, copyMap),
+          ),
+          terminator: remapTerminator(original.terminator, copyMap),
+          ...copyHandlerFields(original),
+        });
+      }
+      newBlocks.push({
+        id: preGuardId,
+        instructions: [
+          { op: "push-undefined" },
+          { op: "store-local", binding: cache },
+          { op: "cache-bigint-call", binding: argBinding, target: cache },
+        ],
+        terminator: {
+          op: "branch",
+          then: copyMap.get(header.id)!,
+          else: header.id,
+        },
+        handler: header.handler,
+        handlerKind: header.handlerKind,
+        finallyHandler: header.finallyHandler,
+      });
+      preBlock.terminator = { op: "jump", target: preGuardId };
+      blocks = [...blocks, ...newBlocks];
+      changed = true;
+      transformed = true;
+      break;
+    }
+    if (!transformed) break;
+  }
+  if (!changed) return ir;
+  return {
+    ...ir,
+    locals: [...ir.locals, ...addedLocals],
+    blocks,
+  };
+}
+
 /** 对单个函数 IR 做一整套精简与融合。 */
 export function optimizeFunctionIR(
   ir: FunctionIR,
   captured: ReadonlySet<BindingId> = new Set(),
 ): FunctionIR {
   ir = hoistInvariantNullish(ir, captured);
+  ir = hoistInvariantBigintCalls(ir, captured);
   // 收集不可变/受保护绑定：mark-const（const / using / 类名）与 mark-tdz
   // （let / const / using 的暂时性死区）。这些绑定作为 store-local 目标时
   // 不能折叠为 copy-local，否则会绕过运行时的写保护检查。

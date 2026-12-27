@@ -168,6 +168,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.RESOLVE_ARRAY_SPREAD,
   OP.LOAD_WELL_KNOWN_SYMBOL,
   OP.LOAD_ENTRY_FUNC,
+  OP.CACHE_BIGINT_CALL,
   // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
   OP.MAKE_CLOSURE,
@@ -728,6 +729,13 @@ export class BytecodeBuilder {
   /** `using` 空 dispose 折叠守卫：压入全局 Symbol.dispose 是否保持内建。 */
   isIntrinsicSymbolDispose(): this {
     this.emit(OP.IS_INTRINSIC_SYMBOL_DISPOSE);
+    return this;
+  }
+  /** 循环不变量 BigInt 调用外提守卫与缓存：参数槽 → 目标槽，压入布尔值。 */
+  cacheBigintCall(bindingSlot: number, targetSlot: number): this {
+    this.emit(OP.CACHE_BIGINT_CALL);
+    this.emitOperand(bindingSlot);
+    this.emitOperand(targetSlot);
     return this;
   }
   /**

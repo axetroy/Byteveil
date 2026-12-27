@@ -104,6 +104,12 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "load-local-optional":
     case "get-property-local-const":
       return { defs: [], uses: [instruction.binding] };
+    case "cache-bigint-call":
+      // 读参数槽与缓存旧值（判断是否已缓存），可能写入缓存槽。
+      return {
+        defs: [instruction.target],
+        uses: [instruction.binding, instruction.target],
+      };
     case "set-function-name-key":
       return { defs: [], uses: [instruction.key] };
     case "make-method":
@@ -325,6 +331,12 @@ function rewriteInstruction(
       return {
         ...instruction,
         source: remap(instruction.source),
+        target: remap(instruction.target),
+      };
+    case "cache-bigint-call":
+      return {
+        ...instruction,
+        binding: remap(instruction.binding),
         target: remap(instruction.target),
       };
     case "load-local2":

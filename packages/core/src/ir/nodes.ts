@@ -197,6 +197,16 @@ export type IRInstruction =
    * 构造与释放调用；为假时回退原 using 路径。
    */
   | { readonly op: "is-intrinsic-symbol-dispose" }
+  /**
+   * 循环不变量 `BigInt(x)` 外提守卫与缓存：若全局 `BigInt` 仍是内建构造器、
+   * 局部槽位绑定是原始值，则把转换结果缓存在目标槽并压入 true；否则不写缓存
+   * 并压入 false。供循环不变量纯内建调用外提的循环版本化快路径使用。
+   */
+  | {
+      readonly op: "cache-bigint-call";
+      readonly binding: BindingId;
+      readonly target: BindingId;
+    }
   | { readonly op: "declare-global-var"; readonly name: string }
   /** 全局代码顶层的 let / const / class：登记到 realm 的全局词法环境。 */
   | {

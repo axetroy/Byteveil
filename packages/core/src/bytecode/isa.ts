@@ -1121,6 +1121,12 @@ export const OP = {
    * 供 using 空 dispose 折叠的运行时守卫使用。
    */
   IS_INTRINSIC_SYMBOL_DISPOSE: 352,
+  /**
+   * 循环不变量 `BigInt(x)` 外提守卫与缓存：全局 BigInt 仍是内建构造器且
+   * 槽位参数为原始值时，把 `BigInt(x)` 结果缓存到目标槽并压入 true，否则
+   * 不写缓存并压入 false。
+   */
+  CACHE_BIGINT_CALL: 353,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

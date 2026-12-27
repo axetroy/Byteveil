@@ -111,6 +111,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "copy-local":
     case "init-local-binding":
       return [instruction.source, instruction.target];
+    case "cache-bigint-call":
+      return [instruction.binding, instruction.target];
     case "accum-local-index-local":
       return [instruction.target, instruction.base, instruction.index];
     case "accum-local-mul":
@@ -231,6 +233,12 @@ export function remapInstruction(
     case "load-local":
     case "get-property-local-const":
       return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "cache-bigint-call":
+      return {
+        ...instruction,
+        binding: mapBinding(instruction.binding),
+        target: mapBinding(instruction.target),
+      };
     case "switch-int-table":
       return {
         ...instruction,

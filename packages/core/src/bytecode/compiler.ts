@@ -972,6 +972,12 @@ function emitInstruction(
     case "is-intrinsic-symbol-dispose":
       builder.isIntrinsicSymbolDispose();
       return;
+    case "cache-bigint-call":
+      builder.cacheBigintCall(
+        requireSlot(slotOf, instruction.binding),
+        requireSlot(slotOf, instruction.target),
+      );
+      return;
     case "load-global":
       // 入口函数名的读取（典型是递归自调用）走入口句柄专化指令；运行时对
       // 全局词法遮蔽做守卫，其余全局名维持通用查找。

@@ -25,6 +25,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "load-global":
     case "load-well-known-symbol":
     case "is-intrinsic-symbol-dispose":
+    case "cache-bigint-call":
     case "load-this":
     case "new-object":
     case "new-array":
@@ -589,6 +590,13 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             if (!current.has(ins.binding)) {
               issues.push({ block: b.id, binding: ins.binding });
             }
+            break;
+          case "cache-bigint-call":
+            // 读取参数槽，并读取目标槽旧值判断是否已有缓存；两者都需已定义。
+            for (const binding of [ins.binding, ins.target]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
             break;
           case "get-property-local-dynamic":
             // target 是对象槽（只读），key 是键槽（只读），都需检查已定义

@@ -78,6 +78,7 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "init-undefined-binding":
       return instruction.binding;
     case "copy-local":
+    case "cache-bigint-call":
       return instruction.target;
     case "get-property-const-local":
       return instruction.binding;
@@ -447,6 +448,10 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "load-local-optional":
         case "get-property-local-const":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
+          break;
+        case "cache-bigint-call":
+          if (isTemp(instruction.binding)) reads.add(instruction.binding);
+          if (isTemp(instruction.target)) reads.add(instruction.target);
           break;
         case "switch-int-table":
           if (isTemp(instruction.discriminant)) {

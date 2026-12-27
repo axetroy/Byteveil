@@ -84,6 +84,8 @@ const HOST_EVAL: Value = typeof eval === "function" ? eval : null;
 const HOST_FUNCTION: Value = Function;
 /** 宿主 realm 的内建 Symbol 构造器：LOAD_WELL_KNOWN_SYMBOL 快路径的守卫基准。 */
 const HOST_SYMBOL_CTOR = Symbol;
+/** 宿主 realm 的内建 BigInt 构造器：循环不变量 BigInt 调用外提的守卫基准。 */
+const HOST_BIGINT = BigInt;
 /**
  * 内建 Symbol 上不可变 well-known 属性的值缓存。
  * 规范里这些属性不可写、不可配置；只有拿到这样的描述符才缓存，
@@ -1965,6 +1967,67 @@ OP_HANDLERS[351] = (ctx) => {
   }
   resolveEntryGlobalSlow(ctx, "Symbol");
   stPush(frame, readIndexValue(frame, stPop(frame), key));
+};
+
+// CACHE_BIGINT_CALL：循环不变量 BigInt 调用外提的守卫与缓存。参数槽位由编译
+// 期证明在循环内不变且已初始化；全局 BigInt 仍是宿主内建构造器的数据属性
+// （用属性描述符检查，避免触发用户 accessor）且参数为原始值时，把
+// `BigInt(value)` 结果缓存到目标槽并压入 true；否则不写缓存并压入 false，
+// 循环走保留逐轮调用语义的慢路径。
+OP_HANDLERS[353] = (ctx) => {
+  const { rt, frame, reader } = ctx;
+  const bindingSlot = reader.readOperand();
+  const targetSlot = reader.readOperand();
+  const env = frame.environment as unknown as Record<number, unknown>;
+  const cellEnv =
+    (frame.environment as object).constructor === EnvironmentRecord;
+  const rawBinding = env[bindingSlot];
+  let initialized = true;
+  let value: Value;
+  if (cellEnv) {
+    const cell = rawBinding as Cell;
+    initialized = cell.initialized === true;
+    value = cell.value;
+  } else {
+    value = rawBinding as Value;
+  }
+  let fast = false;
+  if (initialized && typeof value !== "object" && typeof value !== "function") {
+    const globals = rt.globals as Record<string, unknown>;
+    if (
+      globals === (globalThis as object) &&
+      (globals as Record<symbol, unknown>)[GLOBAL_LEX_KEY] === undefined &&
+      rt.nameToFunc["BigInt"] === undefined
+    ) {
+      const desc = Object.getOwnPropertyDescriptor(globalThis, "BigInt");
+      if (desc !== undefined && "value" in desc && desc.value === HOST_BIGINT) {
+        const rawTarget = env[targetSlot];
+        let cached: unknown;
+        if (cellEnv) {
+          const cell = rawTarget as Cell;
+          cached = cell.initialized === true ? cell.value : undefined;
+        } else {
+          cached = rawTarget;
+        }
+        if (typeof cached === "bigint") {
+          fast = true;
+        } else {
+          const converted = BigInt(
+            value as bigint | number | string | boolean,
+          ) as unknown as Value;
+          if (cellEnv) {
+            const cell = rawTarget as Cell;
+            cell.value = converted;
+            cell.initialized = true;
+          } else {
+            (env as unknown as Record<number, Value>)[targetSlot] = converted;
+          }
+          fast = true;
+        }
+      }
+    }
+  }
+  stPush(frame, fast);
 };
 
 /**
