@@ -19,10 +19,17 @@
  * 使用 `--save-baseline` 参数写入基线；使用 `--check-baseline` 对比基线。
  */
 
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
 import { compile, obfuscate } from "../packages/core/dist/index.js";
 import { createExecutor } from "../packages/core/dist/advanced.js";
 
+const SELF_PATH = fileURLToPath(import.meta.url);
+const RESULT_PREFIX = "__BENCH_RESULT__";
+
 const COMPILE_ITERS = 100;
+/** 名义执行迭代数：自适应采样后折算回该迭代数，保持基线与历史数据可比。 */
 const RUN_ITERS = 5000;
 
 /** 统一的基准测试场景定义。 */
@@ -542,14 +549,126 @@ const scenarios = [
   },
 ];
 
-/** 预热迭代（不计时），让 JIT 与 GC 进入稳态。 */
-const WARMUP_ITERS = 200;
 /** 采样轮数，取中位数以降低噪声。 */
 const ROUNDS = 3;
+/** 预热时间预算：按时间而非固定次数；若速度仍在提升会继续预热到 3 倍上限。 */
+const VM_WARMUP_MS = 80;
+const NATIVE_WARMUP_MS = 40;
+/** 单轮采样目标时长：所有场景采样窗口接近，噪声不再随执行速度剧烈变化。 */
+const VM_SAMPLE_MS = 50;
+const NATIVE_SAMPLE_MS = 30;
+/** 自适应迭代数上下限；采样轮至少 1200 次，分摊 GC / 分配对短迭代的干扰。 */
+const MIN_RUN_ITERS = 16;
+const MIN_SAMPLE_ITERS = 1200;
+const MAX_RUN_ITERS = 5_000_000;
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * 按时间预算预热并自适应采样，最后把耗时折算回名义 RUN_ITERS 次调用。
+ *
+ * 固定 5000 次迭代时，快场景每轮只有几毫秒、慢场景却要几百毫秒；前者
+ * 噪声大、后者拖垮总耗时。这里让每轮采样目标时长一致，快场景多跑迭代，
+ * 慢场景少跑迭代；预热和采样轮次使用固定迭代数，避免测量途中改变 JIT
+ * 热点阈值引入额外波动。
+ */
+function measureAdaptive(runBatch, warmupMs, sampleMs) {
+  // 按批预热：批大小随耗时自适应增长，把 performance.now 调用摊薄到可忽略。
+  let batch = MIN_RUN_ITERS;
+  let warmupElapsed = 0;
+  let lastElapsed = 0;
+  let prevPerCall = Infinity;
+  let stableBatches = 0;
+  const maxWarmupMs = warmupMs * 3;
+  while (
+    warmupElapsed < warmupMs ||
+    (warmupElapsed < maxWarmupMs && stableBatches < 2)
+  ) {
+    const start = performance.now();
+    runBatch(batch);
+    lastElapsed = performance.now() - start;
+    warmupElapsed += lastElapsed;
+    if (!(lastElapsed > 0)) {
+      batch = Math.min(batch * 4, MAX_RUN_ITERS);
+      continue;
+    }
+    const perCallBatch = lastElapsed / batch;
+    // JIT 优化切换期间单批速度会持续提升；连续两批变化 <5% 才认为进入稳态。
+    if (warmupElapsed > warmupMs / 4) {
+      if (perCallBatch < prevPerCall * 0.95) stableBatches = 0;
+      else stableBatches++;
+    }
+    prevPerCall = perCallBatch;
+    // 目标每批约 5ms：太快放大批次，太慢则向初始批次收缩。
+    const next = Math.ceil(batch * (5 / lastElapsed));
+    batch = clamp(next, MIN_RUN_ITERS, Math.min(MAX_RUN_ITERS, batch * 4));
+  }
+  const convergedInWarmup = stableBatches >= 2;
+  const perCall = lastElapsed / batch;
+  let iters = clamp(
+    Math.ceil(sampleMs / perCall),
+    MIN_SAMPLE_ITERS,
+    MAX_RUN_ITERS,
+  );
+  // 预热估算可能包含 JIT 优化切换期；先跑校准轮丢弃并修正迭代数，
+  // 未收敛或迭代数变化明显时再确认一轮，避免正式采样窗口过短。
+  for (let calibration = 0; calibration < 3; calibration++) {
+    const start = performance.now();
+    runBatch(iters);
+    const elapsed = performance.now() - start;
+    if (!(elapsed > 0)) break;
+    const next = clamp(
+      Math.ceil((sampleMs / elapsed) * iters),
+      MIN_SAMPLE_ITERS,
+      MAX_RUN_ITERS,
+    );
+    const close = Math.abs(next - iters) <= iters * 0.1;
+    const floorReached =
+      iters === MIN_SAMPLE_ITERS && next === MIN_SAMPLE_ITERS;
+    iters = next;
+    if (calibration >= 1 && close) break;
+    if (calibration === 0 && close && (convergedInWarmup || floorReached)) {
+      break;
+    }
+  }
+  const samples = [];
+  // 单轮窗口不足目标一半说明 JIT 在测量途中换档，重新缩放迭代数并丢弃该轮。
+  for (
+    let attempt = 0;
+    samples.length < ROUNDS && attempt < ROUNDS + 4;
+    attempt++
+  ) {
+    const start = performance.now();
+    runBatch(iters);
+    const elapsed = performance.now() - start;
+    if (elapsed > 0 && elapsed < sampleMs * 0.5 && iters < MAX_RUN_ITERS) {
+      const next = clamp(
+        Math.ceil((sampleMs / elapsed) * iters),
+        MIN_SAMPLE_ITERS,
+        MAX_RUN_ITERS,
+      );
+      if (next > iters) {
+        iters = next;
+        continue;
+      }
+    }
+    samples.push((elapsed / iters) * RUN_ITERS);
+  }
+  // 保底：极端情况下仍放入最后一轮，避免返回空数组。
+  if (samples.length === 0) {
+    const start = performance.now();
+    runBatch(iters);
+    samples.push(((performance.now() - start) / iters) * RUN_ITERS);
+  }
+  // 取最小值：外部调度 / GC 只会让样本变慢，min 更接近稳态性能且噪声更小。
+  return { ms: Math.min(...samples), samples, iters };
 }
 
 /**
@@ -595,16 +714,20 @@ function benchScenario(scenario) {
   const { code } = obfuscate(src, { functionName: fn });
   const outputBytes = code.length;
 
-  // 原生执行（预热 + 多轮取中位数）
+  // 原生执行（按时间预热 + 自适应采样，结果折算回名义 RUN_ITERS 次调用）
   const nativeFn = new Function(`${src}\nreturn ${fn};`)();
-  for (let i = 0; i < WARMUP_ITERS; i++) nativeFn(...args);
-  const nativeSamples = [];
-  for (let round = 0; round < ROUNDS; round++) {
-    const start = performance.now();
-    for (let i = 0; i < RUN_ITERS; i++) nativeFn(...args);
-    nativeSamples.push(performance.now() - start);
-  }
-  const nativeMs = median(nativeSamples);
+  const runNative = (n) => {
+    for (let i = 0; i < n; i++) {
+      nativeFn(...args);
+    }
+  };
+  const nativeMeasure = measureAdaptive(
+    runNative,
+    NATIVE_WARMUP_MS,
+    NATIVE_SAMPLE_MS,
+  );
+  const nativeMs = nativeMeasure.ms;
+  const nativeSamples = nativeMeasure.samples;
 
   // 冷启动：序列化 + 解码 + Runtime 构造。这是 executeFunction 每次调用的
   // 一次性成本，与解释器执行分开统计——短场景里它能占「executeFunction 总耗时」
@@ -622,16 +745,14 @@ function benchScenario(scenario) {
   // VM 热执行：复用同一个执行器，测的是解释器分派 + 运行时语义的成本。
   // 之前用 executeFunction 每次新建运行时，测出来的主要是冷启动。
   const executor = createExecutor(module);
-  for (let i = 0; i < WARMUP_ITERS; i++) executor.call(0, args);
-  const vmSamples = [];
-  for (let round = 0; round < ROUNDS; round++) {
-    const start = performance.now();
-    for (let i = 0; i < RUN_ITERS; i++) {
+  const runVM = (n) => {
+    for (let i = 0; i < n; i++) {
       executor.call(0, args);
     }
-    vmSamples.push(performance.now() - start);
-  }
-  const vmMs = median(vmSamples);
+  };
+  const vmMeasure = measureAdaptive(runVM, VM_WARMUP_MS, VM_SAMPLE_MS);
+  const vmMs = vmMeasure.ms;
+  const vmSamples = vmMeasure.samples;
   const vmMad = mad(vmSamples);
 
   const slowdown = nativeMs > 0 ? vmMs / nativeMs : 0;
@@ -642,7 +763,10 @@ function benchScenario(scenario) {
     outputBytes,
     coldUs,
     nativeMs,
+    nativeIters: nativeMeasure.iters,
+    nativeSamples,
     vmMs,
+    vmIters: vmMeasure.iters,
     vmMad,
     vmSamples,
     slowdown,
@@ -677,12 +801,52 @@ async function main() {
       ? inlinePath
       : "benchmarks/baseline.json";
 
+  // 单场景子进程模式：隔离每个场景的 V8 JIT / IC 状态，避免大套件连续运行时
+  // 多态调用点被污染，导致快场景在不同轮次出现成倍波动。
+  const scenarioIdx = args.indexOf("--scenario");
+  if (scenarioIdx >= 0) {
+    const name = args[scenarioIdx + 1];
+    const scenario = scenarios.find((s) => s.name === name);
+    if (!scenario) {
+      console.error(`未知基准场景：${name}`);
+      process.exit(1);
+    }
+    const r = benchScenario(scenario);
+    console.log(`${RESULT_PREFIX}${JSON.stringify(r)}`);
+    return;
+  }
+
   console.log("Byteveil 性能基准套件\n");
-  console.log(`  编译迭代: ${COMPILE_ITERS}  执行迭代: ${RUN_ITERS}\n`);
+  console.log(
+    `  编译迭代: ${COMPILE_ITERS}  名义执行迭代: ${RUN_ITERS}  ` +
+      `采样目标: VM ${VM_SAMPLE_MS}ms / Native ${NATIVE_SAMPLE_MS}ms  轮数: ${ROUNDS}\n`,
+  );
 
   const results = [];
   for (const s of scenarios) {
-    const r = benchScenario(s);
+    const child = spawnSync(
+      process.execPath,
+      [SELF_PATH, "--scenario", s.name],
+      { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+    );
+    if (child.error) {
+      console.error(`基准场景 ${s.name} 启动失败：`, child.error.message);
+      process.exit(1);
+    }
+    if (child.status !== 0) {
+      console.error(
+        `基准场景 ${s.name} 执行失败（exit ${child.status}）：\n${child.stderr}`,
+      );
+      process.exit(1);
+    }
+    const line = child.stdout
+      .split(/\r?\n/)
+      .find((l) => l.startsWith(RESULT_PREFIX));
+    if (!line) {
+      console.error(`基准场景 ${s.name} 未返回结果：\n${child.stdout}`);
+      process.exit(1);
+    }
+    const r = JSON.parse(line.slice(RESULT_PREFIX.length));
     results.push(r);
     printResult(r);
   }
@@ -709,7 +873,10 @@ async function main() {
         outputBytes: r.outputBytes,
         coldUs: Number(r.coldUs.toFixed(2)),
         nativeMs: Number(r.nativeMs.toFixed(3)),
+        nativeIters: r.nativeIters,
+        nativeSamples: r.nativeSamples.map((v) => Number(v.toFixed(3))),
         vmMs: Number(r.vmMs.toFixed(3)),
+        vmIters: r.vmIters,
         vmMad: Number(r.vmMad.toFixed(3)),
         vmSamples: r.vmSamples.map((v) => Number(v.toFixed(3))),
         slowdown: Number(r.slowdown.toFixed(2)),
