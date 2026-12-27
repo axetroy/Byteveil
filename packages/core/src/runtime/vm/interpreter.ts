@@ -459,8 +459,6 @@ export const CORE_OPCODE_HANDLERS = OP_HANDLERS;
 // 涉及 yield 的 opcode（42, 61, 71, 74）无法用处理器表达（需要函数本身是
 // 生成器），因此留在 switch 的嵌套分支中，也不在本表登记。
 
-OP_HANDLERS[0] = (_ctx) => {};
-
 OP_HANDLERS[20] = (ctx) => {
   {
     // SET_GLOBAL_VAR：全局代码的顶层 var / 函数绑定写入同步到全局属性。
@@ -6769,202 +6767,17 @@ function step(vm: ExecState): boolean {
           frame.acc = acc;
           return false;
         }
-        // ── 累加器单操作数指令 ──
-        case 263: {
-          // LOAD_CONST_TO_ACC：acc = constants[k]，不改栈。
-          acc = constants[r.readOperand()];
-          break;
-        }
-        case 264: {
-          // LOAD_LOCAL_TO_ACC：acc = local[slot]，TDZ 检查后读取，不改栈。
-          let slot264: number;
-          if (r.operandWidth === 2) {
-            const pos264a = r.pos;
-            r.pos = pos264a + 2;
-            slot264 = r.bytes[pos264a]! | (r.bytes[pos264a + 1]! << 8);
-          } else {
-            slot264 = r.readOperand();
-          }
-          const cell264 = frame.environment[slot264]!;
-          if (!cell264.initialized) {
-            throwTdzError();
-          }
-          acc = cell264.value;
-          break;
-        }
-        case 265: {
-          // STORE_ACC_TO_LOCAL：local[slot] = acc，执行 const / fnNameBinding / tdz
-          // 写保护检查，不改栈。
-          let slot265: number;
-          if (r.operandWidth === 2) {
-            const pos265a = r.pos;
-            r.pos = pos265a + 2;
-            slot265 = r.bytes[pos265a]! | (r.bytes[pos265a + 1]! << 8);
-          } else {
-            slot265 = r.readOperand();
-          }
-          const c265 = frame.environment[slot265]!;
-          if (c265.constant === true) {
-            throwConstAssignError();
-          }
-          if (c265.fnNameBinding === true) {
-            if (frame.strict) {
-              throwConstAssignError();
-            }
-            break;
-          }
-          if (c265.tdz === true && !c265.initialized) {
-            throwTdzError();
-          }
-          c265.value = acc;
-          c265.initialized = true;
-          break;
-        }
-        case 266: {
-          // ADD_TO_ACC_CONST：acc += constants[k]，不改栈。
-          acc = (acc as number) + (constants[r.readOperand()] as number);
-          break;
-        }
-        case 267: {
-          // ADD_TO_ACC_LOCAL：acc += local[slot]，TDZ 检查后读取，不改栈。
-          let slot267: number;
-          if (r.operandWidth === 2) {
-            const pos267a = r.pos;
-            r.pos = pos267a + 2;
-            slot267 = r.bytes[pos267a]! | (r.bytes[pos267a + 1]! << 8);
-          } else {
-            slot267 = r.readOperand();
-          }
-          const cell267 = frame.environment[slot267]!;
-          if (!cell267.initialized) {
-            throwTdzError();
-          }
-          acc = (acc as number) + (cell267.value as number);
-          break;
-        }
-        case 268: {
-          // SUB_TO_ACC_CONST：acc -= constants[k]，不改栈。
-          acc = (acc as number) - (constants[r.readOperand()] as number);
-          break;
-        }
-        case 269: {
-          // SUB_TO_ACC_LOCAL：acc -= local[slot]，TDZ 检查后读取，不改栈。
-          let slot269: number;
-          if (r.operandWidth === 2) {
-            const pos269a = r.pos;
-            r.pos = pos269a + 2;
-            slot269 = r.bytes[pos269a]! | (r.bytes[pos269a + 1]! << 8);
-          } else {
-            slot269 = r.readOperand();
-          }
-          const cell269 = frame.environment[slot269]!;
-          if (!cell269.initialized) {
-            throwTdzError();
-          }
-          acc = (acc as number) - (cell269.value as number);
-          break;
-        }
-        case 270: {
-          // MUL_TO_ACC_CONST：acc *= constants[k]，不改栈。
-          acc = (acc as number) * (constants[r.readOperand()] as number);
-          break;
-        }
-        case 271: {
-          // MUL_TO_ACC_LOCAL：acc *= local[slot]，TDZ 检查后读取，不改栈。
-          let slot271: number;
-          if (r.operandWidth === 2) {
-            const pos271a = r.pos;
-            r.pos = pos271a + 2;
-            slot271 = r.bytes[pos271a]! | (r.bytes[pos271a + 1]! << 8);
-          } else {
-            slot271 = r.readOperand();
-          }
-          const cell271 = frame.environment[slot271]!;
-          if (!cell271.initialized) {
-            throwTdzError();
-          }
-          acc = (acc as number) * (cell271.value as number);
-          break;
-        }
-        case 272: {
-          // DIV_TO_ACC_CONST：acc /= constants[k]，不改栈。
-          acc = (acc as number) / (constants[r.readOperand()] as number);
-          break;
-        }
-        case 273: {
-          // DIV_TO_ACC_LOCAL：acc /= local[slot]，TDZ 检查后读取，不改栈。
-          let slot273: number;
-          if (r.operandWidth === 2) {
-            const pos273a = r.pos;
-            r.pos = pos273a + 2;
-            slot273 = r.bytes[pos273a]! | (r.bytes[pos273a + 1]! << 8);
-          } else {
-            slot273 = r.readOperand();
-          }
-          const cell273 = frame.environment[slot273]!;
-          if (!cell273.initialized) {
-            throwTdzError();
-          }
-          acc = (acc as number) / (cell273.value as number);
-          break;
-        }
-        case 274: {
-          // MOD_TO_ACC_CONST：acc %= constants[k]，不改栈。
-          acc = (acc as number) % (constants[r.readOperand()] as number);
-          break;
-        }
-        case 275: {
-          // MOD_TO_ACC_LOCAL：acc %= local[slot]，TDZ 检查后读取，不改栈。
-          let slot275: number;
-          if (r.operandWidth === 2) {
-            const pos275a = r.pos;
-            r.pos = pos275a + 2;
-            slot275 = r.bytes[pos275a]! | (r.bytes[pos275a + 1]! << 8);
-          } else {
-            slot275 = r.readOperand();
-          }
-          const cell275 = frame.environment[slot275]!;
-          if (!cell275.initialized) {
-            throwTdzError();
-          }
-          acc = (acc as number) % (cell275.value as number);
-          break;
-        }
-        case 276: {
-          // PUSH_ACC：把累加器压入操作数栈，供 CALL 等需要栈值的场景复用。
-          frame.stack[frame.sp++] = acc;
-          break;
-        }
-        case 277: {
-          // POP_TO_ACC：弹出栈顶到累加器。
-          const sp277 = frame.sp;
-          if (sp277 < 1) throwStackUnderflowError();
-          acc = frame.stack[sp277 - 1];
-          frame.sp = sp277 - 1;
-          break;
-        }
-        case 278: {
-          // RETURN_ACC：直接返回累加器值，等价于 PUSH_ACC + RETURN，但省一次
-          // 栈操作与分发。
-          const finishedFrame278 = frame;
-          frames.length--;
-          const resuming278 =
-            frames.length > 0 ? frames[frames.length - 1]! : undefined;
-          if (resuming278 !== undefined) acc = resuming278.acc ?? 0;
-          if (resuming278 !== undefined) {
-            stPush(resuming278, acc);
-            applySuperCallBind(finishedFrame278, resuming278, acc);
-          } else {
-            vm.returnValue = acc;
-            return true;
-          }
-          break;
-        }
+        // ── 累加器单操作数指令 —— 已移除 ──
+        // 以下 opcode 已从 ISA 中移除，编译器不再发射：
+        // LOAD_CONST_TO_ACC(263) / LOAD_LOCAL_TO_ACC(264) / STORE_ACC_TO_LOCAL(265) /
+        // ADD_TO_ACC_*(266-269) / MUL_TO_ACC_*(270-271) / DIV_TO_ACC_*(272-273) /
+        // MOD_TO_ACC_*(274-275) / PUSH_ACC(276) / POP_TO_ACC(277) / RETURN_ACC(278)。
+        // 改用 *LocalToAccAndStore / *ConstToAccAndStore 超级指令替代。
         // ── 超级指令（Super-instructions） ──
         // 将高频指令序列合并为单条指令，减少 switch 分发开销。
         case 279: {
           // LOAD_CONST_TO_ACC_AND_STORE：acc = constants[k]; local[slot] = acc。
-          // 合并 LOAD_CONST_TO_ACC + STORE_ACC_TO_LOCAL。
+          // 将多条基础指令合并为单条超级指令，减少 switch 分发开销。
           let slot279: number, constIdx279: number;
           if (r.operandWidth === 2) {
             const pos279a = r.pos;

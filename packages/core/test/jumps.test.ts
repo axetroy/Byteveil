@@ -52,7 +52,7 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
       0,
       "farCmp",
     );
-    for (let i = 0; i < 200; i++) b.nop();
+    for (let i = 0; i < 200; i++) b.pushUndefined();
     b.label("far");
     b.label("farCmp");
     b.endFunction();

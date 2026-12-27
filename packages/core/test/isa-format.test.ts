@@ -52,7 +52,6 @@ describe("逻辑指令集格式契约", () => {
       expect(instructionSize(id, 4, 2)).toBeGreaterThan(0);
     }
     // Opcode 固定占 2 字节，每条指令比 1 字节 opcode 时代多 1 字节。
-    expect(instructionSize(OP.NOP, 4, 2)).toBe(2);
     expect(instructionSize(OP.PUSH_CONST, 4, 2)).toBe(4);
     expect(instructionSize(OP.LOAD_LOCAL, 4, 2)).toBe(4);
     expect(instructionSize(OP.MAKE_ARRAY, 4, 2)).toBe(4);

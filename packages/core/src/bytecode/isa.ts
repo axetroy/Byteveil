@@ -51,9 +51,7 @@ export { OPCODE_COUNT, instructionSize, isOpcode, opcodeLayout };
 /** 逻辑 Opcode 编号表：按语义分组、组内按编号升序；新增指令仍取末尾空闲编号。 */
 export const OP = {
   // ── 栈与常量 ──
-  /** 空操作：只占位，不改栈与状态（供补丁 / 调试保留指令位置）。 */
-  NOP: 0,
-  /** 把常量池下标对应的值压栈。 */
+  /** 空操作：已移除，编译器不再发射。 */
   PUSH_CONST: 1,
   /** 压入 undefined。 */
   PUSH_UNDEFINED: 2,
@@ -765,75 +763,25 @@ export const OP = {
   CMP_LESS_THAN_LOCAL_CONST: 260,
   CMP_LESS_EQUAL_LOCAL_CONST_SHORT: 261,
   CMP_LESS_EQUAL_LOCAL_CONST: 262,
-  // ── 累加器（Acc）+ 栈混合指令 ──
-  // 以 `let acc = 0;` 作为 JS 局部累加器，V8 可将其分配到寄存器，避免反复
-  // 访问 frame.environment 数组；单操作数形状也避开了多索引动态访问的
-  // 优化壁垒。栈仅用于调用实参与需要中间值的场景。
-  /**
-   * 把常量池项加载到累加器：`acc = constants[k]`，不改栈。
-   */
-  LOAD_CONST_TO_ACC: 263,
-  /**
-   * 把局部槽位加载到累加器：`acc = local[slot]`，TDZ 检查后读取，不改栈。
-   */
-  LOAD_LOCAL_TO_ACC: 264,
-  /**
-   * 把累加器写回局部槽位：`local[slot] = acc`，执行 const / fnNameBinding / tdz
-   * 写保护检查，不改栈。
-   */
-  STORE_ACC_TO_LOCAL: 265,
-  /**
-   * 累加器加常量：`acc += constants[k]`，不改栈。
-   */
-  ADD_TO_ACC_CONST: 266,
-  /**
-   * 累加器加局部槽：`acc += local[slot]`，TDZ 检查后读取，不改栈。
-   */
-  ADD_TO_ACC_LOCAL: 267,
-  /**
-   * 累加器减常量：`acc -= constants[k]`，不改栈。
-   */
-  SUB_TO_ACC_CONST: 268,
-  /**
-   * 累加器减局部槽：`acc -= local[slot]`，TDZ 检查后读取，不改栈。
-   */
-  SUB_TO_ACC_LOCAL: 269,
-  /**
-   * 累加器乘常量：`acc *= constants[k]`，不改栈。
-   */
-  MUL_TO_ACC_CONST: 270,
-  /**
-   * 累加器乘局部槽：`acc *= local[slot]`，TDZ 检查后读取，不改栈。
-   */
-  MUL_TO_ACC_LOCAL: 271,
-  /**
-   * 累加器除常量：`acc /= constants[k]`，不改栈。
-   */
-  DIV_TO_ACC_CONST: 272,
-  /**
-   * 累加器除局部槽：`acc /= local[slot]`，TDZ 检查后读取，不改栈。
-   */
-  DIV_TO_ACC_LOCAL: 273,
-  /**
-   * 累加器取模常量：`acc %= constants[k]`，不改栈。
-   */
-  MOD_TO_ACC_CONST: 274,
-  /**
-   * 累加器取模局部槽：`acc %= local[slot]`，TDZ 检查后读取，不改栈。
-   */
-  MOD_TO_ACC_LOCAL: 275,
-  /**
-   * 把累加器压入操作数栈：`[] → [acc]`，供 CALL / 等需要栈值的场景复用。
-   */
-  PUSH_ACC: 276,
-  /**
-   * 弹出栈顶到累加器：`[v] → []; acc = v`，不做 TDZ 检查。
-   */
-  POP_TO_ACC: 277,
-  /**
-   * 直接返回累加器值：与 `PUSH_ACC; RETURN` 等价，但省一次栈操作与分发。
-   */
-  RETURN_ACC: 278,
+  // ── 累加器（Acc）指令 —— 已移除 ──
+  // 以下指令已移除，编译器不再发射，改用 *LocalToAccAndStore / *ConstToAccAndStore
+  // 超级指令替代。保留编号空间不重排，避免牵连后续 opcode 编号。
+  // LOAD_CONST_TO_ACC: 263 (removed)
+  // LOAD_LOCAL_TO_ACC: 264 (removed)
+  // STORE_ACC_TO_LOCAL: 265 (removed)
+  // ADD_TO_ACC_CONST: 266 (removed)
+  // ADD_TO_ACC_LOCAL: 267 (removed)
+  // SUB_TO_ACC_CONST: 268 (removed)
+  // SUB_TO_ACC_LOCAL: 269 (removed)
+  // MUL_TO_ACC_CONST: 270 (removed)
+  // MUL_TO_ACC_LOCAL: 271 (removed)
+  // DIV_TO_ACC_CONST: 272 (removed)
+  // DIV_TO_ACC_LOCAL: 273 (removed)
+  // MOD_TO_ACC_CONST: 274 (removed)
+  // MOD_TO_ACC_LOCAL: 275 (removed)
+  // PUSH_ACC: 276 (removed)
+  // POP_TO_ACC: 277 (removed)
+  // RETURN_ACC: 278 (removed)
   // ── 超级指令（Super-instructions / Macro-opcodes） ──
   // 将高频指令序列合并为单条指令，减少 switch 分发开销。每条超级指令都
   // 对应编译器中出现频率最高的指令序列，合并后省去中间状态的保存与
@@ -841,14 +789,14 @@ export const OP = {
   /**
    * 超级指令：`acc = constants[k]; local[slot] = acc`。
    *
-   * 合并 `LOAD_CONST_TO_ACC` + `STORE_ACC_TO_LOCAL`（`store-const-local` 的固定形状）。
+   * 将多条基础指令合并为单条超级指令（`store-const-local` 的固定形状），省去多次分发。
    * 操作数：u16 槽位 + u16 常量池下标。
    */
   LOAD_CONST_TO_ACC_AND_STORE: 279,
   /**
    * 超级指令：`acc = local[a]; acc OP= local[b]; local[a] = acc`。
    *
-   * 合并 `LOAD_LOCAL_TO_ACC` + `<OP>_TO_ACC_LOCAL` + `STORE_ACC_TO_LOCAL`（`accum-local` 的固定形状）。
+   * 将多条基础指令合并为单条超级指令（`accum-local` 的固定形状），省去多次分发。
    * 操作数：u16 槽位 a + u16 槽位 b。
    */
   ADD_LOCAL_TO_ACC_AND_STORE: 280,
@@ -859,7 +807,7 @@ export const OP = {
   /**
    * 超级指令：`acc = local[slot]; acc OP= constants[k]; local[slot] = acc`。
    *
-   * 合并 `LOAD_LOCAL_TO_ACC` + `<OP>_TO_ACC_CONST` + `STORE_ACC_TO_LOCAL`（`accum-const-local` 的固定形状）。
+   * 将多条基础指令合并为单条超级指令（`accum-const-local` 的固定形状），省去多次分发。
    * 操作数：u16 槽位 + u16 常量池下标。
    */
   ADD_CONST_TO_ACC_AND_STORE: 285,

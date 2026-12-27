@@ -92,22 +92,21 @@ describe("扁平环境与构造路径覆盖", () => {
     expectVMMatchesNative(emptyProp, "f", [{ lim: 0n }]);
   });
 
-  it("直接构造字节码覆盖累加器与融合指令", () => {
+  it("直接构造字节码覆盖融合指令", () => {
     const b = new BytecodeBuilder();
     b.beginFunction({ name: "f", paramCount: 2, localCount: 2 });
+    // local[0] = local[0] + local[1] + 2 - local[1] - 2 = local[0]
+    b.addLocalToAccAndStore(0, 1);
     const ci = b.addConstant(2);
-    b.loadLocalToAcc(0);
-    b.addToAccLocal(1);
-    b.addToAccConst(ci);
-    b.subToAccLocal(1);
-    b.subToAccConst(ci);
-    b.mulToAccLocal(1);
-    b.mulToAccConst(ci);
-    b.divToAccLocal(1);
-    b.divToAccConst(ci);
-    b.modToAccLocal(1);
-    b.modToAccConst(ci);
-    b.storeAccToLocal(0);
+    b.addConstToAccAndStore(0, ci);
+    b.subLocalToAccAndStore(0, 1);
+    b.subConstToAccAndStore(0, ci);
+    b.mulLocalToAccAndStore(0, 1);
+    b.mulConstToAccAndStore(0, ci);
+    b.divLocalToAccAndStore(0, 1);
+    b.divConstToAccAndStore(0, ci);
+    b.modLocalToAccAndStore(0, 1);
+    b.modConstToAccAndStore(0, ci);
     b.loadLocal(0).return_();
     b.endFunction();
     expect(execute(b.build(), { args: [10, 3] })).toBe(1);
@@ -125,8 +124,8 @@ describe("扁平环境与构造路径覆盖", () => {
     const b = new BytecodeBuilder();
     b.beginFunction({ name: "f", paramCount: 1, localCount: 2 });
     b.markTdz(1);
-    b.loadLocalToAcc(0);
-    b.storeAccToLocal(1);
+    b.loadLocal(0);
+    b.storeLocal(1);
     b.loadLocal(0).return_();
     b.endFunction();
     expect(() => execute(b.build(), { args: [5] })).toThrow(ReferenceError);

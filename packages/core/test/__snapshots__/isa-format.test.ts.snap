@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归属保持稳定 1`] = `
-"0 NOP none
+"0 - <invalid>
 1 PUSH_CONST const
 2 PUSH_UNDEFINED none
 3 DUP none
@@ -264,22 +264,22 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 260 CMP_LESS_THAN_LOCAL_CONST slot,const,target
 261 CMP_LESS_EQUAL_LOCAL_CONST_SHORT slot,const,target:i8
 262 CMP_LESS_EQUAL_LOCAL_CONST slot,const,target
-263 LOAD_CONST_TO_ACC const
-264 LOAD_LOCAL_TO_ACC slot
-265 STORE_ACC_TO_LOCAL slot
-266 ADD_TO_ACC_CONST const
-267 ADD_TO_ACC_LOCAL slot
-268 SUB_TO_ACC_CONST const
-269 SUB_TO_ACC_LOCAL slot
-270 MUL_TO_ACC_CONST const
-271 MUL_TO_ACC_LOCAL slot
-272 DIV_TO_ACC_CONST const
-273 DIV_TO_ACC_LOCAL slot
-274 MOD_TO_ACC_CONST const
-275 MOD_TO_ACC_LOCAL slot
-276 PUSH_ACC none
-277 POP_TO_ACC none
-278 RETURN_ACC none
+263 - <invalid>
+264 - <invalid>
+265 - <invalid>
+266 - <invalid>
+267 - <invalid>
+268 - <invalid>
+269 - <invalid>
+270 - <invalid>
+271 - <invalid>
+272 - <invalid>
+273 - <invalid>
+274 - <invalid>
+275 - <invalid>
+276 - <invalid>
+277 - <invalid>
+278 - <invalid>
 279 LOAD_CONST_TO_ACC_AND_STORE slot,const
 280 ADD_LOCAL_TO_ACC_AND_STORE slot,slot
 281 SUB_LOCAL_TO_ACC_AND_STORE slot,slot
