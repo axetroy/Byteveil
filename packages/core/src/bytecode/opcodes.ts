@@ -436,6 +436,8 @@ export const OPCODE_LAYOUT: readonly number[] = [
   // 守卫一次判定 + 每轮迭代步融合，避免连续 emit 十条基础指令的 dispatch。
   /* 359 CHECK_ARRAY_ITERABLE */ LAYOUT_SLOT,
   /* 360 ARRAY_INDEX_STEP_BRANCH */ LAYOUT_SLOT2_TARGET,
+  /* 361 ADD_ACCUMULATE_MUL_CONST_LOCAL */ LAYOUT_SLOT2_CONST,
+  /* 362 CALL_SELF_LOCAL_SUB_CONST */ LAYOUT_SLOT_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

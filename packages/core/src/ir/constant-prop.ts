@@ -102,6 +102,7 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "inc-cmp-local-prop-const":
       return instruction.first;
     case "accum-local-mul":
+    case "accum-local-mul-const":
     case "accum-prop-const-local":
     case "accum-prop-const-local-sub":
     case "accum-prop-const-local-mul":
@@ -498,6 +499,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             instruction.first,
             instruction.second,
           ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-local-mul-const":
+          for (const binding of [instruction.target, instruction.first]) {
             if (isTemp(binding)) reads.add(binding);
           }
           break;

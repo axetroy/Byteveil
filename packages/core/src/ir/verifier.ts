@@ -91,6 +91,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-const-local":
     case "accum-local-index-local":
     case "accum-local-mul":
+    case "accum-local-mul-const":
     case "accum-up-local":
     case "accum-up-up":
     case "accum-prop-const-local":
@@ -355,6 +356,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.target, `块 ${block.id}`);
         assertBinding(instruction.base, `块 ${block.id}`);
         assertBinding(instruction.index, `块 ${block.id}`);
+      }
+      if (instruction.op === "accum-local-mul-const") {
+        assertBinding(instruction.target, `块 ${block.id}`);
+        assertBinding(instruction.first, `块 ${block.id}`);
       }
       if (instruction.op === "accum-up-local") {
         // binding 是父函数的上值，不在本函数局部绑定集合中，不校验；
@@ -730,6 +735,12 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             break;
           case "accum-local-index-local":
             for (const binding of [ins.target, ins.base, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            break;
+          case "accum-local-mul-const":
+            for (const binding of [ins.target, ins.first]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.target);

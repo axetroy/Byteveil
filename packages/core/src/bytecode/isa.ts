@@ -1093,6 +1093,22 @@ export const OP = {
    * 不写缓存并压入 false。
    */
   CACHE_BIGINT_CALL: 353,
+  /**
+   * 常量乘法累加：`target += first * constants[k]`，无栈效应。
+   *
+   * 由 `load-local2 target first; binary-const * k; binary +; store-local target`
+   * 融合而来（`s += i * 2` 的固定形状）。运行时顺序照搬展开：读两槽（TDZ）→
+   * 乘法 → 加法 → target 的 constant / fnNameBinding / tdz 检查 → 写回。
+   */
+  ADD_ACCUMULATE_MUL_CONST_LOCAL: 361,
+  /**
+   * 入口函数自递归调用（单个 `slot - constants[k]` 实参）：\[op][slot][const]。
+   *
+   * 由 `LOAD_ENTRY_FUNC; LOAD_LOCAL_SUB_CONST slot k; CALL_SELF 1` 融合而来
+   * （`fib(n - 1)` 的固定形状）。语义与三段展开一致：先按 LOAD_ENTRY_FUNC
+   * 解析入口句柄（含词法遮蔽回退），再读槽并减常量，最后按 CALL_SELF 分派。
+   */
+  CALL_SELF_LOCAL_SUB_CONST: 362,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

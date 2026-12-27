@@ -502,6 +502,20 @@ export type IRInstruction =
       readonly second: BindingId;
     }
   /**
+   * 常量乘法累加：`target = target + first * constant`，无栈效应。
+   *
+   * 由 `load-local2 target first; binary-const * k; binary +; store-local target`
+   * 融合而来（`s += i * 2` 的固定形状）。运行时顺序与展开一致：读两槽（TDZ）→
+   * 乘法（可能触发 valueOf）→ 加法 → target 的 constant / fnNameBinding / tdz
+   * 检查 → 写回。
+   */
+  | {
+      readonly op: "accum-local-mul-const";
+      readonly target: BindingId;
+      readonly first: BindingId;
+      readonly value: Constant;
+    }
+  /**
    * 属性累加：`target = target + constant`，无栈效应。
    *
    * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; BINARY_CONST const_index; STORE_LOCAL obj_slot` 融合而来

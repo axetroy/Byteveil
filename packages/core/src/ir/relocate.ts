@@ -117,6 +117,8 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target, instruction.base, instruction.index];
     case "accum-local-mul":
       return [instruction.target, instruction.first, instruction.second];
+    case "accum-local-mul-const":
+      return [instruction.target, instruction.first];
     case "accum-up-local":
     case "accum-up-up":
       return [instruction.binding, instruction.source];
@@ -312,6 +314,13 @@ export function remapInstruction(
         target: mapBinding(instruction.target),
         first: mapBinding(instruction.first),
         second: mapBinding(instruction.second),
+      };
+    case "accum-local-mul-const":
+      return {
+        op: "accum-local-mul-const",
+        target: mapBinding(instruction.target),
+        first: mapBinding(instruction.first),
+        value: instruction.value,
       };
     case "accum-prop-const-local":
       return {

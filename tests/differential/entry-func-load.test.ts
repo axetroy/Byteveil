@@ -73,7 +73,8 @@ describe("差分：入口函数名读取专化", () => {
   it("递归自调用发射 LOAD_ENTRY_FUNC 且保持平坦帧", () => {
     const { module } = compile(FIB_SOURCE, { functionName: "f" });
     const asm = disassemble(module);
-    expect(asm).toContain("LOAD_ENTRY_FUNC");
+    // `f(n - k)` 自递归已融合成 CALL_SELF_LOCAL_SUB_CONST，仍走入口函数专化。
+    expect(asm).toContain("CALL_SELF_LOCAL_SUB_CONST");
     expect(asm).not.toContain("LOAD_GLOBAL");
     expect(module.functions[0]!.flags & 1024).not.toBe(0);
     expectMatchesNative(FIB_SOURCE, "f", [10]);
@@ -83,7 +84,7 @@ describe("差分：入口函数名读取专化", () => {
     const src = `function f(n) { if (n <= 0) return 0; return helper(n) + f(n - 1); }`;
     const { module } = compile(src, { functionName: "f" });
     const asm = disassemble(module);
-    expect(asm).toContain("LOAD_ENTRY_FUNC");
+    expect(asm).toContain("CALL_SELF_LOCAL_SUB_CONST");
     expect(asm).toContain("LOAD_GLOBAL");
     const globals = { helper: (x: number): number => x * 2 };
     expect(

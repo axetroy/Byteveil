@@ -704,6 +704,32 @@ function simplifyBlock(
         continue;
       }
 
+      // `load-local2 target first; binary-const * k; binary +; store-local target`
+      // → `accum-local-mul-const target first k`
+      //
+      // `s += i * 2` 这类「变量乘常量再累加」的固定形状：原本 4 条指令
+      // （LOAD_LOCAL_PAIR + MUL_CONST + ADD + STORE_LOCAL）四次分发，合成一条。
+      // 运行时顺序照搬展开：读两槽 TDZ → 乘法 → 加法 → target 槽检查 → 写回。
+      if (
+        current.op === "load-local2" &&
+        next?.op === "binary-const" &&
+        next.operator === "*" &&
+        third?.op === "binary" &&
+        third.operator === "+" &&
+        fourth?.op === "store-local" &&
+        fourth.binding === current.first
+      ) {
+        output.push({
+          op: "accum-local-mul-const",
+          target: current.first,
+          first: current.second,
+          value: next.value,
+        });
+        i += 3;
+        changed = true;
+        continue;
+      }
+
       // `load-local2 first second; binary <bitop>; store-local first`
       //   → `accum-local first second <bitop>`
       // 位运算没有独立的 `*-locals` IR 节点，直接从原始二元形态融合。
@@ -1388,6 +1414,7 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
     case "accum-local":
     case "accum-const-local":
     case "accum-local-mul":
+    case "accum-local-mul-const":
     case "accum-prop-const-local":
     case "accum-prop-const-local-sub":
     case "accum-prop-const-local-mul":

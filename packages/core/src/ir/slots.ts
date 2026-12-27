@@ -75,6 +75,11 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target],
         uses: [instruction.target, instruction.first, instruction.second],
       };
+    case "accum-local-mul-const":
+      return {
+        defs: [instruction.target],
+        uses: [instruction.target, instruction.first],
+      };
     case "accum-prop-const-local":
     case "accum-prop-const-local-sub":
     case "accum-prop-const-local-mul":
@@ -383,6 +388,12 @@ function rewriteInstruction(
         target: remap(instruction.target),
         first: remap(instruction.first),
         second: remap(instruction.second),
+      };
+    case "accum-local-mul-const":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        first: remap(instruction.first),
       };
     case "accum-prop-const-local":
     case "accum-prop-const-local-sub":

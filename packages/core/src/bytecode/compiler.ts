@@ -25,7 +25,12 @@ import {
 import { matchBitwiseChain } from "./bitwise-chain.js";
 import { lexicalGuardsRemovable } from "./lexical-guards.js";
 import { OP, type Opcode } from "./isa.js";
-import type { BytecodeModule, OperandWidth, TargetWidth } from "./container.js";
+import type {
+  BytecodeModule,
+  Constant,
+  OperandWidth,
+  TargetWidth,
+} from "./container.js";
 
 /** 比较运算符 → 融合后的「比较 + 为假短跳转」/「比较 + 为假长跳转」opcode。 */
 const COMPARE_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
@@ -329,6 +334,23 @@ export function compileFunctionIRs(
         const selfCalls = findSelfCalls(instructions, entryGlobalName);
         for (let ii = 0; ii < instructions.length;) {
           const instruction = instructions[ii]!;
+          // 自递归调用融合：`load-global f; load-local n; binary-const - k; call`
+          // 合成一条 `CALL_SELF_LOCAL_SUB_CONST`，省去加载句柄、取槽、减法与调用
+          // 三次中间分发。必须先确认 call 已被 findSelfCalls 标记为入口自调用。
+          const selfCall = matchSelfCallSubConst(
+            instructions,
+            ii,
+            entryGlobalName,
+            selfCalls,
+          );
+          if (selfCall !== undefined) {
+            builder.callSelfLocalSubConst(
+              requireSlot(slotOf, selfCall.slot),
+              builder.addConstant(selfCall.value),
+            );
+            ii += 4;
+            continue;
+          }
           // prologue-end：生成器函数标记，记录 bodyOffset；同时发射 PAUSE
           // 让运行时在 body 起点停住（创建生成器对象时只跑 prologue）。
           if (instruction.op === "prologue-end") {
@@ -505,6 +527,33 @@ function findSelfCalls(
     }
   }
   return result;
+}
+
+function matchSelfCallSubConst(
+  instructions: readonly IRInstruction[],
+  index: number,
+  entryGlobalName: string | undefined,
+  selfCalls: Map<number, number>,
+): { slot: BindingId; value: Constant } | undefined {
+  if (entryGlobalName === undefined) return undefined;
+  const callee = instructions[index];
+  const load = instructions[index + 1];
+  const sub = instructions[index + 2];
+  const call = instructions[index + 3];
+  if (
+    callee?.op !== "load-global" ||
+    callee.name !== entryGlobalName ||
+    load?.op !== "load-local" ||
+    sub?.op !== "binary-const" ||
+    sub.operator !== "-" ||
+    call?.op !== "call" ||
+    call.undefThis !== true ||
+    call.argc !== 1 ||
+    selfCalls.get(index + 3) !== 1
+  ) {
+    return undefined;
+  }
+  return { slot: load.binding, value: sub.value };
 }
 
 function emitInstruction(
@@ -792,6 +841,13 @@ function emitInstruction(
         requireSlot(slotOf, instruction.target),
         requireSlot(slotOf, instruction.first),
         requireSlot(slotOf, instruction.second),
+      );
+      return;
+    case "accum-local-mul-const":
+      builder.accumLocalMulConst(
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.first),
+        builder.addConstant(instruction.value),
       );
       return;
     case "accum-prop-const-local":

@@ -70,8 +70,7 @@ describe("差分：入口函数自递归调用专化", () => {
   it("递归自调用发射 CALL_SELF 且保持平坦帧，结果与原生一致", () => {
     const { module } = compile(FIB_SOURCE, { functionName: "f" });
     const asm = disassemble(module);
-    expect(asm).toContain("LOAD_ENTRY_FUNC");
-    expect(asm).toContain("CALL_SELF 1");
+    expect(asm).toContain("CALL_SELF_LOCAL_SUB_CONST");
     expect(asm.match(/CALL_SELF/g)?.length).toBe(2);
     expect(module.functions[0]!.flags & 1024).not.toBe(0);
     for (const [n, expected] of [
@@ -89,9 +88,19 @@ describe("差分：入口函数自递归调用专化", () => {
   it("深层递归单参数自调用与原生一致", () => {
     const { module } = compile(DEEP_SOURCE, { functionName: "f" });
     const asm = disassemble(module);
-    expect(asm).toContain("CALL_SELF 1");
+    expect(asm).toContain("CALL_SELF_LOCAL_SUB_CONST");
     expect(executeFunction(module, 0, { args: [80] })).toBe(80);
     expectMatchesNative(DEEP_SOURCE, "f", [80]);
+  });
+
+  it("多实参自调用保留通用 CALL_SELF", () => {
+    const source = `function f(n, acc) { if (n <= 0) return acc; return f(n - 1, acc); }`;
+    const { module } = compile(source, { functionName: "f" });
+    const asm = disassemble(module);
+    expect(asm).toContain("LOAD_ENTRY_FUNC");
+    expect(asm).toContain("CALL_SELF 2");
+    expect(executeFunction(module, 0, { args: [4, 7] })).toBe(7);
+    expectMatchesNative(source, "f", [4, 7]);
   });
 
   it("被调用者仅作为值使用时不发射 CALL_SELF", () => {

@@ -157,6 +157,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.ADD_LOCAL_TO_ACC_AND_STORE,
   OP.ADD_CONST_TO_ACC_AND_STORE,
   OP.ADD_ACCUMULATE_MUL_LOCAL,
+  OP.ADD_ACCUMULATE_MUL_CONST_LOCAL,
   OP.CMP_LESS_THAN_LOCAL_PROP_SHORT,
   OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT,
   OP.ADD_ACCUMULATE_LOCAL_INDEX,
@@ -169,6 +170,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.LOAD_ENTRY_FUNC,
   OP.CACHE_BIGINT_CALL,
   OP.CALL_SELF,
+  OP.CALL_SELF_LOCAL_SUB_CONST,
   // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
   OP.MAKE_CLOSURE,
@@ -925,6 +927,14 @@ export class BytecodeBuilder {
     this.emitOperand(second);
     return this;
   }
+  /** 常量乘法累加：`target = target + first * constants[k]`（两槽 + 常量）。 */
+  accumLocalMulConst(target: number, first: number, constIndex: number): this {
+    this.emit(OP.ADD_ACCUMULATE_MUL_CONST_LOCAL);
+    this.emitOperand(target);
+    this.emitOperand(first);
+    this.emitOperand(constIndex);
+    return this;
+  }
   /** 上值累加：`upvalue[depth][binding] += local`（depth + 上值槽 + 局部槽）。 */
   accumUpvalueLocal(
     depth: number,
@@ -1666,6 +1676,13 @@ export class BytecodeBuilder {
   callSelf(argc: number): this {
     this.emit(OP.CALL_SELF);
     this.emitOperand(argc);
+    return this;
+  }
+  /** 入口函数递归自调用：实参为 `slot - constants[k]`（slot + 常量两操作数）。 */
+  callSelfLocalSubConst(slot: number, constIndex: number): this {
+    this.emit(OP.CALL_SELF_LOCAL_SUB_CONST);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
     return this;
   }
   /**

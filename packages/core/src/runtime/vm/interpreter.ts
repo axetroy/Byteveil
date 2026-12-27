@@ -1881,7 +1881,8 @@ function resolveEntryGlobalSlow(ctx: OpcodeContext, name: string): void {
 //   （含 TDZ）则返回词法绑定值，与 LOAD_GLOBAL 语义一致。
 // 宿主改写 globalThis[入口名] 本就不被原 LOAD_GLOBAL 观察（nameToFunc 优先），
 // 因此这里不引入新的可观察差异。
-OP_HANDLERS[349] = (ctx) => {
+/** 解析并压入入口函数句柄（LOAD_ENTRY_FUNC 与融合调用共用）。 */
+function pushEntryFunc(ctx: OpcodeContext): void {
   const { rt, frame } = ctx;
   const globals = rt.globals as Record<symbol, unknown>;
   const rawLex = globals[GLOBAL_LEX_KEY];
@@ -1919,6 +1920,10 @@ OP_HANDLERS[349] = (ctx) => {
     rt.entryFuncHandle = handle;
   }
   stPush(frame, handle);
+}
+
+OP_HANDLERS[349] = (ctx) => {
+  pushEntryFunc(ctx);
 };
 
 // RESOLVE_ARRAY_SPREAD：标量替换数组展开守卫。栈顶 count 个值即原数组元素。
@@ -2025,9 +2030,9 @@ OP_HANDLERS[353] = (ctx) => {
 // CALL_SELF：入口函数递归自调用的专化调用（无接收者）。栈 [callee, args…]；
 // callee 来自 LOAD_ENTRY_FUNC，未遮蔽时恒为入口函数句柄，直接用模块第 0 个
 // 函数的元数据建帧，省去通用 CALL 的句柄判定与实参个数标志解码。
-OP_HANDLERS[354] = (ctx) => {
-  const { rt, frame, reader, module, frames } = ctx;
-  const argc = reader.readOperand();
+/** 执行入口函数自调用（CALL_SELF 与融合调用共用）：栈顶 argc 个实参 + 被调用者。 */
+function finishSelfCall(ctx: OpcodeContext, argc: number): void {
+  const { rt, frame, module, frames } = ctx;
   const argv = stTakeTop(frame, argc);
   const callee = stPop(frame);
   if (callee === rt.entryFuncHandle) {
@@ -2131,6 +2136,35 @@ OP_HANDLERS[354] = (ctx) => {
     frame.stack[sp] = callHost(callee, undefined, argv);
     frame.sp = sp + 1;
   }
+}
+
+OP_HANDLERS[354] = (ctx) => {
+  finishSelfCall(ctx, ctx.reader.readOperand());
+};
+
+// CALL_SELF_LOCAL_SUB_CONST：`LOAD_ENTRY_FUNC; LOAD_LOCAL_SUB_CONST slot k;
+// CALL_SELF 1` 的融合形式。顺序照搬展开：先解析入口句柄（遮蔽 / TDZ 语义不变），
+// 再读槽减常量（TDZ 检查不变），最后以 1 个实参自调用。
+OP_HANDLERS[362] = (ctx) => {
+  const slot = ctx.reader.readOperand();
+  const constIdx = ctx.reader.readOperand();
+  pushEntryFunc(ctx);
+  const env = ctx.frame.environment;
+  let value: Value;
+  if ((env as object).constructor === EnvironmentRecord) {
+    const cell = env[slot]!;
+    if (!cell.initialized) {
+      throwTdzError();
+    }
+    value = cell.value;
+  } else {
+    value = (env as unknown as Value[])[slot]!;
+  }
+  stPushNum(
+    ctx.frame,
+    (value as number) - (ctx.module.constants[constIdx] as number),
+  );
+  finishSelfCall(ctx, 1);
 };
 
 /**
@@ -4408,6 +4442,60 @@ function step(vm: ExecState): boolean {
           }
           ca197.value = next197;
           ca197.initialized = true;
+          break;
+        }
+        case 361: {
+          // ADD_ACCUMULATE_MUL_CONST_LOCAL：`target = target + first * constants[k]`，由
+          // `load-local2 target first; binary-const * k; binary +; store-local target`
+          // 融合而来（`s += i * 2` 的固定形状）。
+          // 运行时顺序与展开逐项一致：读两槽（TDZ）→ 乘法（可能触发 valueOf）→
+          // 加法 → target 的 constant / fnNameBinding / tdz 检查 → 写回。
+          let idx361a: number, idx361b: number, idx361k: number;
+          if (r.operandWidth === 2) {
+            const pos361a = r.pos;
+            r.pos = pos361a + 2;
+            idx361a = r.bytes[pos361a]! | (r.bytes[pos361a + 1]! << 8);
+            const pos361b = r.pos;
+            r.pos = pos361b + 2;
+            idx361b = r.bytes[pos361b]! | (r.bytes[pos361b + 1]! << 8);
+            const pos361k = r.pos;
+            r.pos = pos361k + 2;
+            idx361k = r.bytes[pos361k]! | (r.bytes[pos361k + 1]! << 8);
+          } else {
+            idx361a = r.readOperand();
+            idx361b = r.readOperand();
+            idx361k = r.readOperand();
+          }
+          const k361 = constants[idx361k] as number;
+          const env361 = frame.environment;
+          if (env361.constructor !== EnvironmentRecord) {
+            const slots361 = env361 as unknown as Value[];
+            slots361[idx361a] =
+              (slots361[idx361a] as number) +
+              (slots361[idx361b] as number) * k361;
+            break;
+          }
+          const ca361 = env361[idx361a]!;
+          const cb361 = env361[idx361b]!;
+          if (!ca361.initialized || !cb361.initialized) {
+            throwTdzError();
+          }
+          const next361 =
+            (ca361.value as number) + (cb361.value as number) * k361;
+          if (ca361.constant === true) {
+            throwConstAssignError();
+          }
+          if (ca361.fnNameBinding === true) {
+            if (frame.strict) {
+              throwConstAssignError();
+            }
+            break;
+          }
+          if (ca361.tdz === true && !ca361.initialized) {
+            throwTdzError();
+          }
+          ca361.value = next361;
+          ca361.initialized = true;
           break;
         }
         case 189: {
