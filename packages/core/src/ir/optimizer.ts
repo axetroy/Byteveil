@@ -1334,6 +1334,72 @@ function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
 }
 
 /**
+ * 循环步融合：`accum-local-index-local` + 回边 `inc-cmp-local-prop-const` → 一条。
+ *
+ * `for (let i = 0; i < arr.length; i++) s += arr[i]` 每轮原本要走
+ * 「累加 + 跳转 + 自增比较判断」两次分发；两指令之间没有可观察点，且自增
+ * 比较块只有一个前驱（循环体），可以合并成单条循环步超级指令。保留每条原
+ * 指令的读写与异常顺序，最后一次条件为真直接跳回循环体。
+ */
+function fuseIndexLoopStep(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const predCounts = new Map<BlockId, number>();
+  for (const b of blocks) {
+    for (const next of blockSuccessors(b)) {
+      predCounts.set(next, (predCounts.get(next) ?? 0) + 1);
+    }
+  }
+  return blocks.map((block) => {
+    if (block.handler !== undefined || block.finallyHandler !== undefined) {
+      return block;
+    }
+    const term = block.terminator;
+    if (term.op !== "jump") return block;
+    const last = block.instructions[block.instructions.length - 1];
+    if (last?.op !== "accum-local-index-local" || last.operator !== "+") {
+      return block;
+    }
+    const latch = byId.get(term.target);
+    if (
+      !latch ||
+      latch.instructions.length !== 1 ||
+      latch.handler !== undefined ||
+      latch.finallyHandler !== undefined ||
+      latch.terminator.op !== "jump"
+    ) {
+      return block;
+    }
+    if ((predCounts.get(latch.id) ?? 0) !== 1) return block;
+    const cmp = latch.instructions[0]!;
+    if (
+      cmp.op !== "inc-cmp-local-prop-const" ||
+      cmp.operator !== "<" ||
+      cmp.first !== last.index ||
+      cmp.second !== last.base ||
+      cmp.target !== block.id
+    ) {
+      return block;
+    }
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, -1),
+        {
+          op: "accum-index-loop-step",
+          target: last.target,
+          base: last.base,
+          index: last.index,
+          key: cmp.key,
+          loop: cmp.target,
+        },
+      ],
+      terminator: latch.terminator,
+    };
+  });
+}
+
+/**
  * 回边融合（本地比较版）：`inc-local` + 紧接块内单条 `cmp-branch`。
  *
  * `for (let i = 0; i < n; i++)` 的循环上界是参数或局部变量，形状与属性版相同，
@@ -1484,6 +1550,7 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
       return instruction.target;
     case "init-local-binding":
     case "accum-local-index-local":
+    case "accum-index-loop-step":
       return instruction.target;
     case "get-property-const-local":
       return instruction.binding;
@@ -1496,6 +1563,20 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
     default:
       return undefined;
   }
+}
+
+/**
+ * 指令可能写入的全部本地绑定。
+ *
+ * `writtenBinding` 只能返回一个目标；循环步超级指令同时改写累加目标和索引，
+ * 分析时漏掉任何一个都会把循环内改变的槽误判为不变量。
+ */
+function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
+  if (instruction.op === "accum-index-loop-step") {
+    return [instruction.target, instruction.index];
+  }
+  const w = writtenBinding(instruction);
+  return w === undefined ? [] : [w];
 }
 
 /**
@@ -1625,8 +1706,7 @@ function hoistInvariantNullish(
     // 来源；未初始化 / TDZ 槽位不能提前读取，否则会把异常时机移出循环。
     const initialized = new Set<BindingId>(ir.params);
     for (const ins of preBlock.instructions) {
-      const w = writtenBinding(ins);
-      if (w !== undefined) initialized.add(w);
+      for (const w of writtenBindings(ins)) initialized.add(w);
     }
     // 循环内（含 header 条件）的写入集合：用于判断候选是否不变量。
     const written = new Set<BindingId>();
@@ -1634,13 +1714,11 @@ function hoistInvariantNullish(
       const b = byId.get(id);
       if (!b) continue;
       for (const ins of b.instructions) {
-        const w = writtenBinding(ins);
-        if (w !== undefined) written.add(w);
+        for (const w of writtenBindings(ins)) written.add(w);
       }
     }
     for (const ins of header.instructions) {
-      const w = writtenBinding(ins);
-      if (w !== undefined) written.add(w);
+      for (const w of writtenBindings(ins)) written.add(w);
     }
     for (const loopId of loop) {
       const b = byId.get(loopId);
@@ -1873,8 +1951,7 @@ function inferPreBlockTypes(block: BasicBlock): Map<BindingId, PurityType> {
       default: {
         // 其它指令可能消耗/产生任意栈值；清空栈并保守标记其写目标未知。
         stack.length = 0;
-        const w = writtenBinding(ins);
-        if (w !== undefined) set(w, "unknown");
+        for (const w of writtenBindings(ins)) set(w, "unknown");
         break;
       }
     }
@@ -2037,6 +2114,10 @@ function remapInstructionTargets(
     case "inc-cmp-local-prop-const": {
       const target = map.get(instruction.target);
       return target === undefined ? instruction : { ...instruction, target };
+    }
+    case "accum-index-loop-step": {
+      const loop = map.get(instruction.loop);
+      return loop === undefined ? instruction : { ...instruction, loop };
     }
     case "iterator-next-branch":
     case "iterator-next-fast-branch":
@@ -2224,10 +2305,13 @@ function hoistInvariantBigintCalls(
       // 前置块结束后已初始化的局部（参数天然已初始化）。
       const initialized = new Set<BindingId>(ir.params);
       for (const ins of preBlock.instructions) {
-        const w = writtenBinding(ins);
-        if (w === undefined) continue;
-        if (ins.op === "mark-tdz") initialized.delete(w);
-        else initialized.add(w);
+        const writes = writtenBindings(ins);
+        if (writes.length === 0) continue;
+        if (ins.op === "mark-tdz") {
+          for (const w of writes) initialized.delete(w);
+        } else {
+          for (const w of writes) initialized.add(w);
+        }
       }
       const written = new Set<BindingId>();
       const markTdzInLoop = new Set<BindingId>();
@@ -2236,14 +2320,12 @@ function hoistInvariantBigintCalls(
         if (!b) continue;
         for (const ins of b.instructions) {
           if (ins.op === "mark-tdz") markTdzInLoop.add(ins.binding);
-          const w = writtenBinding(ins);
-          if (w !== undefined) written.add(w);
+          for (const w of writtenBindings(ins)) written.add(w);
         }
       }
       for (const ins of header.instructions) {
         if (ins.op === "mark-tdz") markTdzInLoop.add(ins.binding);
-        const w = writtenBinding(ins);
-        if (w !== undefined) written.add(w);
+        for (const w of writtenBindings(ins)) written.add(w);
       }
       if (
         !initialized.has(argBinding) ||
@@ -2425,6 +2507,7 @@ export function optimizeFunctionIR(
   blocks = fuseComparePropertyBranch(blocks);
   blocks = fuseLoopBackEdge(blocks);
   blocks = fuseLoopBackEdgeLocal(blocks);
+  blocks = fuseIndexLoopStep(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);

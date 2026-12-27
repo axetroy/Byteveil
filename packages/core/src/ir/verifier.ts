@@ -90,6 +90,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-local":
     case "accum-const-local":
     case "accum-local-index-local":
+    case "accum-index-loop-step":
     case "accum-local-mul":
     case "accum-local-mul-const":
     case "accum-up-local":
@@ -262,8 +263,6 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1; // 只读槽位，压入守卫布尔值
     case "array-index-step-branch":
       return 1; // 读槽位并压入 value（结束时为 undefined 占位）
-    case "spread-next":
-      return 1; // 直接读三个槽位，只压入 done（value 已追加进目标数组）
     case "async-from-sync":
       return 0; // 弹出同步迭代器，压入 AsyncFromSyncIterator 包装
     case "iterator-close":
@@ -357,6 +356,12 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.base, `块 ${block.id}`);
         assertBinding(instruction.index, `块 ${block.id}`);
       }
+      if (instruction.op === "accum-index-loop-step") {
+        assertBinding(instruction.target, `块 ${block.id}`);
+        assertBinding(instruction.base, `块 ${block.id}`);
+        assertBinding(instruction.index, `块 ${block.id}`);
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
       if (instruction.op === "accum-local-mul-const") {
         assertBinding(instruction.target, `块 ${block.id}`);
         assertBinding(instruction.first, `块 ${block.id}`);
@@ -411,11 +416,6 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.arr, `块 ${block.id}`);
         assertBinding(instruction.index, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的数组分支`);
-      }
-      if (instruction.op === "spread-next") {
-        assertBinding(instruction.iterator, `块 ${block.id}`);
-        assertBinding(instruction.next, `块 ${block.id}`);
-        assertBinding(instruction.target, `块 ${block.id}`);
       }
       if (instruction.op === "add-locals") {
         assertBinding(instruction.first, `块 ${block.id}`);
@@ -528,6 +528,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         last.op === "array-index-step-branch")
     ) {
       propagate(last.target, depth);
+    }
+    if (last?.op === "accum-index-loop-step") {
+      propagate(last.loop, depth);
     }
     switch (term.op) {
       case "jump":
@@ -672,11 +675,6 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             }
             current.add(ins.index);
             break;
-          case "spread-next":
-            for (const binding of [ins.iterator, ins.next, ins.target]) {
-              if (!current.has(binding)) issues.push({ block: b.id, binding });
-            }
-            break;
           case "add-locals":
           case "sub-locals":
           case "mul-locals":
@@ -738,6 +736,14 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.target);
+            break;
+          case "accum-index-loop-step":
+            // target 累加写、index 先读后自增写、base 只读。
+            for (const binding of [ins.target, ins.base, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            current.add(ins.index);
             break;
           case "accum-local-mul-const":
             for (const binding of [ins.target, ins.first]) {

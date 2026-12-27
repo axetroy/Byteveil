@@ -70,6 +70,12 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target],
         uses: [instruction.target, instruction.base, instruction.index],
       };
+    case "accum-index-loop-step":
+      // target 累加、index 先读（取元素）后自增，base 只读。
+      return {
+        defs: [instruction.target, instruction.index],
+        uses: [instruction.target, instruction.base, instruction.index],
+      };
     case "accum-local-mul":
       return {
         defs: [instruction.target],
@@ -164,11 +170,6 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return {
         defs: [instruction.index],
         uses: [instruction.arr, instruction.index],
-      };
-    case "spread-next":
-      return {
-        defs: [],
-        uses: [instruction.iterator, instruction.next, instruction.target],
       };
     default:
       return undefined;
@@ -382,6 +383,13 @@ function rewriteInstruction(
         base: remap(instruction.base),
         index: remap(instruction.index),
       };
+    case "accum-index-loop-step":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        base: remap(instruction.base),
+        index: remap(instruction.index),
+      };
     case "accum-local-mul":
       return {
         ...instruction,
@@ -434,13 +442,6 @@ function rewriteInstruction(
         ...instruction,
         iterator: remap(instruction.iterator),
         next: remap(instruction.next),
-      };
-    case "spread-next":
-      return {
-        ...instruction,
-        iterator: remap(instruction.iterator),
-        next: remap(instruction.next),
-        target: remap(instruction.target),
       };
     default:
       return instruction;

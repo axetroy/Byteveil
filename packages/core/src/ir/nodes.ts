@@ -488,6 +488,23 @@ export type IRInstruction =
       readonly operator: ArithAccumOperator;
     }
   /**
+   * 循环步超级指令：`target += base[index]; index += 1; if (index < base[key]) jump loop`。
+   *
+   * 由块末 `accum-local-index-local`（`+`）与紧接单前驱块内唯一的
+   * `inc-cmp-local-prop-const`（`<`，且 first === index、second === base）融合而来。
+   * 运行时顺序与展开逐字一致：先用旧 index 读 `base[index]` 并累加（含 getter /
+   * valueOf 可见副作用），再按当时的 index 值自增，最后读 `base[key]` 比较并决定
+   * 是否跳回 `loop`。完整的检查顺序与两条原指令逐项相同，不改变异常时机。
+   */
+  | {
+      readonly op: "accum-index-loop-step";
+      readonly target: BindingId;
+      readonly base: BindingId;
+      readonly index: BindingId;
+      readonly key: Constant;
+      readonly loop: BlockId;
+    }
+  /**
    * 索引元素累加乘法：`target = target + first * second`，无栈效应。
    *
    * 由 `load-local2 target first; load-local second; binary *; binary +;
@@ -674,19 +691,6 @@ export type IRInstruction =
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }
-  /**
-   * 展开专用迭代步：栈 [] → [done]。
-   *
-   * 读三个槽位（迭代器、缓存的 next、目标数组）；未完成时把元素按
-   * CreateDataProperty 直接追加到目标数组，不再把 value 交给外层栈 / 指令。
-   * 内建数组走内部快速迭代器，一条指令完成取值与追加。
-   */
-  | {
-      readonly op: "spread-next";
-      readonly iterator: BindingId;
-      readonly next: BindingId;
-      readonly target: BindingId;
-    }
   | { readonly op: "iterator-step" }
   /**
    * `for…of` 专用的 GetIterator：弹出可迭代对象，压入迭代器。

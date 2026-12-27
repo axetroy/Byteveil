@@ -97,6 +97,7 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "accum-const-local":
       return instruction.binding;
     case "accum-local-index-local":
+    case "accum-index-loop-step":
       return instruction.target;
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
@@ -358,6 +359,10 @@ function transferBlock(
         const target = slotWrite(current);
         // store-local / init-binding / copy-local 已在上面的分支处理。
         if (target !== undefined) facts.delete(target);
+        // 循环步超级指令同时改写累加目标和索引，索引也必须丢弃常量事实。
+        if (current.op === "accum-index-loop-step") {
+          facts.delete(current.index);
+        }
         if (!keepsStackTop(current)) pendingKnown = false;
       }
     }
@@ -541,12 +546,8 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.arr)) reads.add(instruction.arr);
           if (isTemp(instruction.index)) reads.add(instruction.index);
           break;
-        case "spread-next":
-          if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
-          if (isTemp(instruction.next)) reads.add(instruction.next);
-          if (isTemp(instruction.target)) reads.add(instruction.target);
-          break;
         case "accum-local-index-local":
+        case "accum-index-loop-step":
           for (const binding of [
             instruction.target,
             instruction.base,

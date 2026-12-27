@@ -850,6 +850,17 @@ function emitInstruction(
         requireSlot(slotOf, instruction.index),
       );
       return;
+    case "accum-index-loop-step":
+      builder.accumIndexLoopStepShort(
+        OP.ACCUM_INDEX_LOOP_STEP_SHORT,
+        OP.ACCUM_INDEX_LOOP_STEP,
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.base),
+        requireSlot(slotOf, instruction.index),
+        builder.addConstant(instruction.key),
+        blockLabel(instruction.loop),
+      );
+      return;
     case "accum-local-mul":
       builder.accumLocalMul(
         requireSlot(slotOf, instruction.target),
@@ -1055,13 +1066,6 @@ function emitInstruction(
         requireSlot(slotOf, instruction.arr),
         requireSlot(slotOf, instruction.index),
         blockLabel(instruction.target),
-      );
-      return;
-    case "spread-next":
-      builder.spreadNext(
-        requireSlot(slotOf, instruction.iterator),
-        requireSlot(slotOf, instruction.next),
-        requireSlot(slotOf, instruction.target),
       );
       return;
     case "async-from-sync":

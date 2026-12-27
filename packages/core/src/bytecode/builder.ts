@@ -176,6 +176,8 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.ADD_ACCUMULATE_MUL_CONST_LOCAL,
   OP.CMP_LESS_THAN_LOCAL_PROP_SHORT,
   OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT,
+  OP.ACCUM_INDEX_LOOP_STEP_SHORT,
+  OP.ACCUM_INDEX_LOOP_STEP,
   OP.ADD_ACCUMULATE_LOCAL_INDEX,
   OP.MUL_CONST_TO_ACC_AND_STORE,
   OP.PLAIN_INCREMENT_LOCAL,
@@ -469,14 +471,6 @@ export class BytecodeBuilder {
     this.emitOperand(slot);
     return this;
   }
-  /** 把常量池项写入局部槽：`slot = constant`（`push-const; store-local` 的融合形式）。 */
-  storeConstLocal(slot: number, constIndex: number): this {
-    this.emit(OP.STORE_CONST_LOCAL);
-    this.emitOperand(slot);
-    this.emitOperand(constIndex);
-    return this;
-  }
-
   // ── 累加器（Acc）指令 —— 已移除 ──
   // 以下指令已移除，编译器不再发射，改用 *LocalToAccAndStore / *ConstToAccAndStore
   // 超级指令替代。
@@ -818,6 +812,39 @@ export class BytecodeBuilder {
     this.emit(shortOp);
     this.emitOperand(first);
     this.emitOperand(second);
+    this.emitOperand(keyIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /**
+   * 循环步超级指令（短跳转）：
+   * `[op][target][base][index][keyIndex][rel i8]`。
+   *
+   * 语义：`target += base[index]; index += 1; if (index < base[key]) loop`。
+   * 操作数有四个（三槽 + 常量），越界时由 build() 按 opcodePos 升格为长跳转。
+   */
+  accumIndexLoopStepShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    target: number,
+    base: number,
+    index: number,
+    keyIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(target);
+    this.emitOperand(base);
+    this.emitOperand(index);
     this.emitOperand(keyIndex);
     const fn = this.fn();
     fn.fixups.push({
@@ -1222,14 +1249,6 @@ export class BytecodeBuilder {
   /** 把栈顶裸数组的原型恢复为 Array.prototype。 */
   finalizeArray(): this {
     this.emit(OP.FINALIZE_ARRAY);
-    return this;
-  }
-  /** 展开专用迭代步：迭代器、缓存的 next、目标数组三个槽位。 */
-  spreadNext(iterator: number, next: number, target: number): this {
-    this.emit(OP.SPREAD_NEXT);
-    this.emitOperand(iterator);
-    this.emitOperand(next);
-    this.emitOperand(target);
     return this;
   }
   typeof_(): this {

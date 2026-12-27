@@ -22,6 +22,8 @@ import {
   LAYOUT_SLOT2_CONST_TARGET,
   LAYOUT_SLOT2_CONST_TARGET_I8,
   LAYOUT_SLOT3,
+  LAYOUT_SLOT3_CONST_TARGET,
+  LAYOUT_SLOT3_CONST_TARGET_I8,
   instructionSize,
   isOpcode,
   opcodeLayout,
@@ -97,6 +99,9 @@ function constantOperandPositions(
     case LAYOUT_SLOT2_CONST_TARGET:
     case LAYOUT_SLOT2_CONST_TARGET_I8:
       return [2];
+    case LAYOUT_SLOT3_CONST_TARGET:
+    case LAYOUT_SLOT3_CONST_TARGET_I8:
+      return [3];
     case LAYOUT_SLOT2:
       // 全局词法声明的第一个操作数是名字索引，其余混合布局的常量都在第二位。
       if (op === OP.DECLARE_GLOBAL_LEXICAL) return [0];

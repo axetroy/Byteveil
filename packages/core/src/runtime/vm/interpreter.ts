@@ -51,7 +51,6 @@ import {
   readPrivateElementFromBrand,
   makeArgumentsObject,
   createOperandStack,
-  isFastIterator,
   hasDefaultArrayIterator,
   isUntamperedArrayIterator,
   resolveCell,
@@ -3665,29 +3664,6 @@ function step(vm: ExecState): boolean {
           frame.sp = sp25 - 3;
           break;
         }
-        case 256: {
-          // STORE_CONST_LOCAL：`slot = constant`（push-const; store-local 的融合形式）。
-          // 操作数：u16/u8 槽位 + u16/u8 常量池下标（宽度由 operandWidth 决定）。
-          // 运行时顺序与展开一致：读常量池 → 检查 slot 的 constant / fnNameBinding / tdz → 写回。
-          const slot256 = r.readOperand();
-          const constIdx256 = r.readOperand();
-          const c256 = frame.environment[slot256]!;
-          if (c256.constant === true) {
-            throwConstAssignError();
-          }
-          if (c256.fnNameBinding === true) {
-            if (frame.strict) {
-              throwConstAssignError();
-            }
-            break;
-          }
-          if (c256.tdz === true && !c256.initialized) {
-            throwTdzError();
-          }
-          c256.value = constants[constIdx256];
-          c256.initialized = true;
-          break;
-        }
         case 257: {
           // GET_PROPERTY_CONST_LOCAL：`slot = stack[top].value[key]`（get-property-const; store-local 的融合形式）。
           // 操作数：u16/u8 槽位 + u16/u8 常量池下标。从栈顶弹出对象，读取常量键属性，写入目标槽。
@@ -6389,56 +6365,6 @@ function step(vm: ExecState): boolean {
           }
           break;
         }
-        case 300: {
-          // SPREAD_NEXT：展开专用迭代步，读迭代器 / next / 目标数组三个槽位。
-          // 内建数组快路径直接按下标取值并追加，不分配迭代结果对象。
-          const itSlot = r.readOperand();
-          const nxSlot = r.readOperand();
-          const tarSlot = r.readOperand();
-          const itCell = frame.environment[itSlot]!;
-          const nxCell = frame.environment[nxSlot]!;
-          const tarCell = frame.environment[tarSlot]!;
-          if (
-            !itCell.initialized ||
-            !nxCell.initialized ||
-            !tarCell.initialized
-          ) {
-            throwTdzError();
-          }
-          const iterator = itCell.value;
-          let value: Value;
-          let done = false;
-          if (isFastIterator(iterator)) {
-            const idx = iterator.idx++;
-            if (idx < iterator.arr.length) value = iterator.arr[idx];
-            else done = true;
-          } else {
-            const result = Reflect.apply(
-              nxCell.value as (this: Value) => Value,
-              iterator,
-              [],
-            );
-            if (
-              result === null ||
-              (typeof result !== "object" && typeof result !== "function")
-            ) {
-              throw new TypeError("Iterator result is not an object");
-            }
-            if (Reflect.get(result, "done")) {
-              done = true;
-            } else {
-              value = Reflect.get(result, "value");
-            }
-          }
-          if (!done) {
-            // 目标数组由编译器的 NEW_BARE_ARRAY 建立且从未暴露给用户代码，
-            // 原型链无数字属性；直接下标追加，省去每元素的 getPrototypeOf。
-            const arr = tarCell.value as unknown[];
-            arr[arr.length] = value!;
-          }
-          frame.stack[frame.sp++] = done;
-          break;
-        }
         case 301: {
           frame.stack[frame.sp++] = createBareArray<Value>();
           break;
@@ -7601,6 +7527,127 @@ function step(vm: ExecState): boolean {
         case 374:
           cmpLocalConstEquality(frame, r, module, "!=", true, true);
           break;
+        case 375:
+        case 376: {
+          // ACCUM_INDEX_LOOP_STEP(_SHORT)：循环步超级指令，
+          // `[op][target][base][index][key][rel i8 / target]`。
+          // 等价于依次执行 ADD_ACCUMULATE_LOCAL_INDEX（+）与
+          // INC_CMP_LESS_THAN_LOCAL_PROP（<，first=index、second=base）：
+          // 先用旧 index 取元素并累加，再对当时的 index 值自增，最后读 base[key]
+          // 比较，为真跳回循环体。检查顺序与两条原指令逐项一致。
+          let t375Idx: number, b375Idx: number, i375Idx: number;
+          if (r.operandWidth === 2) {
+            const pos375t = r.pos;
+            r.pos = pos375t + 2;
+            t375Idx = r.bytes[pos375t]! | (r.bytes[pos375t + 1]! << 8);
+            const pos375b = r.pos;
+            r.pos = pos375b + 2;
+            b375Idx = r.bytes[pos375b]! | (r.bytes[pos375b + 1]! << 8);
+            const pos375i = r.pos;
+            r.pos = pos375i + 2;
+            i375Idx = r.bytes[pos375i]! | (r.bytes[pos375i + 1]! << 8);
+          } else {
+            t375Idx = r.readOperand();
+            b375Idx = r.readOperand();
+            i375Idx = r.readOperand();
+          }
+          const k375Idx = r.readOperand();
+          let rel375 = 0;
+          let target375 = 0;
+          if (op === 375) {
+            const pos375 = r.pos;
+            r.pos = pos375 + 1;
+            rel375 = (r.bytes[pos375]! << 24) >> 24;
+          } else {
+            target375 = module.targetWidth === 2 ? r.readU16() : r.readU32();
+          }
+          const env375 = frame.environment;
+          if (env375.constructor !== EnvironmentRecord) {
+            const slots375 = env375 as unknown as Value[];
+            slots375[t375Idx] =
+              (slots375[t375Idx] as number) +
+              (readIndexValue(
+                frame,
+                slots375[b375Idx],
+                slots375[i375Idx],
+              ) as number);
+            const numeric375 = toNumeric(slots375[i375Idx]);
+            slots375[i375Idx] =
+              typeof numeric375 === "bigint"
+                ? numeric375 + 1n
+                : (numeric375 as number) + 1;
+            const base375 = slots375[b375Idx];
+            const key375 = constants[k375Idx] as PropertyKey;
+            const prop375 =
+              privateKeyFlags[k375Idx] === 0 && base375 != null
+                ? (base375 as Record<PropertyKey, Value>)[key375]
+                : readIndexValue(frame, base375, key375);
+            if ((slots375[i375Idx] as number) < (prop375 as number)) {
+              if (op === 375) r.pos = r.pos + rel375;
+              else r.pos = target375;
+            }
+            break;
+          }
+          const t375 = env375[t375Idx]!;
+          const b375 = env375[b375Idx]!;
+          const iOld375 = env375[i375Idx]!;
+          if (!t375.initialized || !b375.initialized || !iOld375.initialized) {
+            throwTdzError();
+          }
+          const next375 =
+            (t375.value as number) +
+            (readIndexValue(frame, b375.value, iOld375.value) as number);
+          if (t375.constant === true) {
+            throwConstAssignError();
+          }
+          if (t375.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+            // 非严格 NFE 名称绑定：原累加指令静默跳过写回，但仍继续执行原来的
+            // inc-cmp 指令，因此这里不能提前 break。
+          } else if (t375.tdz === true && !t375.initialized) {
+            throwTdzError();
+          } else {
+            t375.value = next375;
+            t375.initialized = true;
+          }
+          // 与展开形态一致：自增指令在累加之后重新读取索引槽位对应的 Cell。
+          const i375 = env375[i375Idx]!;
+          if (!i375.initialized) {
+            throwTdzError();
+          }
+          const numericCell375 = toNumeric(i375.value);
+          if (i375.constant === true) {
+            throwConstAssignError();
+          }
+          if (i375.fnNameBinding === true) {
+            if (frame.strict) {
+              throwConstAssignError();
+            }
+          } else if (i375.tdz === true && !i375.initialized) {
+            throwTdzError();
+          } else {
+            i375.value =
+              typeof numericCell375 === "bigint"
+                ? numericCell375 + 1n
+                : numericCell375 + 1;
+            i375.initialized = true;
+          }
+          if (
+            compareLocalProp(
+              privateKeyFlags,
+              module,
+              frame,
+              i375,
+              env375[b375Idx]!,
+              k375Idx,
+              CMP_LT,
+            )
+          ) {
+            if (op === 375) r.pos = r.pos + rel375;
+            else r.pos = target375;
+          }
+          break;
+        }
         default: {
           // 核心与特性处理器已合并为单一密集表：一次索引读取即可分发；
           // frame / reader / frames 在跨帧时已同步到 vm 本体，无需逐条写回。

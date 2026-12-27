@@ -20,6 +20,7 @@ export function instructionTargets(block: BasicBlock): BlockId[] {
     if (last.op === "cmp-local-const") return [last.target];
     if (last.op === "inc-cmp-local-prop-const") return [last.target];
     if (last.op === "inc-cmp-local") return [last.target];
+    if (last.op === "accum-index-loop-step") return [last.loop];
     if (last.op === "iterator-next-branch") return [last.target];
     if (last.op === "iterator-next-fast-branch") return [last.target];
     if (last.op === "iterator-next-slow-branch") return [last.target];

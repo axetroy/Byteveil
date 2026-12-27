@@ -39,6 +39,8 @@ import {
   LAYOUT_SLOT2_TARGET,
   LAYOUT_SLOT2_TARGET_I8,
   LAYOUT_SLOT3,
+  LAYOUT_SLOT3_CONST_TARGET,
+  LAYOUT_SLOT3_CONST_TARGET_I8,
   LAYOUT_SLOT_TARGET,
   LAYOUT_TARGET,
   LAYOUT_TARGET_I8,
@@ -698,16 +700,7 @@ export const OP = {
    * 为两个槽位而非栈，少一次分发且中间值不入栈。
    */
   GET_PROPERTY_LOCAL_DYNAMIC: 223,
-  /**
-   * 把常量池项写入局部槽：`[op][slot][constIndex]`，把栈顶常量值写入 `slot`。
-   *
-   * 由 `push-const k; store-local a` 融合而来（`let x = 1` / `x = 5` 的固定形状）。
-   * 展开形态是 PUSH_CONST(3B) + STORE_LOCAL(3B) = 6B 两次分发，融合后 4B 一次分发。
-   *
-   * 运行时顺序与展开一致：读常量池 → 检查 slot 的 constant / fnNameBinding / tdz → 写回。
-   * const / 命名函数表达式绑定再赋值会抛 TypeError。
-   */
-  STORE_CONST_LOCAL: 256,
+  // STORE_CONST_LOCAL: 256 (removed) —— 局部常量赋值改用 LOAD_CONST_TO_ACC_AND_STORE (279)
   /**
    * 从局部槽位读常量键属性并写入局部槽：`[op][slot][constIndex]`，把
    * `obj[key]` 的值写入 `slot`。
@@ -860,14 +853,7 @@ export const OP = {
    * CreateDataProperty 写入 target（含 Symbol 键，保持规范键顺序）。
    */
   COPY_DATA_PROPERTIES_TO: 299,
-  /**
-   * 展开专用迭代步：读迭代器、缓存的 next 与目标数组三个槽位。
-   *
-   * 未完成时把元素按 CreateDataProperty 追加到目标数组并压入 false；完成则只压
-   * 入 true。替代 `ITERATOR_NEXT + 分支 + 取值 + ARRAY_PUSH` 的多条指令组合，
-   * 内建数组直接按下标取值，不分配迭代结果对象。
-   */
-  SPREAD_NEXT: 300,
+  // SPREAD_NEXT: 300 (removed) —— 数组展开改用 SPREAD_TO_ARRAY (314) / SPREAD_APPEND (315)
   /**
    * 新建空裸数组（原型链截断）：展开构造阶段使用，元素写入不会触发
    * Array.prototype / Object.prototype 上的数字属性。
@@ -1129,6 +1115,19 @@ export const OP = {
   PLAIN_CMP_STRICT_NOT_EQUAL_LOCAL_CONST_SHORT: 372,
   PLAIN_CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT: 373,
   PLAIN_CMP_LOOSE_NOT_EQUAL_LOCAL_CONST_SHORT: 374,
+  /**
+   * 循环步超级指令（短跳转）：`[op][target][base][index][key][rel i8]`。
+   *
+   * 由 `accum-local-index-local`（`+`）与唯一的 `inc-cmp-local-prop-const`
+   * （`<`，first === index、second === base）融合而来：一轮迭代中
+   * `target += base[index]`、`index += 1`、`if (index < base[key]) goto loop`
+   * 合并为一条指令。先用旧 index 取元素并累加，再对当时的 index 值自增，
+   * 最后读 base[key] 比较；异常 / TDZ / const / fnNameBinding 的检查顺序与
+   * 两条原指令展开逐项相同。越界时由 build() 升格为长跳转形态。
+   */
+  ACCUM_INDEX_LOOP_STEP_SHORT: 375,
+  /** 循环步超级指令（绝对跳转）：`[op][target][base][index][key][target]`。 */
+  ACCUM_INDEX_LOOP_STEP: 376,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -1182,6 +1181,10 @@ export function layoutLabel(layout: number): string {
       return "slot,slot,const,target";
     case LAYOUT_SLOT2_CONST_TARGET_I8:
       return "slot,slot,const,target:i8";
+    case LAYOUT_SLOT3_CONST_TARGET:
+      return "slot,slot,slot,const,target";
+    case LAYOUT_SLOT3_CONST_TARGET_I8:
+      return "slot,slot,slot,const,target:i8";
     case LAYOUT_SLOT_CONST_TARGET:
       return "slot,const,target";
     case LAYOUT_SLOT_CONST_TARGET_I8:
