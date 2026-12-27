@@ -547,6 +547,15 @@ OP_HANDLERS[23] = (ctx) => {
  * 词法环境属于 realm，必须跨实例共享。
  */
 const GLOBAL_LEX_KEY: symbol = Symbol.for("byteveil.realm.globalLex");
+/**
+ * 全局词法环境的版本号属性键（挂在共享 Map 对象上）。
+ *
+ * 每次 `DECLARE_GLOBAL_LEXICAL` 登记新绑定就递增；`LOAD_ENTRY_FUNC` 用它判断
+ * 「入口名未被词法遮蔽」的缓存是否仍然有效，避免每次读取都做 Map 哈希查找。
+ */
+const GLOBAL_LEX_VERSION: symbol = Symbol.for(
+  "byteveil.realm.globalLexVersion",
+);
 
 /** 读取 realm 的全局词法环境；该 realm 尚未创建时返回 undefined（不建属性）。 */
 function lookupGlobalLex(rt: Runtime): Map<string, Cell> | undefined {
@@ -564,6 +573,8 @@ function ensureGlobalLex(rt: Runtime): Map<string, Cell> {
   const existing = lookupGlobalLex(rt);
   if (existing !== undefined) return existing;
   const created = new Map<string, Cell>();
+  // 共享 Map 自带的版本号：跨运行时实例可见，新增词法绑定时递增。
+  (created as unknown as Record<symbol, number>)[GLOBAL_LEX_VERSION] = 0;
   try {
     // 不可枚举、不可写、不可配置：对用户代码不可见，也不会被 for-in 枚举到。
     // 全局对象已被 preventExtensions 时无法挂载，退回本实例私有（跨脚本共享
@@ -708,6 +719,12 @@ OP_HANDLERS[21] = (ctx) => {
     cell173.tdz = true;
     cell173.initialized = false;
     lex173.set(n173, cell173);
+    // 新绑定可能遮蔽入口函数名，递增共享版本号使各运行时的遮蔽缓存失效。
+    const versionView173 = lex173 as unknown as Record<symbol, number>;
+    const version173 = versionView173[GLOBAL_LEX_VERSION];
+    if (typeof version173 === "number") {
+      versionView173[GLOBAL_LEX_VERSION] = version173 + 1;
+    }
   }
 };
 
@@ -1789,6 +1806,100 @@ OP_HANDLERS[348] = (ctx) => {
       reader.pos = table.targets[idx]!;
     }
   }
+};
+
+/** 取 `LOAD_ENTRY_FUNC` 回退解析所需的入口函数名（与 Runtime 注册 nameToFunc 同源）。 */
+function entryFunctionName(module: BytecodeModule): string {
+  const root = module.functions[0];
+  const name =
+    root === undefined ? undefined : module.constants[root.nameIndex];
+  if (typeof name !== "string") throwInvalidGlobalNameError();
+  return name;
+}
+
+/**
+ * `LOAD_ENTRY_FUNC` 的完整回退解析：与 `LOAD_GLOBAL` 的查找顺序逐项一致
+ * （全局词法环境 → nameToFunc → 全局对象属性 → 宿主词法绑定）。
+ * 仅在 realm 的全局词法环境不是 Byteveil 创建的带版本 Map 时使用（极少见）。
+ */
+function resolveEntryGlobalSlow(ctx: OpcodeContext, name: string): void {
+  const { rt, frame } = ctx;
+  const lex = lookupGlobalLex(rt);
+  if (lex !== undefined) {
+    const cell = lex.get(name);
+    if (cell !== undefined) {
+      if (!cell.initialized) throwTdzError();
+      stPush(frame, cell.value);
+      return;
+    }
+  }
+  const fid = rt.nameToFunc[name];
+  if (fid !== undefined) {
+    stPush(
+      frame,
+      rt.getGlobalFunction(fid, fid === 0 ? undefined : frame.environment),
+    );
+    return;
+  }
+  const globals = rt.globals as Record<string, Value>;
+  if (name in globals) {
+    // 与 LOAD_GLOBAL 一致：in → 自有属性判定 → Reflect.get，保留 Proxy 可观察语义。
+    const receiver = Object.hasOwn(globals, name) ? globals : rt.globalReceiver;
+    stPush(frame, Reflect.get(globals, name, receiver) as Value);
+    return;
+  }
+  const hostLex = readHostLexical(name);
+  if (hostLex === LEXICAL_NOT_FOUND) {
+    throw new ReferenceError(name + " is not defined");
+  }
+  stPush(frame, hostLex as Value);
+}
+
+// LOAD_ENTRY_FUNC：编译期确认名字就是模块入口函数名（nameToFunc 命中 fid 0），
+// 典型场景是顶层函数的递归自调用。运行时只需守卫 realm 全局词法环境不遮蔽该名：
+// - 词法环境不存在（最常见）→ 直接压入缓存的入口函数句柄；
+// - 词法环境存在 → 按共享版本号确认入口名未登记词法绑定时同样直达；若已遮蔽
+//   （含 TDZ）则返回词法绑定值，与 LOAD_GLOBAL 语义一致。
+// 宿主改写 globalThis[入口名] 本就不被原 LOAD_GLOBAL 观察（nameToFunc 优先），
+// 因此这里不引入新的可观察差异。
+OP_HANDLERS[349] = (ctx) => {
+  const { rt, frame } = ctx;
+  const globals = rt.globals as Record<symbol, unknown>;
+  const rawLex = globals[GLOBAL_LEX_KEY];
+  if (rawLex !== undefined) {
+    if (!(rawLex instanceof Map)) {
+      resolveEntryGlobalSlow(ctx, entryFunctionName(ctx.module));
+      return;
+    }
+    const version = (rawLex as unknown as Record<symbol, unknown>)[
+      GLOBAL_LEX_VERSION
+    ];
+    if (typeof version !== "number") {
+      resolveEntryGlobalSlow(ctx, entryFunctionName(ctx.module));
+      return;
+    }
+    if (
+      rt.entryUnshadowedLex !== rawLex ||
+      rt.entryUnshadowedVersion !== version
+    ) {
+      const lex = rawLex as Map<string, Cell>;
+      const name = entryFunctionName(ctx.module);
+      const cell = lex.get(name);
+      if (cell !== undefined) {
+        if (!cell.initialized) throwTdzError();
+        stPush(frame, cell.value);
+        return;
+      }
+      rt.entryUnshadowedLex = rawLex;
+      rt.entryUnshadowedVersion = version;
+    }
+  }
+  let handle = rt.entryFuncHandle;
+  if (handle === undefined) {
+    handle = rt.getGlobalFunction(0);
+    rt.entryFuncHandle = handle;
+  }
+  stPush(frame, handle);
 };
 
 /**

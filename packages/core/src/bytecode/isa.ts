@@ -1103,6 +1103,12 @@ export const OP = {
    * `"min;target0,target1,...,default"` 的绝对跳转目标表。
    */
   SWITCH_INT_TABLE: 348,
+  /**
+   * 读取模块入口函数（fid 0）自身的句柄：`LOAD_GLOBAL` 对入口函数名的专化。
+   * 名字等于入口函数名且入口不是命名函数表达式时发射；运行时仅在 realm 全局
+   * 词法环境未遮蔽该名字时走直接句柄，否则按 `LOAD_GLOBAL` 完整语义回退。
+   */
+  LOAD_ENTRY_FUNC: 349,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

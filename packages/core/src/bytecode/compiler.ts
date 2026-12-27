@@ -305,6 +305,13 @@ export function compileFunctionIRs(
     const builder = new BytecodeBuilder(targetWidth, operandWidth);
 
     const subtreeCapturesOuter = computeSubtreeCapturesOuter(irs);
+    // 与 Runtime 构造函数注册 nameToFunc 的条件保持一致：只有「有名字且不是
+    // 命名函数表达式」的模块入口函数，其名字才会被全局解析优先映射到入口句柄。
+    const rootIR = irs[0];
+    const entryGlobalName =
+      rootIR !== undefined && rootIR.name !== undefined && !rootIR.nfe
+        ? rootIR.name
+        : undefined;
     for (let fii = 0; fii < irs.length; fii++) {
       const ir = irs[fii]!;
       const nestedCapturesOuter = subtreeCapturesOuter[fii]!;
@@ -373,7 +380,7 @@ export function compileFunctionIRs(
             ii += chain.consumed;
             continue;
           }
-          emitInstruction(builder, instruction, slotOf);
+          emitInstruction(builder, instruction, slotOf, entryGlobalName);
           ii++;
         }
         // 无条件跳转到紧邻的下一个块时可直接落下（fall-through），省去跳转指令。
@@ -458,6 +465,7 @@ function emitInstruction(
   builder: BytecodeBuilder,
   instruction: IRInstruction,
   slotOf: Map<BindingId, number>,
+  entryGlobalName: string | undefined,
 ): void {
   switch (instruction.op) {
     case "push-const":
@@ -959,7 +967,16 @@ function emitInstruction(
       builder.loadArguments();
       return;
     case "load-global":
-      builder.loadGlobal(instruction.name);
+      // 入口函数名的读取（典型是递归自调用）走入口句柄专化指令；运行时对
+      // 全局词法遮蔽做守卫，其余全局名维持通用查找。
+      if (
+        entryGlobalName !== undefined &&
+        instruction.name === entryGlobalName
+      ) {
+        builder.loadEntryFunc();
+      } else {
+        builder.loadGlobal(instruction.name);
+      }
       return;
     case "load-this":
       builder.loadThis();

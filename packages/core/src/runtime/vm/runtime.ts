@@ -286,6 +286,17 @@ export class Runtime {
   >();
   private readonly globalHandlesNoEnv = new Map<number, FunctionHandle>();
   /**
+   * 模块入口函数（fid 0）的全局句柄缓存：`LOAD_ENTRY_FUNC` 快路径直接取用。
+   * 与 nameToFunc["入口名"] → getGlobalFunction(0) 返回同一对象，保持 === 身份。
+   */
+  entryFuncHandle: FunctionHandle | undefined = undefined;
+  /**
+   * `LOAD_ENTRY_FUNC` 的全局词法遮蔽判定缓存：仅当共享词法环境对象与版本号
+   * 同时命中时，才信任「入口名未被全局词法绑定遮蔽」这一结论。
+   */
+  entryUnshadowedLex: object | undefined = undefined;
+  entryUnshadowedVersion = -1;
+  /**
    * 顶层调用用的 callee 句柄，按 fid 缓存（见 getTopHandle）。
    *
    * 必须是裸数组（或 Map）：普通数组的下标写入会沿原型链查找，用户在

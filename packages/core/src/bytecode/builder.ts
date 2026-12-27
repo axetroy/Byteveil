@@ -165,6 +165,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
   OP.SPREAD_ARRAY_LITERAL,
+  OP.LOAD_ENTRY_FUNC,
   // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
   OP.MAKE_CLOSURE,
@@ -714,6 +715,14 @@ export class BytecodeBuilder {
   loadGlobal(name: string): this {
     this.emit(OP.LOAD_GLOBAL);
     this.emitOperand(this.addConstant(name));
+    return this;
+  }
+  /**
+   * 读取模块入口函数自身：无全局词法遮蔽时运行时直接给出入口函数句柄，
+   * 否则按 `LOAD_GLOBAL` 语义回退；操作数为空，名字从根函数元数据回读。
+   */
+  loadEntryFunc(): this {
+    this.emit(OP.LOAD_ENTRY_FUNC);
     return this;
   }
   declareGlobalVar(name: string): this {
