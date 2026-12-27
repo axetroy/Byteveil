@@ -115,6 +115,9 @@ export abstract class BuilderBase {
     PreparedMemberRef
   >();
 
+  /** 当前所处的 for-of 快/慢双路径嵌套深度，用于抑制嵌套循环的指数级代码膨胀。 */
+  protected forOfVersioningDepth = 0;
+
   constructor(
     protected readonly analyzed: AnalyzedFunction,
     protected readonly fn: FunctionLikeNode,

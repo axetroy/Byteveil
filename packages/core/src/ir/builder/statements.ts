@@ -697,6 +697,29 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.start(exitBlock.id);
   }
 
+  /**
+   * 粗略估算循环体 AST 节点数：for-of 双路径会把循环体编译两遍，
+   * 对异常巨大的循环体保守退回单路径，避免产物体积膨胀。
+   */
+  private static estimateNodeCount(node: Node): number {
+    let count = 1;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "loc" || key === "start" || key === "end" || key === "raw") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === "object" && "type" in item) {
+            count += StatementBuilder.estimateNodeCount(item as Node);
+          }
+        }
+      } else if (value && typeof value === "object" && "type" in value) {
+        count += StatementBuilder.estimateNodeCount(value as Node);
+      }
+    }
+    return count;
+  }
+
   compileForOf(node: Node): void {
     const left = asNode(field(node, "left"))!;
     const right = asNode(field(node, "right"))!;
@@ -770,153 +793,211 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.emit({ op: "get-property" });
     this.emit({ op: "store-local", binding: nextTemp });
 
-    const loopBlock = this.newBlock();
-    const valueBlock = this.newBlock();
-    const bodyBlock = this.newBlock();
-    const exitBlock = this.newBlock();
-    const closeHandlerBlock = this.newBlock();
-    this.markFinallyHandler(closeHandlerBlock.id);
-    // 循环体 / 解构赋值的 abrupt completion 都要关闭迭代器；next() 调用、以及
-    // 从 IteratorResult 取 value 的错误不关闭迭代器（此时尚未进入循环体求值），
-    // 故 loopBlock / valueBlock 沿用外层处理器。
-    this.setHandler(bodyBlock, closeHandlerBlock.id);
-    this.terminate({ op: "jump", target: loopBlock.id });
+    // 同步 for-of 在循环入口一次性判定快/慢迭代器，把循环体编译成两条专用路径：
+    // 快路径不再读 next 槽、也不再判 isFastIterator；慢路径省去 isFastIterator。
+    // 迭代器的 GetIterator / next 属性读取仍留在公共前置块（规范求值顺序不变）。
+    const versionLoops =
+      !isAwait &&
+      this.forOfVersioningDepth === 0 &&
+      StatementBuilder.estimateNodeCount(body) <= 150;
 
-    // 受保护区域开始：迭代器已取得，循环体内的异常都要 IteratorClose 后重新抛出。
     // 注意不要改写当前块（含 GetIterator 指令）的处理器，否则 GetIterator 抛错
     // 时会误进入关闭逻辑而访问尚未初始化的迭代器临时量。
     const prevHandler = this.current.handler;
-    this.handlerStack.push(closeHandlerBlock.id);
+    const exitBlock = this.newBlock();
+    const closeHandlerBlock = this.newBlock();
+    this.setHandler(exitBlock, prevHandler);
+    this.setHandler(closeHandlerBlock, prevHandler);
+    this.markFinallyHandler(closeHandlerBlock.id);
 
-    this.start(loopBlock.id);
-    if (!isAwait) {
-      // 迭代器与 next 都在 prologue 求值完毕：一条指令拿到 done 与 value。
-      // 栈序 [value, done]——done 在栈顶，直接作为 branch 的条件；紧接着的块
-      // 消费 value。正常结束的那条边上把 value 弹掉，让 exitBlock 的栈高度与
-      // break 路径一致。
-      this.emit({ op: "iterator-next", iterator: itTemp, next: nextTemp });
-      const stepExitBlock = this.newBlock();
-      const stepBodyBlock = this.newBlock();
+    const fastHeader = versionLoops ? this.newBlock() : undefined;
+    const slowHeader = versionLoops ? this.newBlock() : undefined;
+    const singleHeader = versionLoops ? undefined : this.newBlock();
+    if (versionLoops) {
+      this.emit({ op: "iterator-is-fast", iterator: itTemp });
       this.terminate({
         op: "branch",
-        then: stepExitBlock.id,
-        else: stepBodyBlock.id,
+        then: fastHeader!.id,
+        else: slowHeader!.id,
       });
-      this.start(stepExitBlock.id);
-      this.emit({ op: "pop" });
-      this.terminate({ op: "jump", target: exitBlock.id });
-      this.start(stepBodyBlock.id);
-      this.emit({ op: "store-local", binding: valueTemp });
-      this.terminate({ op: "jump", target: bodyBlock.id });
     } else {
-      // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
-      this.emit({ op: "load-local", binding: itTemp });
-      this.emit({ op: "load-local", binding: nextTemp });
-      this.emit({ op: "call", argc: 0 });
-      // 异步迭代器的 next() 返回 Promise，先 await 得到 IteratorResult。
-      this.emit({ op: "await" });
-      this.emit({ op: "store-local", binding: resultTemp });
-      // IteratorStep 要求 next() 返回对象，否则抛 TypeError（原生属性访问不会）。
-      {
-        const okBlock = this.newBlock();
-        const throwBlock = this.newBlock();
-        // result === null || (typeof result !== "object" && typeof result !== "function")
-        this.emit({ op: "load-local", binding: resultTemp });
-        this.emit({ op: "push-const", value: null });
-        this.emit({ op: "binary", operator: "===" });
-        this.emit({ op: "load-local", binding: resultTemp });
-        this.emit({ op: "unary", operator: "typeof" });
-        this.emit({ op: "push-const", value: "object" });
-        this.emit({ op: "binary", operator: "!==" });
-        this.emit({ op: "load-local", binding: resultTemp });
-        this.emit({ op: "unary", operator: "typeof" });
-        this.emit({ op: "push-const", value: "function" });
-        this.emit({ op: "binary", operator: "!==" });
-        // 布尔值用按位运算组合（IR 的逻辑运算通过分支实现）。
-        this.emit({ op: "binary", operator: "&" });
-        this.emit({ op: "binary", operator: "|" });
-        this.terminate({ op: "branch", then: throwBlock.id, else: okBlock.id });
-        this.start(throwBlock.id);
-        this.emit({ op: "load-global", name: "TypeError" });
-        this.emit({
-          op: "push-const",
-          value: "Iterator result is not an object",
+      this.terminate({ op: "jump", target: singleHeader!.id });
+    }
+
+    // 循环体 / 解构赋值的 abrupt completion 都要关闭迭代器；next() 调用、以及
+    // 从 IteratorResult 取 value 的错误不关闭迭代器（此时尚未进入循环体求值），
+    // 故循环头 / valueBlock 沿用外层处理器，只有 bodyBlock 受保护。
+    const emitLoopVersion = (header: BlockId, fast: boolean): void => {
+      this.start(header);
+      this.setHandler(this.current, prevHandler);
+      const loopBlock = this.current;
+      const stepExitBlock = this.newBlock();
+      const stepBodyBlock = this.newBlock();
+      const bodyBlock = this.newBlock();
+      const valueBlock = this.newBlock();
+      this.setHandler(stepExitBlock, prevHandler);
+      this.setHandler(stepBodyBlock, prevHandler);
+      this.setHandler(valueBlock, prevHandler);
+      this.setHandler(bodyBlock, closeHandlerBlock.id);
+
+      // 受保护区域开始：迭代器已取得，循环体内的异常都要 IteratorClose 后重新抛出。
+      this.handlerStack.push(closeHandlerBlock.id);
+
+      if (!isAwait) {
+        // 迭代器与 next 都在 prologue 求值完毕：一条指令拿到 done 与 value。
+        // 栈序 [value, done]——done 在栈顶，直接作为 branch 的条件；紧接着的块
+        // 消费 value。正常结束的那条边上把 value 弹掉，让 exitBlock 的栈高度与
+        // break 路径一致。
+        this.emit(
+          fast
+            ? { op: "iterator-next-fast", iterator: itTemp }
+            : versionLoops
+              ? {
+                  op: "iterator-next-slow",
+                  iterator: itTemp,
+                  next: nextTemp,
+                }
+              : { op: "iterator-next", iterator: itTemp, next: nextTemp },
+        );
+        this.terminate({
+          op: "branch",
+          then: stepExitBlock.id,
+          else: stepBodyBlock.id,
         });
-        this.emit({ op: "construct", argc: 1 });
-        this.terminate({ op: "throw" });
-        this.start(okBlock.id);
+        this.start(stepExitBlock.id);
+        this.emit({ op: "pop" });
+        this.terminate({ op: "jump", target: exitBlock.id });
+        this.start(stepBodyBlock.id);
+        this.emit({ op: "store-local", binding: valueTemp });
+        this.terminate({ op: "jump", target: bodyBlock.id });
+      } else {
+        // result = it.next()；for await 时 next() 返回 Promise，需 await 得到 IteratorResult。
+        this.emit({ op: "load-local", binding: itTemp });
+        this.emit({ op: "load-local", binding: nextTemp });
+        this.emit({ op: "call", argc: 0 });
+        // 异步迭代器的 next() 返回 Promise，先 await 得到 IteratorResult。
+        this.emit({ op: "await" });
+        this.emit({ op: "store-local", binding: resultTemp });
+        // IteratorStep 要求 next() 返回对象，否则抛 TypeError（原生属性访问不会）。
+        {
+          const okBlock = this.newBlock();
+          const throwBlock = this.newBlock();
+          // result === null || (typeof result !== "object" && typeof result !== "function")
+          this.emit({ op: "load-local", binding: resultTemp });
+          this.emit({ op: "push-const", value: null });
+          this.emit({ op: "binary", operator: "===" });
+          this.emit({ op: "load-local", binding: resultTemp });
+          this.emit({ op: "unary", operator: "typeof" });
+          this.emit({ op: "push-const", value: "object" });
+          this.emit({ op: "binary", operator: "!==" });
+          this.emit({ op: "load-local", binding: resultTemp });
+          this.emit({ op: "unary", operator: "typeof" });
+          this.emit({ op: "push-const", value: "function" });
+          this.emit({ op: "binary", operator: "!==" });
+          // 布尔值用按位运算组合（IR 的逻辑运算通过分支实现）。
+          this.emit({ op: "binary", operator: "&" });
+          this.emit({ op: "binary", operator: "|" });
+          this.terminate({
+            op: "branch",
+            then: throwBlock.id,
+            else: okBlock.id,
+          });
+          this.start(throwBlock.id);
+          this.emit({ op: "load-global", name: "TypeError" });
+          this.emit({
+            op: "push-const",
+            value: "Iterator result is not an object",
+          });
+          this.emit({ op: "construct", argc: 1 });
+          this.terminate({ op: "throw" });
+          this.start(okBlock.id);
+        }
+        // if (result.done) exit
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "push-const", value: "done" });
+        this.emit({ op: "get-property" });
+        this.terminate({
+          op: "branch",
+          then: exitBlock.id,
+          else: valueBlock.id,
+        });
+
+        // 从 IteratorResult 取 value：属循环体求值之前的步骤，错误不触发 IteratorClose。
+        this.start(valueBlock.id);
+        this.emit({ op: "load-local", binding: resultTemp });
+        this.emit({ op: "push-const", value: "value" });
+        this.emit({ op: "get-property" });
+        this.emit({ op: "store-local", binding: valueTemp });
+        // IteratorResult.value 的 Await 已由 AsyncFromSyncIterator 包装层或异步迭代器
+        // 自身完成，循环体拿到的直接是解包后的值。
+        this.terminate({ op: "jump", target: bodyBlock.id });
       }
-      // if (result.done) exit
-      this.emit({ op: "load-local", binding: resultTemp });
-      this.emit({ op: "push-const", value: "done" });
-      this.emit({ op: "get-property" });
-      this.terminate({ op: "branch", then: exitBlock.id, else: valueBlock.id });
 
-      // 从 IteratorResult 取 value：属循环体求值之前的步骤，错误不触发 IteratorClose。
-      this.start(valueBlock.id);
-      this.emit({ op: "load-local", binding: resultTemp });
-      this.emit({ op: "push-const", value: "value" });
-      this.emit({ op: "get-property" });
-      this.emit({ op: "store-local", binding: valueTemp });
-      // IteratorResult.value 的 Await 已由 AsyncFromSyncIterator 包装层或异步迭代器
-      // 自身完成，循环体拿到的直接是解包后的值。
-      this.terminate({ op: "jump", target: bodyBlock.id });
-    }
+      this.start(bodyBlock.id);
+      // for-of 的 let/const/using 声明每轮迭代使用独立绑定，闭包捕获各自的值。
+      const leftKind =
+        left.type === "VariableDeclaration" ? String(field(left, "kind")) : "";
+      const isUsingLoop = leftKind === "using" || leftKind === "await using";
 
-    this.start(bodyBlock.id);
-    // for-of 的 let/const/using 声明每轮迭代使用独立绑定，闭包捕获各自的值。
-    const leftKind =
-      left.type === "VariableDeclaration" ? String(field(left, "kind")) : "";
-    const isUsingLoop = leftKind === "using" || leftKind === "await using";
+      // break / return 退出循环体时关闭迭代器；continue 不关闭（仅在 finally 深度规则下跳过）。
+      const closeThunk = () => {
+        this.emit({ op: "load-local", binding: itTemp });
+        this.emit({ op: "iterator-close" });
+      };
+      this.breakStack.push(exitBlock.id);
+      this.continueStack.push(loopBlock.id);
+      // 迭代器的 finally 先入栈：using 作用域的释放 finally 会压在其上，
+      // 因此本轮资源总是先释放、再 IteratorClose，符合规范顺序。
+      this.finallyStack.push({
+        thunk: closeThunk,
+        breakDepth: this.breakStack.length,
+        continueDepth: this.continueStack.length - 1,
+        handler: closeHandlerBlock.handler,
+      });
+      const runIterationBody = (): void => {
+        this.emitLoopFreshBindings(left);
+        this.emit({ op: "load-local", binding: valueTemp });
+        this.assignLoopTarget(left, left.type === "VariableDeclaration");
+        // 循环体块内被闭包捕获的 let/const 每轮换新 Cell（与 while / for 一致）。
+        this.emitFreshBindings(this.blockFreshBindings(body));
+        this.forOfVersioningDepth++;
+        try {
+          this.compileStatement(body);
+        } finally {
+          this.forOfVersioningDepth--;
+        }
+      };
+      if (isUsingLoop) {
+        // for (using x of ...)：每轮迭代是一个独立释放作用域，本轮结束即释放。
+        this.compileUsingScopeBody(runIterationBody);
+      } else {
+        runIterationBody();
+      }
+      this.finallyStack.pop();
+      this.breakStack.pop();
+      this.continueStack.pop();
+      if (!this.isClosed(this.current.id))
+        this.terminate({ op: "jump", target: loopBlock.id });
 
-    // break / return 退出循环体时关闭迭代器；continue 不关闭（仅在 finally 深度规则下跳过）。
-    const closeThunk = () => {
-      this.emit({ op: "load-local", binding: itTemp });
-      this.emit({ op: "iterator-close" });
+      // 受保护区域结束。
+      this.handlerStack.pop();
     };
-    this.breakStack.push(exitBlock.id);
-    this.continueStack.push(loopBlock.id);
-    // 迭代器的 finally 先入栈：using 作用域的释放 finally 会压在其上，
-    // 因此本轮资源总是先释放、再 IteratorClose，符合规范顺序。
-    this.finallyStack.push({
-      thunk: closeThunk,
-      breakDepth: this.breakStack.length,
-      continueDepth: this.continueStack.length - 1,
-      handler: closeHandlerBlock.handler,
-    });
-    const runIterationBody = (): void => {
-      this.emitLoopFreshBindings(left);
-      this.emit({ op: "load-local", binding: valueTemp });
-      this.assignLoopTarget(left, left.type === "VariableDeclaration");
-      // 循环体块内被闭包捕获的 let/const 每轮换新 Cell（与 while / for 一致）。
-      this.emitFreshBindings(this.blockFreshBindings(body));
-      this.compileStatement(body);
-    };
-    if (isUsingLoop) {
-      // for (using x of ...)：每轮迭代是一个独立释放作用域，本轮结束即释放。
-      this.compileUsingScopeBody(runIterationBody);
+
+    if (versionLoops) {
+      emitLoopVersion(fastHeader!.id, true);
+      emitLoopVersion(slowHeader!.id, false);
     } else {
-      runIterationBody();
+      emitLoopVersion(singleHeader!.id, false);
     }
-    this.finallyStack.pop();
-    this.breakStack.pop();
-    this.continueStack.pop();
-    if (!this.isClosed(this.current.id))
-      this.terminate({ op: "jump", target: loopBlock.id });
-
-    // 受保护区域结束。
-    this.handlerStack.pop();
 
     // 异常路径：关闭迭代器后重新抛出。因当前完成类型是 throw，
     // 关闭过程中 return 取值/调用的错误按规范被吞掉，保留原始异常。
     this.start(closeHandlerBlock.id);
-    this.setHandler(closeHandlerBlock, prevHandler);
     this.emit({ op: "load-local", binding: itTemp });
     this.emit({ op: "iterator-close-throw" });
     this.terminate({ op: "throw" });
 
     this.start(exitBlock.id);
-    this.setHandler(exitBlock, prevHandler);
   }
 
   compileFor(node: Node, label?: string): void {

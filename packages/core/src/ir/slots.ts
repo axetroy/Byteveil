@@ -138,7 +138,11 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.first],
         uses: [instruction.first, instruction.second],
       };
+    case "iterator-is-fast":
+    case "iterator-next-fast":
+      return { defs: [], uses: [instruction.iterator] };
     case "iterator-next":
+    case "iterator-next-slow":
       return { defs: [], uses: [instruction.iterator, instruction.next] };
     case "spread-next":
       return {
@@ -378,7 +382,11 @@ function rewriteInstruction(
     case "accum-up-up":
       // 两个操作数都是父函数上值，不涉及本帧槽位。
       return instruction;
+    case "iterator-is-fast":
+    case "iterator-next-fast":
+      return { ...instruction, iterator: remap(instruction.iterator) };
     case "iterator-next":
+    case "iterator-next-slow":
       return {
         ...instruction,
         iterator: remap(instruction.iterator),

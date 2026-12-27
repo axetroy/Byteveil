@@ -11,6 +11,7 @@ import { throwTdzError } from "../../errors.js";
 import {
   FAST_ITER,
   isFastIterator,
+  makeFastIterator,
   stPop,
   stPush,
   type FastIter,
@@ -48,11 +49,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       ? v120[Symbol.iterator]
       : Reflect.get(Object(v120), Symbol.iterator);
     if (isArray120 && m120 === ARRAY_ITERATOR) {
-      stPush(frame, {
-        [FAST_ITER]: true,
-        arr: v120,
-        idx: 0,
-      } satisfies FastIter);
+      stPush(frame, makeFastIterator(v120));
       return;
     }
     stPush(frame, Reflect.apply(m120, v120, []));
@@ -153,11 +150,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       ? iterable[Symbol.iterator]
       : Reflect.get(Object(iterable), Symbol.iterator);
     if (isArray125 && method === ARRAY_ITERATOR) {
-      stPush(frame, {
-        [FAST_ITER]: true,
-        arr: iterable,
-        idx: 0,
-      } satisfies FastIter);
+      stPush(frame, makeFastIterator(iterable));
       return;
     }
     if (method === undefined || method === null) {
@@ -228,6 +221,45 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       return;
     }
     const next: Value = frame.environment[nextSlot]!.value;
+    const result = Reflect.apply(next, iterator, []);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      throw new TypeError("Iterator result is not an object");
+    }
+    if (Reflect.get(result, "done")) {
+      stPush(frame, undefined);
+      stPush(frame, true);
+      return;
+    }
+    stPush(frame, Reflect.get(result, "value"));
+    stPush(frame, false);
+  },
+  // ITERATOR_IS_FAST：循环入口一次性判定，压入是否为内建数组快速迭代器。
+  342: (ctx) => {
+    const { frame, reader } = ctx;
+    const iterator = frame.environment[reader.readOperand()]!.value;
+    stPush(frame, isFastIterator(iterator));
+  },
+  // ITERATOR_NEXT_FAST：快路径专用迭代步，直接按下标取值，不读 next、不判类型。
+  343: (ctx) => {
+    const { frame, reader } = ctx;
+    const iterator = frame.environment[reader.readOperand()]!.value as FastIter;
+    const idx = iterator.idx++;
+    if (idx < iterator.arr.length) {
+      stPush(frame, iterator.arr[idx]);
+      stPush(frame, false);
+    } else {
+      stPush(frame, undefined);
+      stPush(frame, true);
+    }
+  },
+  // ITERATOR_NEXT_SLOW：慢路径专用迭代步，直接调用缓存的 next，不判类型。
+  344: (ctx) => {
+    const { frame, reader } = ctx;
+    const iterator = frame.environment[reader.readOperand()]!.value;
+    const next: Value = frame.environment[reader.readOperand()]!.value;
     const result = Reflect.apply(next, iterator, []);
     if (
       result === null ||

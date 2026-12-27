@@ -1074,6 +1074,21 @@ export const OP = {
    * 初始化且循环内不再改写，运行时直接读 `cell.value`，跳过 TDZ 检查。
    */
   ITERATOR_NEXT_UNCHECKED: 341,
+  /**
+   * `for-of` 循环入口的一次性快/慢分支判据：读迭代器槽，压入是否为内建数组
+   * 快速迭代器；循环体据此进入专用路径，不再每轮判 `isFastIterator`。
+   */
+  ITERATOR_IS_FAST: 342,
+  /**
+   * `for-of` 快路径专用迭代步：只读迭代器槽，直接按下标取值并压入 [value, done]。
+   * 仅在 ITERATOR_IS_FAST 为真时发射，且槽位已由编译期证明初始化。
+   */
+  ITERATOR_NEXT_FAST: 343,
+  /**
+   * `for-of` 慢路径专用迭代步：直接调用缓存的 next 并压入 [value, done]。
+   * 仅在 ITERATOR_IS_FAST 为假时发射，省去每轮 `isFastIterator` 检查。
+   */
+  ITERATOR_NEXT_SLOW: 344,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

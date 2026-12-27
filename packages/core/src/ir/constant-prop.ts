@@ -512,7 +512,12 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "accum-up-local":
           if (isTemp(instruction.source)) reads.add(instruction.source);
           break;
+        case "iterator-is-fast":
+        case "iterator-next-fast":
+          if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
+          break;
         case "iterator-next":
+        case "iterator-next-slow":
           if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
           if (isTemp(instruction.next)) reads.add(instruction.next);
           break;

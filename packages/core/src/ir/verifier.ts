@@ -244,8 +244,12 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出迭代器，压入 next() 结果
     case "iterator-open":
       return 0; // 弹出可迭代对象，压入迭代器
+    case "iterator-is-fast":
+      return 1; // 只读槽位，压入是否为内建数组快速迭代器
     case "iterator-next":
-      return 2; // 直接读两个槽位，压入 done 与 value
+    case "iterator-next-fast":
+    case "iterator-next-slow":
+      return 2; // 直接读槽位，压入 done 与 value
     case "spread-next":
       return 1; // 直接读三个槽位，只压入 done（value 已追加进目标数组）
     case "async-from-sync":
@@ -367,9 +371,18 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
       }
-      if (instruction.op === "iterator-next") {
+      if (
+        instruction.op === "iterator-next" ||
+        instruction.op === "iterator-next-slow"
+      ) {
         assertBinding(instruction.iterator, `块 ${block.id}`);
         assertBinding(instruction.next, `块 ${block.id}`);
+      }
+      if (
+        instruction.op === "iterator-is-fast" ||
+        instruction.op === "iterator-next-fast"
+      ) {
+        assertBinding(instruction.iterator, `块 ${block.id}`);
       }
       if (instruction.op === "spread-next") {
         assertBinding(instruction.iterator, `块 ${block.id}`);
@@ -580,10 +593,16 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             }
             break;
           case "iterator-next":
+          case "iterator-next-slow":
             // 两个槽位都只读：迭代器与循环前置块缓存下来的 next。
             for (const binding of [ins.iterator, ins.next]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
+            break;
+          case "iterator-is-fast":
+          case "iterator-next-fast":
+            if (!current.has(ins.iterator))
+              issues.push({ block: b.id, binding: ins.iterator });
             break;
           case "spread-next":
             for (const binding of [ins.iterator, ins.next, ins.target]) {

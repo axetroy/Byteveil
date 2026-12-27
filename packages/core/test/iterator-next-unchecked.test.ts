@@ -53,15 +53,22 @@ function hasUnchecked(ir: FunctionIR): boolean {
 }
 
 describe("ITERATOR_NEXT 两槽 TDZ 检查消除", () => {
-  it("for-of 的编译器临时槽发射 ITERATOR_NEXT_UNCHECKED", () => {
+  it("for-of 的编译器临时槽发射免 TDZ 的快/慢专用指令", () => {
     const source = `function f(arr) { let s = 0; for (const x of arr) s += x; return s; }`;
     const { ir, module } = compile(source, {
       functionName: "f",
       sourceType: "script",
     });
-    expect(hasUnchecked(ir)).toBe(true);
-    expect(disassemble(module)).toContain("ITERATOR_NEXT_UNCHECKED");
-    expect(disassemble(module)).not.toMatch(/^\s*\d+: ITERATOR_NEXT \d+ \d+$/m);
+    const asm = disassemble(module);
+    expect(asm).toContain("ITERATOR_IS_FAST");
+    expect(asm).toContain("ITERATOR_NEXT_FAST");
+    expect(asm).toContain("ITERATOR_NEXT_SLOW");
+    expect(asm).not.toMatch(/^\s*\d+: ITERATOR_NEXT(_UNCHECKED)? \d+ \d+$/m);
+    expect(
+      ir.blocks.some((b) =>
+        b.instructions.some((i) => i.op === "iterator-next"),
+      ),
+    ).toBe(false);
   });
 
   it("数组快速路径与自定义迭代器慢路径语义与原生一致", () => {

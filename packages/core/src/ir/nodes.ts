@@ -659,6 +659,31 @@ export type IRInstruction =
    */
   | { readonly op: "iterator-open" }
   /**
+   * 一次性判定 `iterator-open` 得到的迭代器是否为内建数组快速迭代器，
+   * 压入布尔值供循环入口分支；循环内不再逐轮检查 `isFastIterator`。
+   */
+  | { readonly op: "iterator-is-fast"; readonly iterator: BindingId }
+  /**
+   * `for…of` 快路径专用IteratorStep + IteratorValue：仅读迭代器槽，按下标
+   * 取值并压入「先 value、后 done」两个值（done 在栈顶）。
+   *
+   * 只在 `iterator-is-fast` 为真时进入，且两槽由循环前置块定值、循环内不改写，
+   * 因此无需 TDZ 检查与 `next` 槽。
+   */
+  | { readonly op: "iterator-next-fast"; readonly iterator: BindingId }
+  /**
+   * `for…of` 慢路径专用IteratorStep + IteratorValue：直接读迭代器与缓存的
+   * `next`，压入「先 value、后 done」两个值。
+   *
+   * 只在 `iterator-is-fast` 为假时进入，因此不再判 `isFastIterator`；两槽
+   * 同样由循环前置块定值、循环内不改写，无需 TDZ 检查。
+   */
+  | {
+      readonly op: "iterator-next-slow";
+      readonly iterator: BindingId;
+      readonly next: BindingId;
+    }
+  /**
    * `for…of` 专用的 IteratorStep + IteratorValue：直接读两个槽位的迭代器与
    * `next`，压入「先 value、后 done」两个值（done 在栈顶）。
    *

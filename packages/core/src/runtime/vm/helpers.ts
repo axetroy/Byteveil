@@ -39,6 +39,19 @@ export interface FastIter {
   arr: readonly Value[];
   idx: number;
 }
+/** 固定隐藏类的内部快速迭代器：避免计算符号键导致字典模式分配。 */
+class FastArrayIterator implements FastIter {
+  readonly [FAST_ITER] = true as const;
+  arr: readonly Value[];
+  idx = 0;
+  constructor(arr: readonly Value[]) {
+    this.arr = arr;
+  }
+}
+/** 创建内建数组快速迭代器（仅由 ITERATOR_OPEN / GET_ITERATOR 调用）。 */
+export function makeFastIterator(arr: readonly Value[]): FastIter {
+  return new FastArrayIterator(arr);
+}
 /** 快速路径判据：内部数组迭代器标记。 */
 export function isFastIterator(value: Value): value is FastIter {
   return value !== null && typeof value === "object" && FAST_ITER in value;

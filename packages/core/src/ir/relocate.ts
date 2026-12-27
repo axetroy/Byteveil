@@ -140,7 +140,11 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return instruction.nameKey === undefined ? [] : [instruction.nameKey];
     case "get-property-local-const-store":
       return [instruction.target, instruction.source];
+    case "iterator-is-fast":
+    case "iterator-next-fast":
+      return [instruction.iterator];
     case "iterator-next":
+    case "iterator-next-slow":
       return [instruction.iterator, instruction.next];
     case "spread-next":
       return [instruction.iterator, instruction.next, instruction.target];
@@ -388,7 +392,14 @@ export function remapInstruction(
         source: mapBinding(instruction.source),
         target: mapBinding(instruction.target),
       };
+    case "iterator-is-fast":
+    case "iterator-next-fast":
+      return {
+        ...instruction,
+        iterator: mapBinding(instruction.iterator),
+      };
     case "iterator-next":
+    case "iterator-next-slow":
       return {
         ...instruction,
         iterator: mapBinding(instruction.iterator),

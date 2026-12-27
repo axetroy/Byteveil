@@ -868,6 +868,18 @@ function emitInstruction(
     case "iterator-open":
       builder.iteratorOpen();
       return;
+    case "iterator-is-fast":
+      builder.iteratorIsFast(requireSlot(slotOf, instruction.iterator));
+      return;
+    case "iterator-next-fast":
+      builder.iteratorNextFast(requireSlot(slotOf, instruction.iterator));
+      return;
+    case "iterator-next-slow":
+      builder.iteratorNextSlow(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.next),
+      );
+      return;
     case "iterator-next":
       builder.iteratorNext(
         requireSlot(slotOf, instruction.iterator),

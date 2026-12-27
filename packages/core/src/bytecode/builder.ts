@@ -1475,6 +1475,25 @@ export class BytecodeBuilder {
     this.emitOperand(next);
     return this;
   }
+  /** 循环入口一次性判定迭代器是否为内建数组快速迭代器，压入布尔值。 */
+  iteratorIsFast(iterator: number): this {
+    this.emit(OP.ITERATOR_IS_FAST);
+    this.emitOperand(iterator);
+    return this;
+  }
+  /** for-of 快路径专用迭代步：只读迭代器槽。 */
+  iteratorNextFast(iterator: number): this {
+    this.emit(OP.ITERATOR_NEXT_FAST);
+    this.emitOperand(iterator);
+    return this;
+  }
+  /** for-of 慢路径专用迭代步：只读迭代器与缓存的 next。 */
+  iteratorNextSlow(iterator: number, next: number): this {
+    this.emit(OP.ITERATOR_NEXT_SLOW);
+    this.emitOperand(iterator);
+    this.emitOperand(next);
+    return this;
+  }
   asyncFromSync(): this {
     this.emit(OP.ASYNC_FROM_SYNC);
     return this;
