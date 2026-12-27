@@ -3484,6 +3484,14 @@ function step(vm: ExecState): boolean {
           if (o24 === null || o24 === undefined) {
             throw new TypeError("cannot read property of " + o24);
           }
+          // 快路径：数组索引访问（非负整数键），跳过私有键字符串检查，
+          // 直接走 JS 原生数组元素访问（V8 对此有专门优化）。
+          // 私有键恒为字符串，数字索引不可能是私有键，故可安全跳过。
+          if (typeof k24 !== "string") {
+            frame.stack[sp24 - 2] = o24[k24];
+            frame.sp = sp24 - 1;
+            break;
+          }
           // 私有 mangled 成员（__bvP*）：品牌校验。
           if (isPrivateKeyString(k24)) {
             const obj24 = Object(o24);
