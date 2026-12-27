@@ -720,35 +720,22 @@ export abstract class StatementBuilder extends ClassBuilder {
     this.emit({ op: "store-local", binding: iTemp });
 
     const testBlock = this.newBlock();
-    const bodyBlock = this.newBlock();
-    const updateBlock = this.newBlock();
+    const assignBlock = this.newBlock();
     const exitBlock = this.newBlock();
     this.terminate({ op: "jump", target: testBlock.id });
 
+    // 循环头一步完成测试 / 取键 / in 检查 / 索引自增；命中时写入 keyTemp
+    // 并跳到 assignBlock，快照耗尽或键都被删除时直接进入出口。
     this.start(testBlock.id);
-    this.emit({ op: "load-local", binding: iTemp });
-    this.emit({ op: "load-local", binding: keysTemp });
-    this.emit({ op: "push-const", value: "length" });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "binary", operator: "<" });
-    this.terminate({ op: "branch", then: bodyBlock.id, else: exitBlock.id });
-
-    this.start(bodyBlock.id);
-    this.emit({ op: "load-local", binding: keysTemp });
-    this.emit({ op: "load-local", binding: iTemp });
-    this.emit({ op: "get-property" });
-    this.emit({ op: "store-local", binding: keyTemp });
-    // 枚举期间被删除的键不再访问；快照只决定顺序与候选集合。
-    this.emit({ op: "load-local", binding: keyTemp });
-    this.emit({ op: "load-local", binding: objTemp });
-    this.emit({ op: "binary", operator: "in" });
-    const assignBlock = this.newBlock();
-    const skipBlock = this.newBlock();
-    this.terminate({
-      op: "branch",
-      then: assignBlock.id,
-      else: skipBlock.id,
+    this.emit({
+      op: "for-in-step",
+      obj: objTemp,
+      keys: keysTemp,
+      index: iTemp,
+      key: keyTemp,
+      target: assignBlock.id,
     });
+    this.terminate({ op: "jump", target: exitBlock.id });
 
     this.start(assignBlock.id);
     // for-in 的 let/const 声明同样每轮迭代使用独立绑定。
@@ -758,22 +745,13 @@ export abstract class StatementBuilder extends ClassBuilder {
     // 循环体块内被闭包捕获的 let/const 每轮换新 Cell（与 while / for 一致）。
     this.emitFreshBindings(this.blockFreshBindings(body));
     this.breakStack.push(exitBlock.id);
-    this.continueStack.push(updateBlock.id);
+    this.continueStack.push(testBlock.id);
     this.compileStatement(body);
     this.breakStack.pop();
     this.continueStack.pop();
     if (!this.isClosed(this.current.id))
-      this.terminate({ op: "jump", target: updateBlock.id });
+      this.terminate({ op: "jump", target: testBlock.id });
 
-    this.start(updateBlock.id);
-    this.emit({ op: "load-local", binding: iTemp });
-    this.emit({ op: "push-const", value: 1 });
-    this.emit({ op: "binary", operator: "+" });
-    this.emit({ op: "store-local", binding: iTemp });
-    this.terminate({ op: "jump", target: testBlock.id });
-
-    this.start(skipBlock.id);
-    this.terminate({ op: "jump", target: updateBlock.id });
     this.start(exitBlock.id);
   }
 

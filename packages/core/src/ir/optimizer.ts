@@ -1550,7 +1550,6 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
       return instruction.target;
     case "init-local-binding":
     case "accum-local-index-local":
-    case "accum-index-loop-step":
       return instruction.target;
     case "get-property-const-local":
       return instruction.binding;
@@ -1574,6 +1573,15 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
 function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
   if (instruction.op === "accum-index-loop-step") {
     return [instruction.target, instruction.index];
+  }
+  if (instruction.op === "for-in-step") {
+    return [instruction.index, instruction.key];
+  }
+  if (instruction.op === "iterator-step-value") {
+    return [instruction.done];
+  }
+  if (instruction.op === "iterator-init") {
+    return [instruction.iterator, instruction.done];
   }
   const w = writtenBinding(instruction);
   return w === undefined ? [] : [w];
@@ -2122,7 +2130,8 @@ function remapInstructionTargets(
     case "iterator-next-branch":
     case "iterator-next-fast-branch":
     case "iterator-next-slow-branch":
-    case "array-index-step-branch": {
+    case "array-index-step-branch":
+    case "for-in-step": {
       const target = map.get(instruction.target);
       return target === undefined ? instruction : { ...instruction, target };
     }

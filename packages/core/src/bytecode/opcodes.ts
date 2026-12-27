@@ -56,6 +56,10 @@ export const LAYOUT_SLOT_TARGET = 18;
 export const LAYOUT_SLOT3_CONST_TARGET = 19;
 /** 三个 u16 槽位 + 一个 u16 常量池下标 + i8 相对跳转。 */
 export const LAYOUT_SLOT3_CONST_TARGET_I8 = 20;
+/** 四个 u16 槽位 + 绝对跳转目标。 */
+export const LAYOUT_SLOT4_TARGET = 21;
+/** 四个 u16 槽位 + i8 相对跳转。 */
+export const LAYOUT_SLOT4_TARGET_I8 = 22;
 /** 空闲编号（编号空间里未使用的槽，`isOpcode` 判否）。 */
 export const LAYOUT_INVALID = 0xffff;
 
@@ -458,6 +462,29 @@ export const OPCODE_LAYOUT: readonly number[] = [
   // 循环步超级指令：累加、索引自增、属性比较与为真回跳合并为一条。
   /* 375 ACCUM_INDEX_LOOP_STEP_SHORT */ LAYOUT_SLOT3_CONST_TARGET_I8,
   /* 376 ACCUM_INDEX_LOOP_STEP */ LAYOUT_SLOT3_CONST_TARGET,
+  // ── for-in 步进、数组解构单步与索引属性比较融合 ──
+  /* 377 FOR_IN_STEP_SHORT */ LAYOUT_SLOT4_TARGET_I8,
+  /* 378 FOR_IN_STEP */ LAYOUT_SLOT4_TARGET,
+  /* 379 ITERATOR_STEP_VALUE */ LAYOUT_SLOT2,
+  /* 380 CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT */ LAYOUT_SLOT3_CONST_TARGET_I8,
+  /* 381 CMP_LESS_THAN_LOCAL_INDEX_PROP */ LAYOUT_SLOT3_CONST_TARGET,
+  /* 382 CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT */ LAYOUT_SLOT3_CONST_TARGET_I8,
+  /* 383 CMP_LESS_EQUAL_LOCAL_INDEX_PROP */ LAYOUT_SLOT3_CONST_TARGET,
+  /* 384 CMP_LESS_THAN_INDEX_PROP_CONST_SHORT */ LAYOUT_SLOT3_CONST_TARGET_I8,
+  /* 385 CMP_LESS_THAN_INDEX_PROP_CONST */ LAYOUT_SLOT3_CONST_TARGET,
+  /* 386 CMP_STRICT_EQUAL_INDEX_PROP_LOCAL_SHORT */ LAYOUT_SLOT4_TARGET_I8,
+  /* 387 CMP_STRICT_EQUAL_INDEX_PROP_LOCAL */ LAYOUT_SLOT4_TARGET,
+  /* 388 TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT */ LAYOUT_SLOT2_CONST_TARGET_I8,
+  /* 389 TYPEOF_PROPERTY_STRICT_EQUAL_CONST */ LAYOUT_SLOT2_CONST_TARGET,
+  /* 390 ITERATOR_INIT */ LAYOUT_SLOT2,
+  /* 391 ITERATOR_CLOSE_IF_NOT_DONE */ LAYOUT_SLOT2,
+  /* 392 ITERATOR_STEP_BINDING */ LAYOUT_SLOT3,
+  /* 393 INC_CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT */
+  LAYOUT_SLOT3_CONST_TARGET_I8,
+  /* 394 INC_CMP_LESS_THAN_LOCAL_INDEX_PROP */ LAYOUT_SLOT3_CONST_TARGET,
+  /* 395 INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT */
+  LAYOUT_SLOT3_CONST_TARGET_I8,
+  /* 396 INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP */ LAYOUT_SLOT3_CONST_TARGET,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */
@@ -536,6 +563,10 @@ export function layoutSize(
       return opcodeBytes + 4 * operandWidth + targetWidth;
     case LAYOUT_SLOT3_CONST_TARGET_I8:
       return opcodeBytes + 4 * operandWidth + 1;
+    case LAYOUT_SLOT4_TARGET:
+      return opcodeBytes + 4 * operandWidth + targetWidth;
+    case LAYOUT_SLOT4_TARGET_I8:
+      return opcodeBytes + 4 * operandWidth + 1;
     default:
       return -1;
   }
@@ -551,20 +582,23 @@ export function targetOffset(layout: number, operandWidth: number): number {
   switch (layout) {
     case LAYOUT_TARGET:
     case LAYOUT_TARGET_I8:
-      return 1;
+      return 2;
     case LAYOUT_SLOT_TARGET:
-      return 1 + operandWidth;
+      return 2 + operandWidth;
     case LAYOUT_SLOT2_TARGET:
     case LAYOUT_SLOT2_TARGET_I8:
     case LAYOUT_SLOT_CONST_TARGET:
     case LAYOUT_SLOT_CONST_TARGET_I8:
-      return 1 + 2 * operandWidth;
+      return 2 + 2 * operandWidth;
     case LAYOUT_SLOT2_CONST_TARGET:
     case LAYOUT_SLOT2_CONST_TARGET_I8:
-      return 1 + 3 * operandWidth;
+      return 2 + 3 * operandWidth;
     case LAYOUT_SLOT3_CONST_TARGET:
     case LAYOUT_SLOT3_CONST_TARGET_I8:
-      return 1 + 4 * operandWidth;
+      return 2 + 4 * operandWidth;
+    case LAYOUT_SLOT4_TARGET:
+    case LAYOUT_SLOT4_TARGET_I8:
+      return 2 + 4 * operandWidth;
     default:
       return -1;
   }
@@ -577,11 +611,12 @@ export function isShortTarget(layout: number): boolean {
     layout === LAYOUT_SLOT2_TARGET_I8 ||
     layout === LAYOUT_SLOT2_CONST_TARGET_I8 ||
     layout === LAYOUT_SLOT_CONST_TARGET_I8 ||
-    layout === LAYOUT_SLOT3_CONST_TARGET_I8
+    layout === LAYOUT_SLOT3_CONST_TARGET_I8 ||
+    layout === LAYOUT_SLOT4_TARGET_I8
   );
 }
 
-/** 该形状在跳转目标之前有几个 u16 操作数（0–3）。 */
+/** 该形状在跳转目标之前有几个 u16 操作数（0–4）。 */
 export function operandCount(layout: number): number {
   switch (layout) {
     case LAYOUT_SLOT:
@@ -604,6 +639,9 @@ export function operandCount(layout: number): number {
       return 3;
     case LAYOUT_SLOT3_CONST_TARGET:
     case LAYOUT_SLOT3_CONST_TARGET_I8:
+      return 4;
+    case LAYOUT_SLOT4_TARGET:
+    case LAYOUT_SLOT4_TARGET_I8:
       return 4;
     default:
       return 0;

@@ -18,8 +18,9 @@
  * 每条指令再用中文注释讲清栈效应与容易踩坑的边界。名字只在编译 / 工具侧出现，
  * 长度不进产物，所以不必为体积牺牲可读性。
  *
- * 表按语义分组排列，组内按编号升序；编号是格式契约：**编号按本表顺序连续分配**（0 起，无空洞）。
- * 新增指令先决定语义分组位置，其后的编号顺延；全部使用方（分发表、布局表）同步更新。
+ * 表按语义分组排列，组内按编号升序；编号是格式契约：新增指令取末尾新编号，
+ * 已移除指令保留原编号空洞（布局表对应位置为 `LAYOUT_INVALID`），不重排旧编号。
+ * 全部使用方（分发表、布局表）同步更新。
  */
 
 import {
@@ -41,6 +42,8 @@ import {
   LAYOUT_SLOT3,
   LAYOUT_SLOT3_CONST_TARGET,
   LAYOUT_SLOT3_CONST_TARGET_I8,
+  LAYOUT_SLOT4_TARGET,
+  LAYOUT_SLOT4_TARGET_I8,
   LAYOUT_SLOT_TARGET,
   LAYOUT_TARGET,
   LAYOUT_TARGET_I8,
@@ -1128,6 +1131,85 @@ export const OP = {
   ACCUM_INDEX_LOOP_STEP_SHORT: 375,
   /** 循环步超级指令（绝对跳转）：`[op][target][base][index][key][target]`。 */
   ACCUM_INDEX_LOOP_STEP: 376,
+  /**
+   * for-in 步进融合：`[op][obj][keys][index][key][rel i8 / target]`。
+   *
+   * 循环头一次性完成「按 index 取下一个键 → index 自增 → key in obj」；命中时
+   * 把键写入 key 槽并跳到目标块，未命中在指令内部继续扫描（删除键不执行循环体），
+   * 快照耗尽时落空去终结符指定的出口。语义与展开的测试 / 取键 / in 分支 / 自增
+   * 完全一致，异常时机也保留：in 的 getter / Proxy 陷阱按原顺序触发。
+   */
+  FOR_IN_STEP_SHORT: 377,
+  /** for-in 步进融合（绝对跳转）。 */
+  FOR_IN_STEP: 378,
+  /**
+   * 数组解构单步：`[op][iterator][done]`。
+   *
+   * 一次分发完成 IteratorStep + 读取并缓存 done + 按 done 取 value：迭代未结束时
+   * 压入 value，done 为真时压入 undefined 且不读取 value（避免触发多余 getter）。
+   * done 原值写入 done 槽供解构结束时的 IteratorClose 检查；与展开的 load-local /
+   * iterator-step / done / value 分支序列逐项等价。
+   */
+  ITERATOR_STEP_VALUE: 379,
+  /**
+   * 循环条件融合：`[op][first][base][index][key][rel i8 / target]`，求
+   * `first < base[index][key]`（或 `<=`），为假跳到目标。
+   */
+  CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT: 380,
+  CMP_LESS_THAN_LOCAL_INDEX_PROP: 381,
+  CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT: 382,
+  CMP_LESS_EQUAL_LOCAL_INDEX_PROP: 383,
+  /**
+   * 索引属性与常量比较融合：`[op][base][index][key][constIndex][rel i8 / target]`，
+   * 求 `base[index][key] < constant`，为假跳到目标。
+   */
+  CMP_LESS_THAN_INDEX_PROP_CONST_SHORT: 384,
+  CMP_LESS_THAN_INDEX_PROP_CONST: 385,
+  /**
+   * 索引属性与局部槽严格相等比较融合：
+   * `[op][base][index][key][other][rel i8 / target]`，求
+   * `base[index][key] === other`，为假跳到目标。
+   */
+  CMP_STRICT_EQUAL_INDEX_PROP_LOCAL_SHORT: 386,
+  CMP_STRICT_EQUAL_INDEX_PROP_LOCAL: 387,
+  /**
+   * `typeof base[key] === constant` 比较融合：
+   * `[op][base][key][constIndex][rel i8 / target]`，为假跳到目标。
+   */
+  TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT: 388,
+  TYPEOF_PROPERTY_STRICT_EQUAL_CONST: 389,
+  /**
+   * 数组解构初始化：`[op][iterator][done]`。
+   *
+   * 弹出栈顶可迭代对象并执行 GetIterator（内建未篡改数组走快速迭代器），
+   * 把迭代器写入 iterator 槽、把 done 槽置为 false。合并 get-iterator +
+   * store-local + done=false 三条指令，求值顺序与异常时机相同。
+   */
+  ITERATOR_INIT: 390,
+  /**
+   * 解构结束检查：`[op][iterator][done]`。
+   *
+   * 读 done 槽；为假时读 iterator 槽并执行 IteratorClose（无 return 时无操作）。
+   * 合并 load-local done / branch / load-local iterator / iterator-close 序列。
+   */
+  ITERATOR_CLOSE_IF_NOT_DONE: 391,
+  /**
+   * 数组解构单步 + 声明初始化：`[op][iterator][done][binding]`。
+   *
+   * 与 ITERATOR_STEP_VALUE 相同完成迭代步与 done 缓存，同时把取出的值直接
+   * 初始化到 binding 槽（不经过操作数栈）。
+   */
+  ITERATOR_STEP_BINDING: 392,
+  /**
+   * 二维循环回边融合：`[op][first][base][index][constKey][target]`。
+   *
+   * 先对 first 槽执行自增（与 INCREMENT_LOCAL 一致），再比较
+   * `first < base[index][key]`（或 `<=`）；为真时跳转。
+   */
+  INC_CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT: 393,
+  INC_CMP_LESS_THAN_LOCAL_INDEX_PROP: 394,
+  INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT: 395,
+  INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP: 396,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -1185,6 +1267,10 @@ export function layoutLabel(layout: number): string {
       return "slot,slot,slot,const,target";
     case LAYOUT_SLOT3_CONST_TARGET_I8:
       return "slot,slot,slot,const,target:i8";
+    case LAYOUT_SLOT4_TARGET:
+      return "slot,slot,slot,slot,target";
+    case LAYOUT_SLOT4_TARGET_I8:
+      return "slot,slot,slot,slot,target:i8";
     case LAYOUT_SLOT_CONST_TARGET:
       return "slot,const,target";
     case LAYOUT_SLOT_CONST_TARGET_I8:

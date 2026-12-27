@@ -263,7 +263,7 @@ function copyDataPropertiesTo(target: Value, source: Value): void {
  * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
  * [[Get]]（receiver 保留原始值）。
  */
-function readIndexValue(
+export function readIndexValue(
   frame: VMFrame,
   base: Value,
   key: Value,
@@ -7552,14 +7552,13 @@ function step(vm: ExecState): boolean {
             i375Idx = r.readOperand();
           }
           const k375Idx = r.readOperand();
-          let rel375 = 0;
-          let target375 = 0;
+          let jumpTo375: number;
           if (op === 375) {
             const pos375 = r.pos;
             r.pos = pos375 + 1;
-            rel375 = (r.bytes[pos375]! << 24) >> 24;
+            jumpTo375 = r.pos + ((r.bytes[pos375]! << 24) >> 24);
           } else {
-            target375 = module.targetWidth === 2 ? r.readU16() : r.readU32();
+            jumpTo375 = module.targetWidth === 2 ? r.readU16() : r.readU32();
           }
           const env375 = frame.environment;
           if (env375.constructor !== EnvironmentRecord) {
@@ -7583,8 +7582,7 @@ function step(vm: ExecState): boolean {
                 ? (base375 as Record<PropertyKey, Value>)[key375]
                 : readIndexValue(frame, base375, key375);
             if ((slots375[i375Idx] as number) < (prop375 as number)) {
-              if (op === 375) r.pos = r.pos + rel375;
-              else r.pos = target375;
+              r.pos = jumpTo375;
             }
             break;
           }
@@ -7604,13 +7602,11 @@ function step(vm: ExecState): boolean {
             if (frame.strict) throwConstAssignError();
             // 非严格 NFE 名称绑定：原累加指令静默跳过写回，但仍继续执行原来的
             // inc-cmp 指令，因此这里不能提前 break。
-          } else if (t375.tdz === true && !t375.initialized) {
-            throwTdzError();
           } else {
             t375.value = next375;
-            t375.initialized = true;
           }
-          // 与展开形态一致：自增指令在累加之后重新读取索引槽位对应的 Cell。
+          // 与展开形态一致：自增指令在累加之后重新读取索引槽位对应的 Cell；
+          // 前面已确认 initialized，故无需再检查 TDZ / 重复置位。
           const i375 = env375[i375Idx]!;
           if (!i375.initialized) {
             throwTdzError();
@@ -7623,14 +7619,11 @@ function step(vm: ExecState): boolean {
             if (frame.strict) {
               throwConstAssignError();
             }
-          } else if (i375.tdz === true && !i375.initialized) {
-            throwTdzError();
           } else {
             i375.value =
               typeof numericCell375 === "bigint"
                 ? numericCell375 + 1n
                 : numericCell375 + 1;
-            i375.initialized = true;
           }
           if (
             compareLocalProp(
@@ -7643,8 +7636,7 @@ function step(vm: ExecState): boolean {
               CMP_LT,
             )
           ) {
-            if (op === 375) r.pos = r.pos + rel375;
-            else r.pos = target375;
+            r.pos = jumpTo375;
           }
           break;
         }

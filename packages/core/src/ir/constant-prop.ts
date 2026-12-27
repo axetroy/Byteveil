@@ -117,6 +117,12 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.target;
     case "array-index-step-branch":
       return instruction.index;
+    case "for-in-step":
+      return instruction.index;
+    case "iterator-step-value":
+      return instruction.done;
+    case "iterator-init":
+      return instruction.iterator;
     default:
       return undefined;
   }
@@ -363,6 +369,15 @@ function transferBlock(
         if (current.op === "accum-index-loop-step") {
           facts.delete(current.index);
         }
+        // for-in 步进除索引外还会写入命中键槽。
+        if (current.op === "for-in-step") {
+          facts.delete(current.key);
+        }
+        // 解构初始化同时写入迭代器槽与 done 槽。
+        if (current.op === "iterator-init") {
+          facts.delete(current.iterator);
+          facts.delete(current.done);
+        }
         if (!keepsStackTop(current)) pendingKnown = false;
       }
     }
@@ -545,6 +560,22 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "array-index-step-branch":
           if (isTemp(instruction.arr)) reads.add(instruction.arr);
           if (isTemp(instruction.index)) reads.add(instruction.index);
+          break;
+        case "for-in-step":
+          for (const binding of [
+            instruction.obj,
+            instruction.keys,
+            instruction.index,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "iterator-step-value":
+          if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
+          break;
+        case "iterator-close-if-not-done":
+          if (isTemp(instruction.iterator)) reads.add(instruction.iterator);
+          if (isTemp(instruction.done)) reads.add(instruction.done);
           break;
         case "accum-local-index-local":
         case "accum-index-loop-step":

@@ -178,6 +178,20 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT,
   OP.ACCUM_INDEX_LOOP_STEP_SHORT,
   OP.ACCUM_INDEX_LOOP_STEP,
+  OP.CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT,
+  OP.CMP_LESS_THAN_LOCAL_INDEX_PROP,
+  OP.CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT,
+  OP.CMP_LESS_EQUAL_LOCAL_INDEX_PROP,
+  OP.CMP_LESS_THAN_INDEX_PROP_CONST_SHORT,
+  OP.CMP_LESS_THAN_INDEX_PROP_CONST,
+  OP.INC_CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT,
+  OP.INC_CMP_LESS_THAN_LOCAL_INDEX_PROP,
+  OP.INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT,
+  OP.INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP,
+  OP.CMP_STRICT_EQUAL_INDEX_PROP_LOCAL_SHORT,
+  OP.CMP_STRICT_EQUAL_INDEX_PROP_LOCAL,
+  OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT,
+  OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST,
   OP.ADD_ACCUMULATE_LOCAL_INDEX,
   OP.MUL_CONST_TO_ACC_AND_STORE,
   OP.PLAIN_INCREMENT_LOCAL,
@@ -857,6 +871,148 @@ export class BytecodeBuilder {
     fn.code.push(0);
     return this;
   }
+  /**
+   * 循环条件（索引属性版）短跳转：
+   * `[op][first][base][index][keyIndex][rel i8]`。
+   */
+  cmpLocalIndexPropShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    base: number,
+    index: number,
+    keyIndex: number,
+    label: string,
+  ): this {
+    return this.emitBranchSlot3ConstShort(
+      shortOp,
+      longOp,
+      first,
+      base,
+      index,
+      keyIndex,
+      label,
+    );
+  }
+  /** 索引属性与常量比较短跳转：`[op][base][index][key][constIndex][rel i8]`。 */
+  cmpIndexPropConstShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    base: number,
+    index: number,
+    key: number,
+    constIndex: number,
+    label: string,
+  ): this {
+    return this.emitBranchSlot3ConstShort(
+      shortOp,
+      longOp,
+      base,
+      index,
+      key,
+      constIndex,
+      label,
+    );
+  }
+  /** 索引属性与局部槽比较短跳转：`[op][base][index][key][other][rel i8]`。 */
+  cmpIndexPropLocalShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    base: number,
+    index: number,
+    key: number,
+    other: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(base);
+    this.emitOperand(index);
+    this.emitOperand(key);
+    this.emitOperand(other);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /** `typeof base[key] === const` 短跳转：`[op][base][key][constIndex][rel i8]`。 */
+  typeofPropertyEqConstShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    base: number,
+    key: number,
+    constIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(base);
+    this.emitOperand(key);
+    this.emitOperand(constIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /** 三个槽 + 常量 + 短跳转的公共发射实现。 */
+  private emitBranchSlot3ConstShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    second: number,
+    third: number,
+    constIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    this.emitOperand(third);
+    this.emitOperand(constIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /** for-in 步进短跳转：`[op][obj][keys][index][key][rel i8]`。 */
+  forInStepShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    obj: number,
+    keys: number,
+    index: number,
+    key: number,
+    label: string,
+  ): this {
+    return this.cmpIndexPropLocalShort(
+      shortOp,
+      longOp,
+      obj,
+      keys,
+      index,
+      key,
+      label,
+    );
+  }
   addLocals(first: number, second: number): this {
     this.emit(OP.ADD_LOCALS);
     this.emitOperand(first);
@@ -1496,6 +1652,55 @@ export class BytecodeBuilder {
   }
   iteratorStep(): this {
     this.emit(OP.ITERATOR_STEP);
+    return this;
+  }
+  /** 数组解构单步：`[op][iterator][done]`，压入 value 并缓存 done。 */
+  iteratorStepValue(iterator: number, done: number): this {
+    this.emit(OP.ITERATOR_STEP_VALUE);
+    this.emitOperand(iterator);
+    this.emitOperand(done);
+    return this;
+  }
+  /** 二维循环回边融合：`first++` 后比较 `first <(=) base[index][key]`，为真跳转。 */
+  incCmpLocalIndexPropShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    base: number,
+    index: number,
+    key: number,
+    target: string,
+  ): this {
+    return this.emitBranchSlot3ConstShort(
+      shortOp,
+      longOp,
+      first,
+      base,
+      index,
+      key,
+      target,
+    );
+  }
+  /** 数组解构初始化：弹出可迭代对象，写 iterator 与 done=false 两个槽。 */
+  iteratorInit(iterator: number, done: number): this {
+    this.emit(OP.ITERATOR_INIT);
+    this.emitOperand(iterator);
+    this.emitOperand(done);
+    return this;
+  }
+  /** 解构结束检查：done 为假时关闭迭代器。 */
+  iteratorCloseIfNotDone(iterator: number, done: number): this {
+    this.emit(OP.ITERATOR_CLOSE_IF_NOT_DONE);
+    this.emitOperand(iterator);
+    this.emitOperand(done);
+    return this;
+  }
+  /** 数组解构单步 + 声明初始化：`[op][iterator][done][binding]`。 */
+  iteratorStepBinding(iterator: number, done: number, binding: number): this {
+    this.emit(OP.ITERATOR_STEP_BINDING);
+    this.emitOperand(iterator);
+    this.emitOperand(done);
+    this.emitOperand(binding);
     return this;
   }
   /** for-of 专用的 GetIterator：弹出可迭代对象，压入迭代器。 */

@@ -35,6 +35,7 @@ import { ensureResourceManagementGlobals } from "./realm.js";
 import { classesFeature } from "./features/classes/index.js";
 import { delegationFeature } from "./features/delegation/index.js";
 import { iteratorsFeature } from "./features/iterators/index.js";
+import { loopsFeature } from "./features/loops/index.js";
 import { methodsFeature } from "./features/methods/index.js";
 import { resourcesFeature } from "./features/resources/index.js";
 
@@ -50,6 +51,7 @@ const ALL_FEATURES = [
   resourcesFeature,
   classesFeature,
   iteratorsFeature,
+  loopsFeature,
   methodsFeature,
 ] as const;
 

@@ -263,6 +263,14 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1; // 只读槽位，压入守卫布尔值
     case "array-index-step-branch":
       return 1; // 读槽位并压入 value（结束时为 undefined 占位）
+    case "for-in-step":
+      return 0; // 只写局部槽位并分支，不经过操作数栈
+    case "iterator-step-value":
+      return 1; // 读迭代器与 done 槽位，压入 value（或 undefined）
+    case "iterator-init":
+      return -1; // 弹出可迭代对象，写迭代器与 done 槽位
+    case "iterator-close-if-not-done":
+      return 0; // 读 done / iterator 槽位，必要时关闭迭代器
     case "async-from-sync":
       return 0; // 弹出同步迭代器，压入 AsyncFromSyncIterator 包装
     case "iterator-close":
@@ -417,6 +425,24 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.index, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的数组分支`);
       }
+      if (instruction.op === "for-in-step") {
+        assertBinding(instruction.obj, `块 ${block.id}`);
+        assertBinding(instruction.keys, `块 ${block.id}`);
+        assertBinding(instruction.index, `块 ${block.id}`);
+        assertBinding(instruction.key, `块 ${block.id}`);
+        requireBlock(instruction.target, `块 ${block.id} 的 for-in 步进`);
+      }
+      if (instruction.op === "iterator-step-value") {
+        assertBinding(instruction.iterator, `块 ${block.id}`);
+        assertBinding(instruction.done, `块 ${block.id}`);
+      }
+      if (
+        instruction.op === "iterator-init" ||
+        instruction.op === "iterator-close-if-not-done"
+      ) {
+        assertBinding(instruction.iterator, `块 ${block.id}`);
+        assertBinding(instruction.done, `块 ${block.id}`);
+      }
       if (instruction.op === "add-locals") {
         assertBinding(instruction.first, `块 ${block.id}`);
         assertBinding(instruction.second, `块 ${block.id}`);
@@ -525,7 +551,8 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       (last.op === "iterator-next-branch" ||
         last.op === "iterator-next-fast-branch" ||
         last.op === "iterator-next-slow-branch" ||
-        last.op === "array-index-step-branch")
+        last.op === "array-index-step-branch" ||
+        last.op === "for-in-step")
     ) {
       propagate(last.target, depth);
     }
@@ -674,6 +701,35 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.index);
+            break;
+          case "for-in-step":
+            // obj / keys / index 只读后自增写，key 写入命中键。
+            for (const binding of [ins.obj, ins.keys, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.index);
+            current.add(ins.key);
+            break;
+          case "iterator-step-value":
+            // iterator 只读，done 写入缓存值。
+            if (!current.has(ins.iterator)) {
+              issues.push({ block: b.id, binding: ins.iterator });
+            }
+            current.add(ins.done);
+            break;
+          case "iterator-init":
+            // 写迭代器槽与 done 槽，不读取已有槽位。
+            current.add(ins.iterator);
+            current.add(ins.done);
+            break;
+          case "iterator-close-if-not-done":
+            // 先读 done，未完成时读迭代器槽。
+            if (!current.has(ins.done)) {
+              issues.push({ block: b.id, binding: ins.done });
+            }
+            if (!current.has(ins.iterator)) {
+              issues.push({ block: b.id, binding: ins.iterator });
+            }
             break;
           case "add-locals":
           case "sub-locals":

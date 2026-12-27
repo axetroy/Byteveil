@@ -349,17 +349,11 @@ export abstract class PatternBuilder extends BuilderBase {
       }
 
       case "array": {
-        const arrTemp = this.newTemp();
-        this.emit({ op: "store-local", binding: arrTemp });
-        // GetIterator：调用 arr[Symbol.iterator]()，若抛错则传播，不需要 IteratorClose。
-        const iterTemp = this.newTemp();
-        this.emit({ op: "load-local", binding: arrTemp });
-        this.emit({ op: "get-iterator" });
-        this.emit({ op: "store-local", binding: iterTemp });
+        // GetIterator：弹出源值并调用 Symbol.iterator；同时把 done 置为 false，
         // 迭代器尚未推进时 done 为 false：目标求值抛错仍需 IteratorClose。
+        const iterTemp = this.newTemp();
         const doneTemp = this.newTemp();
-        this.emit({ op: "push-const", value: false });
-        this.emit({ op: "store-local", binding: doneTemp });
+        this.emit({ op: "iterator-init", iterator: iterTemp, done: doneTemp });
         // 为 abrupt completion 设置 IteratorClose 处理器。注意受保护区域必须
         // 从成功取得迭代器之后开始：GetIterator 本身抛错时没有可关闭的迭代器。
         const closeHandlerBlock = this.newBlock();
@@ -376,16 +370,16 @@ export abstract class PatternBuilder extends BuilderBase {
           // 先求值元素的成员目标引用（若有），再调用 next()：规范顺序要求
           // DestructuringAssignmentTarget 的求值早于 IteratorStep。
           this.prepareMemberRef(element ?? undefined);
-          // IteratorStep：调用 iter.next()
-          this.emit({ op: "load-local", binding: iterTemp });
-          this.emit({ op: "iterator-step" });
-          const resultTemp = this.newTemp();
-          this.emit({ op: "store-local", binding: resultTemp });
-          this.emit({ op: "load-local", binding: resultTemp });
-          this.emit({ op: "push-const", value: "done" });
-          this.emit({ op: "get-property" });
-          this.emit({ op: "store-local", binding: doneTemp });
           if (element?.kind === "rest") {
+            // rest 需要保留结果对象逐次读取 value / done。
+            this.emit({ op: "load-local", binding: iterTemp });
+            this.emit({ op: "iterator-step" });
+            const resultTemp = this.newTemp();
+            this.emit({ op: "store-local", binding: resultTemp });
+            this.emit({ op: "load-local", binding: resultTemp });
+            this.emit({ op: "push-const", value: "done" });
+            this.emit({ op: "get-property" });
+            this.emit({ op: "store-local", binding: doneTemp });
             // rest：收集剩余元素到数组
             const restArrTemp = this.newTemp();
             this.emit({ op: "new-array", length: 0 });
@@ -425,25 +419,12 @@ export abstract class PatternBuilder extends BuilderBase {
             this.initPattern(element.argument, isDeclaration);
             return;
           }
-          // 非 rest：根据缓存的 done 决定值
-          this.emit({ op: "load-local", binding: doneTemp });
-          const doneBlock = this.newBlock();
-          const notDoneBlock = this.newBlock();
-          const assignBlock = this.newBlock();
-          this.terminate({
-            op: "branch",
-            then: doneBlock.id,
-            else: notDoneBlock.id,
+          // 非 rest：单条指令完成 next + done 缓存 + value 读取（done 为真时不读 value）。
+          this.emit({
+            op: "iterator-step-value",
+            iterator: iterTemp,
+            done: doneTemp,
           });
-          this.start(doneBlock.id);
-          this.emit({ op: "push-undefined" });
-          this.terminate({ op: "jump", target: assignBlock.id });
-          this.start(notDoneBlock.id);
-          this.emit({ op: "load-local", binding: resultTemp });
-          this.emit({ op: "push-const", value: "value" });
-          this.emit({ op: "get-property" });
-          this.terminate({ op: "jump", target: assignBlock.id });
-          this.start(assignBlock.id);
           if (element) this.initPattern(element, isDeclaration);
           else this.emit({ op: "pop" });
         });
@@ -459,22 +440,12 @@ export abstract class PatternBuilder extends BuilderBase {
           this.terminate({ op: "jump", target: afterProtectedBlock.id });
         }
         this.start(afterProtectedBlock.id);
-        // IteratorClose：若未耗尽则调用 iter.return()
-        {
-          this.emit({ op: "load-local", binding: doneTemp });
-          const closeBlock = this.newBlock();
-          const endCloseBlock = this.newBlock();
-          this.terminate({
-            op: "branch",
-            then: endCloseBlock.id,
-            else: closeBlock.id,
-          });
-          this.start(closeBlock.id);
-          this.emit({ op: "load-local", binding: iterTemp });
-          this.emit({ op: "iterator-close" });
-          this.terminate({ op: "jump", target: endCloseBlock.id });
-          this.start(endCloseBlock.id);
-        }
+        // IteratorClose：若未耗尽则调用 iter.return()（合并为单条指令）。
+        this.emit({
+          op: "iterator-close-if-not-done",
+          iterator: iterTemp,
+          done: doneTemp,
+        });
         // 正常完成：跳到 end。
         if (!this.isClosed(this.current.id))
           this.terminate({ op: "jump", target: endBlock.id });

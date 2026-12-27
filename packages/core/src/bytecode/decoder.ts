@@ -325,9 +325,9 @@ export function validateModule(module: BytecodeModule): void {
       }
       const jumpAt = targetOffset(layout, module.operandWidth);
       if (jumpAt >= 0) {
-        // 短跳转是 i8 相对「操作数结束位置」；绝对跳转按模块的 targetWidth 读。
+        // 短跳转是 i8 相对「操作数结束位置」（目标字节之后）；绝对跳转按模块的 targetWidth 读。
         const u = isShortTarget(layout)
-          ? pos + jumpAt + 2 + ((code[pos + jumpAt]! << 24) >> 24)
+          ? pos + jumpAt + 1 + ((code[pos + jumpAt]! << 24) >> 24)
           : module.targetWidth === 2
             ? code[pos + jumpAt]! | (code[pos + jumpAt + 1]! << 8)
             : (code[pos + jumpAt]! |

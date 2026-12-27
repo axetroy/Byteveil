@@ -76,6 +76,30 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target, instruction.index],
         uses: [instruction.target, instruction.base, instruction.index],
       };
+    case "for-in-step":
+      // index 先读后自增写，key 命中时写入；obj / keys 只读。
+      return {
+        defs: [instruction.index, instruction.key],
+        uses: [instruction.obj, instruction.keys, instruction.index],
+      };
+    case "iterator-step-value":
+      // iterator 只读，done 缓存写入。
+      return {
+        defs: [instruction.done],
+        uses: [instruction.iterator],
+      };
+    case "iterator-init":
+      // 同时写迭代器槽和 done 槽。
+      return {
+        defs: [instruction.iterator, instruction.done],
+        uses: [],
+      };
+    case "iterator-close-if-not-done":
+      // 读 done 与 iterator 槽。
+      return {
+        defs: [],
+        uses: [instruction.iterator, instruction.done],
+      };
     case "accum-local-mul":
       return {
         defs: [instruction.target],
@@ -432,6 +456,22 @@ function rewriteInstruction(
         ...instruction,
         arr: remap(instruction.arr),
         index: remap(instruction.index),
+      };
+    case "for-in-step":
+      return {
+        ...instruction,
+        obj: remap(instruction.obj),
+        keys: remap(instruction.keys),
+        index: remap(instruction.index),
+        key: remap(instruction.key),
+      };
+    case "iterator-step-value":
+    case "iterator-init":
+    case "iterator-close-if-not-done":
+      return {
+        ...instruction,
+        iterator: remap(instruction.iterator),
+        done: remap(instruction.done),
       };
     case "iterator-is-fast":
     case "iterator-next-fast-branch":

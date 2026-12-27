@@ -22,6 +22,7 @@ import {
   LAYOUT_SLOT2_CONST_TARGET,
   LAYOUT_SLOT2_TARGET,
   LAYOUT_SLOT3_CONST_TARGET,
+  LAYOUT_SLOT4_TARGET,
   LAYOUT_SLOT_CONST_TARGET,
   LAYOUT_SLOT_TARGET,
   LAYOUT_TARGET,
@@ -142,7 +143,8 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
       oldLayout === LAYOUT_SLOT2_TARGET ||
       oldLayout === LAYOUT_SLOT_CONST_TARGET ||
       oldLayout === LAYOUT_SLOT2_CONST_TARGET ||
-      oldLayout === LAYOUT_SLOT3_CONST_TARGET
+      oldLayout === LAYOUT_SLOT3_CONST_TARGET ||
+      oldLayout === LAYOUT_SLOT4_TARGET
     ) {
       const n = operandCount(oldLayout);
       for (let i = 0; i < n; i++) {

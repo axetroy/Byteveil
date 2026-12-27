@@ -10,6 +10,7 @@ import type { BindingId } from "../analysis/binding.js";
 import {
   TEMP_BINDING_BASE,
   type ArithAccumOperator,
+  type BasicBlock,
   type BinaryOperator,
   type BlockId,
   type CompareOperator,
@@ -346,8 +347,41 @@ export function compileFunctionIRs(
         builder.label(blockLabel(block.id));
         const instructions = block.instructions;
         const selfCalls = findSelfCalls(instructions, entryGlobalName);
+        // 无条件跳转到紧邻的下一个块时可直接落下（fall-through），省去跳转指令。
+        const next = ir.blocks[bi + 1];
+        const nextId = next?.id;
+        const branchFusion = matchBranchFusion(instructions, block.terminator);
+        const incBranchFusion = matchIncBranchFusion(block, ir.blocks);
+        let branchFusionEmitted = false;
+        let incBranchFusionEmitted = false;
         for (let ii = 0; ii < instructions.length;) {
+          if (branchFusion !== undefined && ii === branchFusion.start) {
+            branchFusion.emit(builder, slotOf, nextId);
+            branchFusionEmitted = true;
+            ii = instructions.length;
+            break;
+          }
+          if (incBranchFusion !== undefined && ii === incBranchFusion.start) {
+            incBranchFusion.emit(builder, slotOf);
+            incBranchFusionEmitted = true;
+            ii = instructions.length;
+            break;
+          }
           const instruction = instructions[ii]!;
+          // 解构单步 + 声明初始化融合：`iterator-step-value; init-binding` 合成
+          // 一条指令，把取出的值直接写入绑定槽，省去压栈与随后的初始化分发。
+          if (instruction.op === "iterator-step-value") {
+            const nextIns = instructions[ii + 1];
+            if (nextIns?.op === "init-binding") {
+              builder.iteratorStepBinding(
+                requireSlot(slotOf, instruction.iterator),
+                requireSlot(slotOf, instruction.done),
+                requireSlot(slotOf, nextIns.binding),
+              );
+              ii += 2;
+              continue;
+            }
+          }
           // 自递归调用融合：`load-global f; load-local n; binary-const - k; call`
           // 合成一条 `CALL_SELF_LOCAL_SUB_CONST`，省去加载句柄、取槽、减法与调用
           // 三次中间分发。必须先确认 call 已被 findSelfCalls 标记为入口自调用。
@@ -397,16 +431,16 @@ export function compileFunctionIRs(
           );
           ii++;
         }
-        // 无条件跳转到紧邻的下一个块时可直接落下（fall-through），省去跳转指令。
-        const next = ir.blocks[bi + 1];
-        const nextId = next?.id;
+        const effectiveTerminator = incBranchFusionEmitted
+          ? incBranchFusion!.terminator
+          : block.terminator;
         const fallThrough =
-          block.terminator.op === "jump" &&
+          effectiveTerminator.op === "jump" &&
           next !== undefined &&
-          block.terminator.target === next.id &&
+          effectiveTerminator.target === next.id &&
           !handlerIds.has(next.id);
-        if (!fallThrough) {
-          emitTerminator(builder, block.terminator, nextId);
+        if (!branchFusionEmitted && !fallThrough) {
+          emitTerminator(builder, effectiveTerminator, nextId);
         }
         offsets.set(block.id, { start, end: builder.currentFunctionLength });
       }
@@ -1019,6 +1053,17 @@ function emitInstruction(
     case "for-in-keys":
       builder.forInKeys();
       return;
+    case "for-in-step":
+      builder.forInStepShort(
+        OP.FOR_IN_STEP_SHORT,
+        OP.FOR_IN_STEP,
+        requireSlot(slotOf, instruction.obj),
+        requireSlot(slotOf, instruction.keys),
+        requireSlot(slotOf, instruction.index),
+        requireSlot(slotOf, instruction.key),
+        blockLabel(instruction.target),
+      );
+      return;
     case "make-accessor":
       builder.makeAccessor(instruction.function);
       return;
@@ -1030,6 +1075,24 @@ function emitInstruction(
       return;
     case "iterator-step":
       builder.iteratorStep();
+      return;
+    case "iterator-step-value":
+      builder.iteratorStepValue(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.done),
+      );
+      return;
+    case "iterator-init":
+      builder.iteratorInit(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.done),
+      );
+      return;
+    case "iterator-close-if-not-done":
+      builder.iteratorCloseIfNotDone(
+        requireSlot(slotOf, instruction.iterator),
+        requireSlot(slotOf, instruction.done),
+      );
       return;
     case "iterator-open":
       builder.iteratorOpen();
@@ -1322,6 +1385,266 @@ function emitInstruction(
       }
       return;
   }
+}
+
+/**
+ * 块尾「属性读取 + 比较 + branch」融合：直接发射带条件跳转的超级指令，
+ * 替换原来的多条装载 / 属性读取 / 比较与条件分支。
+ *
+ * 只匹配块尾连续且操作数完整被覆盖的固定形状；不匹配时保持原指令流。
+ */
+interface BranchFusionMatch {
+  readonly start: number;
+  emit(
+    builder: BytecodeBuilder,
+    slotOf: Map<BindingId, number>,
+    nextBlockId: number | undefined,
+  ): void;
+}
+
+function matchBranchFusion(
+  instructions: readonly IRInstruction[],
+  terminator: Terminator,
+): BranchFusionMatch | undefined {
+  if (terminator.op !== "branch") return undefined;
+  const n = instructions.length;
+  const last = instructions[n - 1];
+  const second = instructions[n - 2];
+  const third = instructions[n - 3];
+  const fourth = instructions[n - 4];
+  const fifth = instructions[n - 5];
+
+  const emitJumpThen = (
+    builder: BytecodeBuilder,
+    nextBlockId: number | undefined,
+  ): void => {
+    if (terminator.then !== nextBlockId) {
+      builder.jumpShort(blockLabel(terminator.then));
+    }
+  };
+
+  // `typeof base[key] === constant`：obj[k] 的 typeof 判定（for-in 热点）。
+  if (
+    last?.op === "binary" &&
+    last.operator === "===" &&
+    second?.op === "push-const" &&
+    third?.op === "unary" &&
+    third.operator === "typeof" &&
+    fourth?.op === "get-property" &&
+    fifth?.op === "load-local2"
+  ) {
+    const load = fifth;
+    const constant = second.value;
+    return {
+      start: n - 5,
+      emit(builder, slotOf, nextBlockId) {
+        builder.typeofPropertyEqConstShort(
+          OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT,
+          OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST,
+          requireSlot(slotOf, load.first),
+          requireSlot(slotOf, load.second),
+          builder.addConstant(constant),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `first < base[index][key]` / `<=`：二维循环条件。
+  if (
+    last?.op === "binary" &&
+    (last.operator === "<" || last.operator === "<=") &&
+    second?.op === "get-property-const" &&
+    third?.op === "get-property" &&
+    fourth?.op === "load-local" &&
+    fifth?.op === "load-local2"
+  ) {
+    const load = fifth;
+    const index = fourth;
+    const key = second.key;
+    const operator = last.operator;
+    return {
+      start: n - 5,
+      emit(builder, slotOf, nextBlockId) {
+        if (operator === "<") {
+          builder.cmpLocalIndexPropShort(
+            OP.CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT,
+            OP.CMP_LESS_THAN_LOCAL_INDEX_PROP,
+            requireSlot(slotOf, load.first),
+            requireSlot(slotOf, load.second),
+            requireSlot(slotOf, index.binding),
+            builder.addConstant(key),
+            blockLabel(terminator.else),
+          );
+        } else {
+          builder.cmpLocalIndexPropShort(
+            OP.CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT,
+            OP.CMP_LESS_EQUAL_LOCAL_INDEX_PROP,
+            requireSlot(slotOf, load.first),
+            requireSlot(slotOf, load.second),
+            requireSlot(slotOf, index.binding),
+            builder.addConstant(key),
+            blockLabel(terminator.else),
+          );
+        }
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `base[index][key] < constant`。
+  if (
+    n >= 6 &&
+    last?.op === "binary" &&
+    last.operator === "<" &&
+    second?.op === "push-const" &&
+    third?.op === "get-property" &&
+    fourth?.op === "load-local" &&
+    fifth?.op === "get-property" &&
+    instructions[n - 6]?.op === "load-local2"
+  ) {
+    const load = instructions[n - 6] as Extract<
+      IRInstruction,
+      { op: "load-local2" }
+    >;
+    const key = fourth;
+    const constant = second.value;
+    return {
+      start: n - 6,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpIndexPropConstShort(
+          OP.CMP_LESS_THAN_INDEX_PROP_CONST_SHORT,
+          OP.CMP_LESS_THAN_INDEX_PROP_CONST,
+          requireSlot(slotOf, load.first),
+          requireSlot(slotOf, load.second),
+          requireSlot(slotOf, key.binding),
+          builder.addConstant(constant),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `base[index][key] === other`。
+  if (
+    n >= 6 &&
+    last?.op === "binary" &&
+    last.operator === "===" &&
+    second?.op === "load-local" &&
+    third?.op === "get-property" &&
+    fourth?.op === "load-local" &&
+    fifth?.op === "get-property" &&
+    instructions[n - 6]?.op === "load-local2"
+  ) {
+    const load = instructions[n - 6] as Extract<
+      IRInstruction,
+      { op: "load-local2" }
+    >;
+    const key = fourth;
+    const other = second;
+    return {
+      start: n - 6,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpIndexPropLocalShort(
+          OP.CMP_STRICT_EQUAL_INDEX_PROP_LOCAL_SHORT,
+          OP.CMP_STRICT_EQUAL_INDEX_PROP_LOCAL,
+          requireSlot(slotOf, load.first),
+          requireSlot(slotOf, load.second),
+          requireSlot(slotOf, key.binding),
+          requireSlot(slotOf, other.binding),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+  return undefined;
+}
+
+/**
+ * 跨块回边融合：`inc-local; jump condBlock`，且 condBlock 是
+ * `first < base[index][key]` 条件分支 → 单条 INC_CMP_* 指令。
+ *
+ * 只处理两端都无异常处理器的纯块；condBlock 仍保留给首次进入循环，
+ * 融合后的回边在比较为真时直接跳到循环体，为假时走原循环出口。
+ */
+interface IncBranchFusionMatch {
+  readonly start: number;
+  readonly terminator: Terminator;
+  emit(builder: BytecodeBuilder, slotOf: Map<BindingId, number>): void;
+}
+
+function matchIncBranchFusion(
+  block: BasicBlock,
+  blocks: readonly BasicBlock[],
+): IncBranchFusionMatch | undefined {
+  if (
+    block.handler !== undefined ||
+    block.finallyHandler !== undefined ||
+    block.terminator.op !== "jump"
+  ) {
+    return undefined;
+  }
+  const instructions = block.instructions;
+  const incIndex = instructions.length - 1;
+  const inc = instructions[incIndex];
+  if (inc?.op !== "inc-local" || inc.delta !== 1) return undefined;
+  if (instructions.length > 1) {
+    // 仅在前缀指令不影响 inc 的输入时保留；此处保守只处理单条 inc。
+    return undefined;
+  }
+  const jumpTarget = block.terminator.target;
+  const cond = blocks.find((b) => b.id === jumpTarget);
+  if (
+    !cond ||
+    cond.handler !== undefined ||
+    cond.finallyHandler !== undefined ||
+    cond.terminator.op !== "branch"
+  ) {
+    return undefined;
+  }
+  const ci = cond.instructions;
+  if (ci.length !== 5) return undefined;
+  const load = ci[0];
+  const index = ci[1];
+  const prop = ci[2];
+  const key = ci[3];
+  const cmp = ci[4];
+  if (
+    load?.op !== "load-local2" ||
+    index?.op !== "load-local" ||
+    prop?.op !== "get-property" ||
+    key?.op !== "get-property-const" ||
+    cmp?.op !== "binary" ||
+    (cmp.operator !== "<" && cmp.operator !== "<=") ||
+    load.first !== inc.binding
+  ) {
+    return undefined;
+  }
+  const thenTarget = cond.terminator.then;
+  const elseTarget = cond.terminator.else;
+  const lt = cmp.operator === "<";
+  return {
+    start: incIndex,
+    terminator: { op: "jump", target: elseTarget },
+    emit(builder, slotOf) {
+      builder.incCmpLocalIndexPropShort(
+        lt
+          ? OP.INC_CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT
+          : OP.INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT,
+        lt
+          ? OP.INC_CMP_LESS_THAN_LOCAL_INDEX_PROP
+          : OP.INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP,
+        requireSlot(slotOf, load.first),
+        requireSlot(slotOf, load.second),
+        requireSlot(slotOf, index.binding),
+        builder.addConstant(key.key),
+        blockLabel(thenTarget),
+      );
+    },
+  };
 }
 
 function emitTerminator(

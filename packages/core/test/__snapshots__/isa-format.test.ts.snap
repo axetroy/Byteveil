@@ -377,5 +377,25 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 373 PLAIN_CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT slot,const,target:i8
 374 PLAIN_CMP_LOOSE_NOT_EQUAL_LOCAL_CONST_SHORT slot,const,target:i8
 375 ACCUM_INDEX_LOOP_STEP_SHORT slot,slot,slot,const,target:i8
-376 ACCUM_INDEX_LOOP_STEP slot,slot,slot,const,target"
+376 ACCUM_INDEX_LOOP_STEP slot,slot,slot,const,target
+377 FOR_IN_STEP_SHORT slot,slot,slot,slot,target:i8
+378 FOR_IN_STEP slot,slot,slot,slot,target
+379 ITERATOR_STEP_VALUE slot,slot
+380 CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT slot,slot,slot,const,target:i8
+381 CMP_LESS_THAN_LOCAL_INDEX_PROP slot,slot,slot,const,target
+382 CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT slot,slot,slot,const,target:i8
+383 CMP_LESS_EQUAL_LOCAL_INDEX_PROP slot,slot,slot,const,target
+384 CMP_LESS_THAN_INDEX_PROP_CONST_SHORT slot,slot,slot,const,target:i8
+385 CMP_LESS_THAN_INDEX_PROP_CONST slot,slot,slot,const,target
+386 CMP_STRICT_EQUAL_INDEX_PROP_LOCAL_SHORT slot,slot,slot,slot,target:i8
+387 CMP_STRICT_EQUAL_INDEX_PROP_LOCAL slot,slot,slot,slot,target
+388 TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT slot,slot,const,target:i8
+389 TYPEOF_PROPERTY_STRICT_EQUAL_CONST slot,slot,const,target
+390 ITERATOR_INIT slot,slot
+391 ITERATOR_CLOSE_IF_NOT_DONE slot,slot
+392 ITERATOR_STEP_BINDING slot,slot,slot
+393 INC_CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT slot,slot,slot,const,target:i8
+394 INC_CMP_LESS_THAN_LOCAL_INDEX_PROP slot,slot,slot,const,target
+395 INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT slot,slot,slot,const,target:i8
+396 INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP slot,slot,slot,const,target"
 `;

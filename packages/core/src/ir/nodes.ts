@@ -688,10 +688,46 @@ export type IRInstruction =
   | { readonly op: "nullish-select" }
   | { readonly op: "check-constructor" }
   | { readonly op: "for-in-keys" }
+  /**
+   * for-in 循环步进：测试 / 取键 / `key in obj` 检查 / 索引自增合并为一条指令。
+   * 命中时把键写入 key 槽并跳到 target（assignBlock）；快照耗尽时落空到终结符
+   * 指定的循环出口。对象在枚举期间被删除键时在指令内继续扫描，不执行循环体。
+   */
+  | {
+      readonly op: "for-in-step";
+      readonly obj: BindingId;
+      readonly keys: BindingId;
+      readonly index: BindingId;
+      readonly key: BindingId;
+      readonly target: BlockId;
+    }
   | { readonly op: "make-accessor"; readonly function: number }
   | { readonly op: "load-dynamic-home" }
   | { readonly op: "get-iterator" }
   | { readonly op: "iterator-step" }
+  /**
+   * 数组解构单步：读取 iterator 槽并执行 IteratorStep，同时把 done 原值写入
+   * done 槽，再按 done 决定压入 value 或 undefined（done 为真时不读 value）。
+   * 合并原先 load-local / iterator-step / result 存取 / done 读取 / 分支取 value
+   * 的一整段指令，语义与展开序列一致（包含 next 抛错时的 skipIteratorClose 标记）。
+   */
+  | {
+      readonly op: "iterator-step-value";
+      readonly iterator: BindingId;
+      readonly done: BindingId;
+    }
+  /** 数组解构初始化：弹出可迭代对象，写迭代器槽并把 done 槽置为 false。 */
+  | {
+      readonly op: "iterator-init";
+      readonly iterator: BindingId;
+      readonly done: BindingId;
+    }
+  /** 解构结束检查：done 槽为假时读取迭代器槽并调用 IteratorClose。 */
+  | {
+      readonly op: "iterator-close-if-not-done";
+      readonly iterator: BindingId;
+      readonly done: BindingId;
+    }
   /**
    * `for…of` 专用的 GetIterator：弹出可迭代对象，压入迭代器。
    *

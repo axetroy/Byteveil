@@ -101,10 +101,8 @@ export function disassemble(module: BytecodeModule): string {
       }
       const jumpAt = targetOffset(layout, w);
       if (jumpAt >= 0) {
-        // targetOffset 返回的是相对指令起点的偏移（已含 2 字节 opcode）；
-        // operandBase 是紧跟 opcode 之后的位置，所以目标操作数在
-        // operandBase + jumpAt - 1（与 opcodeWidth=2 时的 pos + jumpAt + 1 一致）。
-        const targetPos = operandBase + jumpAt - 1;
+        // targetOffset 返回目标操作数相对指令起点的偏移（已含 2 字节 opcode）。
+        const targetPos = pos + jumpAt;
         parts.push(
           isShortTarget(layout)
             ? formatShortTarget(module.code, targetPos)

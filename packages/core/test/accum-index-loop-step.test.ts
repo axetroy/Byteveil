@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { OP, compile, decode, serialize } from "@byteveil/core";
+import { OP, compile, decode, serialize, validateModule } from "@byteveil/core";
 import {
   collectUsedOpcodes,
   execute,
+  executeFunction,
   permuteConstantPool,
 } from "@byteveil/core/advanced";
+import { predecodeModule } from "../src/runtime/predecode.js";
 
 import { expectVMMatchesNative } from "./helpers.js";
 
@@ -75,8 +77,28 @@ describe("循环步超级指令", () => {
       sourceType: "script",
     });
     expect(ops(source)).toContain("accum-index-loop-step");
-    const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ACCUM_INDEX_LOOP_STEP)).toBe(true);
+    expect(collectUsedOpcodes(module).has(OP.ACCUM_INDEX_LOOP_STEP)).toBe(true);
+    validateModule(module);
+
+    const permuted = permuteConstantPool(module, 13);
+    const decoded = decode(serialize(permuted));
+    expect(decoded.operandWidth).toBe(1);
+    expect(collectUsedOpcodes(decoded).has(OP.ACCUM_INDEX_LOOP_STEP)).toBe(
+      true,
+    );
+    validateModule(decoded);
+    const predecoded = predecodeModule(decoded);
+    expect(predecoded.operandWidth).toBe(2);
+    expect(collectUsedOpcodes(predecoded).has(OP.ACCUM_INDEX_LOOP_STEP)).toBe(
+      true,
+    );
+    validateModule(predecoded);
+    const expected = (
+      new Function(`${source}; return f;`)() as (arr: number[]) => number
+    )([1, 2, 3, 4]);
+    expect(executeFunction(predecoded, 0, { args: [[1, 2, 3, 4]] })).toBe(
+      expected,
+    );
     expectVMMatchesNative(source, "f", [[1, 2, 3, 4]]);
   });
 
@@ -87,10 +109,35 @@ describe("循环步超级指令", () => {
     );
     const permuted = permuteConstantPool(module, 11);
     const decoded = decode(serialize(permuted));
+    expect(decoded.operandWidth).toBe(1);
     expect(
       collectUsedOpcodes(decoded).has(OP.ACCUM_INDEX_LOOP_STEP_SHORT),
     ).toBe(true);
+    validateModule(decoded);
+    const predecoded = predecodeModule(decoded);
+    expect(predecoded.operandWidth).toBe(2);
+    expect(
+      collectUsedOpcodes(predecoded).has(OP.ACCUM_INDEX_LOOP_STEP_SHORT),
+    ).toBe(true);
+    validateModule(predecoded);
     expect(execute(decoded, { args: [[1, 2, 3, 4]] })).toBe(10);
+    expect(executeFunction(predecoded, 0, { args: [[1, 2, 3, 4]] })).toBe(10);
+  });
+
+  it("累加目标与索引是同一槽位时语义不变", () => {
+    const source = `function f(arr) { var i = 0; for (; i < arr.length; i++) i += arr[i]; return i; }`;
+    expect(ops(source)).toContain("accum-index-loop-step");
+    expectVMMatchesNative(source, "f", [[1, 1, 1]]);
+    expectVMMatchesNative(source, "f", [[2, 3, 4, 5, 6]]);
+
+    const getterSource = `function f() {
+      let i = 0;
+      const arr = { length: 4, get 0() { i = 1; return 2; }, 1: 3, 2: 4, 3: 5 };
+      for (; i < arr.length; i++) i += arr[i];
+      return i;
+    }`;
+    expect(ops(getterSource)).toContain("accum-index-loop-step");
+    expectVMMatchesNative(getterSource, "f", []);
   });
 
   it("平坦帧函数同样使用循环步超级指令", () => {
@@ -160,6 +207,21 @@ describe("循环步超级指令", () => {
           };
           try { for (let i = 0; i < arr.length; i++) c += arr[i]; }
           catch (e) { return [e.constructor.name, calls]; }
+        }`,
+        [],
+      ],
+      // 元素 getter 改写 base 绑定，回边比较必须读取改写后的 base。
+      [
+        `function f() {
+          let arr = { length: 5, 0: 1, 1: 2, 2: 3 };
+          const next = { length: 2, 0: 9, 1: 8 };
+          Object.defineProperty(arr, "0", {
+            get() { arr = next; return 1; },
+          });
+          let s = 0;
+          let i;
+          for (i = 0; i < arr.length; i++) s += arr[i];
+          return [s, i];
         }`,
         [],
       ],

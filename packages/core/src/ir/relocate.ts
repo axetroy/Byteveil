@@ -151,6 +151,17 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "iterator-next-branch":
     case "iterator-next-slow-branch":
       return [instruction.iterator, instruction.next];
+    case "for-in-step":
+      return [
+        instruction.obj,
+        instruction.keys,
+        instruction.index,
+        instruction.key,
+      ];
+    case "iterator-step-value":
+    case "iterator-init":
+    case "iterator-close-if-not-done":
+      return [instruction.iterator, instruction.done];
     default:
       return [];
   }
@@ -429,6 +440,22 @@ export function remapInstruction(
         ...instruction,
         iterator: mapBinding(instruction.iterator),
         next: mapBinding(instruction.next),
+      };
+    case "for-in-step":
+      return {
+        ...instruction,
+        obj: mapBinding(instruction.obj),
+        keys: mapBinding(instruction.keys),
+        index: mapBinding(instruction.index),
+        key: mapBinding(instruction.key),
+      };
+    case "iterator-step-value":
+    case "iterator-init":
+    case "iterator-close-if-not-done":
+      return {
+        ...instruction,
+        iterator: mapBinding(instruction.iterator),
+        done: mapBinding(instruction.done),
       };
     default:
       return instruction;

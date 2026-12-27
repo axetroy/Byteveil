@@ -37,6 +37,42 @@ function readCellValue(frame: VMFrame, slot: number): Value {
   return cell.value;
 }
 
+/** 与 GET_ITERATOR 相同：取 Symbol.iterator 并调用，内建数组走快速迭代器。 */
+function getIteratorFrom(value: Value): Value {
+  const isArray = Array.isArray(value);
+  const method = isArray
+    ? value[Symbol.iterator]
+    : Reflect.get(Object(value), Symbol.iterator);
+  if (isArray && method === ARRAY_ITERATOR) return makeFastIterator(value);
+  return Reflect.apply(method, value, []);
+}
+
+/** 与 ITERATOR_CLOSE 相同：调用迭代器 return()，缺失时无操作。 */
+function closeIterator(value: Value): void {
+  const method = Reflect.get(Object(value), "return");
+  if (method === undefined || method === null) return;
+  if (typeof method !== "function") {
+    throw new TypeError("Byteveil VM: iterator return method is not callable");
+  }
+  const result = Reflect.apply(method, value, []);
+  if (
+    result === null ||
+    (typeof result !== "object" && typeof result !== "function")
+  ) {
+    throw new TypeError(
+      "Byteveil VM: iterator return method did not return an object",
+    );
+  }
+}
+
+/** 读迭代器结果对象的 done / value 属性（结果不是对象时按属性读取规则抛错）。 */
+function readResultProperty(base: Value, key: string): Value {
+  if (base === null || base === undefined) {
+    throw new TypeError("cannot read property of " + base);
+  }
+  return base[key];
+}
+
 /** Opcode → 处理器（对应核心解释器 switch 中移除的迭代器分支）。 */
 export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   // GET_ITERATOR：取 [Symbol.iterator] 并调用，得到迭代器对象。
@@ -140,6 +176,66 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
   // ASYNC_FROM_SYNC：for-await 回退路径，把同步迭代器包成 AsyncFromSyncIterator。
   124: (ctx) => {
     stPush(ctx.frame, makeAsyncFromSyncIterator(stPop(ctx.frame)));
+  },
+  // ITERATOR_INIT：弹出可迭代对象，把迭代器与 done=false 写入两个槽位。
+  // 合并 GET_ITERATOR + STORE_LOCAL + 常量 false 初始化，异常时机与顺序不变。
+  390: (ctx) => {
+    const { frame, reader } = ctx;
+    const iteratorSlot = reader.readOperand();
+    const doneSlot = reader.readOperand();
+    const iterator = getIteratorFrom(stPop(frame));
+    const iterCell = frame.environment[iteratorSlot]!;
+    iterCell.value = iterator;
+    iterCell.initialized = true;
+    const doneCell = frame.environment[doneSlot]!;
+    doneCell.value = false;
+    doneCell.initialized = true;
+  },
+  // ITERATOR_CLOSE_IF_NOT_DONE：done 为真时跳过；否则读迭代器槽并关闭。
+  // 先读 done 槽（未初始化抛 TDZ）再按需读迭代器槽，顺序与原展开一致。
+  391: (ctx) => {
+    const { frame, reader } = ctx;
+    const iteratorSlot = reader.readOperand();
+    const doneSlot = reader.readOperand();
+    const done = readCellValue(frame, doneSlot);
+    if (!done) {
+      closeIterator(readCellValue(frame, iteratorSlot));
+    }
+  },
+  // ITERATOR_STEP_BINDING：解构单步 + 声明初始化，值直接写入绑定槽。
+  // 快速迭代器直接按下标取值；慢路径保持 next() 抛错不触发 IteratorClose 的
+  // 标记语义，done 与 value 的读取顺序与展开指令完全一致。
+  392: (ctx) => {
+    const { frame, reader } = ctx;
+    const iteratorSlot = reader.readOperand();
+    const doneSlot = reader.readOperand();
+    const bindingSlot = reader.readOperand();
+    const iterator = readCellValue(frame, iteratorSlot);
+    let done: Value;
+    let value: Value;
+    if (isFastIterator(iterator)) {
+      const idx = iterator.idx++;
+      if (idx < iterator.arr.length) {
+        value = iterator.arr[idx];
+        done = false;
+      } else {
+        value = undefined;
+        done = true;
+      }
+    } else {
+      const next = Reflect.get(Object(iterator), "next");
+      frame.skipIteratorClose = true;
+      const result = Reflect.apply(next, iterator, []);
+      frame.skipIteratorClose = false;
+      done = readResultProperty(result, "done");
+      value = done ? undefined : readResultProperty(result, "value");
+    }
+    const doneCell = frame.environment[doneSlot]!;
+    doneCell.value = done;
+    doneCell.initialized = true;
+    const bindingCell = frame.environment[bindingSlot]!;
+    bindingCell.value = value;
+    bindingCell.initialized = true;
   },
   // ITERATOR_OPEN：for-of 的 GetIterator，弹出可迭代对象、压入迭代器。
   // 与 GET_ITERATOR 的差别是完整实现三个抛错点；内建数组走快速路径。
