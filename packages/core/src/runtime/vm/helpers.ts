@@ -233,11 +233,6 @@ Object.defineProperty(argumentsCalleePlaceholder, "caller", {
 });
 
 /**
- * 创建符合规范的 arguments 对象。不能用数组代替：arguments 的原型是
- * Object.prototype，索引属性必须用 DefineOwnProperty 安装，否则会触发
- * Object.prototype 上的同名 setter；strict 下 callee 还是抛错的访问器。
- */
-/**
  * for-in 的键快照：先自身、再逐级原型，跳过已出现的同名键（即使被遮蔽的
  * 属性不可枚举也不会在原型链上重现）。null / undefined 按规范不抛错地跳过。
  */
@@ -276,6 +271,14 @@ const createStrictArguments = new Function(
   '"use strict"; return arguments;',
 ) as ArgumentsFactory;
 
+// 缓存在模块加载时，避免用户改写 Function.prototype.apply 影响内部构造。
+const reflectApply = Reflect.apply;
+
+/**
+ * 创建符合规范的 arguments 对象。直接用宿主 arguments exotic 对象，
+ * 不受 Object.prototype 数字 setter 干扰，strict 下 callee 仍是抛错访问器；
+ * 映射形参随后通过 Proxy 转发到 VM 单元格。
+ */
 export function makeArgumentsObject(
   args: Value[],
   strict: boolean,
@@ -285,45 +288,13 @@ export function makeArgumentsObject(
   const hasMapping =
     !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
 
-  // args 来自 stTakeTop：小参数个数是真数组，更多时是裸数组，两者都只按
-  // 下标与 length 读。只有需要真正的 arguments exotic 对象时才转成可迭代数组，
-  // 普通对象分支只按下标读。
-  let object: Value;
-  if (hasMapping) {
-    // 使用真正的非严格 arguments exotic 对象作为基底，保留 slice/迭代/toString
-    // 等数组语义；映射索引随后通过 Proxy 转发到 VM 单元格。
-    object = createSloppyArguments(...toIterableArgs(args));
-  } else if (strict) {
-    object = createStrictArguments(...toIterableArgs(args));
-  } else {
-    object = {} as Record<PropertyKey, unknown>;
-    for (let i = 0; i < args.length; i++) {
-      Object.defineProperty(object, String(i), {
-        value: args[i],
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
-    Object.defineProperty(object, "length", {
-      value: args.length,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-    Object.defineProperty(object, Symbol.iterator, {
-      value: Array.prototype[Symbol.iterator],
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-    Object.defineProperty(object, Symbol.toStringTag, {
-      value: "Arguments",
-      writable: false,
-      enumerable: false,
-      configurable: true,
-    });
-  }
+  // 直接用宿主真 arguments 对象：自带索引 / length / Symbol.iterator 与快元素存储。
+  // 旧实现对无映射非严格分支逐项 defineProperty 构造普通对象，单次约 1µs，
+  // 是 argumentsObj 场景的主要瓶颈；Reflect.apply 只按 array-like 读参数，
+  // 不依赖 Array.prototype.slice / 迭代器，用户改写原型也不会影响构造。
+  const object: Value = strict
+    ? (reflectApply(createStrictArguments, undefined, args) as Value)
+    : (reflectApply(createSloppyArguments, undefined, args) as Value);
   if (
     (strict || hasMapping) &&
     !Object.prototype.hasOwnProperty.call(object, Symbol.toStringTag)
