@@ -307,6 +307,11 @@ export class Runtime {
   privMaps: WeakMap<object, Record<number, PrivateSlot>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
+  /**
+   * 调用方是否注入过自定义特性处理器。编译期折叠的 using 快路径会跳过
+   * USING / DISPOSE 指令，有自定义覆盖时必须回退完整字节码路径以尊重覆盖。
+   */
+  readonly hasCustomFeatureHandlers: boolean;
   /** 核心 + 特性 + 用户覆盖合并后的单表，执行循环直接按 opcode 索引。 */
   opcodeHandlers: (OpcodeHandler | undefined)[] = [];
   /** 挂起续点 → 恢复钩子，由结构化特性注入；核心续点仍由解释器直接处理。 */
@@ -369,6 +374,8 @@ export class Runtime {
     }
     Object.assign(merged, featureHandlers);
     this.featureHandlers = merged;
+    this.hasCustomFeatureHandlers =
+      featureHandlers !== undefined && Object.keys(featureHandlers).length > 0;
     // 合并为单一密集分发表：热路径不再先查核心表再回退特性表。
     const table: (OpcodeHandler | undefined)[] = [];
     for (let i = 0; i < CORE_OPCODE_HANDLERS.length; i++) {

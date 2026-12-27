@@ -576,6 +576,74 @@ export abstract class PatternBuilder extends BuilderBase {
   }
 
   /**
+   * 判断 using 声明是否可折叠为「运行时守卫 + 空操作」：
+   * 同步 using、单个未引用标识符绑定，且资源是只含 `[Symbol.dispose]() {}`
+   * （或 `[Symbol.dispose]: () => {}`）空方法的对象字面量。守卫为假时仍按原
+   * using 路径执行，因此语义不受全局 Symbol 被改写等情形影响。
+   */
+  isEliminableUsingDeclaration(node: Node): boolean {
+    if (node.type !== "VariableDeclaration") return false;
+    if (field(node, "kind") !== "using") return false;
+    const declarations = field(node, "declarations");
+    if (!Array.isArray(declarations) || declarations.length !== 1) return false;
+    const declarator = asNode(declarations[0]);
+    if (!declarator || declarator.type !== "VariableDeclarator") return false;
+    const id = asNode(field(declarator, "id"));
+    if (!id || id.type !== "Identifier") return false;
+    const init = asNode(field(declarator, "init"));
+    if (!init || init.type !== "ObjectExpression") return false;
+    const ref = this.analyzed.references.get(id);
+    if (!ref) return false;
+    const binding = this.analyzed.bindings.get(ref.binding);
+    if (!binding) return false;
+    if (binding.kind !== "using" || binding.referenced || binding.captured)
+      return false;
+    const properties = field(init, "properties");
+    if (!Array.isArray(properties) || properties.length !== 1) return false;
+    const property = asNode(properties[0]);
+    if (!property || property.type !== "Property") return false;
+    if (field(property, "kind") !== "init") return false;
+    if (field(property, "computed") !== true) return false;
+    const key = asNode(field(property, "key"));
+    if (!key || key.type !== "MemberExpression") return false;
+    if (field(key, "computed") !== false || field(key, "optional") === true)
+      return false;
+    const object = asNode(field(key, "object"));
+    const name = asNode(field(key, "property"));
+    if (
+      !object ||
+      object.type !== "Identifier" ||
+      field(object, "name") !== "Symbol"
+    )
+      return false;
+    if (
+      !name ||
+      name.type !== "Identifier" ||
+      field(name, "name") !== "dispose"
+    )
+      return false;
+    // 词法遮蔽的 Symbol 在分析里有引用记录，只有未记录的全局名才可折叠。
+    if (this.analyzed.references.get(object)) return false;
+    const value = asNode(field(property, "value"));
+    if (!value) return false;
+    if (
+      value.type !== "FunctionExpression" &&
+      value.type !== "ArrowFunctionExpression"
+    )
+      return false;
+    if (field(value, "async") === true || field(value, "generator") === true)
+      return false;
+    const params = field(value, "params");
+    if (!Array.isArray(params) || params.length !== 0) return false;
+    const body = asNode(field(value, "body"));
+    if (!body || body.type !== "BlockStatement") return false;
+    const bodyStatements = field(body, "body");
+    if (!Array.isArray(bodyStatements) || bodyStatements.length !== 0)
+      return false;
+    return true;
+  }
+
+  /**
    * 收集语句列表中**直接声明**的 let / const / using / class 绑定。
    *
    * 用于块每次动态进入时重置 TDZ：JS 每次进入块都创建新的词法环境，
@@ -604,6 +672,8 @@ export abstract class PatternBuilder extends BuilderBase {
       const node = asNode(raw);
       if (!node) continue;
       if (node.type === "VariableDeclaration") {
+        // 折叠为空操作的 using 绑定不再被引用，无需保留块级 TDZ 标记。
+        if (this.isEliminableUsingDeclaration(node)) continue;
         const kind = field(node, "kind");
         if (
           kind !== "let" &&

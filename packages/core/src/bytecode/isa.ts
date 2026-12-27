@@ -1116,6 +1116,11 @@ export const OP = {
   RESOLVE_ARRAY_SPREAD: 350,
   /** 读取内建 Symbol 的 well-known 属性（如 Symbol.dispose），带全局守卫与快路径。 */
   LOAD_WELL_KNOWN_SYMBOL: 351,
+  /**
+   * 判断全局内建 Symbol 与 Symbol.dispose 是否未被改写，压入布尔值。
+   * 供 using 空 dispose 折叠的运行时守卫使用。
+   */
+  IS_INTRINSIC_SYMBOL_DISPOSE: 352,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

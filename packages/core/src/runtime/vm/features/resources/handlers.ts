@@ -25,6 +25,11 @@ let _asyncDisposeKey: symbol | null = null;
 const getSyncDisposeKey = () => (_syncDisposeKey ??= Symbol.dispose);
 const getAsyncDisposeKey = () => (_asyncDisposeKey ??= Symbol.asyncDispose);
 
+/** 宿主 realm 的内建 Symbol 构造器与全局词法环境键（与核心解释器保持一致）。 */
+const HOST_SYMBOL_CTOR = Symbol;
+const INTRINSIC_SYNC_DISPOSE = Symbol.dispose;
+const GLOBAL_LEX_KEY = Symbol.for("byteveil.realm.globalLex");
+
 /** DISPOSE（op 71）的异步释放等待续点。 */
 export const RESUME_DISPOSE = 3;
 
@@ -126,6 +131,23 @@ export const resourceHandlers: Record<number, OpcodeHandler> = {
       ctx.frame.disposeErrors = undefined;
       throw foldDisposeErrors(ctx.rt.globals, undefined, pending);
     }
+  },
+
+  // IS_INTRINSIC_SYMBOL_DISPOSE：using 空 dispose 折叠守卫。仅当全局 Symbol
+  // 是宿主内建构造器、无全局词法 / 入口函数遮蔽、USING 使用的同步释放键仍是
+  // 内建 Symbol.dispose，且宿主未注入自定义特性处理器（否则折叠会跳过
+  // USING / DISPOSE 覆盖）时压入 true；否则压入 false 走原 using 路径。
+  352: (ctx) => {
+    const globals = ctx.rt.globals as Record<string, unknown>;
+    const fast =
+      !ctx.rt.hasCustomFeatureHandlers &&
+      globals === (globalThis as object) &&
+      (globals as Record<symbol, unknown>)[GLOBAL_LEX_KEY] === undefined &&
+      ctx.rt.nameToFunc["Symbol"] === undefined &&
+      "Symbol" in globals &&
+      globals.Symbol === HOST_SYMBOL_CTOR &&
+      getSyncDisposeKey() === INTRINSIC_SYNC_DISPOSE;
+    stPush(ctx.frame, fast);
   },
 };
 

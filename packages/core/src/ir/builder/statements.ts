@@ -232,6 +232,51 @@ export abstract class StatementBuilder extends ClassBuilder {
         const isAwaitUsing = kind === "await using";
         const isUsing = kind === "using" || isAwaitUsing;
 
+        if (
+          isUsing &&
+          !isAwaitUsing &&
+          this.isEliminableUsingDeclaration(stmt)
+        ) {
+          // 空 dispose 且绑定未被引用的 using：守卫通过时整个资源对象构造与
+          // 释放调用都可跳过，仅需保持资源临时槽在快路径上不残留旧值。
+          // 守卫失败（全局 Symbol 被改写 / 自定义全局等）时走原 using 路径。
+          const declarator = declarations[0]!;
+          const resourceTemp = this.newTemp();
+          const methodTemp = this.newTemp();
+          const scope = this.usingScopeStack[this.usingScopeStack.length - 1];
+          scope?.push({
+            resource: resourceTemp,
+            method: methodTemp,
+            isAsync: false,
+          });
+          const fastBlock = this.newBlock();
+          const slowBlock = this.newBlock();
+          const mergeBlock = this.newBlock();
+          this.emit({ op: "is-intrinsic-symbol-dispose" });
+          this.terminate({
+            op: "branch",
+            then: fastBlock.id,
+            else: slowBlock.id,
+          });
+
+          this.start(fastBlock.id);
+          // DISPOSE 以 method 槽为 undefined 判定跳过，无需清理资源槽。
+          this.emit({ op: "push-undefined" });
+          this.emit({ op: "store-local", binding: methodTemp });
+          this.terminate({ op: "jump", target: mergeBlock.id });
+
+          this.start(slowBlock.id);
+          this.compileNamedExpression(declarator.init!, undefined);
+          this.emit({ op: "store-local", binding: resourceTemp });
+          this.emit({ op: "load-local", binding: resourceTemp });
+          this.emit({ op: "using", isAsync: false });
+          this.emit({ op: "store-local", binding: methodTemp });
+          this.terminate({ op: "jump", target: mergeBlock.id });
+
+          this.start(mergeBlock.id);
+          return;
+        }
+
         for (const declarator of declarations) {
           const idNode = declarator.id;
           const init = declarator.init;

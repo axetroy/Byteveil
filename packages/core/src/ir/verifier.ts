@@ -24,6 +24,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "load-local":
     case "load-global":
     case "load-well-known-symbol":
+    case "is-intrinsic-symbol-dispose":
     case "load-this":
     case "new-object":
     case "new-array":

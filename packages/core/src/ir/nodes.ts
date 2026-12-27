@@ -191,6 +191,12 @@ export type IRInstruction =
   | { readonly op: "load-global"; readonly name: string }
   /** 读取全局内建 Symbol 的 well-known 属性（如 Symbol.dispose）。 */
   | { readonly op: "load-well-known-symbol"; readonly name: string }
+  /**
+   * 全局内建 `Symbol` 与 `Symbol.dispose` 是否都处于未改写状态。
+   * 用于 `using` 空 dispose 资源对象的编译期折叠守卫：为真时跳过资源对象
+   * 构造与释放调用；为假时回退原 using 路径。
+   */
+  | { readonly op: "is-intrinsic-symbol-dispose" }
   | { readonly op: "declare-global-var"; readonly name: string }
   /** 全局代码顶层的 let / const / class：登记到 realm 的全局词法环境。 */
   | {

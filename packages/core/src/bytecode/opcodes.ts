@@ -420,6 +420,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 349 LOAD_ENTRY_FUNC */ LAYOUT_NONE,
   /* 350 RESOLVE_ARRAY_SPREAD */ LAYOUT_ARGC,
   /* 351 LOAD_WELL_KNOWN_SYMBOL */ LAYOUT_NAME,
+  /* 352 IS_INTRINSIC_SYMBOL_DISPOSE */ LAYOUT_NONE,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

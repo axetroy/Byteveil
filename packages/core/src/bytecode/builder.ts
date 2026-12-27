@@ -725,6 +725,11 @@ export class BytecodeBuilder {
     this.emitOperand(this.addConstant(name));
     return this;
   }
+  /** `using` 空 dispose 折叠守卫：压入全局 Symbol.dispose 是否保持内建。 */
+  isIntrinsicSymbolDispose(): this {
+    this.emit(OP.IS_INTRINSIC_SYMBOL_DISPOSE);
+    return this;
+  }
   /**
    * 读取模块入口函数自身：无全局词法遮蔽时运行时直接给出入口函数句柄，
    * 否则按 `LOAD_GLOBAL` 语义回退；操作数为空，名字从根函数元数据回读。
