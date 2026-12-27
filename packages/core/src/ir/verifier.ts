@@ -35,6 +35,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1;
     case "make-array":
       return 1 - instruction.count; // 弹出 count 个值，压入一个数组
+    case "resolve-array-spread":
+      return 0; // 弹出 count 个值并按解析后的结果压回 count 个值
     case "make-object":
       return 1 - 2 * instruction.count; // 弹出 count 对 key/value，压入一个对象
     case "define-data-property":

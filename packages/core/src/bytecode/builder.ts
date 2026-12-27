@@ -165,6 +165,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
   OP.SPREAD_ARRAY_LITERAL,
+  OP.RESOLVE_ARRAY_SPREAD,
   OP.LOAD_ENTRY_FUNC,
   // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
@@ -1232,6 +1233,12 @@ export class BytecodeBuilder {
       return this;
     }
     this.emit(OP.SPREAD_TO_ARRAY);
+    return this;
+  }
+  /** 标量替换后的展开守卫：栈上 count 个元素按默认/篡改迭代器语义解析。 */
+  resolveArraySpread(count: number): this {
+    this.emit(OP.RESOLVE_ARRAY_SPREAD);
+    this.emitOperand(count);
     return this;
   }
   /**

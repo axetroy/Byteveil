@@ -1002,6 +1002,9 @@ function emitInstruction(
     case "make-array":
       builder.makeArray(instruction.count);
       return;
+    case "resolve-array-spread":
+      builder.resolveArraySpread(instruction.count);
+      return;
     case "make-object":
       builder.makeObject(instruction.count);
       return;

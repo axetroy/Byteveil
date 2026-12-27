@@ -42,14 +42,53 @@ function expectMatchesNative(
 }
 
 describe("差分：数组字面量展开折叠", () => {
-  it("发射 SPREAD_ARRAY_LITERAL 且进入平坦帧", () => {
+  it("局部非逃逸展开被标量替换为守卫，逃逸展开仍发射 SPREAD_ARRAY_LITERAL", () => {
     const src = `function f(n) { let s = 0; for (let i = 0; i < n; i++) { const a = [...[i, i + 1, i + 2]]; s += a[0] + a[1] + a[2]; } return s; }`;
     const { module } = compile(src, { functionName: "f" });
     const asm = disassemble(module);
-    expect(asm).toContain("SPREAD_ARRAY_LITERAL 3");
+    expect(asm).toContain("RESOLVE_ARRAY_SPREAD 3");
+    expect(asm).not.toContain("SPREAD_ARRAY_LITERAL");
     expect(asm).not.toContain("SPREAD_TO_ARRAY");
     expect(module.functions[0]!.flags & 1024).not.toBe(0);
     expectMatchesNative(src, "f", [10]);
+    const escaping = compile(`function f() { return [...[1, 2, 3]]; }`, {
+      functionName: "f",
+    });
+    expect(disassemble(escaping.module)).toContain("SPREAD_ARRAY_LITERAL 3");
+  });
+
+  it("标量化后的局部展开同样在迭代器篡改时回退原生展开", () => {
+    const src = `function f(n) { let s = 0; for (let i = 0; i < n; i++) { const a = [...[i, i + 1, i + 2]]; s += a[0] + a[1] + a[2]; } return s; }`;
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    const executor = createExecutor(module);
+    const nativeFn = new Function(`${src}\nreturn f;`)() as (
+      n: number,
+    ) => unknown;
+    const original = Array.prototype[Symbol.iterator];
+    const check = (label: string): void => {
+      const vm = outcome(() => executor.call(0, [1]));
+      const native = outcome(() => nativeFn(1));
+      if (JSON.stringify(vm) !== JSON.stringify(native)) {
+        throw new Error(
+          `${label}: vm=${JSON.stringify(vm)} native=${JSON.stringify(native)}`,
+        );
+      }
+    };
+    try {
+      Array.prototype[Symbol.iterator] = function* (this: number[]) {
+        yield this.length;
+        yield "tampered";
+        return undefined;
+      };
+      check("generator tamper");
+      Array.prototype[Symbol.iterator] = null as unknown as typeof original;
+      check("null tamper");
+    } finally {
+      Array.prototype[Symbol.iterator] = original;
+    }
   });
 
   it("基本展开 / 空数组 / 稀疏 / 嵌套 / 不同元素类型与原生一致", () => {

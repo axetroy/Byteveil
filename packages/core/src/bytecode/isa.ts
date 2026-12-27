@@ -1109,6 +1109,11 @@ export const OP = {
    * 词法环境未遮蔽该名字时走直接句柄，否则按 `LOAD_GLOBAL` 完整语义回退。
    */
   LOAD_ENTRY_FUNC: 349,
+  /**
+   * 标量替换数组展开守卫：栈上保留 count 个元素；默认数组迭代器时原样保留，
+   * 被篡改时按原语义展开并把结果前 count 个下标值写回栈上。
+   */
+  RESOLVE_ARRAY_SPREAD: 350,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

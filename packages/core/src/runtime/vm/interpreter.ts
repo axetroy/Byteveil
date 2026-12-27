@@ -52,6 +52,7 @@ import {
   makeArgumentsObject,
   createOperandStack,
   isFastIterator,
+  hasDefaultArrayIterator,
   isUntamperedArrayIterator,
   resolveCell,
   stPop,
@@ -1900,6 +1901,18 @@ OP_HANDLERS[349] = (ctx) => {
     rt.entryFuncHandle = handle;
   }
   stPush(frame, handle);
+};
+
+// RESOLVE_ARRAY_SPREAD：标量替换数组展开守卫。栈顶 count 个值即原数组元素。
+// 默认数组迭代器时元素值原样保留（省去内层数组分配、展开与后续属性读取）；
+// 被篡改时按原语义从这些元素构造数组、展开，并把结果前 count 个下标值写回栈上。
+OP_HANDLERS[350] = (ctx) => {
+  const { frame, reader } = ctx;
+  const count = reader.readOperand();
+  if (hasDefaultArrayIterator()) return;
+  const values = stTakeTopArray(frame, count);
+  const spread = [...values];
+  for (let i = 0; i < count; i++) stPush(frame, spread[i] as Value);
 };
 
 /**

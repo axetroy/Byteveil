@@ -220,6 +220,11 @@ export type IRInstruction =
   | { readonly op: "finalize-array" }
   /** 弹出栈顶 count 个值，按原顺序构造稠密数组并压回。 */
   | { readonly op: "make-array"; readonly count: number }
+  /**
+   * 标量替换后的数组展开守卫：栈顶 count 个元素保持原值（默认迭代器），
+   * 或按被篡改的原型迭代器展开后替换为结果的前 count 个下标值。
+   */
+  | { readonly op: "resolve-array-spread"; readonly count: number }
   /** 弹出栈顶 count 对 key/value，构造对象并压回。 */
   | { readonly op: "make-object"; readonly count: number }
   /** 弹出 [obj, key, value]，写入可写 / 可枚举 / 可配置的数据属性。 */

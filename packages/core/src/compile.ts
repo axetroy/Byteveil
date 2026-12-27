@@ -14,6 +14,7 @@ import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
+import { scalarizeLocalAggregates } from "./ir/aggregate.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
 import { pruneUnreachableFunctions } from "./ir/prune.js";
 import { proveIteratorNextSlots, shareLocalSlots } from "./ir/slots.js";
@@ -142,6 +143,7 @@ function lowerFunction(
   // 跑两轮：第一轮融合 / 折叠会暴露新的常量邻接（如 load-local 后接常量运算、
   // 常量比较分支），再传播一次才能继续收紧；上限固定为两轮，避免震荡或无界迭代。
   const optimized = rawIrs
+    .map((ir) => scalarizeLocalAggregates(ir, captured))
     .map((ir) => {
       const first = optimizeFunctionIR(
         propagateConstants(ir, captured),

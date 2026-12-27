@@ -71,6 +71,13 @@ export function isUntamperedArrayIterator(value: Value): boolean {
   );
 }
 
+/** 内建数组迭代器是否仍挂在 Array.prototype 上（供标量替换展开守卫使用）。 */
+export function hasDefaultArrayIterator(): boolean {
+  return (
+    (Array.prototype as unknown as Value[])[Symbol.iterator] === ARRAY_ITERATOR
+  );
+}
+
 // ── 操作数栈 ──
 // 帧的操作数栈用「截断原型链的数组 + 栈指针（frame.sp）+ 下标访问」表示。
 // 裸数组的定义与理由见 `runtime/bare-array.ts`（同一份实现也被环境记录复用）。
