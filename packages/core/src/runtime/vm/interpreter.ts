@@ -52,6 +52,7 @@ import {
   makeArgumentsObject,
   createOperandStack,
   isFastIterator,
+  isUntamperedArrayIterator,
   resolveCell,
   stPop,
   stPush,
@@ -1741,6 +1742,15 @@ OP_HANDLERS[346] = (ctx) => {
   const slot = ctx.reader.readOperand();
   const value = toNumeric(slots[slot]!);
   slots[slot] = typeof value === "bigint" ? value - 1n : value - 1;
+};
+
+// SPREAD_ARRAY_LITERAL：编译期把 `MAKE_ARRAY n; SPREAD_TO_ARRAY` 折叠为一条。
+// 数组字面量从未逃逸，若 Symbol.iterator 仍是内建实现，展开结果与原数组内容等价，
+// 直接复用该数组；否则回退宿主原生展开，保持原型篡改时的可观察语义。
+OP_HANDLERS[347] = (ctx) => {
+  const { frame } = ctx;
+  const arr = stTakeTopArray(frame, ctx.reader.readOperand());
+  stPush(frame, isUntamperedArrayIterator(arr) ? arr : [...arr]);
 };
 
 /**

@@ -1093,6 +1093,11 @@ export const OP = {
   PLAIN_INCREMENT_LOCAL: 345,
   /** 平坦帧无保护自减：裸值数组直接 toNumeric - 1 写回。 */
   PLAIN_DECREMENT_LOCAL: 346,
+  /**
+   * 编译期折叠 `[...[a, b, c]]`：由栈顶 count 个元素建数组，若内建数组迭代器
+   * 未篡改则直接作为展开结果，否则回退宿主原生展开。
+   */
+  SPREAD_ARRAY_LITERAL: 347,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

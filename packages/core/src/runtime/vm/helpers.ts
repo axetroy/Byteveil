@@ -57,6 +57,20 @@ export function isFastIterator(value: Value): value is FastIter {
   return value !== null && typeof value === "object" && FAST_ITER in value;
 }
 
+/** 模块加载时定型的内建数组迭代器：用户篡改原型后不再相等。 */
+const ARRAY_ITERATOR = Array.prototype[Symbol.iterator];
+
+/**
+ * 数组字面量展开守卫：仅当数组自身及原型链上的 Symbol.iterator 仍是内建实现时
+ * 才允许把 `[...[a, b]]` 折叠为字面量数组本身（跳过一次浅拷贝与迭代协议）。
+ */
+export function isUntamperedArrayIterator(value: Value): boolean {
+  return (
+    Array.isArray(value) &&
+    (value as Value[])[Symbol.iterator] === ARRAY_ITERATOR
+  );
+}
+
 // ── 操作数栈 ──
 // 帧的操作数栈用「截断原型链的数组 + 栈指针（frame.sp）+ 下标访问」表示。
 // 裸数组的定义与理由见 `runtime/bare-array.ts`（同一份实现也被环境记录复用）。

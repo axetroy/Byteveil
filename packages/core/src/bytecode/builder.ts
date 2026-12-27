@@ -164,6 +164,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.MUL_CONST_TO_ACC_AND_STORE,
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
+  OP.SPREAD_ARRAY_LITERAL,
 ]);
 
 interface Fixup {
@@ -1199,6 +1200,17 @@ export class BytecodeBuilder {
   }
   /** 原生展开为普通数组：弹出可迭代对象并压入新数组。 */
   spreadToArray(): this {
+    // 编译期折叠 `[...[a, b, c]]`：同块紧邻的 `MAKE_ARRAY n` 结果从未逃逸，
+    // 改写为单条 SPREAD_ARRAY_LITERAL，省去一次分发与宿主展开迭代协议。
+    // label() 会清空 lastEmittedOp，因此无跳转目标落入两条指令之间。
+    if (this.lastEmittedOp === OP.MAKE_ARRAY) {
+      const code = this.fn().code;
+      const opPos = code.length - 2 - this.operandWidth;
+      code[opPos] = OP.SPREAD_ARRAY_LITERAL & 0xff;
+      code[opPos + 1] = (OP.SPREAD_ARRAY_LITERAL >>> 8) & 0xff;
+      this.lastEmittedOp = OP.SPREAD_ARRAY_LITERAL;
+      return this;
+    }
     this.emit(OP.SPREAD_TO_ARRAY);
     return this;
   }
