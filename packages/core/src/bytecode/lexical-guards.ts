@@ -37,8 +37,16 @@ function initTarget(instruction: IRInstruction): BindingId | undefined {
  * 返回 true 表示运行时即使完全不设置 Cell 的保护位、不检查 initialized /
  * constant，也不会改变任何可观察行为（包括抛错）。
  */
-export function lexicalGuardsRemovable(ir: FunctionIR): boolean {
-  if (ir.async || ir.generator || ir.derived || ir.hasNestedFunction) {
+export function lexicalGuardsRemovable(
+  ir: FunctionIR,
+  nestedCapturesOuter = true,
+): boolean {
+  if (
+    ir.async ||
+    ir.generator ||
+    ir.derived ||
+    (ir.hasNestedFunction && nestedCapturesOuter)
+  ) {
     return false;
   }
   // 异常处理器可能在块内任意指令处进入（包括初始化之前），需要更细粒度的

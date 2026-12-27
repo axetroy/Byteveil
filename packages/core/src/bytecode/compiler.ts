@@ -203,7 +203,7 @@ const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
  * - mark-tdz 是 tdz / 未初始化状态的来源；异步 / 生成器 / 派生构造器的帧可能
  *   从 bodyOffset 开始执行（跳过 prologue）或依赖隐藏绑定状态，保守排除。
  */
-function computeGuardFlags(ir: FunctionIR): number {
+function computeGuardFlags(ir: FunctionIR, nestedCapturesOuter = true): number {
   let hasConstMark = false;
   let hasTdzMark = false;
   for (const block of ir.blocks) {
@@ -236,11 +236,31 @@ function computeGuardFlags(ir: FunctionIR): number {
     !ir.async &&
     !ir.generator &&
     !ir.derived &&
-    lexicalGuardsRemovable(ir)
+    lexicalGuardsRemovable(ir, nestedCapturesOuter)
   ) {
     flags |= 768;
   }
   return flags;
+}
+
+/**
+ * 本函数创建的嵌套函数是否捕获外层绑定。
+ *
+ * 全为无捕获时，本帧的环境记录不会被任何闭包持有，可以安全清除 128 标志并
+ * 进入平坦帧 / 无保护路径（`MAKE_CLOSURE` 传入的 parent 环境永不被解引用）。
+ */
+function nestedFunctionsCaptureOuter(
+  ir: FunctionIR,
+  irs: FunctionIR[],
+): boolean {
+  for (const block of ir.blocks) {
+    for (const instruction of block.instructions) {
+      if (instruction.op === "make-closure") {
+        if (irs[instruction.function]?.capturesOuter === true) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
@@ -266,7 +286,12 @@ export function compileFunctionIRs(
   ): BytecodeModule => {
     const builder = new BytecodeBuilder(targetWidth, operandWidth);
 
-    for (const ir of irs) {
+    const capturesOuterByFn = irs.map((ir) =>
+      nestedFunctionsCaptureOuter(ir, irs),
+    );
+    for (let fii = 0; fii < irs.length; fii++) {
+      const ir = irs[fii]!;
+      const nestedCapturesOuter = capturesOuterByFn[fii]!;
       // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
       const slotOf = slotMap ?? buildSlotOf(ir);
 
@@ -283,11 +308,12 @@ export function compileFunctionIRs(
           (ir.derived ? 16 : 0) |
           (ir.nfe ? 32 : 0) |
           (ir.mappedArguments ? 64 : 0) |
-          // 128：本函数体内创建了嵌套函数，其环境可能被闭包持有（见
+          // 128：本函数体内创建了会捕获外层环境的嵌套函数（见
           // FunctionIR.hasNestedFunction 与 DESIGN §11.2.10）。
-          (ir.hasNestedFunction ? 128 : 0) |
+          // 若所有嵌套函数均无捕获，本帧环境不会被闭包持有，可安全参与平坦帧。
+          (ir.hasNestedFunction && nestedCapturesOuter ? 128 : 0) |
           // 256 / 512：绑定保护检查静态化标志（见 computeGuardFlags）。
-          computeGuardFlags(ir),
+          computeGuardFlags(ir, nestedCapturesOuter),
         // 构造器帧的返回要走 constructResult / derived 分支，不能用简化版
         // RETURN_CONST / RETURN_LOCAL。
         suppressReturnFusion: ir.isClassConstructor === true,

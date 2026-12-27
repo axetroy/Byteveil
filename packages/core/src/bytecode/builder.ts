@@ -165,6 +165,10 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
   OP.SPREAD_ARRAY_LITERAL,
+  // 仅当所有嵌套函数均无捕获时才会进入平坦帧判定（128 标志已清除），
+  // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
+  OP.MAKE_CLOSURE,
+  OP.SET_FUNCTION_NAME,
 ]);
 
 interface Fixup {
