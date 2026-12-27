@@ -6343,5 +6343,240 @@
         "bytes": 289
       }
     }
+  },
+  {
+    "commit": "fadba82",
+    "date": "2026-12-27T16:35:04.082Z",
+    "message": "perf(core): fuse index accumulation loop step",
+    "results": {
+      "arithmetic-sum": {
+        "vmMs": 81.138,
+        "nativeMs": 1.499,
+        "slowdown": 54.14,
+        "bytes": 232
+      },
+      "object-property-access": {
+        "vmMs": 1.083,
+        "nativeMs": 0.027,
+        "slowdown": 40.11,
+        "bytes": 234
+      },
+      "array-sum": {
+        "vmMs": 8.981,
+        "nativeMs": 0.148,
+        "slowdown": 60.73,
+        "bytes": 249
+      },
+      "nested-loop": {
+        "vmMs": 225.592,
+        "nativeMs": 5.88,
+        "slowdown": 38.37,
+        "bytes": 267
+      },
+      "string-concat": {
+        "vmMs": 11.641,
+        "nativeMs": 1.35,
+        "slowdown": 8.62,
+        "bytes": 247
+      },
+      "recursive-fib": {
+        "vmMs": 499.779,
+        "nativeMs": 4.255,
+        "slowdown": 117.45,
+        "bytes": 418
+      },
+      "conditional-branch": {
+        "vmMs": 1.105,
+        "nativeMs": 0.028,
+        "slowdown": 39.41,
+        "bytes": 212
+      },
+      "logical-ops": {
+        "vmMs": 1.07,
+        "nativeMs": 0.036,
+        "slowdown": 29.83,
+        "bytes": 249
+      },
+      "closure-capture": {
+        "vmMs": 149.969,
+        "nativeMs": 1.742,
+        "slowdown": 86.08,
+        "bytes": 425
+      },
+      "exception-throw": {
+        "vmMs": 822.779,
+        "nativeMs": 373.325,
+        "slowdown": 2.2,
+        "bytes": 395
+      },
+      "deep-recursion": {
+        "vmMs": 85.67,
+        "nativeMs": 1.207,
+        "slowdown": 70.97,
+        "bytes": 444
+      },
+      "array-iteration": {
+        "vmMs": 19.11,
+        "nativeMs": 0.194,
+        "slowdown": 98.5,
+        "bytes": 407
+      },
+      "for-in-keys": {
+        "vmMs": 10.886,
+        "nativeMs": 0.055,
+        "slowdown": 196.61,
+        "bytes": 348
+      },
+      "for-of-destructure": {
+        "vmMs": 6.151,
+        "nativeMs": 0.043,
+        "slowdown": 143.67,
+        "bytes": 1091
+      },
+      "generator-sum": {
+        "vmMs": 54.122,
+        "nativeMs": 6.283,
+        "slowdown": 8.61,
+        "bytes": 493
+      },
+      "custom-iterator": {
+        "vmMs": 143.744,
+        "nativeMs": 1.442,
+        "slowdown": 99.71,
+        "bytes": 598
+      },
+      "switch-dispatch": {
+        "vmMs": 46.641,
+        "nativeMs": 1.085,
+        "slowdown": 43,
+        "bytes": 335
+      },
+      "labeled-break": {
+        "vmMs": 30.423,
+        "nativeMs": 0.126,
+        "slowdown": 241.13,
+        "bytes": 375
+      },
+      "do-while-sum": {
+        "vmMs": 16.88,
+        "nativeMs": 0.298,
+        "slowdown": 56.67,
+        "bytes": 243
+      },
+      "try-finally": {
+        "vmMs": 20.509,
+        "nativeMs": 0.207,
+        "slowdown": 99.31,
+        "bytes": 298
+      },
+      "template-string": {
+        "vmMs": 22.912,
+        "nativeMs": 3.013,
+        "slowdown": 7.61,
+        "bytes": 307
+      },
+      "regex-match": {
+        "vmMs": 54.541,
+        "nativeMs": 6.01,
+        "slowdown": 9.08,
+        "bytes": 383
+      },
+      "optional-chain": {
+        "vmMs": 7.241,
+        "nativeMs": 0.066,
+        "slowdown": 110.02,
+        "bytes": 417
+      },
+      "class-basic": {
+        "vmMs": 309.348,
+        "nativeMs": 12.152,
+        "slowdown": 25.46,
+        "bytes": 639
+      },
+      "class-inherit": {
+        "vmMs": 601.023,
+        "nativeMs": 26.539,
+        "slowdown": 22.65,
+        "bytes": 849
+      },
+      "class-private": {
+        "vmMs": 102.981,
+        "nativeMs": 11.865,
+        "slowdown": 8.68,
+        "bytes": 593
+      },
+      "bitwise-ops": {
+        "vmMs": 172.817,
+        "nativeMs": 2.201,
+        "slowdown": 78.52,
+        "bytes": 295
+      },
+      "exponentiation": {
+        "vmMs": 6.09,
+        "nativeMs": 0.828,
+        "slowdown": 7.35,
+        "bytes": 275
+      },
+      "default-params": {
+        "vmMs": 1.436,
+        "nativeMs": 0.033,
+        "slowdown": 43.18,
+        "bytes": 294
+      },
+      "rest-params": {
+        "vmMs": 2.622,
+        "nativeMs": 0.507,
+        "slowdown": 5.18,
+        "bytes": 277
+      },
+      "destructuring-param": {
+        "vmMs": 3.518,
+        "nativeMs": 0.03,
+        "slowdown": 115.47,
+        "bytes": 600
+      },
+      "arrow-fn": {
+        "vmMs": 54.813,
+        "nativeMs": 1.213,
+        "slowdown": 45.19,
+        "bytes": 292
+      },
+      "bigint-ops": {
+        "vmMs": 18.044,
+        "nativeMs": 11.829,
+        "slowdown": 1.53,
+        "bytes": 342
+      },
+      "object-spread": {
+        "vmMs": 171.386,
+        "nativeMs": 14.603,
+        "slowdown": 11.74,
+        "bytes": 285
+      },
+      "array-spread": {
+        "vmMs": 268.72,
+        "nativeMs": 25.1,
+        "slowdown": 10.71,
+        "bytes": 304
+      },
+      "using-resource": {
+        "vmMs": 261.639,
+        "nativeMs": 615.832,
+        "slowdown": 0.42,
+        "bytes": 406
+      },
+      "arguments-obj": {
+        "vmMs": 3.308,
+        "nativeMs": 0.039,
+        "slowdown": 83.95,
+        "bytes": 272
+      },
+      "nullish-coalescing": {
+        "vmMs": 15.523,
+        "nativeMs": 0.299,
+        "slowdown": 51.91,
+        "bytes": 289
+      }
+    }
   }
 ]
