@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useData } from "vitepress";
 
 interface BenchResult {
@@ -63,9 +63,23 @@ const activeMetric = computed(() =>
 );
 
 const chartSvg = ref<SVGSVGElement | null>(null);
+const chartWrap = ref<HTMLDivElement | null>(null);
+const chartWidth = ref(810);
+let resizeObserver: ResizeObserver | undefined;
 const activeIndex = ref<number | null>(null);
+const pinnedIndex = ref<number | null>(null);
 const focusedScenario = ref<string | null>(null);
 const tooltip = ref<{ x: number; y: number } | null>(null);
+
+onMounted(() => {
+  if (!chartWrap.value || typeof ResizeObserver === "undefined") return;
+  resizeObserver = new ResizeObserver(([entry]) => {
+    if (entry)
+      chartWidth.value = Math.max(280, Math.round(entry.contentRect.width));
+  });
+  resizeObserver.observe(chartWrap.value);
+});
+onBeforeUnmount(() => resizeObserver?.disconnect());
 
 // 按时间升序排列，供趋势图与最新提交摘要使用。
 const chronologicalHistory = computed(() =>
@@ -103,7 +117,7 @@ const selectedScenarios = ref<string[]>(
 /** 颜色按场景在全量列表中的下标固定分配，勾选/取消不会串色。 */
 function seriesColor(name: string): string {
   const i = scenarioNames.value.indexOf(name);
-  return `var(--bv-series-${((i < 0 ? 0 : i) % 10) + 1})`;
+  return `var(--bv-series-${((i < 0 ? 0 : i) % 16) + 1})`;
 }
 
 function toggleScenario(name: string): void {
@@ -121,14 +135,20 @@ function selectFeatured(): void {
   selectedScenarios.value = featuredScenarios();
 }
 
-const CHART = {
-  width: 810,
+/**
+ * 视图尺寸跟随容器实际宽度，viewBox 与 CSS 宽度保持 1:1，
+ * 避免窄屏整体缩放把坐标轴文字压到不可读。
+ */
+const chartLayout = computed(() => ({
+  width: chartWidth.value,
   height: 280,
-  left: 56,
-  right: 790,
+  left: 48,
+  right: chartWidth.value - 12,
   top: 32,
-  bottom: 216,
-} as const;
+  bottom: 214,
+  labelY: 246,
+  pillY: 234,
+}));
 
 /** 只保留至少有一个选中场景有有效数据的提交，保证 X 轴不留空档。 */
 const chartCommits = computed(() =>
@@ -188,25 +208,23 @@ const chartBounds = computed(() => {
 });
 
 function chartX(i: number): number {
+  const { left, right } = chartLayout.value;
   const n = chartCommits.value.length;
-  if (n <= 1) return (CHART.left + CHART.right) / 2;
-  return CHART.left + ((CHART.right - CHART.left) * i) / (n - 1);
+  if (n <= 1) return (left + right) / 2;
+  return left + ((right - left) * i) / (n - 1);
 }
 
 function chartY(value: number): number {
+  const { top, bottom } = chartLayout.value;
   const bounds = chartBounds.value;
   if (logScale.value) {
     const lo = Math.log10(Math.max(bounds.min, 1e-6));
     const hi = Math.log10(Math.max(bounds.max, 1e-6));
     const v = Math.log10(Math.max(value, 1e-6));
-    return (
-      CHART.bottom - ((v - lo) / (hi - lo || 1)) * (CHART.bottom - CHART.top)
-    );
+    return bottom - ((v - lo) / (hi - lo || 1)) * (bottom - top);
   }
   const range = bounds.max - bounds.min || 1;
-  return (
-    CHART.bottom - ((value - bounds.min) / range) * (CHART.bottom - CHART.top)
-  );
+  return bottom - ((value - bounds.min) / range) * (bottom - top);
 }
 
 const yTickValues = computed(() => {
@@ -269,8 +287,9 @@ const chartSeries = computed<ChartSeries[]>(() =>
 const chartXLabels = computed(() => {
   const data = chartCommits.value;
   if (data.length === 0) return [];
-  // 7 位短哈希在 11px 等宽字体下约 48px，额外留 10px 间隙
-  const maxLabels = Math.max(2, Math.floor((CHART.right - CHART.left) / 58));
+  // 7 位短哈希在 11px 等宽字体下约 48px，额外留 8px 间隙
+  const { left, right } = chartLayout.value;
+  const maxLabels = Math.max(2, Math.floor((right - left) / 56));
   const indices =
     data.length <= maxLabels
       ? data.map((_, index) => index)
@@ -321,9 +340,10 @@ const activeX = computed(() =>
   activeIndex.value === null ? 0 : chartX(activeIndex.value),
 );
 /** 当前 X 轴提交标签的底色位置，避免贴边时被裁切。 */
-const activePillX = computed(() =>
-  Math.min(CHART.right - 64, Math.max(CHART.left, activeX.value - 32)),
-);
+const activePillX = computed(() => {
+  const { left, right } = chartLayout.value;
+  return Math.min(right - 64, Math.max(left, activeX.value - 32));
+});
 
 function formatMs(v: number): string {
   return v < 1 ? v.toFixed(3) : v.toFixed(2);
@@ -357,24 +377,52 @@ function formatDate(date: string): string {
   return new Date(date).toLocaleDateString(isZh.value ? "zh-CN" : "en-US");
 }
 
-/** 鼠标在图表任意位置移动时，吸附到水平方向最近的提交。 */
-function updateActive(clientX: number, clientY: number): void {
-  const svg = chartSvg.value;
-  const n = chartCommits.value.length;
-  if (!svg || n === 0) return;
-
-  const rect = svg.getBoundingClientRect();
-  if (rect.width === 0) return;
-  const x = ((clientX - rect.left) / rect.width) * CHART.width;
-  if (x < CHART.left || x > CHART.right) {
-    hideTooltip();
-    return;
+/** 数据时间范围与「最新 / 变化」摘要，帮助用户不逐点读线也能判断趋势。 */
+const trendSummary = computed(() => {
+  const all = chronologicalHistory.value;
+  if (all.length === 0) return null;
+  const valid = (entry: BenchEntry) => {
+    const values = selectedScenarios.value
+      .map((name) => entry.results[name])
+      .filter((r) => r && Number.isFinite(r[metric.value]) && !isOutlier(r))
+      .map((r) => r![metric.value]);
+    if (values.length === 0) return undefined;
+    return median(values);
+  };
+  // 变化幅度只与「同口径内的首条」比较，避免跨测量口径得出误导性百分比。
+  const latestProtocol = all[all.length - 1]!.protocol;
+  let comparableStart = 0;
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (all[i]!.protocol !== latestProtocol) {
+      comparableStart = i + 1;
+      break;
+    }
   }
+  const first = valid(all[comparableStart]!);
+  const last = valid(all[all.length - 1]!);
+  const change =
+    first && last && first > 0 ? ((last - first) / first) * 100 : undefined;
+  return {
+    range: `${formatDate(all[0]!.date)} – ${formatDate(all[all.length - 1]!.date)}`,
+    latest: last,
+    change,
+  };
+});
 
-  const ratio = (x - CHART.left) / (CHART.right - CHART.left);
-  activeIndex.value = Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1))));
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1]! + sorted[mid]!) / 2
+    : sorted[mid]!;
+}
 
-  // 悬浮提示固定在视口内，右侧/底部空间不足时自动翻转。
+function commitUrl(commit: string): string {
+  return `https://github.com/axetroy/Byteveil/commit/${encodeURIComponent(commit)}`;
+}
+
+/** 把提示框固定在视口内，右侧/底部空间不足时自动翻转。 */
+function placeTooltip(clientX: number, clientY: number): void {
   const width = 260;
   const height = 240;
   const tx =
@@ -388,14 +436,101 @@ function updateActive(clientX: number, clientY: number): void {
   tooltip.value = { x: Math.max(8, tx), y: Math.max(8, ty) };
 }
 
-function onChartMove(evt: MouseEvent): void {
-  updateActive(evt.clientX, evt.clientY);
+/** 鼠标在图表任意位置移动时，吸附到水平方向最近的提交。 */
+function updateActive(clientX: number, clientY: number, lock = false): void {
+  const svg = chartSvg.value;
+  const n = chartCommits.value.length;
+  if (!svg || n === 0) return;
+
+  const rect = svg.getBoundingClientRect();
+  if (rect.width === 0) return;
+  const { left, right, width } = chartLayout.value;
+  const x = ((clientX - rect.left) / rect.width) * width;
+  if (x < left || x > right) {
+    if (!lock && pinnedIndex.value === null) hideTooltip();
+    return;
+  }
+
+  const index = Math.min(
+    n - 1,
+    Math.max(0, Math.round(((x - left) / (right - left)) * (n - 1))),
+  );
+  activeIndex.value = index;
+  if (lock) pinnedIndex.value = index;
+  placeTooltip(clientX, clientY);
 }
 
-/** 移动端手指沿图表滑动时同样可以逐点查看。 */
+function onChartMove(evt: MouseEvent): void {
+  // 锁定状态下不跟随鼠标覆盖，方便截图或仔细读数。
+  if (pinnedIndex.value === null) updateActive(evt.clientX, evt.clientY);
+}
+
+/** 点击/轻触锁定某次提交，再次点击同一点解除锁定。 */
+function onChartClick(evt: MouseEvent): void {
+  const svg = chartSvg.value;
+  if (!svg || chartCommits.value.length === 0) return;
+  const rect = svg.getBoundingClientRect();
+  if (rect.width === 0) return;
+  const { left, right, width } = chartLayout.value;
+  const x = ((evt.clientX - rect.left) / rect.width) * width;
+  if (x < left || x > right) return;
+  const index = Math.min(
+    chartCommits.value.length - 1,
+    Math.max(
+      0,
+      Math.round(
+        ((x - left) / (right - left)) * (chartCommits.value.length - 1),
+      ),
+    ),
+  );
+  if (pinnedIndex.value === index) {
+    pinnedIndex.value = null;
+    hideTooltip();
+    return;
+  }
+  updateActive(evt.clientX, evt.clientY, true);
+}
+
+/** 移动端手指沿图表滑动时同样可以逐点查看；抬手后保持显示而非立刻隐藏。 */
 function onChartTouch(evt: TouchEvent): void {
   const touch = evt.touches[0];
   if (touch) updateActive(touch.clientX, touch.clientY);
+}
+
+function onChartLeave(): void {
+  if (pinnedIndex.value !== null) {
+    activeIndex.value = pinnedIndex.value;
+    return;
+  }
+  hideTooltip();
+}
+
+/** 键盘左右键切换提交，Esc 解除锁定。 */
+function onChartKey(evt: KeyboardEvent): void {
+  const n = chartCommits.value.length;
+  if (n === 0) return;
+  if (evt.key === "Escape") {
+    pinnedIndex.value = null;
+    hideTooltip();
+    return;
+  }
+  if (evt.key !== "ArrowLeft" && evt.key !== "ArrowRight") return;
+  evt.preventDefault();
+  const base = activeIndex.value ?? (evt.key === "ArrowRight" ? -1 : 0);
+  const next = Math.min(
+    n - 1,
+    Math.max(0, base + (evt.key === "ArrowRight" ? 1 : -1)),
+  );
+  pinnedIndex.value = next;
+  activeIndex.value = next;
+  const svg = chartSvg.value;
+  if (!svg) return;
+  const rect = svg.getBoundingClientRect();
+  const scale = rect.width / chartLayout.value.width;
+  placeTooltip(
+    rect.left + chartX(next) * scale,
+    rect.top + chartLayout.value.top * scale,
+  );
 }
 
 function hideTooltip(): void {
@@ -406,18 +541,6 @@ function hideTooltip(): void {
 
 <template>
   <div class="benchmark-page">
-    <div class="benchmark-header">
-      <h1>{{ t("性能基准", "Performance Benchmark") }}</h1>
-      <p>
-        {{
-          t(
-            "VM 执行性能随提交历史的变化趋势，最近 100 次提交。",
-            "VM execution performance trend across recent commits, last 100 commits.",
-          )
-        }}
-      </p>
-    </div>
-
     <div class="benchmark-content">
       <!-- 场景多选：勾选后即时叠加绘制 -->
       <div class="scenario-panel">
@@ -445,6 +568,7 @@ function hideTooltip(): void {
             type="button"
             class="scenario-chip"
             :class="{ active: selectedScenarios.includes(name) }"
+            :aria-pressed="selectedScenarios.includes(name)"
             :style="{ '--bv-chip-color': seriesColor(name) }"
             @click="toggleScenario(name)"
             @mouseenter="focusedScenario = name"
@@ -467,7 +591,10 @@ function hideTooltip(): void {
           </h3>
           <div class="chart-controls">
             <span class="chart-hint">{{
-              t("移动鼠标查看明细", "Hover chart to inspect")
+              t(
+                "悬停或点击查看明细，方向键可切换提交",
+                "Hover or click to inspect; arrow keys switch commits",
+              )
             }}</span>
             <label class="log-toggle">
               <input v-model="logScale" type="checkbox" />
@@ -486,6 +613,7 @@ function hideTooltip(): void {
                 class="metric-tab"
                 :class="{ active: metric === opt.key }"
                 :aria-selected="metric === opt.key"
+                aria-controls="benchmark-chart"
                 @click="metric = opt.key"
               >
                 {{ opt.label }}
@@ -494,139 +622,184 @@ function hideTooltip(): void {
           </div>
         </div>
 
-        <svg
-          ref="chartSvg"
-          class="trend-chart"
-          :viewBox="`0 0 ${CHART.width} ${CHART.height}`"
-          preserveAspectRatio="xMidYMid meet"
-          @mousemove="onChartMove"
-          @mouseleave="hideTooltip"
-          @touchstart.passive="onChartTouch"
-          @touchmove.passive="onChartTouch"
-          @touchend="hideTooltip"
-        >
-          <!-- Y 轴刻度线与标签 -->
-          <g v-for="(y, n) in yTickValues" :key="n">
-            <line
-              class="chart-grid"
-              :x1="CHART.left"
-              :y1="chartY(y)"
-              :x2="CHART.right"
-              :y2="chartY(y)"
-            />
-            <text
-              class="chart-axis-label"
-              :x="CHART.left - 8"
-              :y="chartY(y) + 3"
-              text-anchor="end"
-            >
-              {{ formatTick(y) }}
-            </text>
-          </g>
-
-          <g v-if="chartSeries.length > 0">
-            <!-- 口径切换分界线：两侧测量方式不同，折线在此断开 -->
-            <g v-for="i in protocolBoundaries" :key="'proto-' + i">
-              <line
-                class="chart-protocol-line"
-                :x1="chartX(i)"
-                :y1="CHART.top"
-                :x2="chartX(i)"
-                :y2="CHART.bottom"
-              />
-              <text
-                class="chart-protocol-label"
-                :x="chartX(i) + 4"
-                :y="CHART.top + 10"
+        <div v-if="trendSummary" class="chart-summary">
+          <span>{{ trendSummary.range }}</span>
+          <span v-if="trendSummary.latest !== undefined">
+            {{ t("最新", "Latest") }}
+            <strong>{{ formatMetric(trendSummary.latest) }}</strong>
+            <template v-if="trendSummary.change !== undefined">
+              · {{ t("较同口径起点", "vs protocol start") }}
+              <strong
+                :class="{
+                  'summary-better': trendSummary.change < 0,
+                  'summary-worse': trendSummary.change > 0,
+                }"
+                >{{ trendSummary.change > 0 ? "+" : ""
+                }}{{ trendSummary.change.toFixed(1) }}%</strong
               >
-                {{ t("口径切换", "Protocol change") }}
-              </text>
-            </g>
+            </template>
+          </span>
+        </div>
 
-            <!-- 各场景折线 -->
-            <path
-              v-for="series in chartSeries"
-              :key="series.name"
-              class="chart-line"
-              :class="{
-                focused: focusedScenario === series.name,
-                dimmed: focusedScenario && focusedScenario !== series.name,
-              }"
-              :d="series.path"
-              :stroke="series.color"
-            />
-
-            <!-- 吸附准星与当前提交下各场景的数据点 -->
-            <g v-if="activeIndex !== null">
-              <line
-                class="chart-crosshair"
-                :x1="activeX"
-                :y1="CHART.top"
-                :x2="activeX"
-                :y2="CHART.bottom"
-              />
-              <circle
-                v-for="v in activeValues"
-                :key="'dot-' + v.name"
-                class="chart-active-dot"
-                :class="{ focused: focusedScenario === v.name }"
-                :cx="activeX"
-                :cy="chartY(v.value)"
-                :r="focusedScenario === v.name ? 5.5 : 3.5"
-                :fill="v.color"
-              />
-            </g>
-
-            <!-- X 轴提交标签（自适应显示所有提交） -->
-            <text
-              v-for="label in chartXLabels"
-              :key="label.index"
-              class="chart-axis-label"
-              :x="chartX(label.index)"
-              :y="246"
-              :text-anchor="label.anchor"
-            >
-              {{ label.commit }}
-            </text>
-            <!-- 当前吸附点的提交标签，带底色避免与采样标签重叠 -->
-            <g v-if="activeIndex !== null && chartCommits[activeIndex]">
-              <rect
-                class="chart-active-pill"
-                :x="activePillX"
-                y="234"
-                width="64"
-                height="16"
-                rx="4"
-              />
-              <text
-                class="chart-active-label"
-                :x="activePillX + 32"
-                y="245"
-                text-anchor="middle"
-              >
-                {{ shortCommit(chartCommits[activeIndex]!.commit) }}
-              </text>
-            </g>
-          </g>
-          <text
-            v-else
-            class="chart-empty"
-            :x="CHART.width / 2"
-            :y="CHART.height / 2"
-            text-anchor="middle"
+        <div ref="chartWrap" class="chart-wrap">
+          <svg
+            id="benchmark-chart"
+            ref="chartSvg"
+            class="trend-chart"
+            :viewBox="`0 0 ${chartLayout.width} ${chartLayout.height}`"
+            preserveAspectRatio="xMidYMid meet"
+            tabindex="0"
+            role="img"
+            :aria-label="
+              t(
+                '性能基准趋势图，使用左右方向键切换提交，Esc 清除选中',
+                'Performance benchmark trend chart; use Left/Right arrows to switch commits, Esc to clear selection',
+              )
+            "
+            @mousemove="onChartMove"
+            @mouseleave="onChartLeave"
+            @click="onChartClick"
+            @keydown="onChartKey"
+            @touchstart.passive="onChartTouch"
+            @touchmove.passive="onChartTouch"
           >
-            {{
-              scenarioNames.length === 0
-                ? t("暂无数据", "No data yet")
-                : t("请选择至少一个场景", "Select at least one scenario")
-            }}
-          </text>
-        </svg>
+            <!-- Y 轴刻度线与标签 -->
+            <g v-for="(y, n) in yTickValues" :key="n">
+              <line
+                class="chart-grid"
+                :x1="chartLayout.left"
+                :y1="chartY(y)"
+                :x2="chartLayout.right"
+                :y2="chartY(y)"
+              />
+              <text
+                class="chart-axis-label"
+                :x="chartLayout.left - 8"
+                :y="chartY(y) + 3"
+                text-anchor="end"
+              >
+                {{ formatTick(y) }}
+              </text>
+            </g>
+
+            <g v-if="chartSeries.length > 0">
+              <!-- 口径切换分界线：两侧测量方式不同，折线在此断开 -->
+              <g v-for="i in protocolBoundaries" :key="'proto-' + i">
+                <line
+                  class="chart-protocol-line"
+                  :x1="chartX(i)"
+                  :y1="chartLayout.top"
+                  :x2="chartX(i)"
+                  :y2="chartLayout.bottom"
+                />
+                <text
+                  class="chart-protocol-label"
+                  :x="chartX(i) + 4"
+                  :y="chartLayout.top + 10"
+                >
+                  {{ t("口径切换", "Protocol change") }}
+                </text>
+              </g>
+
+              <!-- 各场景折线 -->
+              <path
+                v-for="series in chartSeries"
+                :key="series.name"
+                class="chart-line"
+                :class="{
+                  focused: focusedScenario === series.name,
+                  dimmed: focusedScenario && focusedScenario !== series.name,
+                  dense: selectedScenarios.length > 10 && !focusedScenario,
+                }"
+                :d="series.path"
+                :stroke="series.color"
+              />
+
+              <!-- 吸附准星与当前提交下各场景的数据点 -->
+              <g v-if="activeIndex !== null">
+                <line
+                  class="chart-crosshair"
+                  :x1="activeX"
+                  :y1="chartLayout.top"
+                  :x2="activeX"
+                  :y2="chartLayout.bottom"
+                />
+                <circle
+                  v-for="v in activeValues"
+                  :key="'dot-' + v.name"
+                  class="chart-active-dot"
+                  :class="{ focused: focusedScenario === v.name }"
+                  :cx="activeX"
+                  :cy="chartY(v.value)"
+                  :r="focusedScenario === v.name ? 5.5 : 3.5"
+                  :fill="v.color"
+                />
+              </g>
+
+              <!-- X 轴提交标签：按可用宽度均匀采样，点击可跳转对应提交 -->
+              <a
+                v-for="label in chartXLabels"
+                :key="label.index"
+                :href="commitUrl(chartCommits[label.index]!.commit)"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="`${chartCommits[label.index]!.commit} · ${formatDate(chartCommits[label.index]!.date)} · ${chartCommits[label.index]!.message}`"
+              >
+                <text
+                  class="chart-axis-label chart-axis-link"
+                  :x="chartX(label.index)"
+                  :y="chartLayout.labelY"
+                  :text-anchor="label.anchor"
+                >
+                  {{ label.commit }}
+                </text>
+              </a>
+              <!-- 当前吸附点的提交标签，带底色避免与采样标签重叠 -->
+              <g v-if="activeIndex !== null && chartCommits[activeIndex]">
+                <rect
+                  class="chart-active-pill"
+                  :x="activePillX"
+                  :y="chartLayout.pillY"
+                  width="64"
+                  height="16"
+                  rx="4"
+                />
+                <text
+                  class="chart-active-label"
+                  :x="activePillX + 32"
+                  :y="chartLayout.pillY + 11"
+                  text-anchor="middle"
+                >
+                  {{ shortCommit(chartCommits[activeIndex]!.commit) }}
+                </text>
+              </g>
+            </g>
+            <text
+              v-else
+              class="chart-empty"
+              :x="chartLayout.width / 2"
+              :y="chartLayout.height / 2"
+              text-anchor="middle"
+            >
+              {{
+                scenarioNames.length === 0
+                  ? t("暂无数据", "No data yet")
+                  : t("请选择至少一个场景", "Select at least one scenario")
+              }}
+            </text>
+          </svg>
+        </div>
 
         <div class="chart-footer">
           <span v-if="latestEntry">
             {{ t("最新提交", "Latest") }}
-            <code>{{ shortCommit(latestEntry.commit) }}</code>
+            <a
+              :href="commitUrl(latestEntry.commit)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="commit-link"
+              >{{ shortCommit(latestEntry.commit) }}</a
+            >
             · {{ formatDate(latestEntry.date) }} · {{ latestEntry.message }}
           </span>
           <span>{{
@@ -651,6 +824,14 @@ function hideTooltip(): void {
         <div class="tooltip-date">
           {{ formatDate(chartCommits[activeIndex]!.date) }} ·
           {{ chartCommits[activeIndex]!.message }}
+        </div>
+        <div v-if="pinnedIndex !== null" class="tooltip-pin">
+          {{
+            t(
+              "已锁定：再次点击或按 Esc 取消",
+              "Pinned: click again or press Esc to unlock",
+            )
+          }}
         </div>
         <div
           v-for="v in tooltipValues.slice(0, 8)"
@@ -684,7 +865,7 @@ function hideTooltip(): void {
 
 <style scoped>
 .benchmark-page {
-  /* 明暗主题下均保持可辨的 10 色序列色板 */
+  /* 16 色序列色板：全选 38 个场景时仍能尽量区分相邻折线 */
   --bv-series-1: #4f46e5;
   --bv-series-2: #0284c7;
   --bv-series-3: #059669;
@@ -695,6 +876,13 @@ function hideTooltip(): void {
   --bv-series-8: #db2777;
   --bv-series-9: #65a30d;
   --bv-series-10: #ea580c;
+  --bv-series-11: #0d9488;
+  --bv-series-12: #e11d48;
+  --bv-series-13: #2563eb;
+  --bv-series-14: #9333ea;
+  --bv-series-15: #ca8a04;
+  --bv-series-16: #15803d;
+  --bv-warning: #b45309;
   padding: 2rem 1rem;
   max-width: 1000px;
   margin: 0 auto;
@@ -711,20 +899,13 @@ html.dark .benchmark-page {
   --bv-series-8: #f472b6;
   --bv-series-9: #a3e635;
   --bv-series-10: #fb923c;
-}
-
-.benchmark-header {
-  margin-bottom: 1.5rem;
-}
-
-.benchmark-header h1 {
-  font-size: 1.75rem;
-  margin: 0 0 0.5rem;
-}
-
-.benchmark-header p {
-  color: var(--vp-c-text-2);
-  margin: 0;
+  --bv-series-11: #2dd4bf;
+  --bv-series-12: #fb7185;
+  --bv-series-13: #60a5fa;
+  --bv-series-14: #c084fc;
+  --bv-series-15: #facc15;
+  --bv-series-16: #4ade80;
+  --bv-warning: #fbbf24;
 }
 
 .benchmark-content {
@@ -835,6 +1016,28 @@ html.dark .benchmark-page {
 
 .chart-container {
   padding: 1.25rem 1.5rem 0.75rem;
+}
+
+.chart-wrap {
+  width: 100%;
+}
+
+.chart-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin: 0 0 0.6rem;
+  font-size: 0.8rem;
+  color: var(--vp-c-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-better {
+  color: var(--vp-c-green-1, #059669);
+}
+
+.summary-worse {
+  color: var(--vp-c-red-1, #dc2626);
 }
 
 .chart-header {
@@ -952,6 +1155,22 @@ html.dark .benchmark-page {
   opacity: 0.14;
 }
 
+.chart-line.dense {
+  opacity: 0.55;
+}
+
+.chart-axis-link {
+  cursor: pointer;
+}
+
+.chart-axis-link:hover {
+  text-decoration: underline;
+}
+
+.commit-link {
+  font-family: var(--vp-code-font-family);
+}
+
 .chart-crosshair {
   stroke: var(--vp-c-brand-1);
   stroke-width: 1;
@@ -960,16 +1179,15 @@ html.dark .benchmark-page {
 }
 
 .chart-protocol-line {
-  stroke: var(--vp-c-warning-1, #d97706);
+  stroke: var(--bv-warning);
   stroke-width: 1;
   stroke-dasharray: 3 3;
-  opacity: 0.55;
+  opacity: 0.65;
 }
 
 .chart-protocol-label {
-  fill: var(--vp-c-warning-1, #d97706);
-  font-size: 9px;
-  opacity: 0.8;
+  fill: var(--bv-warning);
+  font-size: 10px;
 }
 
 .chart-active-dot {
@@ -1084,7 +1302,13 @@ html.dark .benchmark-page {
   font-style: normal;
   font-weight: 400;
   font-size: 0.68rem;
-  color: var(--vp-c-warning-1, #d97706);
+  color: var(--bv-warning);
+}
+
+.tooltip-pin {
+  margin-bottom: 0.5rem;
+  font-size: 0.68rem;
+  color: var(--vp-c-text-3);
 }
 
 .benchmark-tooltip .tooltip-more {
