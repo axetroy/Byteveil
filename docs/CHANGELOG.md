@@ -1,5 +1,57 @@
 # @byteveil/docs
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [fadba82]
+- Updated dependencies [ecebf38]
+- Updated dependencies [0d2af7b]
+- Updated dependencies [2e6eedb]
+- Updated dependencies [9c1fda0]
+- Updated dependencies [b1fde55]
+- Updated dependencies [f1e2e81]
+- Updated dependencies [2c620ef]
+- Updated dependencies [b010378]
+- Updated dependencies [b60e871]
+- Updated dependencies [55a465d]
+- Updated dependencies [7aa4ed7]
+- Updated dependencies [8697f44]
+- Updated dependencies [f4ebc52]
+- Updated dependencies [60e127b]
+- Updated dependencies [aa3beac]
+- Updated dependencies [982b1d8]
+- Updated dependencies [d887a0b]
+- Updated dependencies [5a727a4]
+- Updated dependencies [ca70c62]
+- Updated dependencies [c885cfd]
+- Updated dependencies [86f34b4]
+- Updated dependencies [82fb18b]
+- Updated dependencies [b72741f]
+- Updated dependencies [26e930f]
+- Updated dependencies [19b43e9]
+- Updated dependencies [d9842d7]
+- Updated dependencies [0ea5105]
+- Updated dependencies [4309516]
+- Updated dependencies [5f5998b]
+- Updated dependencies [eb2b09d]
+- Updated dependencies [93bb8dd]
+- Updated dependencies [a38f5ac]
+- Updated dependencies [8cb9066]
+- Updated dependencies [887144f]
+- Updated dependencies [6107827]
+- Updated dependencies [3417368]
+- Updated dependencies [5227058]
+- Updated dependencies [3d6d9a4]
+- Updated dependencies [cee81a3]
+- Updated dependencies [b6f72cd]
+- Updated dependencies [0667565]
+- Updated dependencies [42deed6]
+- Updated dependencies [1002c3c]
+- Updated dependencies [3340b8b]
+- Updated dependencies [c29f9d7]
+  - byteveil@0.7.0
+
 ## 0.0.8
 
 ### Patch Changes
