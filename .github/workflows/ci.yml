@@ -6,9 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# main 上不取消进行中的运行，避免快速连续 push 导致基准历史缺记录；
+# PR 仍取消旧运行以节省 runner。main 的运行按并发组排队，不会并发推送 bench-data。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:

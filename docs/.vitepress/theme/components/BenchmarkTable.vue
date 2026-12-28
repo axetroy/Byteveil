@@ -7,12 +7,15 @@ interface BenchResult {
   nativeMs: number;
   slowdown: number;
   bytes: number;
+  outlier?: boolean;
 }
 
 interface BenchEntry {
   commit: string;
   date: string;
   message: string;
+  protocol?: string;
+  outlierCount?: number;
   results: Record<string, BenchResult>;
 }
 
@@ -28,6 +31,7 @@ interface ActiveValue {
   name: string;
   color: string;
   value: number;
+  outlier: boolean;
 }
 
 // 历史数据由 CI 从 benchmarks/history.json 复制到 docs/benchmarks/history.json；
@@ -45,7 +49,9 @@ function t(zh: string, en: string): string {
   return isZh.value ? zh : en;
 }
 
-const metric = ref<MetricKey>("vmMs");
+// 默认展示 slowdown（vm/native）：CI 共享 runner 的 CPU 速度会同时放大 VM 与
+// 原生耗时，用比值抵消机器波动，比绝对 vmMs 更能反映真实性能变化。
+const metric = ref<MetricKey>("slowdown");
 const logScale = ref(false);
 const metricOptions = computed(() => [
   { key: "vmMs" as const, label: t("VM 耗时", "VM Time"), unit: "ms" },
@@ -133,12 +139,34 @@ const chartCommits = computed(() =>
   ),
 );
 
+/** 异常标记只针对耗时类指标；输出体积不受 runner 抖动影响，不应因此断线。 */
+const isOutlierMetric = computed(
+  () => metric.value === "vmMs" || metric.value === "slowdown",
+);
+const isOutlier = (result: BenchResult | undefined): boolean =>
+  isOutlierMetric.value && result?.outlier === true;
+
+/** 当前选中场景中被排除的异常点数量，供图表脚注透明展示。 */
+const excludedOutliers = computed(() => {
+  let count = 0;
+  for (const entry of chartCommits.value) {
+    for (const name of selectedScenarios.value) {
+      if (isOutlier(entry.results[name])) count++;
+    }
+  }
+  return count;
+});
+
 const allValues = computed(() => {
   const values: number[] = [];
   for (const entry of chartCommits.value) {
     for (const name of selectedScenarios.value) {
-      const v = entry.results[name]?.[metric.value];
-      if (v !== undefined && Number.isFinite(v) && v > 0) values.push(v);
+      const r = entry.results[name];
+      const v = r?.[metric.value];
+      // 异常采样不参与折线与 Y 轴范围，避免单点尖峰压扁整张图。
+      if (v !== undefined && Number.isFinite(v) && v > 0 && !isOutlier(r)) {
+        values.push(v);
+      }
     }
   }
   return values;
@@ -194,19 +222,44 @@ const yTickValues = computed(() => {
   });
 });
 
+/** 口径切换处：不同测量口径的数据不可连成同一条趋势线。 */
+const protocolBoundaries = computed(() => {
+  const data = chartCommits.value;
+  const boundaries: number[] = [];
+  for (let i = 1; i < data.length; i++) {
+    const prev = data[i - 1]!.protocol ?? "legacy";
+    const cur = data[i]!.protocol ?? "legacy";
+    if (prev !== cur) boundaries.push(i);
+  }
+  return boundaries;
+});
+
 /** 按场景顺序生成折线，保持颜色与图例一一对应。 */
 const chartSeries = computed<ChartSeries[]>(() =>
   selectedScenarios.value.map((name) => {
     const segments: string[] = [];
     let started = false;
+    let prevProtocol: string | undefined;
     chartCommits.value.forEach((entry, i) => {
-      const value = entry.results[name]?.[metric.value];
-      if (value === undefined || !Number.isFinite(value)) return;
-      if (logScale.value && value <= 0) return;
+      const protocol = entry.protocol ?? "legacy";
+      const result = entry.results[name];
+      const value = result?.[metric.value];
+      if (
+        value === undefined ||
+        !Number.isFinite(value) ||
+        (logScale.value && value <= 0) ||
+        isOutlier(result)
+      ) {
+        started = false;
+        prevProtocol = protocol;
+        return;
+      }
+      if (protocol !== prevProtocol) started = false;
       segments.push(
         `${started ? "L" : "M"}${chartX(i).toFixed(1)},${chartY(value).toFixed(1)}`,
       );
       started = true;
+      prevProtocol = protocol;
     });
     return { name, color: seriesColor(name), path: segments.join(" ") };
   }),
@@ -251,6 +304,7 @@ const activeValues = computed<ActiveValue[]>(() => {
       name,
       color: seriesColor(name),
       value: entry.results[name]?.[metric.value] ?? NaN,
+      outlier: isOutlier(entry.results[name]),
     }))
     .filter((v) => Number.isFinite(v.value))
     .sort((a, b) => b.value - a.value);
@@ -471,6 +525,24 @@ function hideTooltip(): void {
           </g>
 
           <g v-if="chartSeries.length > 0">
+            <!-- 口径切换分界线：两侧测量方式不同，折线在此断开 -->
+            <g v-for="i in protocolBoundaries" :key="'proto-' + i">
+              <line
+                class="chart-protocol-line"
+                :x1="chartX(i)"
+                :y1="CHART.top"
+                :x2="chartX(i)"
+                :y2="CHART.bottom"
+              />
+              <text
+                class="chart-protocol-label"
+                :x="chartX(i) + 4"
+                :y="CHART.top + 10"
+              >
+                {{ t("口径切换", "Protocol change") }}
+              </text>
+            </g>
+
             <!-- 各场景折线 -->
             <path
               v-for="series in chartSeries"
@@ -557,6 +629,12 @@ function hideTooltip(): void {
             <code>{{ shortCommit(latestEntry.commit) }}</code>
             · {{ formatDate(latestEntry.date) }} · {{ latestEntry.message }}
           </span>
+          <span>{{
+            t(
+              `已排除 ${excludedOutliers} 个异常采样（悬停仍可见原值）；口径切换处不连线`,
+              `${excludedOutliers} outlier(s) omitted from lines (hover for raw values); lines break at protocol changes`,
+            )
+          }}</span>
           <span>{{ history.length }} {{ t("条记录", "records") }}</span>
         </div>
       </div>
@@ -584,7 +662,12 @@ function hideTooltip(): void {
             <span class="row-dot" :style="{ background: v.color }" />
             {{ v.name }}
           </span>
-          <span class="tooltip-value">{{ formatMetric(v.value) }}</span>
+          <span class="tooltip-value">
+            {{ formatMetric(v.value) }}
+            <em v-if="v.outlier" class="tooltip-outlier">{{
+              t("异常", "outlier")
+            }}</em>
+          </span>
         </div>
         <div v-if="tooltipValues.length > 8" class="tooltip-more">
           {{
@@ -876,6 +959,19 @@ html.dark .benchmark-page {
   opacity: 0.7;
 }
 
+.chart-protocol-line {
+  stroke: var(--vp-c-warning-1, #d97706);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.55;
+}
+
+.chart-protocol-label {
+  fill: var(--vp-c-warning-1, #d97706);
+  font-size: 9px;
+  opacity: 0.8;
+}
+
 .chart-active-dot {
   stroke: var(--vp-c-bg-alt);
   stroke-width: 1.5;
@@ -903,7 +999,7 @@ html.dark .benchmark-page {
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.5rem 1rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--vp-c-border);
   font-size: 0.78rem;
@@ -981,6 +1077,14 @@ html.dark .benchmark-page {
   font-variant-numeric: tabular-nums;
   color: var(--vp-c-text-1);
   white-space: nowrap;
+}
+
+.tooltip-outlier {
+  margin-left: 0.3rem;
+  font-style: normal;
+  font-weight: 400;
+  font-size: 0.68rem;
+  color: var(--vp-c-warning-1, #d97706);
 }
 
 .benchmark-tooltip .tooltip-more {

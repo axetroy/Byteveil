@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { compile, obfuscate } from "../packages/core/dist/index.js";
 import { createExecutor } from "../packages/core/dist/advanced.js";
+import { BENCH_PROTOCOL_VERSION } from "../scripts/bench-protocol.mjs";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const RESULT_PREFIX = "__BENCH_RESULT__";
@@ -866,6 +867,7 @@ async function main() {
   if (saveBaseline) {
     const baseline = {
       generatedAt: new Date().toISOString(),
+      protocol: BENCH_PROTOCOL_VERSION,
       compileIters: COMPILE_ITERS,
       runIters: RUN_ITERS,
       // 统一收敛精度，避免基线文件出现长尾小数。

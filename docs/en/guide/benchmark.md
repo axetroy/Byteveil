@@ -15,10 +15,15 @@ Select any scenarios to overlay them, with Featured / All / Clear shortcuts. Hov
 
 ## Metrics
 
-- **VM Time**: Total time (ms) for the VM to execute 5000 iterations, lower is better.
+- **Slowdown** (default): VM / Native slowdown multiplier, closer to 1 is better. Shared CI runners affect both VM and native timings equally; the ratio cancels machine variance and better reflects real performance trends.
+- **VM Time**: Time (ms) for the VM to execute a nominal 5000 iterations, lower is better. Absolute values are sensitive to runner speed.
 - **Native Time**: Native JS execution time for the same logic (ms), as reference baseline.
-- **Slowdown**: VM / Native slowdown multiplier, closer to 1 is better.
 - **Output Size**: Virtualized product output size (bytes).
+
+## Data reliability
+
+- Each CI record carries a measurement protocol (`protocol`). Lines break with a "Protocol change" marker wherever the protocol changes, never connecting incomparable measurements.
+- Single-point spikes several times higher than both neighboring measurements are flagged as `outlier` and excluded from lines and Y-axis bounds; raw values remain visible on hover. Sustained regressions are not hidden.
 
 ## Data Updates
 

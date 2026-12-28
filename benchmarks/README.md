@@ -85,3 +85,10 @@ VM 计时**复用同一个执行器**（`createExecutor`）。此前用 `execute
 同样需要用 `--save-baseline` 重新生成。
 
 基线文件 `benchmarks/baseline.json` 应在每次性能相关变更后由维护者手动更新并通过 PR 提交。
+
+### 历史曲线口径
+
+基线文件带 `protocol` 字段（定义在 `scripts/bench-protocol.mjs`），标识预热、采样、
+进程隔离等测量逻辑的版本；改动测量逻辑时须递增该版本。`scripts/bench-history.mjs`
+把口径写入 `history.json`，并标记「孤立尖峰」为 `outlier`；文档趋势图默认展示可抵消
+runner 波动的 `slowdown`，异常点不连线、口径切换处断线。
