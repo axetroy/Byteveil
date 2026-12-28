@@ -5,18 +5,10 @@
 
 import { BytecodeReader } from "../../bytecode/reader.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
-import {
-  PLAN_BINOP_BASE,
-  PLAN_BINOP_CONST_BASE,
-  PLAN_BINOP_LOCALS_BASE,
-  PLAN_LOCAL_BINOP_CONST_BASE,
-  PLAN_PUSH_CONST,
-  PLAN_PUSH_LOCAL,
-  PLAN_STORE_LOCAL,
-  decodeBitwisePlan,
-} from "../../bytecode/bitwise-plan.js";
+import { decodeBitwisePlan } from "../../bytecode/bitwise-plan.js";
 import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
+import { compileBitwisePlan } from "./bitwise-plan-runner.js";
 import type { Cell } from "../frame.js";
 import {
   throwConstAssignError,
@@ -1494,296 +1486,26 @@ OP_HANDLERS[370] = (ctx) => {
  *
  * 计划把连续的读槽 / 常量 / 位运算 / 写槽编排成微操作序列，运行时只做一次
  * opcode 分发后在同一处理器内跑完整段计算，省去逐指令经 step 分发与栈顶
- * 边界检查。计划字符串首次使用时解码并缓存在 Runtime 上。
- *
- * 语义逐项对齐被替代的指令：读槽的 TDZ 检查、写槽的 const / 命名函数表达式 /
- * TDZ 检查顺序一致；算术运算直接使用 JS 原生位运算符，BigInt / 对象 valueOf
- * 与混算抛错保持原样；平坦帧（裸值数组环境）走无保护分支。
+ * 边界检查。计划字符串首次使用时编译成专用直线 JS 函数并缓存在 Runtime 上；
+ * 求值顺序、TDZ / const / fnNameBinding 检查与逐条展开完全等价。
  */
 OP_HANDLERS[334] = (ctx) => {
-  const frame = ctx.frame;
   const rt = ctx.rt;
-  const constants = ctx.module.constants;
   const planIndex = ctx.reader.readOperand();
-  let plan = rt.bitwisePlans[planIndex];
-  if (plan === undefined) {
-    plan = decodeBitwisePlan(constants[planIndex] as string);
-    rt.bitwisePlans[planIndex] = plan;
+  let runner = rt.bitwisePlans[planIndex];
+  if (runner === undefined) {
+    const plan = decodeBitwisePlan(ctx.module.constants[planIndex] as string);
+    runner = compileBitwisePlan(plan);
+    rt.bitwisePlans[planIndex] = runner;
   }
+  const frame = ctx.frame;
   const env = frame.environment;
-  const isCellEnv = env.constructor === EnvironmentRecord;
-  const values = env as unknown as Value[];
-  const st = frame.stack;
-  let sp = frame.sp;
-  for (let pc = 0; pc < plan.length; pc += 3) {
-    const op = plan[pc]!;
-    const a = plan[pc + 1]!;
-    const b = plan[pc + 2]!;
-    switch (op) {
-      case PLAN_BINOP_BASE: {
-        const right = st[--sp]!;
-        st[sp - 1] = (st[sp - 1] as any) & (right as any);
-        break;
-      }
-      case PLAN_BINOP_BASE + 1: {
-        const right = st[--sp]!;
-        st[sp - 1] = (st[sp - 1] as any) | (right as any);
-        break;
-      }
-      case PLAN_BINOP_BASE + 2: {
-        const right = st[--sp]!;
-        st[sp - 1] = (st[sp - 1] as any) ^ (right as any);
-        break;
-      }
-      case PLAN_BINOP_BASE + 3: {
-        const right = st[--sp]!;
-        st[sp - 1] = (st[sp - 1] as any) << (right as any);
-        break;
-      }
-      case PLAN_BINOP_BASE + 4: {
-        const right = st[--sp]!;
-        st[sp - 1] = (st[sp - 1] as any) >> (right as any);
-        break;
-      }
-      case PLAN_BINOP_BASE + 5: {
-        const right = st[--sp]!;
-        st[sp - 1] = (st[sp - 1] as any) >>> (right as any);
-        break;
-      }
-      case PLAN_BINOP_CONST_BASE: {
-        st[sp - 1] = (st[sp - 1] as any) & (constants[a] as any);
-        break;
-      }
-      case PLAN_BINOP_CONST_BASE + 1: {
-        st[sp - 1] = (st[sp - 1] as any) | (constants[a] as any);
-        break;
-      }
-      case PLAN_BINOP_CONST_BASE + 2: {
-        st[sp - 1] = (st[sp - 1] as any) ^ (constants[a] as any);
-        break;
-      }
-      case PLAN_BINOP_CONST_BASE + 3: {
-        st[sp - 1] = (st[sp - 1] as any) << (constants[a] as any);
-        break;
-      }
-      case PLAN_BINOP_CONST_BASE + 4: {
-        st[sp - 1] = (st[sp - 1] as any) >> (constants[a] as any);
-        break;
-      }
-      case PLAN_BINOP_CONST_BASE + 5: {
-        st[sp - 1] = (st[sp - 1] as any) >>> (constants[a] as any);
-        break;
-      }
-      case PLAN_PUSH_LOCAL: {
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          st[sp++] = cell.value;
-        } else {
-          st[sp++] = values[a];
-        }
-        break;
-      }
-      case PLAN_PUSH_CONST: {
-        st[sp++] = constants[a];
-        break;
-      }
-      case PLAN_STORE_LOCAL: {
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (cell.constant === true) throwConstAssignError();
-          if (cell.fnNameBinding === true) {
-            // 命名函数表达式名称绑定：严格模式抛错，非严格静默丢弃右值。
-            sp--;
-            if (frame.strict) throwConstAssignError();
-            break;
-          }
-          if (cell.tdz === true && !cell.initialized) throwTdzError();
-          cell.value = st[sp - 1]!;
-          cell.initialized = true;
-          sp--;
-        } else {
-          values[a] = st[--sp]!;
-        }
-        break;
-      }
-      case PLAN_BINOP_LOCALS_BASE: {
-        let left: Value;
-        let right: Value;
-        if (isCellEnv) {
-          const ca = env[a]!;
-          if (!ca.initialized) throwTdzError();
-          const cb = env[b]!;
-          if (!cb.initialized) throwTdzError();
-          left = ca.value;
-          right = cb.value;
-        } else {
-          left = values[a];
-          right = values[b];
-        }
-        st[sp++] = (left as any) & (right as any);
-        break;
-      }
-      case PLAN_BINOP_LOCALS_BASE + 1: {
-        let left: Value;
-        let right: Value;
-        if (isCellEnv) {
-          const ca = env[a]!;
-          if (!ca.initialized) throwTdzError();
-          const cb = env[b]!;
-          if (!cb.initialized) throwTdzError();
-          left = ca.value;
-          right = cb.value;
-        } else {
-          left = values[a];
-          right = values[b];
-        }
-        st[sp++] = (left as any) | (right as any);
-        break;
-      }
-      case PLAN_BINOP_LOCALS_BASE + 2: {
-        let left: Value;
-        let right: Value;
-        if (isCellEnv) {
-          const ca = env[a]!;
-          if (!ca.initialized) throwTdzError();
-          const cb = env[b]!;
-          if (!cb.initialized) throwTdzError();
-          left = ca.value;
-          right = cb.value;
-        } else {
-          left = values[a];
-          right = values[b];
-        }
-        st[sp++] = (left as any) ^ (right as any);
-        break;
-      }
-      case PLAN_BINOP_LOCALS_BASE + 3: {
-        let left: Value;
-        let right: Value;
-        if (isCellEnv) {
-          const ca = env[a]!;
-          if (!ca.initialized) throwTdzError();
-          const cb = env[b]!;
-          if (!cb.initialized) throwTdzError();
-          left = ca.value;
-          right = cb.value;
-        } else {
-          left = values[a];
-          right = values[b];
-        }
-        st[sp++] = (left as any) << (right as any);
-        break;
-      }
-      case PLAN_BINOP_LOCALS_BASE + 4: {
-        let left: Value;
-        let right: Value;
-        if (isCellEnv) {
-          const ca = env[a]!;
-          if (!ca.initialized) throwTdzError();
-          const cb = env[b]!;
-          if (!cb.initialized) throwTdzError();
-          left = ca.value;
-          right = cb.value;
-        } else {
-          left = values[a];
-          right = values[b];
-        }
-        st[sp++] = (left as any) >> (right as any);
-        break;
-      }
-      case PLAN_BINOP_LOCALS_BASE + 5: {
-        let left: Value;
-        let right: Value;
-        if (isCellEnv) {
-          const ca = env[a]!;
-          if (!ca.initialized) throwTdzError();
-          const cb = env[b]!;
-          if (!cb.initialized) throwTdzError();
-          left = ca.value;
-          right = cb.value;
-        } else {
-          left = values[a];
-          right = values[b];
-        }
-        st[sp++] = (left as any) >>> (right as any);
-        break;
-      }
-      case PLAN_LOCAL_BINOP_CONST_BASE: {
-        let left: Value;
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          left = cell.value;
-        } else {
-          left = values[a];
-        }
-        st[sp++] = (left as any) & (constants[b] as any);
-        break;
-      }
-      case PLAN_LOCAL_BINOP_CONST_BASE + 1: {
-        let left: Value;
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          left = cell.value;
-        } else {
-          left = values[a];
-        }
-        st[sp++] = (left as any) | (constants[b] as any);
-        break;
-      }
-      case PLAN_LOCAL_BINOP_CONST_BASE + 2: {
-        let left: Value;
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          left = cell.value;
-        } else {
-          left = values[a];
-        }
-        st[sp++] = (left as any) ^ (constants[b] as any);
-        break;
-      }
-      case PLAN_LOCAL_BINOP_CONST_BASE + 3: {
-        let left: Value;
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          left = cell.value;
-        } else {
-          left = values[a];
-        }
-        st[sp++] = (left as any) << (constants[b] as any);
-        break;
-      }
-      case PLAN_LOCAL_BINOP_CONST_BASE + 4: {
-        let left: Value;
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          left = cell.value;
-        } else {
-          left = values[a];
-        }
-        st[sp++] = (left as any) >> (constants[b] as any);
-        break;
-      }
-      case PLAN_LOCAL_BINOP_CONST_BASE + 5: {
-        let left: Value;
-        if (isCellEnv) {
-          const cell = env[a]!;
-          if (!cell.initialized) throwTdzError();
-          left = cell.value;
-        } else {
-          left = values[a];
-        }
-        st[sp++] = (left as any) >>> (constants[b] as any);
-        break;
-      }
-    }
-  }
-  frame.sp = sp;
+  runner(
+    frame,
+    ctx.module.constants,
+    env,
+    env.constructor === EnvironmentRecord,
+  );
 };
 
 // 平坦帧无保护自增/自减：只由 PLAIN_OPCODE_ALIAS 在编译期改写发射，
@@ -1794,6 +1516,15 @@ OP_HANDLERS[345] = (ctx) => {
   const slot = ctx.reader.readOperand();
   const value = toNumeric(slots[slot]!);
   slots[slot] = typeof value === "bigint" ? value + 1n : value + 1;
+};
+
+/** 平坦帧无保护累加：编译期已证明无 TDZ / const / NFE 写保护。 */
+OP_HANDLERS[403] = (ctx) => {
+  const r = ctx.reader;
+  const a = r.readOperand();
+  const b = r.readOperand();
+  const slots = ctx.frame.environment as unknown as Value[];
+  slots[a] = (slots[a] as any) + (slots[b] as any);
 };
 
 OP_HANDLERS[346] = (ctx) => {
@@ -7637,6 +7368,219 @@ function step(vm: ExecState): boolean {
             )
           ) {
             r.pos = jumpTo375;
+          }
+          break;
+        }
+        case 397:
+        case 398:
+        case 399:
+        case 400: {
+          // ACCUM_LOCAL_LOOP_STEP / ACCUM_MUL_LOCAL_LOOP_STEP：
+          // `[op][accTarget][first][index][bound][rel i8 / target]`。
+          // 等价于先执行 ADD_LOCAL_TO_ACC_AND_STORE（+）或
+          // ADD_ACCUMULATE_MUL_LOCAL（*），再执行 INC_CMP_LESS_THAN_LOCALS
+          // （<，first=index、second=bound）。检查顺序与展开逐项一致：
+          // 读槽 TDZ → 算术（可能触发用户 valueOf）→ accTarget 写保护检查 →
+          // 重读 index 槽自增 → 读 index / bound 比较并决定是否回跳。
+          const isMul397 = op === 399 || op === 400;
+          let a397: number, f397: number, i397: number, b397: number;
+          if (r.operandWidth === 2) {
+            const pa = r.pos;
+            r.pos = pa + 2;
+            a397 = r.bytes[pa]! | (r.bytes[pa + 1]! << 8);
+            const pf = r.pos;
+            r.pos = pf + 2;
+            f397 = r.bytes[pf]! | (r.bytes[pf + 1]! << 8);
+            const pi = r.pos;
+            r.pos = pi + 2;
+            i397 = r.bytes[pi]! | (r.bytes[pi + 1]! << 8);
+            const pb = r.pos;
+            r.pos = pb + 2;
+            b397 = r.bytes[pb]! | (r.bytes[pb + 1]! << 8);
+          } else {
+            a397 = r.readOperand();
+            f397 = r.readOperand();
+            i397 = r.readOperand();
+            b397 = r.readOperand();
+          }
+          let jumpTo397: number;
+          if (op === 397 || op === 399) {
+            const pj = r.pos;
+            r.pos = pj + 1;
+            jumpTo397 = r.pos + ((r.bytes[pj]! << 24) >> 24);
+          } else {
+            jumpTo397 = module.targetWidth === 2 ? r.readU16() : r.readU32();
+          }
+          const env397 = frame.environment;
+          if (env397.constructor !== EnvironmentRecord) {
+            const slots397 = env397 as unknown as Value[];
+            if (isMul397) {
+              slots397[a397] =
+                (slots397[a397] as any) +
+                (slots397[f397] as any) * (slots397[i397] as any);
+            } else {
+              slots397[a397] =
+                (slots397[a397] as any) + (slots397[f397] as any);
+            }
+            // 自增时重读索引槽：accTarget 可能与 index 重叠。
+            const numeric397 = toNumeric(slots397[i397]);
+            slots397[i397] =
+              typeof numeric397 === "bigint"
+                ? numeric397 + 1n
+                : (numeric397 as number) + 1;
+            if ((slots397[i397] as number) < (slots397[b397] as number)) {
+              r.pos = jumpTo397;
+            }
+            break;
+          }
+          const accCell397 = env397[a397]!;
+          const firstCell397 = env397[f397]!;
+          const oldIndexCell397 = env397[i397]!;
+          if (isMul397) {
+            if (
+              !accCell397.initialized ||
+              !firstCell397.initialized ||
+              !oldIndexCell397.initialized
+            ) {
+              throwTdzError();
+            }
+          } else if (!accCell397.initialized || !firstCell397.initialized) {
+            throwTdzError();
+          }
+          const next397 = isMul397
+            ? (accCell397.value as any) +
+              (firstCell397.value as any) * (oldIndexCell397.value as any)
+            : (accCell397.value as any) + (firstCell397.value as any);
+          if (accCell397.constant === true) {
+            throwConstAssignError();
+          }
+          if (accCell397.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+          } else {
+            if (accCell397.tdz === true && !accCell397.initialized) {
+              throwTdzError();
+            }
+            accCell397.value = next397;
+            accCell397.initialized = true;
+          }
+          // 与 INC_CMP_LESS_THAN_LOCALS 一致：自增阶段重新读取索引槽的 Cell。
+          const indexCell397 = env397[i397]!;
+          if (!indexCell397.initialized) {
+            throwTdzError();
+          }
+          const numericCell397 = toNumeric(indexCell397.value);
+          if (indexCell397.constant === true) {
+            throwConstAssignError();
+          }
+          if (indexCell397.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+          } else {
+            indexCell397.value =
+              typeof numericCell397 === "bigint"
+                ? numericCell397 + 1n
+                : numericCell397 + 1;
+          }
+          const leftCell397 = env397[i397]!;
+          const boundCell397 = env397[b397]!;
+          if (!leftCell397.initialized || !boundCell397.initialized) {
+            throwTdzError();
+          }
+          if ((leftCell397.value as number) < (boundCell397.value as number)) {
+            r.pos = jumpTo397;
+          }
+          break;
+        }
+        case 401:
+        case 402: {
+          // ACCUM_LOCAL_CONST_LOOP_STEP(_SHORT)：
+          // `[op][accTarget][first][index][constIndex][rel i8 / target]`。
+          // 等价于 ACCUM_LOCAL_TO_ACC_AND_STORE(+)、INCREMENT_LOCAL(+1) 与
+          // CMP_LESS_THAN_LOCAL_CONST_SHORT 三块依次展开，检查顺序逐项一致。
+          let a401: number, f401: number, i401: number, k401: number;
+          if (r.operandWidth === 2) {
+            const pa = r.pos;
+            r.pos = pa + 2;
+            a401 = r.bytes[pa]! | (r.bytes[pa + 1]! << 8);
+            const pf = r.pos;
+            r.pos = pf + 2;
+            f401 = r.bytes[pf]! | (r.bytes[pf + 1]! << 8);
+            const pi = r.pos;
+            r.pos = pi + 2;
+            i401 = r.bytes[pi]! | (r.bytes[pi + 1]! << 8);
+            const pk = r.pos;
+            r.pos = pk + 2;
+            k401 = r.bytes[pk]! | (r.bytes[pk + 1]! << 8);
+          } else {
+            a401 = r.readOperand();
+            f401 = r.readOperand();
+            i401 = r.readOperand();
+            k401 = r.readOperand();
+          }
+          let jumpTo401: number;
+          if (op === 401) {
+            const pj = r.pos;
+            r.pos = pj + 1;
+            jumpTo401 = r.pos + ((r.bytes[pj]! << 24) >> 24);
+          } else {
+            jumpTo401 = module.targetWidth === 2 ? r.readU16() : r.readU32();
+          }
+          const bound401 = constants[k401];
+          const env401 = frame.environment;
+          if (env401.constructor !== EnvironmentRecord) {
+            const slots401 = env401 as unknown as Value[];
+            slots401[a401] = (slots401[a401] as any) + (slots401[f401] as any);
+            const numeric401 = toNumeric(slots401[i401]);
+            slots401[i401] =
+              typeof numeric401 === "bigint"
+                ? numeric401 + 1n
+                : (numeric401 as number) + 1;
+            if ((slots401[i401] as number) < (bound401 as number)) {
+              r.pos = jumpTo401;
+            }
+            break;
+          }
+          const accCell401 = env401[a401]!;
+          const firstCell401 = env401[f401]!;
+          if (!accCell401.initialized || !firstCell401.initialized) {
+            throwTdzError();
+          }
+          const next401 =
+            (accCell401.value as any) + (firstCell401.value as any);
+          if (accCell401.constant === true) {
+            throwConstAssignError();
+          }
+          if (accCell401.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+          } else {
+            if (accCell401.tdz === true && !accCell401.initialized) {
+              throwTdzError();
+            }
+            accCell401.value = next401;
+            accCell401.initialized = true;
+          }
+          // 自增阶段重新读取索引槽的 Cell，与 INCREMENT_LOCAL 一致。
+          const indexCell401 = env401[i401]!;
+          if (!indexCell401.initialized) {
+            throwTdzError();
+          }
+          const numericCell401 = toNumeric(indexCell401.value);
+          if (indexCell401.constant === true) {
+            throwConstAssignError();
+          }
+          if (indexCell401.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+          } else {
+            indexCell401.value =
+              typeof numericCell401 === "bigint"
+                ? numericCell401 + 1n
+                : numericCell401 + 1;
+          }
+          const leftCell401 = env401[i401]!;
+          if (!leftCell401.initialized) {
+            throwTdzError();
+          }
+          if ((leftCell401.value as number) < (bound401 as number)) {
+            r.pos = jumpTo401;
           }
           break;
         }

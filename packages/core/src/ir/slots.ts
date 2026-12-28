@@ -76,6 +76,22 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target, instruction.index],
         uses: [instruction.target, instruction.base, instruction.index],
       };
+    case "accum-local-loop-step":
+      // target 累加、index 先读后自增，first / bound 只读。
+      return {
+        defs: [instruction.target, instruction.index],
+        uses: [
+          instruction.target,
+          instruction.first,
+          instruction.index,
+          instruction.bound,
+        ],
+      };
+    case "accum-local-const-loop-step":
+      return {
+        defs: [instruction.target, instruction.index],
+        uses: [instruction.target, instruction.first, instruction.index],
+      };
     case "for-in-step":
       // index 先读后自增写，key 命中时写入；obj / keys 只读。
       return {
@@ -412,6 +428,21 @@ function rewriteInstruction(
         ...instruction,
         target: remap(instruction.target),
         base: remap(instruction.base),
+        index: remap(instruction.index),
+      };
+    case "accum-local-loop-step":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        first: remap(instruction.first),
+        index: remap(instruction.index),
+        bound: remap(instruction.bound),
+      };
+    case "accum-local-const-loop-step":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        first: remap(instruction.first),
         index: remap(instruction.index),
       };
     case "accum-local-mul":

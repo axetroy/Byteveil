@@ -505,6 +505,38 @@ export type IRInstruction =
       readonly loop: BlockId;
     }
   /**
+   * 本地循环步超级指令：`target += first [或 first * index]; index += 1;
+   * if (index < bound) jump loop`。
+   *
+   * 由块末 `accum-local`（`+`）或 `accum-local-mul`（`*`）与回边
+   * `inc-cmp-local`（`<`，first === index）融合而来。运行时的读槽、算术、
+   * 写保护与自增检查顺序与展开形态逐项一致；`loop` 是比较为真时的循环体入口。
+   */
+  | {
+      readonly op: "accum-local-loop-step";
+      readonly operator: "+" | "*";
+      readonly target: BindingId;
+      readonly first: BindingId;
+      readonly index: BindingId;
+      readonly bound: BindingId;
+      readonly loop: BlockId;
+    }
+  /**
+   * 常量上界本地循环步：`target += first; index += 1;
+   * if (index < value) jump loop`。
+   *
+   * 由 `accum-local`、`inc-local` 与 `cmp-local-const`（`<`）三块固定形状
+   * 融合而来；运行时检查顺序与展开逐项一致，`loop` 是比较为真时的循环体入口。
+   */
+  | {
+      readonly op: "accum-local-const-loop-step";
+      readonly target: BindingId;
+      readonly first: BindingId;
+      readonly index: BindingId;
+      readonly value: Constant;
+      readonly loop: BlockId;
+    }
+  /**
    * 索引元素累加乘法：`target = target + first * second`，无栈效应。
    *
    * 由 `load-local2 target first; load-local second; binary *; binary +;

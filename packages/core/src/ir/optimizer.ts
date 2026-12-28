@@ -1400,6 +1400,182 @@ function fuseIndexLoopStep(blocks: BasicBlock[]): BasicBlock[] {
 }
 
 /**
+ * 本地循环步融合：`accum-local` / `accum-local-mul` + 回边 `inc-cmp-local` → 一条。
+ *
+ * `for (let i = 0; i < n; i++) s += i` 与 `s += i * j` 的内循环每轮原本要走
+ * 「累加 + 跳转 + 自增比较」两次分发，且自增与比较之间没有任何可观察点。
+ * 兼容两种 CFG 形状：循环体单指令 + 独立 latch 块（for/while），以及同块内
+ * `accum; inc-cmp-local` 加自回跳（do-while）。融合后 `loop` 指向循环体入口，
+ * 终结符跳向比较为假的出口，检查顺序与展开形态逐项相同。
+ */
+function fuseLocalLoopStep(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const predCounts = new Map<BlockId, number>();
+  for (const b of blocks) {
+    for (const next of blockSuccessors(b)) {
+      predCounts.set(next, (predCounts.get(next) ?? 0) + 1);
+    }
+  }
+  return blocks.map((block) => {
+    if (block.handler !== undefined || block.finallyHandler !== undefined) {
+      return block;
+    }
+    const term = block.terminator;
+    if (term.op !== "jump") return block;
+    const count = block.instructions.length;
+    const last = block.instructions[count - 1];
+    let accum: IRInstruction | undefined;
+    let cmp: Extract<IRInstruction, { op: "inc-cmp-local" }> | undefined;
+    let exitTarget: BlockId | undefined;
+    if (
+      count === 2 &&
+      last?.op === "inc-cmp-local" &&
+      last.target === block.id &&
+      term.target !== block.id
+    ) {
+      accum = block.instructions[0];
+      cmp = last;
+      exitTarget = term.target;
+    } else if (count === 1 && last !== undefined) {
+      const latch = byId.get(term.target);
+      if (
+        latch &&
+        latch.id !== block.id &&
+        latch.instructions.length === 1 &&
+        latch.handler === undefined &&
+        latch.finallyHandler === undefined &&
+        latch.terminator.op === "jump" &&
+        (predCounts.get(latch.id) ?? 0) === 1
+      ) {
+        const candidate = latch.instructions[0];
+        if (
+          candidate?.op === "inc-cmp-local" &&
+          candidate.operator === "<" &&
+          candidate.target === block.id
+        ) {
+          accum = last;
+          cmp = candidate;
+          exitTarget = latch.terminator.target;
+        }
+      }
+    }
+    if (!accum || !cmp || cmp.operator !== "<" || exitTarget === undefined) {
+      return block;
+    }
+    const index = cmp.first;
+    let operator: "+" | "*";
+    let target: BindingId;
+    let first: BindingId;
+    if (
+      accum.op === "accum-local" &&
+      accum.operator === "+" &&
+      (accum.first === index || accum.second === index)
+    ) {
+      operator = "+";
+      // accum-local 固定把结果写回 accum.first，故加法右操作数恒为 accum.second。
+      target = accum.first;
+      first = accum.second;
+    } else if (accum.op === "accum-local-mul" && accum.second === index) {
+      operator = "*";
+      target = accum.target;
+      first = accum.first;
+    } else {
+      return block;
+    }
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, count - (cmp === last ? 2 : 1)),
+        {
+          op: "accum-local-loop-step",
+          operator,
+          target,
+          first,
+          index,
+          bound: cmp.second,
+          loop: block.id,
+        },
+      ],
+      terminator: { op: "jump", target: exitTarget },
+    };
+  });
+}
+
+/**
+ * 常量上界循环步融合：三块固定形状 `accum-local` + `inc-local` +
+ * `cmp-local-const`（`<`）→ 一条 `accum-local-const-loop-step`。
+ *
+ * `for (let i = 0; i < 100; i++) s += expr` 的条件是常量而非槽位，上一条
+ * `fuseLocalLoopStep` 不匹配；这里把整个循环步压成一次分发。要求循环体 /
+ * 自增块 / 条件块各只有单条指令且无异常处理器，保证跳过它们的跳转不会漏掉
+ * 任何可观察点。比较为假时走 `cmp.target`（循环出口），为真跳回循环体。
+ */
+function fuseConstBoundLoopStep(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const predCounts = new Map<BlockId, number>();
+  for (const b of blocks) {
+    for (const next of blockSuccessors(b)) {
+      predCounts.set(next, (predCounts.get(next) ?? 0) + 1);
+    }
+  }
+  const single = (b: BasicBlock | undefined): b is BasicBlock =>
+    b !== undefined &&
+    b.instructions.length === 1 &&
+    b.handler === undefined &&
+    b.finallyHandler === undefined &&
+    b.terminator.op === "jump";
+  return blocks.map((block) => {
+    if (!single(block) || block.terminator.op !== "jump") return block;
+    const accum = block.instructions[0]!;
+    if (accum.op !== "accum-local" || accum.operator !== "+") return block;
+    const latch = byId.get(block.terminator.target);
+    if (
+      !single(latch) ||
+      latch.id === block.id ||
+      (predCounts.get(latch.id) ?? 0) !== 1 ||
+      latch.terminator.op !== "jump"
+    ) {
+      return block;
+    }
+    const inc = latch.instructions[0]!;
+    if (inc.op !== "inc-local" || inc.delta !== 1) return block;
+    const header = byId.get(latch.terminator.target);
+    if (
+      !single(header) ||
+      header.id === block.id ||
+      header.terminator.op !== "jump" ||
+      header.terminator.target !== block.id
+    ) {
+      return block;
+    }
+    const cmp = header.instructions[0]!;
+    if (
+      cmp.op !== "cmp-local-const" ||
+      cmp.operator !== "<" ||
+      cmp.first !== inc.binding
+    ) {
+      return block;
+    }
+    return {
+      ...block,
+      instructions: [
+        {
+          op: "accum-local-const-loop-step",
+          target: accum.first,
+          first: accum.second,
+          index: inc.binding,
+          value: cmp.value,
+          loop: block.id,
+        },
+      ],
+      terminator: { op: "jump", target: cmp.target },
+    };
+  });
+}
+
+/**
  * 回边融合（本地比较版）：`inc-local` + 紧接块内单条 `cmp-branch`。
  *
  * `for (let i = 0; i < n; i++)` 的循环上界是参数或局部变量，形状与属性版相同，
@@ -1571,7 +1747,11 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
  * 分析时漏掉任何一个都会把循环内改变的槽误判为不变量。
  */
 function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
-  if (instruction.op === "accum-index-loop-step") {
+  if (
+    instruction.op === "accum-index-loop-step" ||
+    instruction.op === "accum-local-loop-step" ||
+    instruction.op === "accum-local-const-loop-step"
+  ) {
     return [instruction.target, instruction.index];
   }
   if (instruction.op === "for-in-step") {
@@ -2123,7 +2303,9 @@ function remapInstructionTargets(
       const target = map.get(instruction.target);
       return target === undefined ? instruction : { ...instruction, target };
     }
-    case "accum-index-loop-step": {
+    case "accum-index-loop-step":
+    case "accum-local-loop-step":
+    case "accum-local-const-loop-step": {
       const loop = map.get(instruction.loop);
       return loop === undefined ? instruction : { ...instruction, loop };
     }
@@ -2517,6 +2699,8 @@ export function optimizeFunctionIR(
   blocks = fuseLoopBackEdge(blocks);
   blocks = fuseLoopBackEdgeLocal(blocks);
   blocks = fuseIndexLoopStep(blocks);
+  blocks = fuseLocalLoopStep(blocks);
+  blocks = fuseConstBoundLoopStep(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);

@@ -98,6 +98,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.binding;
     case "accum-local-index-local":
     case "accum-index-loop-step":
+    case "accum-local-loop-step":
+    case "accum-local-const-loop-step":
       return instruction.target;
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
@@ -366,7 +368,11 @@ function transferBlock(
         // store-local / init-binding / copy-local 已在上面的分支处理。
         if (target !== undefined) facts.delete(target);
         // 循环步超级指令同时改写累加目标和索引，索引也必须丢弃常量事实。
-        if (current.op === "accum-index-loop-step") {
+        if (
+          current.op === "accum-index-loop-step" ||
+          current.op === "accum-local-loop-step" ||
+          current.op === "accum-local-const-loop-step"
+        ) {
           facts.delete(current.index);
         }
         // for-in 步进除索引外还会写入命中键槽。
@@ -582,6 +588,25 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           for (const binding of [
             instruction.target,
             instruction.base,
+            instruction.index,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-local-loop-step":
+          for (const binding of [
+            instruction.target,
+            instruction.first,
+            instruction.index,
+            instruction.bound,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-local-const-loop-step":
+          for (const binding of [
+            instruction.target,
+            instruction.first,
             instruction.index,
           ]) {
             if (isTemp(binding)) reads.add(binding);

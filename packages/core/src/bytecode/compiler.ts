@@ -895,6 +895,32 @@ function emitInstruction(
         blockLabel(instruction.loop),
       );
       return;
+    case "accum-local-loop-step":
+      builder.accumLocalLoopStepShort(
+        instruction.operator === "*"
+          ? OP.ACCUM_MUL_LOCAL_LOOP_STEP_SHORT
+          : OP.ACCUM_LOCAL_LOOP_STEP_SHORT,
+        instruction.operator === "*"
+          ? OP.ACCUM_MUL_LOCAL_LOOP_STEP
+          : OP.ACCUM_LOCAL_LOOP_STEP,
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.index),
+        requireSlot(slotOf, instruction.bound),
+        blockLabel(instruction.loop),
+      );
+      return;
+    case "accum-local-const-loop-step":
+      builder.accumLocalConstLoopStepShort(
+        OP.ACCUM_LOCAL_CONST_LOOP_STEP_SHORT,
+        OP.ACCUM_LOCAL_CONST_LOOP_STEP,
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.index),
+        builder.addConstant(instruction.value),
+        blockLabel(instruction.loop),
+      );
+      return;
     case "accum-local-mul":
       builder.accumLocalMul(
         requireSlot(slotOf, instruction.target),

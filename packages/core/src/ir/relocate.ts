@@ -116,6 +116,15 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "accum-local-index-local":
     case "accum-index-loop-step":
       return [instruction.target, instruction.base, instruction.index];
+    case "accum-local-loop-step":
+      return [
+        instruction.target,
+        instruction.first,
+        instruction.index,
+        instruction.bound,
+      ];
+    case "accum-local-const-loop-step":
+      return [instruction.target, instruction.first, instruction.index];
     case "accum-local-mul":
       return [instruction.target, instruction.first, instruction.second];
     case "accum-local-mul-const":
@@ -325,6 +334,25 @@ export function remapInstruction(
         base: mapBinding(instruction.base),
         index: mapBinding(instruction.index),
         key: instruction.key,
+        loop: instruction.loop,
+      };
+    case "accum-local-loop-step":
+      return {
+        op: "accum-local-loop-step",
+        operator: instruction.operator,
+        target: mapBinding(instruction.target),
+        first: mapBinding(instruction.first),
+        index: mapBinding(instruction.index),
+        bound: mapBinding(instruction.bound),
+        loop: instruction.loop,
+      };
+    case "accum-local-const-loop-step":
+      return {
+        op: "accum-local-const-loop-step",
+        target: mapBinding(instruction.target),
+        first: mapBinding(instruction.first),
+        index: mapBinding(instruction.index),
+        value: instruction.value,
         loop: instruction.loop,
       };
     case "accum-local-mul":

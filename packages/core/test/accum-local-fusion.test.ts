@@ -36,7 +36,7 @@ function accumOps(source: string): string[] {
 }
 
 describe("算术赋值累加融合", () => {
-  it("循环里的 s += i 融合成 add 累加，且不再有 store-local 尾随", () => {
+  it("循环里的 s += i 进一步融合成循环步超级指令，且不再有 store-local 尾随", () => {
     const source = `function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }`;
     const { ir } = compile(source, {
       functionName: "f",
@@ -44,11 +44,16 @@ describe("算术赋值累加融合", () => {
     });
     const fused = ir.blocks.find(
       (b) =>
-        b.instructions[0]?.op === "accum-local" && b.terminator.op === "jump",
+        b.instructions.length === 1 &&
+        b.instructions[0]?.op === "accum-local-loop-step" &&
+        b.terminator.op === "jump",
     );
     expect(fused).toBeDefined();
-    expect(fused!.instructions).toHaveLength(1);
-    expect(accumOps(source)).toEqual(["+"]);
+    expect(fused!.instructions[0]).toMatchObject({
+      op: "accum-local-loop-step",
+      operator: "+",
+    });
+    expect(accumOps(source)).toEqual([]);
   });
 
   it("五种算术赋值各自带上原运算符", () => {

@@ -48,6 +48,7 @@ const PLAIN_OPCODE_ALIAS = new Map<number, number>([
   [OP.GET_PROPERTY_CONST_LOCAL, OP.PLAIN_GET_PROPERTY_CONST_LOCAL],
   [OP.GET_PROPERTY_LOCAL_CONST_STORE, OP.PLAIN_GET_PROPERTY_LOCAL_CONST_STORE],
   [OP.LOAD_CONST_TO_ACC_AND_STORE, OP.PLAIN_LOAD_CONST_TO_ACC_AND_STORE],
+  [OP.ADD_LOCAL_TO_ACC_AND_STORE, OP.PLAIN_ADD_LOCAL_TO_ACC_AND_STORE],
   [OP.INIT_LOCAL_BINDING, OP.PLAIN_INIT_LOCAL_BINDING],
   [OP.INCREMENT_LOCAL, OP.PLAIN_INCREMENT_LOCAL],
   [OP.DECREMENT_LOCAL, OP.PLAIN_DECREMENT_LOCAL],
@@ -178,6 +179,12 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT,
   OP.ACCUM_INDEX_LOOP_STEP_SHORT,
   OP.ACCUM_INDEX_LOOP_STEP,
+  OP.ACCUM_LOCAL_LOOP_STEP_SHORT,
+  OP.ACCUM_LOCAL_LOOP_STEP,
+  OP.ACCUM_MUL_LOCAL_LOOP_STEP_SHORT,
+  OP.ACCUM_MUL_LOCAL_LOOP_STEP,
+  OP.ACCUM_LOCAL_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_LOCAL_CONST_LOOP_STEP,
   OP.CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT,
   OP.CMP_LESS_THAN_LOCAL_INDEX_PROP,
   OP.CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT,
@@ -860,6 +867,72 @@ export class BytecodeBuilder {
     this.emitOperand(base);
     this.emitOperand(index);
     this.emitOperand(keyIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /**
+   * 本地循环步超级指令（短跳转）：
+   * `[op][accTarget][first][index][bound][rel i8]`。
+   *
+   * 语义：`accTarget += first [或 first * index]; index += 1;
+   * if (index < bound) jump label`。越界时由 build() 按 opcodePos 升格为长跳转。
+   */
+  accumLocalLoopStepShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    accTarget: number,
+    first: number,
+    index: number,
+    bound: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(accTarget);
+    this.emitOperand(first);
+    this.emitOperand(index);
+    this.emitOperand(bound);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /**
+   * 常量上界本地循环步（短跳转）：
+   * `[op][accTarget][first][index][constIndex][rel i8]`。
+   *
+   * 语义：`accTarget += first; index += 1;
+   * if (index < constants[constIndex]) jump label`。
+   */
+  accumLocalConstLoopStepShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    accTarget: number,
+    first: number,
+    index: number,
+    constIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(accTarget);
+    this.emitOperand(first);
+    this.emitOperand(index);
+    this.emitOperand(constIndex);
     const fn = this.fn();
     fn.fixups.push({
       pos: fn.code.length,

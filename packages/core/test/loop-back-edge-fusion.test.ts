@@ -25,11 +25,11 @@ function has(source: string, op: string, name = "f"): boolean {
 }
 
 describe("回边融合的形状", () => {
-  it("上界是槽位时融合成 inc-cmp-local", () => {
+  it("上界是槽位且块末是累加时融合成 accum-local-loop-step", () => {
     expect(
       has(
         "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
-        "inc-cmp-local",
+        "accum-local-loop-step",
       ),
     ).toBe(true);
   });
@@ -81,7 +81,7 @@ describe("回边融合的形状", () => {
       { functionName: "f", sourceType: "script" },
     );
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.INC_CMP_LESS_THAN_LOCALS_SHORT)).toBe(true);
+    expect(used.has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(true);
     expect(used.has(OP.JUMP_SHORT)).toBe(false);
     expect(used.has(OP.JUMP)).toBe(false);
   });

@@ -91,6 +91,8 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-const-local":
     case "accum-local-index-local":
     case "accum-index-loop-step":
+    case "accum-local-loop-step":
+    case "accum-local-const-loop-step":
     case "accum-local-mul":
     case "accum-local-mul-const":
     case "accum-up-local":
@@ -370,6 +372,27 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.index, `块 ${block.id}`);
         requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
       }
+      if (instruction.op === "accum-local-loop-step") {
+        for (const binding of [
+          instruction.target,
+          instruction.first,
+          instruction.index,
+          instruction.bound,
+        ]) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
+      if (instruction.op === "accum-local-const-loop-step") {
+        for (const binding of [
+          instruction.target,
+          instruction.first,
+          instruction.index,
+        ]) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
       if (instruction.op === "accum-local-mul-const") {
         assertBinding(instruction.target, `块 ${block.id}`);
         assertBinding(instruction.first, `块 ${block.id}`);
@@ -556,7 +579,11 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     ) {
       propagate(last.target, depth);
     }
-    if (last?.op === "accum-index-loop-step") {
+    if (
+      last?.op === "accum-index-loop-step" ||
+      last?.op === "accum-local-loop-step" ||
+      last?.op === "accum-local-const-loop-step"
+    ) {
       propagate(last.loop, depth);
     }
     switch (term.op) {
@@ -796,6 +823,27 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "accum-index-loop-step":
             // target 累加写、index 先读后自增写、base 只读。
             for (const binding of [ins.target, ins.base, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            current.add(ins.index);
+            break;
+          case "accum-local-loop-step":
+            // target 累加写、index 先读后自增写、first / bound 只读。
+            for (const binding of [
+              ins.target,
+              ins.first,
+              ins.index,
+              ins.bound,
+            ]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            current.add(ins.index);
+            break;
+          case "accum-local-const-loop-step":
+            // target 累加写、index 先读后自增写、first 只读。
+            for (const binding of [ins.target, ins.first, ins.index]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.target);

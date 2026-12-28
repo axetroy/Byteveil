@@ -1475,7 +1475,6 @@ class EnvironmentRecord extends BareArray<Cell> {
 > 后续：已按「元素合一」的思路落地，但**父指针不能做命名属性**，否则省下的
 > 那次分配正好被它吃掉。见 §11.2.13。
 
-
 #### 11.2.13 环境记录即槽位数组（已落地）：父指针必须放进元素里
 
 按 §11.2.12 的方案把「环境对象 + 内部 cells 数组」合成一个对象。最终形态是：
@@ -1530,6 +1529,36 @@ class EnvironmentRecord extends BareArray<Cell> {
 一次 −3%、一次 +3%），所以 ≤3% 的改动**不能**用单块结论定案，必须多块重复看
 方向。这条比 §11.2.9 的「同进程双实现不可信」更早犯：先做对交替，还不够，
 得跨块重复。
+
+#### 11.2.14 循环步超级指令与 BITWISE_CHAIN 计划编译（已落地）
+
+在已有 `ACCUM_INDEX_LOOP_STEP` 的思路上补齐本地循环的两块 / 三块融合，并
+把位运算链的「二次解释器」换成一次性编译的专用函数：
+
+1. **`ACCUM_LOCAL_LOOP_STEP` / `ACCUM_MUL_LOCAL_LOOP_STEP`（397–400）**：
+   把块末 `accum-local`（`+`）或 `accum-local-mul`（`*`）与回边
+   `inc-cmp-local`（`<`）合并；兼容「单指令循环体 + 单前驱 latch 块」和
+   「同块 `accum; inc-cmp-local` + 自回跳（do-while）」两种 CFG 形状。
+   检查顺序与展开逐项一致：读槽 TDZ → 算术（可能触发用户 `valueOf`）→
+   accTarget 写保护 → 重读索引槽自增 → 读索引和上界比较跳转。
+   独立进程、Node 26、min-of-3：`arithmetic-sum` 86.0 → 64.0 ms、
+   `nested-loop` 245.7 → 175.2 ms、`do-while-sum` 18.2 → 13.6 ms。
+2. **`BITWISE_CHAIN` 计划编译**：原先 `OP_HANDLERS[334]` 每轮在嵌套 switch 里
+   逐条解释约 20 个微操作并反复读写 `frame.stack`，占 `bitwise-ops` 自耗时的
+   43.3%。首次执行时把三元组微操作序列编译成一段直线 JS 函数（用少量局部
+   变量保存栈值、按 Cell / 平坦帧各生成一条分支，异常辅助函数以参数注入），
+   缓存到 `Runtime.bitwisePlans`。生成代码统一用空格拼接语句，避免 esbuild
+   把 `\n` 折叠成字面换行而破坏单行内嵌运行时门禁。
+   `bitwise-ops` 189.0 → 50.4 ms（**3.75×**，慢率 80× → 19×）。
+3. **`ACCUM_LOCAL_CONST_LOOP_STEP`（401–402）与
+   `PLAIN_ADD_LOCAL_TO_ACC_AND_STORE`（403）**：常量上界的
+   `accum-local` + `inc-local` + `cmp-local-const` 三块合成一条循环步指令；
+   平坦帧累加补上无保护别名。`nullish-coalescing` 14.9 → 7.1 ms。
+   `check-runtime-strings` 与 Test262 17006/17006 无回退。
+
+> 帧表示的结构性改造（合并 `BytecodeReader` / 减字段）未在本轮实施：§11.2.1、
+> §11.2.12 与 §11.2.13 的历史实测表明其收益上限约 2–3%，而改动面覆盖百余处
+> 读取器引用，风险与收益不成比例。
 
 ### 11.3 解释器骨架
 以下为简化示意，省略了函数帧、跳转、异常和输入验证：

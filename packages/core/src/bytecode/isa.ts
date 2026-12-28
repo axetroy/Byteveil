@@ -1210,6 +1210,36 @@ export const OP = {
   INC_CMP_LESS_THAN_LOCAL_INDEX_PROP: 394,
   INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT: 395,
   INC_CMP_LESS_EQUAL_LOCAL_INDEX_PROP: 396,
+  /**
+   * 本地循环步超级指令（短跳转）：`[op][accTarget][first][index][bound][rel i8]`。
+   *
+   * 由块末 `accum-local`（`+`）与回边 `inc-cmp-local`（`<`）融合而来：先执行
+   * `accTarget += first`，再 `index += 1`，最后若 `index < bound` 跳回循环体。
+   * 累加与自增的检查顺序与两条原指令逐项相同（读槽 TDZ → 算术可能触发
+   * valueOf → accTarget 写保护检查 → 重读 index 槽做自增 → 比较跳转）。
+   */
+  ACCUM_LOCAL_LOOP_STEP_SHORT: 397,
+  /** 本地循环步超级指令（绝对跳转）。 */
+  ACCUM_LOCAL_LOOP_STEP: 398,
+  /**
+   * 乘法累加本地循环步（短跳转）：`accTarget += first * index; index += 1;
+   * if (index < bound) jump loop`。对应 `s += i * j` 的内层循环。
+   */
+  ACCUM_MUL_LOCAL_LOOP_STEP_SHORT: 399,
+  /** 乘法累加本地循环步（绝对跳转）。 */
+  ACCUM_MUL_LOCAL_LOOP_STEP: 400,
+  /**
+   * 常量上界本地循环步（短跳转）：`[op][accTarget][first][index][constIndex][rel i8]`。
+   *
+   * 由三块固定形状（`accum-local` + `inc-local` + `cmp-local-const <`）
+   * 融合而来：`accTarget += first; index += 1; if (index < constants[k]) jump loop`。
+   * 检查顺序与展开逐项一致，越界时升格为绝对跳转形态。
+   */
+  ACCUM_LOCAL_CONST_LOOP_STEP_SHORT: 401,
+  /** 常量上界本地循环步（绝对跳转）。 */
+  ACCUM_LOCAL_CONST_LOOP_STEP: 402,
+  /** ADD_LOCAL_TO_ACC_AND_STORE 的平坦帧无保护变体。 */
+  PLAIN_ADD_LOCAL_TO_ACC_AND_STORE: 403,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

@@ -10,6 +10,7 @@ import { BytecodeFormatError } from "../../bytecode/reader.js";
 import { instructionSize } from "../../bytecode/opcodes.js";
 import { predecodeModule } from "../predecode.js";
 import { createBareArray } from "../bare-array.js";
+import type { BitwisePlanRunner } from "./bitwise-plan-runner.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import type {
   CreateRuntimeOptions,
@@ -258,12 +259,12 @@ export class Runtime {
   /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
   templateCache = new Map<number, Value>();
   /**
-   * 位运算链计划的解码缓存：常量索引 → 扁平微操作数组。
+   * 位运算链计划的编译缓存：常量索引 → 专用执行函数。
    *
-   * BITWISE_CHAIN 的操作数是计划字符串的常量索引；字符串首次执行时解码，
-   * 结果缓存在这里（按常量索引下标存取，热路径只需一次数组读取）。
+   * BITWISE_CHAIN 的操作数是计划字符串的常量索引；字符串首次执行时编译成
+   * 直线 JS 函数并缓存在这里（按常量索引下标存取，热路径只需一次数组读取）。
    */
-  bitwisePlans: (number[] | undefined)[] = [];
+  bitwisePlans: (BitwisePlanRunner | undefined)[] = [];
   /** 连续整数 switch 跳转表解码缓存：常量索引 → { min, targets }。 */
   switchTables: (
     { readonly min: number; readonly targets: readonly number[] } | undefined
