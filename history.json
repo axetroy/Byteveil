@@ -232,7 +232,9 @@
         "slowdown": 116.11,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "5d390f8",
@@ -467,7 +469,9 @@
         "slowdown": 86.49,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "0adbc0b",
@@ -702,7 +706,9 @@
         "slowdown": 89.9,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "26e930f",
@@ -937,7 +943,9 @@
         "slowdown": 170.42,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "d887a0b",
@@ -1172,7 +1180,9 @@
         "slowdown": 87.61,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "c701b4c",
@@ -1407,7 +1417,9 @@
         "slowdown": 76.49,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "50be361",
@@ -1642,7 +1654,9 @@
         "slowdown": 43.18,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "982b1d8",
@@ -1877,7 +1891,9 @@
         "slowdown": 104.82,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "42deed6",
@@ -2112,7 +2128,9 @@
         "slowdown": 87.29,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "f1e2e81",
@@ -2347,7 +2365,9 @@
         "slowdown": 81.15,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "5a727a4",
@@ -2582,7 +2602,9 @@
         "slowdown": 126.58,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "2c620ef",
@@ -2817,7 +2839,9 @@
         "slowdown": 97.17,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "b010378",
@@ -3052,7 +3076,9 @@
         "slowdown": 94.66,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "19b43e9",
@@ -3287,7 +3313,9 @@
         "slowdown": 86.34,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "c885cfd",
@@ -3522,7 +3550,9 @@
         "slowdown": 85.35,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "86f34b4",
@@ -3757,7 +3787,9 @@
         "slowdown": 162.03,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "014b9e5",
@@ -3992,7 +4024,9 @@
         "slowdown": 114.88,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "fbcdaef",
@@ -4227,7 +4261,9 @@
         "slowdown": 67.86,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "c7a79e2",
@@ -4462,7 +4498,9 @@
         "slowdown": 52.32,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "ca70c62",
@@ -4697,7 +4735,9 @@
         "slowdown": 50.81,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "8cb9066",
@@ -4932,7 +4972,9 @@
         "slowdown": 91.69,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "581b2d3",
@@ -5167,7 +5209,9 @@
         "slowdown": 89.07,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "aa3beac",
@@ -5402,7 +5446,9 @@
         "slowdown": 123.1,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "2e6eedb",
@@ -5637,7 +5683,9 @@
         "slowdown": 68.04,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "ecebf38",
@@ -5872,7 +5920,9 @@
         "slowdown": 70.88,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "f4ebc52",
@@ -6107,7 +6157,9 @@
         "slowdown": 84.55,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "fixed-5000-v0",
+    "outlierCount": 0
   },
   {
     "commit": "60e127b",
@@ -6130,7 +6182,8 @@
         "vmMs": 345.016,
         "nativeMs": 0.304,
         "slowdown": 1136.24,
-        "bytes": 257
+        "bytes": 257,
+        "outlier": true
       },
       "nested-loop": {
         "vmMs": 431.44,
@@ -6342,7 +6395,9 @@
         "slowdown": 50.15,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "adaptive-subprocess-v1",
+    "outlierCount": 1
   },
   {
     "commit": "fadba82",
@@ -6577,7 +6632,9 @@
         "slowdown": 51.91,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "adaptive-subprocess-v1",
+    "outlierCount": 0
   },
   {
     "commit": "b72741f",
@@ -6812,6 +6869,245 @@
         "slowdown": 52.15,
         "bytes": 289
       }
-    }
+    },
+    "protocol": "adaptive-subprocess-v1",
+    "outlierCount": 0
+  },
+  {
+    "commit": "6c39a9f",
+    "date": "2026-12-28T04:51:51.491Z",
+    "message": "fix(bench): 修复历史性能曲线的假回退与口径混用",
+    "protocol": "adaptive-subprocess-v1",
+    "results": {
+      "arithmetic-sum": {
+        "vmMs": 85.351,
+        "nativeMs": 1.609,
+        "slowdown": 53.05,
+        "bytes": 232
+      },
+      "object-property-access": {
+        "vmMs": 1.146,
+        "nativeMs": 0.032,
+        "slowdown": 35.61,
+        "bytes": 234
+      },
+      "array-sum": {
+        "vmMs": 9.769,
+        "nativeMs": 0.159,
+        "slowdown": 61.35,
+        "bytes": 249
+      },
+      "nested-loop": {
+        "vmMs": 241.332,
+        "nativeMs": 6.325,
+        "slowdown": 38.15,
+        "bytes": 267
+      },
+      "string-concat": {
+        "vmMs": 12.319,
+        "nativeMs": 1.356,
+        "slowdown": 9.09,
+        "bytes": 247
+      },
+      "recursive-fib": {
+        "vmMs": 517.644,
+        "nativeMs": 4.551,
+        "slowdown": 113.74,
+        "bytes": 418
+      },
+      "conditional-branch": {
+        "vmMs": 1.207,
+        "nativeMs": 0.027,
+        "slowdown": 45.06,
+        "bytes": 212
+      },
+      "logical-ops": {
+        "vmMs": 1.129,
+        "nativeMs": 0.041,
+        "slowdown": 27.7,
+        "bytes": 249
+      },
+      "closure-capture": {
+        "vmMs": 181.068,
+        "nativeMs": 1.849,
+        "slowdown": 97.94,
+        "bytes": 425
+      },
+      "exception-throw": {
+        "vmMs": 868.238,
+        "nativeMs": 416.494,
+        "slowdown": 2.08,
+        "bytes": 395
+      },
+      "deep-recursion": {
+        "vmMs": 86.713,
+        "nativeMs": 1.239,
+        "slowdown": 69.96,
+        "bytes": 444
+      },
+      "array-iteration": {
+        "vmMs": 19.886,
+        "nativeMs": 0.201,
+        "slowdown": 98.94,
+        "bytes": 407
+      },
+      "for-in-keys": {
+        "vmMs": 9.025,
+        "nativeMs": 0.058,
+        "slowdown": 155.28,
+        "bytes": 304
+      },
+      "for-of-destructure": {
+        "vmMs": 3.77,
+        "nativeMs": 0.047,
+        "slowdown": 80.82,
+        "bytes": 679
+      },
+      "generator-sum": {
+        "vmMs": 51.729,
+        "nativeMs": 6.743,
+        "slowdown": 7.67,
+        "bytes": 493
+      },
+      "custom-iterator": {
+        "vmMs": 149.075,
+        "nativeMs": 1.518,
+        "slowdown": 98.21,
+        "bytes": 598
+      },
+      "switch-dispatch": {
+        "vmMs": 48.781,
+        "nativeMs": 1.125,
+        "slowdown": 43.36,
+        "bytes": 335
+      },
+      "labeled-break": {
+        "vmMs": 17.816,
+        "nativeMs": 0.138,
+        "slowdown": 129.02,
+        "bytes": 355
+      },
+      "do-while-sum": {
+        "vmMs": 18.313,
+        "nativeMs": 0.319,
+        "slowdown": 57.33,
+        "bytes": 243
+      },
+      "try-finally": {
+        "vmMs": 22.221,
+        "nativeMs": 0.226,
+        "slowdown": 98.31,
+        "bytes": 298
+      },
+      "template-string": {
+        "vmMs": 25.054,
+        "nativeMs": 3.428,
+        "slowdown": 7.31,
+        "bytes": 307
+      },
+      "regex-match": {
+        "vmMs": 71.789,
+        "nativeMs": 6.652,
+        "slowdown": 10.79,
+        "bytes": 383
+      },
+      "optional-chain": {
+        "vmMs": 7.888,
+        "nativeMs": 0.073,
+        "slowdown": 107.97,
+        "bytes": 417
+      },
+      "class-basic": {
+        "vmMs": 325.882,
+        "nativeMs": 16.238,
+        "slowdown": 20.07,
+        "bytes": 639
+      },
+      "class-inherit": {
+        "vmMs": 634.06,
+        "nativeMs": 27.055,
+        "slowdown": 23.44,
+        "bytes": 849
+      },
+      "class-private": {
+        "vmMs": 110.407,
+        "nativeMs": 16.004,
+        "slowdown": 6.9,
+        "bytes": 593
+      },
+      "bitwise-ops": {
+        "vmMs": 191.287,
+        "nativeMs": 2.471,
+        "slowdown": 77.4,
+        "bytes": 295
+      },
+      "exponentiation": {
+        "vmMs": 6.583,
+        "nativeMs": 0.889,
+        "slowdown": 7.41,
+        "bytes": 275
+      },
+      "default-params": {
+        "vmMs": 1.711,
+        "nativeMs": 0.036,
+        "slowdown": 47.68,
+        "bytes": 294
+      },
+      "rest-params": {
+        "vmMs": 2.741,
+        "nativeMs": 0.576,
+        "slowdown": 4.76,
+        "bytes": 277
+      },
+      "destructuring-param": {
+        "vmMs": 2.817,
+        "nativeMs": 0.033,
+        "slowdown": 85.78,
+        "bytes": 464
+      },
+      "arrow-fn": {
+        "vmMs": 59.302,
+        "nativeMs": 1.277,
+        "slowdown": 46.42,
+        "bytes": 292
+      },
+      "bigint-ops": {
+        "vmMs": 19.783,
+        "nativeMs": 12.448,
+        "slowdown": 1.59,
+        "bytes": 342
+      },
+      "object-spread": {
+        "vmMs": 186.404,
+        "nativeMs": 15.588,
+        "slowdown": 11.96,
+        "bytes": 285
+      },
+      "array-spread": {
+        "vmMs": 275.985,
+        "nativeMs": 27.014,
+        "slowdown": 10.22,
+        "bytes": 304
+      },
+      "using-resource": {
+        "vmMs": 279.535,
+        "nativeMs": 652.777,
+        "slowdown": 0.43,
+        "bytes": 406
+      },
+      "arguments-obj": {
+        "vmMs": 3.468,
+        "nativeMs": 0.041,
+        "slowdown": 83.97,
+        "bytes": 272
+      },
+      "nullish-coalescing": {
+        "vmMs": 16.775,
+        "nativeMs": 0.316,
+        "slowdown": 53.16,
+        "bytes": 289
+      }
+    },
+    "outlierCount": 0
   }
 ]
