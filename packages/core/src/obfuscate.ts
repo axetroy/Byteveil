@@ -44,6 +44,52 @@ import { reserveName } from "./obfuscate/naming.js";
 import { rewriteModuleBody } from "./obfuscate/module-body.js";
 import { serialize } from "./bytecode/serializer.js";
 import { decode } from "./bytecode/decoder.js";
+
+/** 合法标识符才可直接拼进静态宿主词法访问器。 */
+const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+/** 保留字不能作为标识符引用拼进访问器（源码里的属性名等会被误收进 globalReferences）。 */
+const RESERVED_WORDS = new Set([
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "import",
+  "in",
+  "instanceof",
+  "new",
+  "null",
+  "return",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+  "let",
+  "static",
+  "await",
+]);
 import type { BytecodeModule } from "./bytecode/container.js";
 import {
   collectUsedOpcodes,
@@ -949,6 +995,57 @@ export function obfuscate(
       'importFn: typeof __bv_import_fn!=="undefined"?__bv_import_fn:undefined',
     );
   }
+
+  // 宿主全局词法桥接：产物在同一 realm 静态声明访问器，运行时只回调它。
+  // 这样宿主脚本顶层 let / const / class（不在全局对象上）无需 eval 即可读写，
+  // 严格 CSP（no-unsafe-eval）下语义与原生一致。
+  // 只桥接目标字节码真正当作全局名读取/写入的标识符（编译器 unresolved），
+  // 不用 hostScopes.globalReferences：后者也收属性名，会无谓放大产物体积。
+  const lexicalNames = [
+    ...new Set(builds.flatMap((build) => [...build.unresolved])),
+  ]
+    .filter(
+      (name) =>
+        IDENTIFIER_RE.test(name) &&
+        !RESERVED_WORDS.has(name) &&
+        // 括号内 `arguments` 会解析到访问器自身的 arguments，不能当宿主全局名。
+        name !== "arguments",
+    )
+    .sort();
+  let lexicalDecl = "";
+  if (lexicalNames.length > 0) {
+    const bridge = reserveName("__bv_lex", usedNames);
+    // 参数名也必须避开用户全局引用：否则访问器体里的同名标识符会解析到参数，
+    // 而不是宿主绑定（例如用户代码引用自由变量 `v` / `w` 时）。
+    const param = (base: string) => {
+      let name = base;
+      while (hostScopes.globalReferences.has(name)) name += "$";
+      return name;
+    };
+    const pn = param("__bv_n");
+    const pv = param("__bv_v");
+    const pw = param("__bv_w");
+    const cases = lexicalNames
+      .map(
+        (name) =>
+          `case ${JSON.stringify(name)}:return ${pw}?(${name}=${pv}):${name};`,
+      )
+      .join("");
+    lexicalDecl =
+      `function ${bridge}(${pn},${pv},${pw}){switch(${pn}){${cases}}` +
+      `throw new ReferenceError(${pn}+" is not defined");}\n`;
+    runtimeOptions.push(`hostLexicalBridge:${bridge}`);
+  }
+
+  // 非严格 arguments 工厂：必须声明在包装 IIFE 之外的脚本作用域，
+  // 才能拿到宿主原生 sloppy arguments exotic；module 恒严格，跳过并退回等价对象。
+  let sloppyFactoryDecl = "";
+  if (format !== "module") {
+    const factory = reserveName("__bv_sloppy_args", usedNames);
+    sloppyFactoryDecl = `function ${factory}(){return arguments;}\n`;
+    runtimeOptions.push(`sloppyArgumentsFactory:${factory}`);
+  }
+
   const runtimeOptionsName =
     runtimeOptions.length > 0 ? reserveName("__bv_opts", usedNames) : "";
   const runtimeOptionsLine = runtimeOptionsName
@@ -989,7 +1086,9 @@ export function obfuscate(
         )
         .join("");
   // 产物头部标记：下游据此识别「已处理过」与运行时段起点。
-  const runtimeSource = `${PRODUCT_MARKER}\n${inlinePrefix}${importLine}${globalsInit}${runtimeOptionsLine}${initLines}`;
+  // 词法访问器放在内嵌运行时之后：inlineRuntimeRange 依赖 PRODUCT_MARKER
+  // 紧邻运行时包装行，插入到它前面会破坏展示层的折叠定位。
+  const runtimeSource = `${PRODUCT_MARKER}\n${inlinePrefix}${lexicalDecl}${importLine}${globalsInit}${runtimeOptionsLine}${initLines}`;
   const patched = applyEdits(
     source,
     builds.map((b) => b.edit),
@@ -1000,7 +1099,12 @@ export function obfuscate(
     /\/\/[ \t]*@virtualize(?:-file)?[ \t]*(\r?\n|$)/g,
     "",
   );
-  const code = assembleOutput(runtimeSource, stripped, format);
+  const code = assembleOutput(
+    runtimeSource,
+    stripped,
+    format,
+    sloppyFactoryDecl,
+  );
 
   diagnostics.unshift(
     info("BYV100", `已虚拟化 ${builds.length} 个函数 (${format})`),

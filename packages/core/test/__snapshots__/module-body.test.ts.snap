@@ -1084,6 +1084,7 @@ export { a, b };
 
 exports[`模块体虚拟化 > 最终产物快照 1`] = `
 "/* byteveil:v1 */
+function __bv_lex(__bv_n,__bv_v,__bv_w){switch(__bv_n){case "VALUE":return __bv_w?(VALUE=__bv_v):VALUE;case "__bv_init":return __bv_w?(__bv_init=__bv_v):__bv_init;}throw new ReferenceError(__bv_n+" is not defined");}
 var __bv_globals = Object.create(globalThis);
 function __bv_bridge(g, key, read, write) {
   function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }
@@ -1095,7 +1096,7 @@ function __bv_bridge(g, key, read, write) {
 }
 __bv_bridge(__bv_globals, "VALUE", function () { return VALUE; }, null);
 __bv_bridge(__bv_globals, "__bv_init", function () { return __bv_init; }, function (__bv_value) { __bv_init = __bv_value; });
-var __bv_opts={globals:__bv_globals};
+var __bv_opts={globals:__bv_globals, hostLexicalBridge:__bv_lex};
 var __byteveil=createRuntime("QlZCQx8ABAAAAAAABgEEES5MTQYJC19eYHVbaGljfWVvCQlfXmB1W2xobnwJBVZATlZBCAoJBXRudmJoCAIBAQAAAwAhgh4AAAIBAAIAAwSCAQIBAAQCAgMFBIIBBQ==", __bv_opts);
 
 "use strict";

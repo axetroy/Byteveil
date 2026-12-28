@@ -17,7 +17,8 @@ const bytesOf = (text: string) => encoder.encode(text).length;
 
 /** 从产物里取出字节码载荷，并用 Buffer 独立解码，避免与被测实现互相印证。 */
 function bytecodePayload(code: string): number {
-  const matches = [...code.matchAll(/createRuntime\("([A-Za-z0-9+/=]+)"\)/g)];
+  // 第二个参数（运行时选项）可能使调用不以 `")"` 立即结束。
+  const matches = [...code.matchAll(/createRuntime\("([A-Za-z0-9+/=]+)"/g)];
   return matches.reduce(
     (sum, match) => sum + Buffer.from(match[1]!, "base64").length,
     0,

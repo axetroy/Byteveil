@@ -262,22 +262,99 @@ function toArrayIndex(prop: PropertyKey): number | undefined {
   return n;
 }
 
-/** 原生 arguments 对象工厂：借宿主函数创建真正的 arguments exotic 对象。 */
-type ArgumentsFactory = (...args: Value[]) => Value;
-const createSloppyArguments = new Function(
-  "return arguments;",
-) as ArgumentsFactory;
-const createStrictArguments = new Function(
-  '"use strict"; return arguments;',
-) as ArgumentsFactory;
+/**
+ * 严格模式 arguments exotic 工厂：静态函数，不依赖 new Function / eval，
+ * 因此在 CSP `script-src 'self'`（无 unsafe-eval）下同样可用。
+ */
+function createStrictArguments(..._args: Value[]): Value {
+  // 必须返回 arguments 本体以复用宿主 arguments exotic 对象，不能改成 rest 数组。
+  // eslint-disable-next-line prefer-rest-params
+  return arguments;
+}
 
 // 缓存在模块加载时，避免用户改写 Function.prototype.apply 影响内部构造。
 const reflectApply = Reflect.apply;
+const defineProperties = Object.defineProperties;
+const arrayIterator = Array.prototype[Symbol.iterator];
+
+const INDEX_DESC = {
+  writable: true,
+  enumerable: true,
+  configurable: true,
+};
+const LENGTH_DESC = {
+  writable: true,
+  enumerable: false,
+  configurable: true,
+};
+const ITERATOR_DESC = {
+  value: arrayIterator,
+  writable: true,
+  enumerable: false,
+  configurable: true,
+};
+const TO_STRING_TAG_DESC = {
+  value: "Arguments",
+  writable: false,
+  enumerable: false,
+  configurable: true,
+};
 
 /**
- * 创建符合规范的 arguments 对象。直接用宿主 arguments exotic 对象，
- * 不受 Object.prototype 数字 setter 干扰，strict 下 callee 仍是抛错访问器；
- * 映射形参随后通过 Proxy 转发到 VM 单元格。
+ * 构造与宿主非严格 arguments exotic 语义等价的普通对象。
+ * 逐项用 defineProperty 安装索引，避免 Object.prototype 上的数字 setter 被触发；
+ * callee 由调用方按需覆盖，属性顺序与宿主 arguments 一致（索引 → length → callee）。
+ */
+function createSloppyArgumentsObject(
+  args: Value[],
+): Record<PropertyKey, unknown> {
+  // 描述符容器必须是无原型对象：宿主可能在 Object.prototype 上装了同名 setter，
+  // 往普通对象写 descriptors[i] / descriptors.length 会被劫持而丢掉属性。
+  const descriptors: PropertyDescriptorMap = Object.create(null);
+  for (let i = 0; i < args.length; i++) {
+    descriptors[i] = { ...INDEX_DESC, value: args[i] };
+  }
+  descriptors.length = { ...LENGTH_DESC, value: args.length };
+  descriptors[Symbol.iterator] = ITERATOR_DESC;
+  descriptors[Symbol.toStringTag] = TO_STRING_TAG_DESC;
+  return defineProperties({}, descriptors) as Record<PropertyKey, unknown>;
+}
+
+/**
+ * 编译产物中静态声明的非严格 arguments 工厂（`function(){ return arguments; }`）。
+ *
+ * 该函数必须声明在产物的**非严格脚本作用域**，才能返回宿主原生 sloppy arguments
+ * exotic（快元素存储 + 可写 callee）。ES module 恒为严格代码，拿不到 sloppy
+ * arguments，此时探测失败并退回等价对象，语义不变。全程不执行动态代码。
+ */
+let sloppyArgumentsFactory: ((...args: Value[]) => Value) | undefined;
+
+/** 探测工厂是否真的返回非严格 arguments：严格 arguments 的 callee 是访问器。 */
+function isSloppyArgumentsFactory(
+  factory: (...args: Value[]) => Value,
+): boolean {
+  try {
+    const probe = factory(0);
+    const desc = Object.getOwnPropertyDescriptor(probe, "callee");
+    return desc !== undefined && "value" in desc;
+  } catch {
+    return false;
+  }
+}
+
+/** 注入产物静态生成的非严格 arguments 工厂；仅接受探测通过的实现。 */
+export function setSloppyArgumentsFactory(
+  factory: (...args: Value[]) => Value,
+): void {
+  sloppyArgumentsFactory = isSloppyArgumentsFactory(factory)
+    ? factory
+    : undefined;
+}
+
+/**
+ * 创建符合规范的 arguments 对象，完全不依赖动态代码执行。
+ * strict 分支复用宿主原生 arguments exotic（自带快元素存储与 callee 毒丸）；
+ * 非严格分支优先使用产物静态工厂，缺省时用 defineProperties 构造等价对象。
  */
 export function makeArgumentsObject(
   args: Value[],
@@ -288,13 +365,11 @@ export function makeArgumentsObject(
   const hasMapping =
     !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
 
-  // 直接用宿主真 arguments 对象：自带索引 / length / Symbol.iterator 与快元素存储。
-  // 旧实现对无映射非严格分支逐项 defineProperty 构造普通对象，单次约 1µs，
-  // 是 argumentsObj 场景的主要瓶颈；Reflect.apply 只按 array-like 读参数，
-  // 不依赖 Array.prototype.slice / 迭代器，用户改写原型也不会影响构造。
   const object: Value = strict
     ? (reflectApply(createStrictArguments, undefined, args) as Value)
-    : (reflectApply(createSloppyArguments, undefined, args) as Value);
+    : sloppyArgumentsFactory
+      ? (reflectApply(sloppyArgumentsFactory, undefined, args) as Value)
+      : createSloppyArgumentsObject(args);
   if (
     (strict || hasMapping) &&
     !Object.prototype.hasOwnProperty.call(object, Symbol.toStringTag)

@@ -238,7 +238,9 @@ describe("宿主绑定桥接", () => {
     const { code } = obfuscate(src, {});
 
     expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
-    expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
+    expect(code).toContain(
+      "var __bv_opts1={globals:__bv_globals1, hostLexicalBridge:__bv_lex};",
+    );
     expect(code).toContain("function __bv_bridge1(g, key, read, write)");
 
     const api = load<{
@@ -274,7 +276,9 @@ describe("宿主绑定桥接", () => {
       const { code } = obfuscate(src, {});
 
       expect(code).toContain("var __bv_globals1 = Object.create(globalThis);");
-      expect(code).toContain("var __bv_opts1={globals:__bv_globals1};");
+      expect(code).toContain(
+        "var __bv_opts1={globals:__bv_globals1, hostLexicalBridge:__bv_lex};",
+      );
       expect(code).toContain("function __bv_bridge1(g, key, read, write)");
 
       const api = load<{

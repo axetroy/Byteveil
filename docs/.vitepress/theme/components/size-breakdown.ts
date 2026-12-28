@@ -41,8 +41,12 @@ export function base64ByteLength(text: string): number {
   return (text.length / 4) * 3 - padding;
 }
 
-/** 字节码载荷：`createRuntime("<base64>")` / `__bv_createRuntime("<base64>")`。 */
-const BYTECODE_LITERAL = /createRuntime\("([A-Za-z0-9+/=]+)"\)/g;
+/**
+ * 字节码载荷：`createRuntime("<base64>")` / `__bv_createRuntime("<base64>")`。
+ * 第二个参数（运行时选项）可能使调用不以 `")"` 立即结束；载荷本身以引号闭合，
+ * 因此只需匹配到 base64 字符串即可。
+ */
+const BYTECODE_LITERAL = /createRuntime\("([A-Za-z0-9+/=]+)"/g;
 
 /** 把产物拆成若干段；体积为 0 的段不占一行（0% 的空条只会制造疑问）。 */
 export function computeSizeBreakdown(code: string): SizePart[] {

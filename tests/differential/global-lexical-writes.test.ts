@@ -2,9 +2,10 @@
  * 差分：编译代码对「宿主 realm 全局词法绑定」的读写。
  *
  * 宿主脚本（Test262 harness、页面里的原生 `<script>`）用顶层 `let` / `const`
- * 声明的绑定不在全局对象上，只存在于 realm 的全局词法环境。编译代码必须按
- * 规范读写这些绑定，而不是新建同名全局属性。这里用 node:vm 在主 realm 里
- * 声明绑定，然后对比原生执行与 VM 执行的返回值、异常与副作用。
+ * 声明的绑定不在全局对象上，只存在于 realm 的全局词法环境。编译产物会静态
+ * 生成访问器并通过 createRuntime 注入，运行时零 eval / new Function 也能读写
+ * 这些绑定；这里用 node:vm 在主 realm 里声明绑定并注入等价访问器，然后对比
+ * 原生执行与 VM 执行的返回值、异常与副作用。
  */
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -28,9 +29,30 @@ function compileGlobal(body: string) {
   return serialize(compileFunctionNode(fn, 0, false, true).module);
 }
 
-/** 在 VM 的全局对象上执行脚本体。 */
-function runVM(body: string, globals: object = {}): unknown {
-  return createRuntime(compileGlobal(body), { globals }).call(0, [], globals);
+/**
+ * 模拟编译产物静态生成的宿主词法访问器：
+ * `function(n,v,w){switch(n){case "x":return w?(x=v):x;...}}`。
+ * 产物里这是普通 JS 源码；测试侧用 vm 构造等价函数，避免手写逐名字样板。
+ */
+function makeHostLexicalBridge(names: string[]) {
+  const cases = names
+    .map((name) => `case ${JSON.stringify(name)}:return w?(${name}=v):${name};`)
+    .join("");
+  return vm.runInThisContext(
+    `(function(n,v,w){switch(n){${cases}}throw new ReferenceError(n+" is not defined");})`,
+  ) as (name: string, value: unknown, write: boolean) => unknown;
+}
+
+/** 在 VM 的全局对象上执行脚本体（选项等价于产物注入的静态桥接）。 */
+function runVM(
+  body: string,
+  globals: object = {},
+  lexicalNames: string[] = [],
+): unknown {
+  return createRuntime(compileGlobal(body), {
+    globals,
+    hostLexicalBridge: makeHostLexicalBridge(lexicalNames),
+  }).call(0, [], globals);
 }
 
 /** 原生执行同一段脚本体（与 VM 一样用 globalThis 作为 this）。 */
@@ -53,7 +75,7 @@ describe("差分：全局词法绑定的写入", () => {
     const body = `${name} = 2; return ${name};`;
 
     const globals: Record<string, unknown> = {};
-    expect(runVM(body, globals)).toBe(2);
+    expect(runVM(body, globals, [name])).toBe(2);
     expect(readHostLexical(name)).toBe(2);
     expect(Object.hasOwn(globals, name)).toBe(false);
 
@@ -67,7 +89,7 @@ describe("差分：全局词法绑定的写入", () => {
     vm.runInThisContext(`let ${name} = 1;`);
     const body = `"use strict";\n${name} = 5; return ${name};`;
 
-    expect(runVM(body)).toBe(5);
+    expect(runVM(body, {}, [name])).toBe(5);
     expect(readHostLexical(name)).toBe(5);
     expect(runNative(body)).toBe(5);
   });
@@ -78,7 +100,7 @@ describe("差分：全局词法绑定的写入", () => {
     const body = `"use strict";\n${name} = 4; return ${name};`;
 
     expect(() => runNative(body)).toThrow(TypeError);
-    expect(() => runVM(body)).toThrow(TypeError);
+    expect(() => runVM(body, {}, [name])).toThrow(TypeError);
     expect(readHostLexical(name)).toBe(3);
   });
 
@@ -86,7 +108,9 @@ describe("差分：全局词法绑定的写入", () => {
     const body = `"use strict";\n__bvNotDeclaredAnywhere = 1; return 1;`;
 
     expect(() => runNative(body)).toThrow(ReferenceError);
-    expect(() => runVM(body)).toThrow(ReferenceError);
+    expect(() => runVM(body, {}, ["__bvNotDeclaredAnywhere"])).toThrow(
+      ReferenceError,
+    );
   });
 
   it("delete 宿主 let 绑定返回 false，且绑定保留", () => {
@@ -95,7 +119,7 @@ describe("差分：全局词法绑定的写入", () => {
     const body = `return delete ${name};`;
 
     expect(runNative(body)).toBe(false);
-    expect(runVM(body)).toBe(false);
+    expect(runVM(body, {}, [name])).toBe(false);
     expect(readHostLexical(name)).toBe(1);
   });
 

@@ -93,11 +93,17 @@ function splitShebang(source: string): { shebang: string; body: string } {
   return { shebang: "", body: source };
 }
 
-/** 拼装最终输出。 */
+/**
+ * 拼装最终输出。
+ *
+ * `sloppyFactoryDecl` 只用于非 module 产物：必须放在最外层（包装 IIFE 之外）
+ * 才是非严格脚本作用域，才能拿到宿主原生 sloppy arguments 对象。
+ */
 export function assembleOutput(
   runtimeSource: string,
   patchedSource: string,
   format: OutputFormat,
+  sloppyFactoryDecl = "",
 ): string {
   const { shebang, body } = splitShebang(patchedSource);
   const prefix = shebang ? `${shebang}\n` : "";
@@ -106,5 +112,5 @@ export function assembleOutput(
     return `${prefix}${runtimeSource}\n${body}`;
   }
 
-  return `${prefix}(function () {\n${runtimeSource}\n${body}\n})();\n`;
+  return `${prefix}${sloppyFactoryDecl}(function () {\n${runtimeSource}\n${body}\n})();\n`;
 }

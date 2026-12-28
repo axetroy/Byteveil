@@ -2,6 +2,7 @@
 
 exports[`ESM 模块边界 > import 绑定通过 __bv_globals 传递给 VM 执行 1`] = `
 "/* byteveil:v1 */
+function __bv_lex(__bv_n,__bv_v,__bv_w){switch(__bv_n){case "helper":return __bv_w?(helper=__bv_v):helper;}throw new ReferenceError(__bv_n+" is not defined");}
 import { createRuntime } from "byteveil/runtime";
 var __bv_globals = Object.create(globalThis);
 function __bv_bridge(g, key, read, write) {
@@ -13,7 +14,7 @@ function __bv_bridge(g, key, read, write) {
   });
 }
 __bv_bridge(__bv_globals, "helper", function () { return helper; }, function (__bv_value) { helper = __bv_value; });
-var __bv_opts={globals:__bv_globals};
+var __bv_opts={globals:__bv_globals, hostLexicalBridge:__bv_lex};
 var __byteveil=createRuntime("QlZCQx8ABAAAAAAABREuTE29AgMJAWYJBmhkbnNhdwgCAQEBAQQADsAeAAAAAQQAAoEBAgM=", __bv_opts);
 
 
@@ -25,6 +26,7 @@ var __byteveil=createRuntime("QlZCQx8ABAAAAAAABREuTE29AgMJAWYJBmhkbnNhdwgCAQEBAQ
 
 exports[`ESM 模块边界 > obfuscate 注入导入全局初始化 1`] = `
 "/* byteveil:v1 */
+function __bv_lex(__bv_n,__bv_v,__bv_w){switch(__bv_n){case "helper":return __bv_w?(helper=__bv_v):helper;}throw new ReferenceError(__bv_n+" is not defined");}
 var __bv_globals = Object.create(globalThis);
 function __bv_bridge(g, key, read, write) {
   function fail(e) { if (e && e.name === "ReferenceError") return new ReferenceError('byteveil: host binding "' + key + '" is unreachable from the bridge; the output is probably outside the module scope that declares it. ' + e.message); return e; }
@@ -35,7 +37,7 @@ function __bv_bridge(g, key, read, write) {
   });
 }
 __bv_bridge(__bv_globals, "helper", function () { return helper; }, function (__bv_value) { helper = __bv_value; });
-var __bv_opts={globals:__bv_globals};
+var __bv_opts={globals:__bv_globals, hostLexicalBridge:__bv_lex};
 var __byteveil=createRuntime("QlZCQx8ABAAAAAAABBFMTb0CAgkBZgkGaGRuc2F3AQEBAQQAC8AeAAAAAQMAAYEC", __bv_opts);
 
 import { helper } from "./h.js";

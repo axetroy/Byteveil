@@ -243,6 +243,16 @@ export interface CreateRuntimeOptions {
    * 不传则保持完整运行时的现有行为。
    */
   supportedOpcodes?: Iterable<number>;
+  /**
+   * 静态生成的宿主全局词法桥接：编译产物在同 realm 静态声明访问器，
+   * 供运行时读写宿主脚本顶层 let / const / class，无需 eval / new Function。
+   */
+  hostLexicalBridge?: (name: string, value: unknown, write: boolean) => unknown;
+  /**
+   * 静态声明的非严格 arguments 工厂：在同 realm 的非严格作用域返回 arguments 本体。
+   * 缺省时退化为 defineProperties 构造的等价对象。
+   */
+  sloppyArgumentsFactory?: (...args: Value[]) => Value;
 }
 
 /** 供 Cell 复用的类型（环境单元）。 */

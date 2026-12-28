@@ -478,7 +478,7 @@ OP_HANDLERS[22] = (ctx) => {
     name144 in ctx.rt.globals ||
     (ctx.rt.nameToFunc !== undefined &&
       Object.hasOwn(ctx.rt.nameToFunc, name144)) ||
-    isHostLexical(name144);
+    isHostLexical(ctx.rt, name144);
   stPush(ctx.frame, found144);
 };
 
@@ -502,7 +502,7 @@ OP_HANDLERS[198] = (ctx) => {
     (!(name in globals) &&
       ((ctx.rt.nameToFunc !== undefined &&
         Object.hasOwn(ctx.rt.nameToFunc, name)) ||
-        isHostLexical(name)));
+        isHostLexical(ctx.rt, name)));
   if (isBinding) {
     stPush(ctx.frame, false);
     return;
@@ -542,8 +542,8 @@ OP_HANDLERS[23] = (ctx) => {
         "Cannot assign to read only property " + name145 + " of global object",
       );
     }
-  } else if (isHostLexical(name145)) {
-    writeHostLexical(name145, value145);
+  } else if (isHostLexical(ctx.rt, name145)) {
+    writeHostLexical(ctx.rt, name145, value145);
   } else if (
     !Reflect.set(globals145, name145, value145, receiver145) &&
     ctx.frame.strict
@@ -633,7 +633,7 @@ function declareGlobalVar(rt: Runtime, name: string): void {
       );
     }
     let seeded: Value = undefined;
-    const lx = readHostLexical(name);
+    const lx = readHostLexical(rt, name);
     if (lx !== LEXICAL_NOT_FOUND) seeded = lx as Value;
     Object.defineProperty(globals, name, {
       value: seeded,
@@ -702,7 +702,7 @@ OP_HANDLERS[18] = (ctx) => {
         ),
       );
     } else {
-      const lx18 = readHostLexical(String(tn));
+      const lx18 = readHostLexical(ctx.rt, String(tn));
       stPush(ctx.frame, lx18 === LEXICAL_NOT_FOUND ? "undefined" : typeof lx18);
     }
   }
@@ -1486,8 +1486,9 @@ OP_HANDLERS[370] = (ctx) => {
  *
  * 计划把连续的读槽 / 常量 / 位运算 / 写槽编排成微操作序列，运行时只做一次
  * opcode 分发后在同一处理器内跑完整段计算，省去逐指令经 step 分发与栈顶
- * 边界检查。计划字符串首次使用时编译成专用直线 JS 函数并缓存在 Runtime 上；
- * 求值顺序、TDZ / const / fnNameBinding 检查与逐条展开完全等价。
+ * 边界检查。计划字符串首次使用时解码为定长三元组并缓存在 Runtime 上，
+ * 之后由 CSP 安全的计划解释器执行；求值顺序、TDZ / const / fnNameBinding
+ * 检查与逐条展开完全等价。
  */
 OP_HANDLERS[334] = (ctx) => {
   const rt = ctx.rt;
@@ -1615,7 +1616,7 @@ function resolveEntryGlobalSlow(ctx: OpcodeContext, name: string): void {
     stPush(frame, Reflect.get(globals, name, receiver) as Value);
     return;
   }
-  const hostLex = readHostLexical(name);
+  const hostLex = readHostLexical(rt, name);
   if (hostLex === LEXICAL_NOT_FOUND) {
     throw new ReferenceError(name + " is not defined");
   }
@@ -1916,92 +1917,42 @@ OP_HANDLERS[362] = (ctx) => {
 };
 
 /**
- * 读取宿主 realm 的全局词法绑定。
+ * 宿主 realm 全局词法绑定（原生脚本顶层 let / const / class）的桥接。
  *
- * VM 编译的脚本看不到在同一 realm 里用原生脚本声明的顶层 `let` / `const`
- * （它们不在全局对象上）。运行时包本身在该 realm 内执行，因此间接 `eval`
- * 能读到这些绑定；名字不存在时返回哨兵值，交由调用方决定报错还是当作 undefined。
+ * 这些绑定不在全局对象上。编译产物会在同 realm 静态生成一个访问器
+ * （`switch (name) { case "x": return x; ... }`）并通过 createRuntime 选项注入，
+ * 运行时只调用这段静态代码，不使用 eval / new Function，因此严格 CSP 下仍可读写。
+ * 未注入桥接（直接 import createRuntime 的用法）时按普通全局属性语义降级。
  */
-/**
- * 代码生成被禁用（CSP 的 no-unsafe-eval）后不再尝试 eval。
- *
- * 运行时本身已依赖 `new Function`，这里只保证：即使 eval 不可用，全局读取 /
- * 写入也退化为普通属性语义，而不是每次操作都抛 EvalError。
- */
-let hostEvalDisabled = false;
-
-/** 已确认过存在的宿主全局词法名：避免每次写入都 eval 一次。 */
-const knownHostLexicals = new Set<string>();
-
-/** 判断错误是否为「宿主禁止动态代码」。跨 realm 时 instanceof 不可靠，带 name 判定。 */
-function isEvalDisabledError(err: unknown): boolean {
-  if (err instanceof EvalError) return true;
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { name?: unknown }).name === "EvalError"
-  );
-}
-
-function readHostLexical(name: string): unknown {
-  if (hostEvalDisabled) return LEXICAL_NOT_FOUND;
+function readHostLexical(rt: Runtime, name: string): unknown {
+  const bridge = rt.hostLexicalBridge;
+  if (bridge === undefined) return LEXICAL_NOT_FOUND;
   try {
-    return (0, eval)(name);
+    return bridge(name, undefined, false);
   } catch (err) {
+    // 名字在宿主词法环境不存在：交给调用方按未解析名 / 普通属性语义处理。
     if (err instanceof ReferenceError) return LEXICAL_NOT_FOUND;
-    if (isEvalDisabledError(err)) {
-      hostEvalDisabled = true;
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "ReferenceError"
+    ) {
       return LEXICAL_NOT_FOUND;
     }
     throw err;
   }
 }
 
-/** 宿主全局词法绑定是否存在。命中的名字会缓存，后续写入不再 eval。 */
-function isHostLexical(name: string): boolean {
-  if (knownHostLexicals.has(name)) return true;
-  if (readHostLexical(name) === LEXICAL_NOT_FOUND) return false;
-  knownHostLexicals.add(name);
-  return true;
+/** 宿主全局词法绑定是否存在（按一次读取探测，与规范 ResolveBinding 顺序一致）。 */
+function isHostLexical(rt: Runtime, name: string): boolean {
+  return readHostLexical(rt, name) !== LEXICAL_NOT_FOUND;
 }
 
-/**
- * 写入宿主 realm 的全局词法绑定（readHostLexical 的写入对应物）。
- *
- * 每个名字生成一个固定赋值函数：函数在全局作用域求值，内部对标识符的赋值
- * 会解析到宿主的顶层 let / const / class 绑定；对 const 赋值按规范抛 TypeError。
- * 按名字缓存，避免每次写入都重新构造或 eval。
- * 构造失败（如 CSP 禁止动态代码）时静默降级，保持原有行为。
- */
-const hostLexicalWriters = new Map<string, (value: unknown) => unknown>();
-
-/** 合法标识符才能直接拼进函数体；其它名字退回不缓存。 */
-const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-function writeHostLexical(name: string, value: unknown): void {
-  if (hostEvalDisabled) return;
-  let writer = hostLexicalWriters.get(name);
-  if (writer === undefined) {
-    if (!IDENTIFIER_RE.test(name)) return;
-    try {
-      writer = new Function("value", `return ${name} = value;`) as (
-        value: unknown,
-      ) => unknown;
-    } catch (err) {
-      if (isEvalDisabledError(err)) hostEvalDisabled = true;
-      return;
-    }
-    hostLexicalWriters.set(name, writer);
-  }
-  try {
-    writer(value);
-  } catch (err) {
-    if (isEvalDisabledError(err)) {
-      hostEvalDisabled = true;
-      return;
-    }
-    throw err;
-  }
+/** 写入宿主全局词法绑定：const 赋值 / TDZ 等异常由静态访问器原生抛出。 */
+function writeHostLexical(rt: Runtime, name: string, value: unknown): void {
+  const bridge = rt.hostLexicalBridge;
+  if (bridge === undefined) return;
+  bridge(name, value, true);
 }
 
 export function makeGeneratorObject(
@@ -6087,7 +6038,7 @@ function step(vm: ExecState): boolean {
                 receiver5,
               );
             } else {
-              const lx5 = readHostLexical(gname5);
+              const lx5 = readHostLexical(vm.rt, gname5);
               if (lx5 === LEXICAL_NOT_FOUND) {
                 throw new ReferenceError(gname5 + " is not defined");
               }

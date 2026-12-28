@@ -33,6 +33,7 @@ import {
   runSync,
 } from "./interpreter.js";
 import { ensureResourceManagementGlobals } from "./realm.js";
+import { setSloppyArgumentsFactory } from "./helpers.js";
 import { classesFeature } from "./features/classes/index.js";
 import { delegationFeature } from "./features/delegation/index.js";
 import { iteratorsFeature } from "./features/iterators/index.js";
@@ -278,6 +279,9 @@ export class Runtime {
    * `undefined` 表示尚未解析，`null` 表示该 realm 还没有词法绑定（不创建属性）。
    */
   globalLexCache: Map<string, Cell> | null | undefined;
+  /** 静态生成的宿主全局词法桥接（见 CreateRuntimeOptions.hostLexicalBridge）。 */
+  hostLexicalBridge:
+    ((name: string, value: unknown, write: boolean) => unknown) | undefined;
   /**
    * 全局函数引用缓存：`LOAD_GLOBAL` 命中函数名时，同一 (环境, 函数体) 只建一个
    * 句柄。原实现每次都走 makeFunction（新建闭包 + 两次 defineProperty），递归
@@ -889,6 +893,11 @@ const ByteveilRuntime = {
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
     supportedOpcodes?: Iterable<number>,
+    hostLexicalBridge?: (
+      name: string,
+      value: unknown,
+      write: boolean,
+    ) => unknown,
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
     // 加载期预解码：把 u8 操作数展开为 u16，短跳转保持相对形态并在越界时整体
@@ -909,6 +918,7 @@ const ByteveilRuntime = {
       }
     }
     const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
+    rt.hostLexicalBridge = hostLexicalBridge;
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
         const args = argv || [];
@@ -944,6 +954,9 @@ export function createRuntime(
   bytes: Uint8Array | string,
   options: CreateRuntimeOptions = {},
 ): RuntimeHandle {
+  if (options.sloppyArgumentsFactory) {
+    setSloppyArgumentsFactory(options.sloppyArgumentsFactory);
+  }
   return ByteveilRuntime.create(
     bytes,
     options.globals ?? (globalThis as object),
@@ -951,5 +964,6 @@ export function createRuntime(
     options.importFn,
     options.featureHandlers,
     options.supportedOpcodes,
+    options.hostLexicalBridge,
   );
 }
