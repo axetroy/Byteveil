@@ -1450,6 +1450,33 @@ function matchBranchFusion(
   };
 
   // `typeof base[key] === constant`：obj[k] 的 typeof 判定（for-in 热点）。
+  // 两个槽位已由优化器融合为 `get-property-local-dynamic` 时是四指令形态；
+  // 未融合（如接收者来自其他表达式）仍是 `load-local2 + get-property` 五指令。
+  if (
+    last?.op === "binary" &&
+    last.operator === "===" &&
+    second?.op === "push-const" &&
+    third?.op === "unary" &&
+    third.operator === "typeof" &&
+    fourth?.op === "get-property-local-dynamic"
+  ) {
+    const prop = fourth;
+    const constant = second.value;
+    return {
+      start: n - 4,
+      emit(builder, slotOf, nextBlockId) {
+        builder.typeofPropertyEqConstShort(
+          OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT,
+          OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST,
+          requireSlot(slotOf, prop.target),
+          requireSlot(slotOf, prop.key),
+          builder.addConstant(constant),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
   if (
     last?.op === "binary" &&
     last.operator === "===" &&
@@ -1519,7 +1546,36 @@ function matchBranchFusion(
     };
   }
 
-  // `base[index][key] < constant`。
+  // `base[index][key] < constant`：`base[index]` 已被优化器融合为
+  // `get-property-local-dynamic`（五指令形态）。
+  if (
+    last?.op === "binary" &&
+    last.operator === "<" &&
+    second?.op === "push-const" &&
+    third?.op === "get-property" &&
+    fourth?.op === "load-local" &&
+    fifth?.op === "get-property-local-dynamic"
+  ) {
+    const prop = fifth;
+    const key = fourth;
+    const constant = second.value;
+    return {
+      start: n - 5,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpIndexPropConstShort(
+          OP.CMP_LESS_THAN_INDEX_PROP_CONST_SHORT,
+          OP.CMP_LESS_THAN_INDEX_PROP_CONST,
+          requireSlot(slotOf, prop.target),
+          requireSlot(slotOf, prop.key),
+          requireSlot(slotOf, key.binding),
+          builder.addConstant(constant),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+  // `base[index][key] < constant`（未融合的旧形态）。
   if (
     n >= 6 &&
     last?.op === "binary" &&
@@ -1553,7 +1609,35 @@ function matchBranchFusion(
     };
   }
 
-  // `base[index][key] === other`。
+  // `base[index][key] === other`：`base[index]` 已被融合为动态键读取。
+  if (
+    last?.op === "binary" &&
+    last.operator === "===" &&
+    second?.op === "load-local" &&
+    third?.op === "get-property" &&
+    fourth?.op === "load-local" &&
+    fifth?.op === "get-property-local-dynamic"
+  ) {
+    const prop = fifth;
+    const key = fourth;
+    const other = second;
+    return {
+      start: n - 5,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpIndexPropLocalShort(
+          OP.CMP_STRICT_EQUAL_INDEX_PROP_LOCAL_SHORT,
+          OP.CMP_STRICT_EQUAL_INDEX_PROP_LOCAL,
+          requireSlot(slotOf, prop.target),
+          requireSlot(slotOf, prop.key),
+          requireSlot(slotOf, key.binding),
+          requireSlot(slotOf, other.binding),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+  // `base[index][key] === other`（未融合的旧形态）。
   if (
     n >= 6 &&
     last?.op === "binary" &&

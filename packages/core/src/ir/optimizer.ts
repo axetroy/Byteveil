@@ -380,12 +380,16 @@ function simplifyBlock(
       }
 
       // `load-local obj; load-local key; get-property` → `get-property-local-dynamic obj key`
-      // TODO: 暂时禁用，需修复 slot 分配问题（binding 可能不在 params/locals 中）
-      /*
+      //
+      // `obj[key]` 的固定形状：读对象槽与键槽后直接键控读取，不经操作数栈，
+      // 三次分发合一次。两个绑定都必须在本函数的槽位表里（shareLocalSlots
+      // 已把临时槽并入 locals，编译器按参数 + 局部槽分配槽位）。
       if (
         current.op === "load-local" &&
         next?.op === "load-local" &&
-        third?.op === "get-property"
+        third?.op === "get-property" &&
+        current.binding !== undefined &&
+        next.binding !== undefined
       ) {
         output.push({
           op: "get-property-local-dynamic",
@@ -396,7 +400,6 @@ function simplifyBlock(
         changed = true;
         continue;
       }
-      */
 
       // `load-local a; store-local b` → `copy-local a b`
       // 不可变/受保护绑定（const / using / TDZ / NFE 名称）不可折叠：

@@ -5143,16 +5143,26 @@ function step(vm: ExecState): boolean {
           // 操作数为两个槽位而非栈，少一次分发且中间值不入栈。
           const gpSlot223 = r.readOperand();
           const gpKeySlot223 = r.readOperand();
-          const gpObjCell223 = frame.environment[gpSlot223]!;
-          if (!gpObjCell223.initialized) {
-            throwTdzError();
+          const env223 = frame.environment;
+          let gpObj223: Value;
+          let gpKey223: PropertyKey;
+          if ((env223 as object).constructor !== EnvironmentRecord) {
+            // 平坦帧：槽位直接存裸值，无 Cell 可解引用（无 TDZ 检查）。
+            const slots223 = env223 as unknown as Value[];
+            gpObj223 = slots223[gpSlot223]!;
+            gpKey223 = slots223[gpKeySlot223] as PropertyKey;
+          } else {
+            const gpObjCell223 = env223[gpSlot223]!;
+            if (!gpObjCell223.initialized) {
+              throwTdzError();
+            }
+            gpObj223 = gpObjCell223.value as Value;
+            const gpKeyCell223 = env223[gpKeySlot223]!;
+            if (!gpKeyCell223.initialized) {
+              throwTdzError();
+            }
+            gpKey223 = gpKeyCell223.value as PropertyKey;
           }
-          const gpObj223: Value = gpObjCell223.value;
-          const gpKeyCell223 = frame.environment[gpKeySlot223]!;
-          if (!gpKeyCell223.initialized) {
-            throwTdzError();
-          }
-          const gpKey223: PropertyKey = gpKeyCell223.value as PropertyKey;
           if (gpObj223 === null || gpObj223 === undefined) {
             throw new TypeError("cannot read property of " + gpObj223);
           }
