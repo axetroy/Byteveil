@@ -13,7 +13,12 @@ import { dirname, join } from "node:path";
 import { nodeResolve } from "@rollup/plugin-node-resolve";
 import { rollup } from "rollup";
 import { build as viteBuild } from "vite";
-import webpack, { type Configuration, type Stats } from "webpack";
+import webpack, {
+  RuntimeModule,
+  type Compiler,
+  type Configuration,
+  type Stats,
+} from "webpack";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ByteveilWebpackPlugin, byteveilPlugin } from "@byteveil/plugin";
@@ -124,6 +129,69 @@ async function runWebpack(config: Configuration): Promise<Stats> {
   }
   return stats;
 }
+
+/** 模拟 babel-plugin-react-refresh 注入到模块尾部的 HMR 辅助代码与调用。 */
+const REACT_REFRESH_INJECTION = [
+  `function $RefreshSig$() { return $ReactRefreshRuntime$.createSignatureFunctionForTransform(); }`,
+  `function $RefreshReg$(type, id) { $ReactRefreshRuntime$.register(type, __webpack_module__.id + "_" + id); }`,
+  `Promise.resolve().then(function () { $ReactRefreshRuntime$.refresh(__webpack_module__.id, __webpack_module__.hot); });`,
+].join("\n");
+
+/** 写入一个注入 react-refresh 代码的 loader，返回其路径。 */
+async function writeReactRefreshInjector(dir: string): Promise<string> {
+  const injector = join(dir, "react-refresh-loader.cjs");
+  await writeFile(
+    injector,
+    `module.exports = function (source) {
+  this.cacheable?.(true);
+  return String(source) + ${JSON.stringify(`\n${REACT_REFRESH_INJECTION}\n`)};
+};
+`,
+  );
+  return injector;
+}
+
+/**
+ * 模拟 @pmmmwh/react-refresh-webpack-plugin 的 ReactRefreshRuntimeModule：
+ * $ReactRefreshRuntime$ 声明在 webpack bootstrap 外层 IIFE，不在 globalThis 上。
+ */
+class TestReactRefreshRuntimeModule extends RuntimeModule {
+  constructor() {
+    super("test react refresh runtime", RuntimeModule.STAGE_ATTACH);
+  }
+  override generate(): string {
+    return `var $ReactRefreshRuntime$ = {
+  createSignatureFunctionForTransform: function () { return function () {}; },
+  register: function () {},
+  refresh: function () { console.log("REFRESH:global=" + typeof globalThis.$ReactRefreshRuntime$); }
+};
+`;
+  }
+  // 与 react-refresh-webpack-plugin 一样关闭 RuntimeModule 的独立 IIFE，
+  // 让 $ReactRefreshRuntime$ 直接落在 webpack bootstrap 外层作用域中。
+  override shouldIsolate(): boolean {
+    return false;
+  }
+}
+
+/** 注册模拟的 react-refresh 运行时插件。 */
+const testReactRefreshRuntimePlugin = {
+  apply(compiler: Compiler) {
+    compiler.hooks.thisCompilation.tap(
+      "TestReactRefreshRuntime",
+      (compilation) => {
+        compilation.hooks.additionalTreeRuntimeRequirements.tap(
+          "TestReactRefreshRuntime",
+          (chunk) =>
+            compilation.addRuntimeModule(
+              chunk,
+              new TestReactRefreshRuntimeModule(),
+            ),
+        );
+      },
+    );
+  },
+};
 
 describe("构建插件：真实打包器集成", () => {
   it("Vite 构建并运行产物", async () => {
@@ -285,4 +353,84 @@ console.log(JSON.stringify({ sum: sumTo(100) }));
     expect(code).not.toContain("total += i");
     expect(runBundle(bundle)).toEqual({ sum: 5050 });
   });
+
+  it.each([
+    {
+      order: "注入在虚拟化之前",
+      enforce: undefined,
+      pluginFirst: false,
+      bridged: true,
+    },
+    {
+      order: "注入在虚拟化之后",
+      enforce: "post" as const,
+      pluginFirst: true,
+      bridged: false,
+    },
+  ])(
+    "Webpack + react-refresh（$order）：整文件虚拟化与 HMR 代码可共存",
+    async ({ enforce, pluginFirst, bridged }) => {
+      const dir = join(
+        workDir,
+        enforce
+          ? "webpack-react-refresh-after"
+          : "webpack-react-refresh-before",
+      );
+      await mkdir(join(dir, "src"), { recursive: true });
+      const entry = join(dir, "src", "main.js");
+      await writeFile(
+        entry,
+        `/* @virtualize-file */
+const cache = { value: null };
+function getApi() {
+  if (cache.value) return cache.value;
+  const api = { ok: true };
+  cache.value = api;
+  return api;
+}
+const api = getApi();
+export { api };
+`,
+      );
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ type: "module" }),
+      );
+
+      const injector = await writeReactRefreshInjector(dir);
+      const outDir = join(dir, "dist");
+      const byteveil = new ByteveilWebpackPlugin({ seed: SEED });
+      await runWebpack({
+        mode: "development",
+        target: "node",
+        devtool: false,
+        resolve: { tsconfig: false },
+        entry,
+        // Byteveil loader 为 post：普通 loader 在它之前执行；同为 post 时按规则顺序反序执行。
+        module: {
+          rules: [{ enforce, test: /main\.js$/, use: [injector] }],
+        },
+        output: { path: outDir, filename: "bundle.cjs", clean: true },
+        optimization: { minimize: false },
+        plugins: pluginFirst
+          ? [testReactRefreshRuntimePlugin, byteveil]
+          : [byteveil, testReactRefreshRuntimePlugin],
+      });
+
+      const bundle = join(outDir, "bundle.cjs");
+      const code = await readFile(bundle, "utf8");
+      expect(code).not.toContain("if (cache.value)");
+      // 注入在虚拟化之前时，HMR 代码进了字节码（名字被编码进常量池），
+      // 需要静态桥接捕获外层运行时变量；注入在虚拟化之后时，HMR 代码保持原生。
+      expect(code.includes("$RefreshSig$")).toBe(!bridged);
+      expect(code.includes('case "$ReactRefreshRuntime$"')).toBe(bridged);
+
+      const stdout = execFileSync(process.execPath, [bundle], {
+        cwd: dirname(bundle),
+        encoding: "utf8",
+      });
+      // 既验证 HMR refresh 回调成功执行，也确认 $ReactRefreshRuntime$ 确实不是全局变量。
+      expect(stdout).toContain("REFRESH:global=undefined");
+    },
+  );
 });

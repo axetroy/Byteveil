@@ -91,4 +91,44 @@ describe("CSP 安全（不依赖动态代码执行）", () => {
     // 宿主词法绑定被真正更新，而不是新建全局属性。
     expect(vm.runInContext("__bvCspHostLex", context)).toBe(8);
   });
+
+  it("整模块虚拟化可通过静态桥接访问 webpack 外层运行时词法绑定", async () => {
+    // 复现 react-refresh-webpack-plugin 注入的模块：$ReactRefreshRuntime$ 与
+    // __webpack_module__ 由打包器外层 IIFE 声明，既不在 globalThis 上，也不在
+    // 模块自身作用域里；旧版运行时的间接 eval 读不到它们，会抛 ReferenceError。
+    const source = `/* @virtualize-file */
+const cache = { value: null };
+function getApi() {
+  if (cache.value) return cache.value;
+  const api = {};
+  cache.value = api;
+  return api;
+}
+const api = getApi();
+function $RefreshSig$() { return $ReactRefreshRuntime$.createSignatureFunctionForTransform(); }
+Promise.resolve().then(function () { $ReactRefreshRuntime$.refresh(__webpack_module__.id); });
+`;
+    const { code } = obfuscate(source, {
+      selection: "annotated",
+      moduleBody: true,
+      format: "module",
+      runtime: { mode: "inline", source: loadInlineRuntime() },
+    });
+    expect(code).toMatch(/hostLexicalBridge:\s*__bv_lex/);
+    expect(code).toContain('case "$ReactRefreshRuntime$"');
+    expect(code).toContain('case "__webpack_module__"');
+
+    // 用外层 IIFE 模拟 webpack 运行时作用域；同时禁用 eval / Function 确保不回退动态求值。
+    const wrapped = `(function () {
+      var $ReactRefreshRuntime$ = {
+        refresh: function (id) { globalThis.__bvRefreshed.push(id); }
+      };
+      var __webpack_module__ = { id: "mod1" };
+      ${code}
+    })();`;
+    const context = runUnderCsp(wrapped, "globalThis.__bvRefreshed = [];", []);
+    // refresh 在微任务中触发，排空一轮事件循环后再断言。
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(vm.runInContext("__bvRefreshed", context)).toEqual(["mod1"]);
+  });
 });
