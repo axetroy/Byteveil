@@ -26,6 +26,18 @@ export class JumpTargetOverflowError extends Error {
 }
 
 /** 非跳转操作数超出所选位宽时抛出，用于触发宽编码重建。 */
+/**
+ * 常量池去重键。
+ *
+ * `String(-0)` 与 `String(0)` 同为 "0"，必须显式区分，否则常量池去重会把
+ * `-0` 合并成 `+0`，导致 `1 / -0 === -Infinity` 等符号语义丢失。
+ */
+export function constantKey(value: Constant): string {
+  return Object.is(value, -0)
+    ? "number:-0"
+    : `${typeof value}:${String(value)}`;
+}
+
 export class OperandOverflowError extends Error {
   constructor(value: number) {
     super(`operand ${value} does not fit in configured width`);
@@ -331,11 +343,7 @@ export class BytecodeBuilder {
 
   /** 加入常量池（按值去重），返回常量索引。 */
   addConstant(value: Constant): number {
-    // `String(-0)` 与 `String(0)` 同为 "0"，必须显式区分，否则常量池去重会把
-    // `-0` 合并成 `+0`，导致 `1 / -0 === -Infinity` 等符号语义丢失。
-    const key = Object.is(value, -0)
-      ? "number:-0"
-      : `${typeof value}:${String(value)}`;
+    const key = constantKey(value);
     const existing = this.constantKeys.get(key);
     if (existing !== undefined) return existing;
     const index = this.constants.length;

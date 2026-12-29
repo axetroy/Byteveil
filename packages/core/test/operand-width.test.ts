@@ -27,4 +27,17 @@ describe("P0：操作数位宽（u8 / u16）", () => {
     expect(decoded.operandWidth).toBe(2);
     expect(createRuntime(serialize(module)).call(0, [], undefined)).toBe(300);
   });
+
+  it("槽位下标超过 255 时预扫描直接选择 2 字节操作数，语义不变", () => {
+    // 300 个参数占满槽位 0..299，迫使槽位下标越过 255。
+    const params = Array.from({ length: 300 }, (_, i) => `p${i}`);
+    const source = `function f(${params.join(",")}) { return p0 + p299; }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(module.operandWidth).toBe(2);
+    const args = params.map((_, i) => i);
+    expect(createRuntime(serialize(module)).call(0, args, undefined)).toBe(299);
+  });
 });

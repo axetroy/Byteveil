@@ -23,6 +23,7 @@ import {
   BytecodeBuilder,
   JumpTargetOverflowError,
   OperandOverflowError,
+  constantKey,
 } from "./builder.js";
 import { matchBitwiseChain } from "./bitwise-chain.js";
 import { lexicalGuardsRemovable } from "./lexical-guards.js";
@@ -480,21 +481,31 @@ export function compileFunctionIRs(
 
   // 优先使用最紧凑的操作数 / 跳转位宽（更小）；任一操作数超出 u8 或代码段超出
   // u16 可寻址范围时，逐级放宽位宽并重建。
+  // 预扫描槽位数与必然入池的常量数，能确定必须使用 u16 操作数时直接跳过 u8
+  // 候选；发出过程中遇到溢出错误后也据此剪掉不可能成功的后续候选，避免重复
+  // 全量发射（原先最多 4 次）。
   const candidates: readonly [TargetWidth, OperandWidth][] = [
     [2, 1],
     [2, 2],
     [4, 1],
     [4, 2],
   ];
+  let needWideOperands = prescanNeedsWideOperands(irs, slotMap);
+  let needWideTargets = false;
   let lastError: unknown;
   for (const [targetWidth, operandWidth] of candidates) {
+    if (needWideOperands && operandWidth === 1) continue;
+    if (needWideTargets && targetWidth === 2) continue;
     try {
       return emitModule(targetWidth, operandWidth);
     } catch (error) {
-      if (
-        error instanceof JumpTargetOverflowError ||
-        error instanceof OperandOverflowError
-      ) {
+      if (error instanceof OperandOverflowError) {
+        needWideOperands = true;
+        lastError = error;
+        continue;
+      }
+      if (error instanceof JumpTargetOverflowError) {
+        needWideTargets = true;
         lastError = error;
         continue;
       }
@@ -502,6 +513,76 @@ export function compileFunctionIRs(
     }
   }
   throw lastError;
+}
+
+/**
+ * 在正式发射前判断是否必然需要 u16 操作数。
+ *
+ * 两类下限都是精确且保守的：任一槽位下标大于 255，或常量池中必然存在的不同
+ * 常量（函数名、push-const 等字面量、属性键）超过 256 个。其余来源（例如
+ * 模板站点、位运算链计划）若使常量池越界，发射时的 OperandOverflowError 仍会
+ * 触发回退并把后续 u8 候选剪掉。
+ */
+function prescanNeedsWideOperands(
+  irs: readonly FunctionIR[],
+  slotMap?: ReadonlyMap<BindingId, number>,
+): boolean {
+  for (const ir of irs) {
+    if (ir.params.length + ir.locals.length > 256) return true;
+  }
+  if (slotMap !== undefined) {
+    for (const slot of slotMap.values()) {
+      if (slot > 255) return true;
+    }
+  }
+  const keys = new Set<string>();
+  const add = (value: Constant): void => {
+    keys.add(constantKey(value));
+  };
+  for (const ir of irs) {
+    if (ir.name !== undefined) add(ir.name);
+    for (const block of ir.blocks) {
+      for (const instruction of block.instructions) {
+        switch (instruction.op) {
+          case "push-const":
+          case "store-const-local":
+          case "accum-const-local":
+          case "accum-local-const-loop-step":
+          case "accum-local-mul-const":
+            add(instruction.value);
+            break;
+          case "get-property-const-local":
+          case "get-property-local-const-store":
+          case "accum-index-loop-step":
+            add(instruction.key);
+            break;
+          case "load-template-cache":
+          case "store-template-cache":
+            add(instruction.site);
+            break;
+          case "accum-prop-const-local":
+          case "accum-prop-const-local-sub":
+          case "accum-prop-const-local-mul":
+          case "accum-prop-const-local-div":
+          case "accum-prop-const-local-mod":
+            add(instruction.key);
+            add(instruction.value);
+            break;
+          case "accum-prop-local-local":
+          case "accum-prop-local-local-sub":
+          case "accum-prop-local-local-mul":
+          case "accum-prop-local-local-div":
+          case "accum-prop-local-local-mod":
+            add(instruction.key);
+            break;
+          default:
+            break;
+        }
+        if (keys.size > 256) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** 编译单个函数 IR（保留旧接口）。 */
