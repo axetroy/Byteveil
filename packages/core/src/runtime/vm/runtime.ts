@@ -406,14 +406,23 @@ export class Runtime {
     this.asyncGeneratorObjectProto = ASYNC_GENERATOR_OBJECT_PROTO;
     this.asyncGeneratorFunctionProto = ASYNC_GENERATOR_FUNCTION_PROTO;
     this.asyncFunctionProto = ASYNC_FUNCTION_PROTO;
-    // 只把模块入口函数注册为全局可解析名称，用于入口函数的递归调用。
+    // 只把模块入口函数与带 4096 标记的模块顶层函数声明根注册为全局可解析名称。
     // 嵌套闭包（含块级函数声明）属于外层函数的局部绑定，不能按名字当作全局：
     // 否则 `{ function g(){} }` 之后的 `typeof g` 会错误地返回 "function"，
     // 严格模式下块外引用也应抛 ReferenceError。
-    const rootFn = module.functions[0];
-    if (rootFn && rootFn.nameIndex !== NO_NAME && (rootFn.flags & 32) === 0) {
-      const nm = module.constants[rootFn.nameIndex];
-      if (typeof nm === "string") this.nameToFunc[nm] = 0;
+    for (let fid = 0; fid < module.functions.length; fid++) {
+      const fn = module.functions[fid]!;
+      if (
+        fn.nameIndex === NO_NAME ||
+        (fn.flags & 32) !== 0 ||
+        (fid !== 0 && (fn.flags & 4096) === 0)
+      ) {
+        continue;
+      }
+      const nm = module.constants[fn.nameIndex];
+      if (typeof nm === "string" && !Object.hasOwn(this.nameToFunc, nm)) {
+        this.nameToFunc[nm] = fid;
+      }
     }
     // 位运算计划与 switch 跳转表在加载期一次解码，首次调用不再付解析成本。
     precomputeConstantTables(this);

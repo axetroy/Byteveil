@@ -289,6 +289,7 @@ function blockLabel(id: number): string {
 export function compileFunctionIRs(
   irs: FunctionIR[],
   slotMap?: Map<BindingId, number>,
+  directRootFids?: ReadonlySet<number>,
 ): BytecodeModule {
   const emitModule = (
     targetWidth: TargetWidth,
@@ -330,7 +331,10 @@ export function compileFunctionIRs(
           // 允许在 128 置位时仍参与平坦帧 / 无保护路径。
           (!nestedCapturesOuter ? 2048 : 0) |
           // 256 / 512：绑定保护检查静态化标志（见 computeGuardFlags）。
-          computeGuardFlags(ir, nestedCapturesOuter),
+          computeGuardFlags(ir, nestedCapturesOuter) |
+          // 4096：模块顶层函数声明根且其名字绑定已由调用方证明不会被宿主改写；
+          // 运行时把该名字直接注册到 nameToFunc，跳过后桥接包装器的调用往返。
+          (directRootFids?.has(fii) ? 4096 : 0),
         // 构造器帧的返回要走 constructResult / derived 分支，不能用简化版
         // RETURN_CONST / RETURN_LOCAL。
         suppressReturnFusion: ir.isClassConstructor === true,

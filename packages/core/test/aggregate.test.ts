@@ -4,9 +4,19 @@ import {
   AcornParserAdapter,
   collectFunctions,
   compileFunctionNodes,
+  createRuntime,
   obfuscate,
 } from "@byteveil/core";
 import { createExecutor } from "@byteveil/core/advanced";
+
+/** 在函数作用域里执行产物，createRuntime 由参数注入（与打包器产物一致）。 */
+function load<T>(code: string, returnExpr: string): T {
+  const factory = new Function(
+    "createRuntime",
+    `${code}\nreturn (${returnExpr});`,
+  );
+  return factory(createRuntime) as T;
+}
 
 function parse(source: string) {
   return new AcornParserAdapter().parse(source, {
@@ -94,6 +104,38 @@ describe("多目标聚合编译", () => {
       "B|",
     ]);
   });
+
+  it("直连模块函数名标记使跨目标调用与自递归直接解析为模块句柄", () => {
+    const source = `
+      function main(n) { return helper(n); }
+      function helper(n) { if (n <= 1) return 1; return n * helper(n - 1); }
+    `;
+    const functions = functionsOf(source);
+    const targets = [
+      functions.find(
+        (fn) => (fn.id as { name?: string } | null)?.name === "main",
+      )!,
+      functions.find(
+        (fn) => (fn.id as { name?: string } | null)?.name === "helper",
+      )!,
+    ];
+    const { module, targets: units } = compileFunctionNodes(
+      targets,
+      false,
+      false,
+      undefined,
+      new Set(["main", "helper"]),
+    );
+    expect(module.functions[units[0]!.functionId]!.flags & 4096).not.toBe(0);
+    expect(module.functions[units[1]!.functionId]!.flags & 4096).not.toBe(0);
+    const executor = createExecutor(module);
+    expect(executor.call(units[0]!.functionId, [5])).toBe(120);
+
+    const plain = compileFunctionNodes(targets);
+    expect(
+      plain.module.functions[plain.targets[0]!.functionId]!.flags & 4096,
+    ).toBe(0);
+  });
 });
 
 describe("obfuscate 的产物聚合", () => {
@@ -132,6 +174,26 @@ function three(x) { return x - 3; }`;
     expect(ids).toEqual(["0", "1", "2"]);
     expect(single.code.match(/function one\(/g)).toHaveLength(1);
     expect(aggregate.code.match(/function one\(/g)).toHaveLength(1);
+  });
+
+  it("聚合模式下跨函数引用与自递归结果与原生一致", () => {
+    const source = `
+      function main(n) { return helper(n) + 1; }
+      function helper(n) { if (n <= 1) return 1; return n * helper(n - 1); }
+    `;
+    const result = obfuscate(source, { aggregate: "module" });
+    const api = load<{ main: (n: number) => number }>(result.code, "{ main }");
+    expect(api.main(5)).toBe(121);
+  });
+
+  it("函数名被写入时不做直连优化，语义保持与原生一致", () => {
+    const source = `
+      function main(x) { helper = (v) => v * 10; return helper(x); }
+      function helper(x) { return x + 1; }
+    `;
+    const result = obfuscate(source, { aggregate: "module" });
+    const api = load<{ main: (n: number) => number }>(result.code, "{ main }");
+    expect(api.main(3)).toBe(30);
   });
 
   it("嵌套目标在聚合模式下仍报 BYV104", () => {

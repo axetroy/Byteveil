@@ -1653,10 +1653,7 @@ function resolveEntryGlobalSlow(ctx: OpcodeContext, name: string): void {
   }
   const fid = rt.nameToFunc[name];
   if (fid !== undefined) {
-    stPush(
-      frame,
-      rt.getGlobalFunction(fid, fid === 0 ? undefined : frame.environment),
-    );
+    stPush(frame, rt.getGlobalFunction(fid));
     return;
   }
   const globals = rt.globals as Record<string, Value>;
@@ -6077,12 +6074,9 @@ function step(vm: ExecState): boolean {
           }
           const fid5 = vm.rt.nameToFunc[gname5];
           if (fid5 !== undefined) {
-            frame.stack[frame.sp++] = vm.rt.getGlobalFunction(
-              fid5,
-              // fid 0 是模块入口本身：它的句柄按 (fid, undefined) 缓存，
-              // 环境由入口帧自己持有，不再从调用帧借用。
-              fid5 === 0 ? undefined : frame.environment,
-            );
+            // nameToFunc 只登记模块入口与模块顶层函数声明根：句柄按
+            // (fid, undefined) 缓存，环境由被调函数自己的帧建立，不从调用帧借用。
+            frame.stack[frame.sp++] = vm.rt.getGlobalFunction(fid5);
           } else {
             const globals5 = vm.rt.globals as Record<string, Value>;
             if (gname5 in globals5) {

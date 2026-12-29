@@ -172,6 +172,7 @@ export function compileFunctionNodes(
   strictContext = false,
   globalCode = false,
   hostBindings?: ReadonlySet<string>,
+  directFunctions?: ReadonlySet<string>,
 ): CompileGroupResult {
   const lowered = fns.map((fn) =>
     lowerFunction(fn, strictContext, globalCode, hostBindings),
@@ -186,7 +187,23 @@ export function compileFunctionNodes(
     );
   }
 
-  const module = compileFunctionIRs([...irs], slotMap);
+  // 只有编译产物保证其名字绑定不可被宿主改写时，调用方才会传入 directFunctions；
+  // 这里只给对应的顶层函数声明根打上「模块函数名可直达」标记，供运行时把名字
+  // 直接解析为模块内函数句柄，跳过宿主桥接包装器。
+  const directRootFids = new Set<number>();
+  if (directFunctions !== undefined && directFunctions.size > 0) {
+    for (let i = 0; i < fns.length; i++) {
+      const fn = fns[i]!;
+      if (fn.type !== "FunctionDeclaration") continue;
+      const id = field(fn, "id") as { name?: unknown } | null;
+      const name = id && typeof id.name === "string" ? id.name : "";
+      if (name !== "" && directFunctions.has(name)) {
+        directRootFids.add(rootIds[i]!);
+      }
+    }
+  }
+
+  const module = compileFunctionIRs([...irs], slotMap, directRootFids);
   const unresolved = new Set<string>();
   for (const loweredTarget of lowered) {
     for (const name of loweredTarget.unresolved) unresolved.add(name);

@@ -480,12 +480,14 @@ function buildAggregate(
   ast: ProgramNode,
   usedNames: Set<string>,
   hostNames: ReadonlySet<string>,
+  directFunctions?: ReadonlySet<string>,
 ): TargetBuild[] {
   const compiled = compileFunctionNodes(
     targets,
     hasUseStrictDirective(ast),
     options.globalCode === true,
     hostNames,
+    directFunctions,
   );
   const bytes = serializeModule(compiled.module, options);
   const used = collectUsedOpcodes(compiled.module);
@@ -740,6 +742,33 @@ export function obfuscate(
       roots.push(target);
     }
     if (roots.length > 1) {
+      // 模块函数名直连：只有模块/IIFE 包装（顶层绑定不会被宿主改写）、源是 ES 模块、
+      // 目标为顶层函数声明、对应名字在整份源码中从未被写入且宿主无动态代码时才启用。
+      // 运行时把名字直接解析到模块内函数句柄，跳过宿主桥接包装器的调用往返。
+      let directFunctions: Set<string> | undefined;
+      if (
+        sourceType === "module" &&
+        options.moduleBody !== true &&
+        !options.bytecode &&
+        (options.hostBindings ?? "bridge") === "bridge" &&
+        !hostScopes.hasDynamicCode
+      ) {
+        const direct = new Set<string>();
+        for (const root of roots) {
+          if (root.type !== "FunctionDeclaration") continue;
+          const id = field(root, "id") as { name?: unknown } | null;
+          const name = id && typeof id.name === "string" ? id.name : "";
+          if (
+            name !== "" &&
+            hostBindingNames.has(name) &&
+            !hostScopes.written.has(name) &&
+            !hostScopes.imported.has(name)
+          ) {
+            direct.add(name);
+          }
+        }
+        if (direct.size > 0) directFunctions = direct;
+      }
       try {
         builds.push(
           ...buildAggregate(
@@ -749,6 +778,7 @@ export function obfuscate(
             ast!,
             usedNames,
             hostBindingNames,
+            directFunctions,
           ),
         );
         for (const target of nested) {

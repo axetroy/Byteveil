@@ -286,6 +286,11 @@ export interface HostScopeAnalysis {
   readonly functions: readonly FunctionLikeNode[];
   /** 源码中作为赋值 / 更新 / delete 目标出现的名字（与其余信息同一次遍历收集）。 */
   readonly written: ReadonlySet<string>;
+  /**
+   * 源码是否出现 eval / Function 引用或 with 语句。
+   * 宿主代码里的直接 eval 可能改写模块绑定且无法静态追踪，据此保守关闭直连优化。
+   */
+  readonly hasDynamicCode: boolean;
   /** 目标所在位置确实可见的宿主绑定（不含模块顶层）。 */
   visibleAt(target: Node): ReadonlySet<string>;
 }
@@ -326,6 +331,7 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
   const allFunctions: FunctionLikeNode[] = [];
   /** 作为赋值 / 更新 / delete 目标出现的名字，供自引用名能否走轻量桥接判定。 */
   const written = new Set<string>();
+  let hasDynamicCode = false;
 
   const markWritten = (value: unknown): void => {
     const node = asNode(value);
@@ -407,6 +413,7 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
 
   const visit = (node: Node, scope: HostScope): void => {
     markWrittenTargets(node);
+    if (node.type === "WithStatement") hasDynamicCode = true;
     switch (node.type) {
       case "FunctionDeclaration": {
         addPattern(field(node, "id"), scope);
@@ -498,7 +505,11 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
       case "Identifier": {
         // 绑定位置的标识符也会走到这里，但它的名字已经进了 declared，
         // 求 globalReferences 时会被差掉，所以不必单独记节点。
-        referenced.add(String(field(node, "name")));
+        const identifier = String(field(node, "name"));
+        if (identifier === "eval" || identifier === "Function") {
+          hasDynamicCode = true;
+        }
+        referenced.add(identifier);
         return;
       }
       default:
@@ -532,6 +543,7 @@ export function analyzeHostScopes(ast: ProgramNode): HostScopeAnalysis {
     globalReferences,
     functions: allFunctions.sort((a, b) => a.start - b.start),
     written,
+    hasDynamicCode,
     visibleAt(target: Node) {
       return visibleFrom(chainByNode.get(target) ?? null);
     },
