@@ -89,9 +89,10 @@
 
 ## 验收标准
 
-- [ ] 上述 4 个子项各有差分用例（`tests/` + `packages/core/test/`），覆盖异常与副作用次序。
-- [ ] 反汇编确认：`abs`/`fib`/`sum` 等典型函数不再以 `LOAD_LOCAL; RETURN` 收尾，
+- [x] 上述 4 个子项各有差分用例（`tests/` + `packages/core/test/`），覆盖异常与副作用次序。
+- [x] 反汇编确认：`abs`/`fib`/`sum` 等典型函数不再以 `LOAD_LOCAL; RETURN` 收尾，
       `x > 0`、`x === 0` 为单条比较分支指令，递归里不再出现 `LOAD_LOCAL; SUB_CONST`。
-- [ ] `pnpm run test`、`format:check`、`lint`、`typecheck` 全绿；
+      （相等常量比较没有对应常量 opcode，仍保持通用形态，已在第 4 项注明。）
+- [x] `pnpm run test`、`format:check`、`lint`、`typecheck` 全绿；
       Test262 `--baseline tests/test262/baseline.json` 无 `[REGRESSION]`。
-- [ ] 基准：`fib`/`sum`/`array-sum` 有可复现实测改善或至少不退化（记录数字）。
+- [x] 基准：`fib`/`sum`/`array-sum` 有可复现实测改善或至少不退化（记录数字）。

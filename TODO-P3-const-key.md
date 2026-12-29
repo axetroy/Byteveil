@@ -71,8 +71,16 @@
 
 ## 验收标准
 
-- [ ] `interpreter.ts` / `helpers.ts` 中常量键属性读取热路径不再出现 `startsWith("__bvP")`
+- [x] `interpreter.ts` / `helpers.ts` 中常量键属性读取热路径不再出现 `startsWith("__bvP")`
       （动态键路径与 `brandHasPrivateElements` 除外，后者可保留但注明理由）。
-- [ ] 差分与 Test262 无回归；含上述同形字符串键的用例与当前行为逐项一致。
-- [ ] 基准显示属性读密集场景有一致改善或不退化；`check:runtime` 通过。
-- [ ] 涉及 `packages/core/src/**` → 附带 changeset。
+- [x] 差分与 Test262 无回归；含上述同形字符串键的用例与当前行为逐项一致。
+- [x] 基准显示属性读密集场景有一致改善或不退化；`check:runtime` 通过。
+- [x] 涉及 `packages/core/src/**` → 附带 changeset。
+
+## 实施结果（已采纳）
+
+- 采用「模块级缓存」而不是修改常量池容器格式：`helpers.ts` 的 `getPrivateKeyFlags(module)`
+  用 `WeakMap<BytecodeModule, Uint8Array>` 按常量索引一次性分类（规则仍为
+  `typeof key === "string" && key.startsWith("__bvP")`），热处理器直接查
+  `privateKeyFlags[keyIndex]`；动态键保留运行时判断。
+- 未改序列化与 `FORMAT_VERSION`；`class-private`、`private-brand` 及 Test262 基线无回归。

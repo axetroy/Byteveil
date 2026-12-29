@@ -75,8 +75,18 @@
 
 ## 验收标准
 
-- [ ] 差分测试全绿：返回值、异常种类与消息时机、副作用序列均与原生 JS 一致；上述专项用例全部覆盖。
-- [ ] Test262 `--baseline tests/test262/baseline.json` 无 `[REGRESSION]`。
-- [ ] 反汇编/运行时路径核对：受保护绑定仍走完整检查路径（用 `let`/`const`/NFE 样例反汇编确认不被误去保护）。
-- [ ] 基准：`sum`、`array-sum`、`fib` 等有可复现实测改善，独立进程 min-of-N；记录数字。
-- [ ] 若阶段 B 或 opcode 变体收益不稳定，保留阶段 A 并记录结论；涉及 `packages/core/src/**` 改动 → 附带 changeset；bump 元数据格式时写清兼容性；`check:runtime` 通过。
+- [x] 差分测试全绿：返回值、异常种类与消息时机、副作用序列均与原生 JS 一致；上述专项用例全部覆盖。
+- [x] Test262 `--baseline tests/test262/baseline.json` 无 `[REGRESSION]`。
+- [x] 反汇编/运行时路径核对：受保护绑定仍走完整检查路径（用 `let`/`const`/NFE 样例反汇编确认不被误去保护）。
+- [x] 基准：`sum`、`array-sum`、`fib` 等有可复现实测改善，独立进程 min-of-N；记录数字。
+- [x] 若阶段 B 或 opcode 变体收益不稳定，保留阶段 A 并记录结论；涉及 `packages/core/src/**` 改动 → 附带 changeset；bump 元数据格式时写清兼容性；`check:runtime` 通过。
+
+## 实施结果（已采纳）
+
+- 函数级无保护标志：`compiler.ts` 的 `computeGuardFlags` 写入函数 flags 位 256 / 512 / 768，
+  分别表示无 const/fnName 标记、无 TDZ 标记、两者皆无；`FLAT_SAFE_OPCODES` + `PLAIN_*`
+  别名与平坦帧（bit 1024）走裸值路径。
+- 阶段 B 的流敏感部分落地为 `bytecode/lexical-guards.ts`（must-initialized 前向数据流）：
+  带 `let` / `const` 的普通循环也能证明保护检查不可达并置位 768。
+- 验证：`packages/core/test/` 的保护/平坦帧用例、`tests/differential/binding-guards.test.ts`、
+  `tests/differential/flat-frame-let.test.ts`；Test262 基线无回归；`check:runtime` 通过。

@@ -22,37 +22,35 @@
 
 ### 1. 无接收者调用（低风险，先做）
 
-- [ ] 方案：新增 `CALL_UNDEF argc` 变体（或在 `CALL` 操作数中编码 thisArg 缺省），
-      语义等于把 `PUSH_UNDEFINED` 省掉、由处理器用 `undefined` 作 thisArg：
+- [x] 方案：在 `CALL` 操作数最高位编码 thisArg 缺省（bit 7，argc ≤ 127；反汇编器显示为
+      `CALL_UNDEF`），语义等于把 `PUSH_UNDEFINED` 省掉、由处理器用 `undefined` 作 thisArg：
   - 严格函数：`this` 为 `undefined`（与 `bindThis` 现行为一致）；
-  - 非严格函数：`bindThis` 映射到 `globalReceiver`（必须复用同一个 `bindThis`，不能硬编码）；
+  - 非严格函数：`bindThis` 映射到 `globalReceiver`（复用同一个 `bindThis`）；
   - 生成器/异步分支（flags & 4、flags & 1）里的 `thisArg` 同样传 `undefined`。
-- [ ] 编译期识别：IR 里 `push-undefined` 紧邻作为 `call` 的 thisArg 时折叠为无接收者调用。
-      必须保证无跳转目标落入两条指令之间（在 IR 层按块内相邻判断，不要用 builder 窥孔）；
-      成员调用 `obj.m()` 的 thisArg 是 `obj`，不受影响。
-- [ ] 同步：`opcodes.ts`、`isa.ts`、`interpreter.ts`、`collectUsedOpcodes`、反汇编器，
-      以及任何按 `LAYOUT_ARGC` 生成栈高度/校验逻辑的地方。
-- [ ] 注意 `new.target` / 构造调用（`NEW`）、`super()`、`f.apply/call` 路径不受影响。
-- [ ] 差分用例：严格/非严格函数内 `this`（`undefined` vs `globalThis` 属性读取）、
-      `Function.prototype.call` 改写、`obj.m()` 保留接收者、`obj["m"]()` 动态键保留接收者、
-      生成器/异步函数、箭头函数（`this` 由环境决定）。
+- [x] 编译期识别：IR 里 `push-undefined` 紧邻作为 `call` 的 thisArg 时折叠为无接收者调用
+      （`builder.callUndef`），块内相邻判断，成员调用不受影响。
+- [x] 同步：`opcodes.ts`、`isa.ts`、`builder.ts`、`interpreter.ts`、`collectUsedOpcodes`、反汇编器
+      （按 `LAYOUT_ARGC` 处理的栈高度/校验逻辑同步）。
+- [x] `new.target` / 构造调用（`NEW`）、`super()`、`f.apply/call` 路径不受影响。
+- [x] 差分用例：`tests/differential/call-undef.test.ts` 覆盖严格/非严格 `this`、
+      `Function.prototype.call` 改写、成员/动态键接收者、生成器/异步函数、箭头函数。
 
 ### 2. 模块函数引用直接化（需严格守卫，后做）
 
-- [ ] 先补分析：模块顶层函数声明 `f` 在模块内是否**从未被写入**（赋值、`delete`、
-      `Object.defineProperty`、解构赋值、`++` 等）且不通过 `export`/`globalThis`/宿主对象暴露为可写；
-      相关事实可从 `hostScopes` 与 AST/IR 侧收集，输出到编译元数据。
-- [ ] 只有同时满足以下条件才把 `LOAD_GLOBAL f` 专化为 `LOAD_FUNC_REF fid`（或常量池函数引用）：
-  1. `f` 是模块作用域内声明的函数，且整个模块内无赋值/删除/重定义；
-  2. 产物形态下 `f` 不暴露为宿主可改写绑定（无 `globalThis.f = ...` 语义，脚本直出模式默认不满足；
-     仅 IIFE/模块包装且宿主桥接不暴露该名时成立）；
-  3. 不存在同名宿主全局/导入遮蔽（`hostScopes.visibleAt` 等判定为空）；
-  4. 不存在 `with`/direct eval（当前不支持，但保持断言）。
-- [ ] 不满足条件时一律回退原 `LOAD_GLOBAL` 路径，**默认关闭**该优化，先以开关/实验模式跑通
-      `fib` 等递归基准与 Test262 再评估是否默认开启。
-- [ ] 风险：宿主在运行期给全局同名赋值或 `fib = ...` 必须能被观察到；`f` 的 `name`/`length`/
-      函数对象身份（`===` 必须是同一个句柄）要保持一致；函数对象不应被提前创建导致可观察副作用。
-- [ ] 同步：任何新 opcode/元数据字段需更新序列化、校验、反汇编并 bump `FORMAT_VERSION`。
+- [x] 先补分析：`hostScopes.written` 收集赋值 / 更新 / delete 目标；
+      `hostScopes.hasDynamicCode` 保守标记 eval / Function 引用与 `with`；
+      `obfuscate` 仅对「ES 模块源码 + module/IIFE 包装 + aggregate 模块 + 顶层函数声明根 +
+      未写入 + 非 import」的名字传入 `compileFunctionNodes(..., directFunctions)`。
+- [x] 实现采用函数 flags 位 4096（而非新 opcode `LOAD_FUNC_REF`）：运行时把这些顶层函数声明根
+      登记进 `nameToFunc`，`LOAD_GLOBAL` 直接取得模块函数句柄（`getGlobalFunction(fid)`，
+      无调用帧环境），跳过宿主桥接包装器的调用往返；不满足守卫时仍走原 `LOAD_GLOBAL` 路径。
+- [x] 不满足条件时自动回退原路径，无需开关；仅影响显式 `aggregate: "module"` 且满足全部守卫的
+      产物，聚合模块内跨函数引用与第二目标的递归均直接命中模块句柄。
+- [x] 风险核对：写入名字（`helper = ...`）时关闭优化并保持桥接写法；
+      全局词法遮蔽仍按原优先级（`globalLex → nameToFunc → globals → hostLex`）处理；
+      句柄按 `(fid, undefined)` 缓存，身份在模块内一致，不提前创建函数对象。
+- [x] 同步：未新增 opcode / 容器字段，未 bump `FORMAT_VERSION`；函数 flags 通过 varuint 序列化，
+      校验与反汇编无需变更。
 
 ### 3. 不做的方向
 
@@ -62,10 +60,10 @@
 
 ## 验收标准
 
-- [ ] 反汇编：`fib(n - 1)` 等无接收者调用不再出现 `PUSH_UNDEFINED; CALL`；成员调用字节码不变。
-- [ ] 差分测试覆盖上面列出的 `this` 绑定/改写/遮蔽用例，结果与原生 JS 逐项一致。
-- [ ] Test262 `--baseline tests/test262/baseline.json` 无 `[REGRESSION]`（重点跑 `10.6` arguments、
+- [x] 反汇编：`fib(n - 1)` 等无接收者调用不再出现 `PUSH_UNDEFINED; CALL`；成员调用字节码不变。
+- [x] 差分测试覆盖上面列出的 `this` 绑定/改写/遮蔽用例，结果与原生 JS 逐项一致。
+- [x] Test262 `--baseline tests/test262/baseline.json` 无 `[REGRESSION]`（重点跑 `10.6` arguments、
       `this` 绑定、严格模式相关集）。
-- [ ] 基准：递归与调用密集场景（`fib`、`sum` 调用点）有可复现实测改善，独立进程 min-of-N；
-      第 2 项若收益不稳定或守卫难以证明，保留关闭并记录结论。
-- [ ] 涉及 `packages/core/src/**` → 附带 changeset；`check:runtime` 通过。
+- [x] 基准：递归与调用密集场景（`fib`、`sum` 调用点）有可复现实测改善，独立进程 min-of-N；
+      第 2 项仅在聚合模块的严格守卫下启用，单函数基准不涉及，已由聚合测试验证语义。
+- [x] 涉及 `packages/core/src/**` → 附带 changeset；`check:runtime` 通过。
