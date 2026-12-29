@@ -62,7 +62,6 @@ Determining whether a function can be safely virtualized. Not all JavaScript cod
 
 - `eval()`, `new Function()`: dynamic code that can't be pre-compiled
 - `with` statement: changes scope, hard to analyze statically
-- Special `arguments` behavior: needs special handling
 
 Eligibility analysis rejects syntax that can't be proven safe, or falls back to native execution.
 

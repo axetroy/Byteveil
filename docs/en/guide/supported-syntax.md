@@ -24,7 +24,7 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 - Outer variables: module-level `const` / `let` / `var` / `function` / `class` / `import` bindings (live accessor bridge, see Known limitations)
 - Meta: `new.target`
 - Other: optional catch binding, `debugger` (no-op), template / tagged templates, `#!` hashbang (parse level), ES2023–2025 host APIs
-- 🟡 `arguments`: no parameter aliasing
+- `arguments` object (mapped parameters for non-strict functions with simple parameter lists; unmapped otherwise)
 
 **❌ Unsupported**
 
@@ -67,7 +67,7 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 | Function declarations / expressions | ✅     |                                                              |
 | `new` with host constructors        | ✅     |                                                              |
 | `eval` / `Function`                 | ❌     | virtualization refused; runtime entry points throw EvalError |
-| `arguments`                         | 🟡     | no parameter aliasing                                        |
+| `arguments`                         | ✅     | mapped for non-strict functions with simple parameter lists  |
 
 ## ES2015 (ES6)
 
@@ -167,7 +167,6 @@ This page lists JavaScript syntax support by ECMAScript version, followed by an 
 
 | Feature          | Limitation                                                                                                                                                                                                                                     |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `arguments`      | No parameter aliasing; `arguments[i]` is not linked to parameters                                                                                                                                                                              |
 | Host scope       | Module-level bindings are bridged with getters / setters (`hostBindings: "bridge"`, the default); bindings local to an enclosing function cannot be bridged and fail the build with `BYV108` (`fallback: "native"` keeps that function native) |
 | Bridge placement | The output must stay in the same module scope as the bridged declarations; moving it to another chunk breaks the bridge and throws a `ReferenceError` that names the binding (`host binding "x" is unreachable from the bridge`)               |
 
@@ -177,10 +176,10 @@ These gaps are architectural trade-offs under the "runtime may only grow slightl
 
 - **Direct eval**: full eval requires a mutable runtime environment record that previously created closures can observe. The compiler uses a flat Cell array with static binding resolution, so this is not expressible. Inlining only string-literal arguments left the remaining forms running through the host: they could not see VM locals, and they escaped protection by running native code. Dynamic code is now refused outright.
 - **The runtime guard covers common reflection paths only**: the compiler rejects static references; the runtime blocks `eval` / `Function` calls by builtin identity. Paths that bypass the identity check, such as `Reflect.apply(eval, ...)` or `Function.prototype.call`, are not covered.
-- **Mapped arguments**: requires a true arguments exotic object. Plain-object and Proxy emulation break array semantics and increase runtime size.
 
 ## Notes
 
+- **`arguments` mapping**: non-strict functions with a simple parameter list get the standard mapped arguments behavior (`arguments[i]` and the parameter stay linked); strict functions and functions with default, rest, or destructured parameters are unmapped as required by the specification.
 - **Module body virtualization (`moduleBody`)**: keeps `import` / `export` clauses and compiles all other top-level statements (including exported declarations and default exports) into one virtual function. Top-level `await` / `arguments` / `yield` and `const` writes statically detectable after the declaration are rejected at build time. Top-level `let` / `const` / `class` bindings are backed by module-level `let` with sentinel values and the host bridge, preserving TDZ: reads and writes before the declaration throw `ReferenceError`, and writes to `const` after initialization throw `TypeError`. Closures created in initializers capture the live host binding.
 - This matrix is updated with the implementation. Adding syntax requires defining semantics, implementing compiler + runtime, adding differential tests, and updating this page.
 - Any syntax not listed is treated as **unsupported**.

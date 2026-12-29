@@ -8,7 +8,7 @@ No. Byteveil raises the cost of static analysis, but determined attackers can st
 
 ### Q: Which code cannot be virtualized?
 
-Code using `eval`, `with`, `new Function()`, special `arguments` usage, certain `try/catch/finally` edge cases, etc., may be rejected or fall back to native execution. See [Syntax Support](./supported-syntax.md) for details.
+Code using `eval`, `with`, `new Function()`, certain `try/catch/finally` edge cases, etc., may be rejected or fall back to native execution. See [Syntax Support](./supported-syntax.md) for details.
 
 ### Q: Is the runtime large?
 
@@ -17,6 +17,10 @@ You can trim runtime features to reduce size. If your code doesn't use classes, 
 ### Q: Is there a performance overhead?
 
 Yes. Bytecode must be interpreted by the VM at runtime, which is typically several times slower than native JavaScript, depending on code complexity. We recommend virtualizing only core logic and keeping the rest native.
+
+### Q: Can it run under a strict CSP?
+
+Yes. The VM Runtime and virtualized output do not depend on `eval` / `new Function`, so they work under a strict CSP that disables `unsafe-eval`.
 
 ### Q: How is this different from JavaScript obfuscators (e.g. javascript-obfuscate)?
 

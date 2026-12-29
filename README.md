@@ -15,6 +15,8 @@ English | [简体中文](./README.zh.md)
 
 The baseline ensures reliable semantic virtualization of annotated functions. The VM purposefully constrains some ES features to stay minimal and focused on the goal: making static analysis harder, not reimplementing the full language.
 
+**CSP-safe runtime.** The VM Runtime and virtualized output do not depend on `eval` / `new Function`, so they work under a strict Content Security Policy (CSP) that disables `unsafe-eval`.
+
 ## Use Cases
 
 Byteveil is suitable for scenarios where part of the JS logic needs to be "hidden" in the product and reverse engineering / static analysis made harder, such as:

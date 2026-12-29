@@ -927,7 +927,7 @@ payload =
     constantCount varuint + 常量池条目
     functionCount varuint + 函数表（nameIndex/paramCount/length/localCount/
                                      codeOffset/codeLength/bodyOffset varuint，
-                                     flags u8；nameIndex 0 表示无名称）
+                                     flags varuint；nameIndex 0 表示无名称）
     exceptionCount varuint + 异常表（functionId/start/end/handler varuint，kind u8）
     code 字节（剩余）
 ```
@@ -1386,9 +1386,19 @@ frame.pauseAt`。两个问题：
 绑定。这是刻意的——`MAKE_CLOSURE` 捕获的是当前环境对象本身，哪怕闭包不读任何本地
 变量，环境对象也已经被持有，不能再换成扁平表示。
 
-`flags` 是 u8，位 1–64 已被 async / strict / generator / arrow / derived / nfe /
-mappedArguments 占用，128 是最后一个空位，正好够「嵌套函数」这一位；
-`capturesOuter` 只留在 IR 层（运行时不读），避免为它扩宽函数表格式。
+函数表 `flags` 现在是 u16 语义（v17 起按 varuint 序列化），已占用位为：
+1 async / 2 strict / 4 generator / 8 arrow / 16 derived / 32 nfe /
+64 mappedArguments / 128 hasNestedFunction / 256 constGuardFree /
+512 tdzGuardFree / 1024 flatEnvironment / 2048 captureFreeNested /
+4096 directRootName / 8192 argumentsReadOnly。
+`capturesOuter` 只留在 IR 层（运行时不读）。
+
+`argumentsReadOnly`（位 8192）表示非严格、未映射、未被闭包捕获，且所有
+`arguments` 引用都是只读属性访问（不逃逸、不写入、不作为方法调用的 `this`）。
+成立时运行时用对象字面量一次性构造轻量等价对象，跳过逐项 `defineProperty`；
+属性描述符与可枚举性不可能被观察到。其余场景仍走优化后的纯 JS 回退对象，
+脚本 / IIFE 产物还可由静态非严格工厂拿到宿主原生 arguments。全程不依赖
+`eval` / `new Function` 或 Node.js / 浏览器 API。
 
 #### 11.2.11 循环回边融合（inc-cmp）与「case 布局」代价
 

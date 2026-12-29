@@ -8,7 +8,7 @@
 
 ### Q：哪些代码不能被虚拟化？
 
-使用 `eval`、`with`、`new Function()`、`arguments` 的特殊用法、`try/catch/finally` 中的某些边界情况等，可能被拒绝虚拟化或回退到原生执行。详情见 [语法支持](./supported-syntax.md)。
+使用 `eval`、`with`、`new Function()`、某些 `try/catch/finally` 边界情况等，可能被拒绝虚拟化或回退到原生执行。详情见 [语法支持](./supported-syntax.md)。
 
 ### Q：运行时体积大吗？
 
@@ -17,6 +17,10 @@
 ### Q：性能会下降吗？
 
 会有一定开销。字节码需要经过虚拟机解释执行，通常比原生 JavaScript 慢几倍到十几倍，具体取决于代码复杂度。建议只对核心逻辑做虚拟化，其余代码保持原生。
+
+### Q：能在严格 CSP 下运行吗？
+
+可以。VM Runtime 与虚拟化产物不依赖 `eval` / `new Function`，在禁止 `unsafe-eval` 的严格 CSP 下也能正常运行。
 
 ### Q：和市面上的 JS 混淆器（如 JavaScript Obfuscator）有什么区别？
 

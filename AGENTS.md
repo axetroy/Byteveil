@@ -148,5 +148,5 @@ pnpm changeset status     # 查看当前待发布内容
 ## 9. 运行时约束
 
 - **VM Runtime 与编译产物均不得依赖动态代码执行**（`eval` / `new Function`）：严格 CSP（`no-unsafe-eval`）下语义必须与常规环境一致。
-- 宿主词法绑定由产物在模块作用域静态生成访问器（`hostLexicalBridge`），非严格 `arguments` 由静态工厂提供；不要以动态求值作为回退路径。
+- 宿主词法绑定由产物在模块作用域静态生成访问器（`hostLexicalBridge`）；脚本 / IIFE 产物的非严格 `arguments` 由静态工厂提供，运行时自身不得依赖 Node.js / 浏览器 API：只读 `arguments` 由编译期分析走轻量对象，其余回退为纯 JS 等价对象。不要以动态求值或宿主 API 作为回退路径。
 - 改动运行时或产物拼装后，运行 `pnpm exec vitest run packages/core/test/csp-safe.test.ts` 验证动态代码禁用下的行为。
