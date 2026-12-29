@@ -2286,20 +2286,23 @@ export abstract class ExpressionBuilder extends PatternBuilder {
     const expressions = field(node, "expressions");
     const qs = Array.isArray(quasis) ? quasis : [];
     const ex = Array.isArray(expressions) ? expressions : [];
-    this.emit({ op: "push-const", value: "" });
-    qs.forEach((item, index) => {
-      const quasi = asNode(item);
-      if (quasi) {
-        this.emit({ op: "push-const", value: this.quasiText(quasi) });
+    // 直接按左折叠顺序生成 `q0 + e0 + q1 + e1 + ... + qn`：
+    // 省掉原先每段 quasi 的 `"" +` 和每个插值的 `+ ""` 空串拼接，
+    // 同时保持插值从左到右求值与 ToPrimitive(default) 提示不变；
+    // 全常量模板随后由常量折叠合成单条 push-const。
+    const firstText = qs[0] ? this.quasiText(asNode(qs[0])!) : "";
+    this.emit({ op: "push-const", value: firstText });
+    for (let i = 0; i < ex.length; i += 1) {
+      this.compileExpression(asNode(ex[i])!);
+      this.emit({ op: "binary", operator: "+" });
+      const next = qs[i + 1] ? asNode(qs[i + 1]) : undefined;
+      const text = next ? this.quasiText(next) : "";
+      // 空 quasi 对已是字符串累加器的结果无影响，直接跳过。
+      if (text !== "") {
+        this.emit({ op: "push-const", value: text });
         this.emit({ op: "binary", operator: "+" });
       }
-      if (index < ex.length) {
-        this.compileExpression(asNode(ex[index])!);
-        this.emit({ op: "push-const", value: "" });
-        this.emit({ op: "binary", operator: "+" });
-        this.emit({ op: "binary", operator: "+" });
-      }
-    });
+    }
   }
 
   compileTaggedTemplate(node: Node): void {

@@ -6,6 +6,7 @@
 import { BytecodeReader } from "../../bytecode/reader.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
 import { decodeBitwisePlan } from "../../bytecode/bitwise-plan.js";
+import { instructionSize } from "../../bytecode/opcodes.js";
 import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import { compileBitwisePlan } from "./bitwise-plan-runner.js";
@@ -1544,6 +1545,18 @@ OP_HANDLERS[347] = (ctx) => {
   stPush(frame, isUntamperedArrayIterator(arr) ? arr : [...arr]);
 };
 
+/** 解析 switch 跳转表常量 `"min;t0,t1,...,default"`。 */
+function parseSwitchTable(raw: string): { min: number; targets: number[] } {
+  const sep = raw.indexOf(";");
+  return {
+    min: Number(raw.slice(0, sep)),
+    targets: raw
+      .slice(sep + 1)
+      .split(",")
+      .map(Number),
+  };
+}
+
 // SWITCH_INT_TABLE：连续整数 case 的一次分发跳转表。
 // 操作数 = (slot, constIndex)，常量池项为 `"min;t0,t1,...,default"`（模块绝对偏移）。
 // 未命中时保持 reader.pos 不变，由块终结符跳到 defaultOrExit。
@@ -1557,14 +1570,7 @@ OP_HANDLERS[348] = (ctx) => {
   if (table === undefined) {
     const raw = module.constants[constIndex];
     if (typeof raw !== "string") throw new Error("invalid switch table");
-    const sep = raw.indexOf(";");
-    table = {
-      min: Number(raw.slice(0, sep)),
-      targets: raw
-        .slice(sep + 1)
-        .split(",")
-        .map(Number),
-    };
+    table = parseSwitchTable(raw);
     rt.switchTables[constIndex] = table;
   }
   const value = stPop(frame);
@@ -1575,6 +1581,50 @@ OP_HANDLERS[348] = (ctx) => {
     }
   }
 };
+
+/**
+ * 加载期预解码位运算计划（334）与 switch 跳转表（348）。
+ *
+ * 原先首次执行对应 opcode 时才解析常量池字符串；改在 createRuntime 阶段只扫描
+ * 代码中实际引用到的常量索引一次性建好缓存，把解析成本移出首次业务调用，
+ * 且不会误解析同形用户字符串。异常仍留给执行期按原语义抛出。
+ */
+export function precomputeConstantTables(rt: Runtime): void {
+  // 只使用数值编号，避免把 isa.ts 的字符串表打进运行时包。
+  const BITWISE_CHAIN = 334;
+  const SWITCH_INT_TABLE = 348;
+  const { code, constants, targetWidth } = rt.module;
+  const operandWidth = rt.module.operandWidth === 1 ? 1 : 2;
+  for (let pos = 0; pos + 2 <= code.length;) {
+    const op = code[pos]! | (code[pos + 1]! << 8);
+    const size = instructionSize(op, targetWidth, operandWidth);
+    if (size <= 0) break;
+    if (op === BITWISE_CHAIN || op === SWITCH_INT_TABLE) {
+      if (size >= (operandWidth === 1 ? 3 : 4)) {
+        const idx =
+          operandWidth === 1
+            ? code[pos + 2]!
+            : code[pos + 2]! | (code[pos + 3]! << 8);
+        const raw = constants[idx];
+        if (typeof raw === "string") {
+          try {
+            if (op === BITWISE_CHAIN && rt.bitwisePlans[idx] === undefined) {
+              rt.bitwisePlans[idx] = compileBitwisePlan(decodeBitwisePlan(raw));
+            } else if (
+              op === SWITCH_INT_TABLE &&
+              rt.switchTables[idx] === undefined
+            ) {
+              rt.switchTables[idx] = parseSwitchTable(raw);
+            }
+          } catch {
+            // 非法常量留空，执行期仍按原路径报错。
+          }
+        }
+      }
+    }
+    pos += size;
+  }
+}
 
 /** 取 `LOAD_ENTRY_FUNC` 回退解析所需的入口函数名（与 Runtime 注册 nameToFunc 同源）。 */
 function entryFunctionName(module: BytecodeModule): string {

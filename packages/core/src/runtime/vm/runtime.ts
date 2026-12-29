@@ -27,6 +27,7 @@ import type {
 
 import {
   CORE_OPCODE_HANDLERS,
+  precomputeConstantTables,
   pushFrame,
   makeGeneratorObject,
   run,
@@ -414,6 +415,8 @@ export class Runtime {
       const nm = module.constants[rootFn.nameIndex];
       if (typeof nm === "string") this.nameToFunc[nm] = 0;
     }
+    // 位运算计划与 switch 跳转表在加载期一次解码，首次调用不再付解析成本。
+    precomputeConstantTables(this);
   }
   privMap(pid: number) {
     let m = this.privMaps[pid];
