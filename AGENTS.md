@@ -144,3 +144,9 @@ pnpm changeset status     # 查看当前待发布内容
 4. Runtime 最小化、输出自包含。
 5. 可反汇编、可差分测试；开发构建保留诊断，发布构建再裁剪。
 6. `Parser 能解析 ≠ VM 能正确执行`，两者状态分别维护。
+
+## 9. 运行时约束
+
+- **VM Runtime 与编译产物均不得依赖动态代码执行**（`eval` / `new Function`）：严格 CSP（`no-unsafe-eval`）下语义必须与常规环境一致。
+- 宿主词法绑定由产物在模块作用域静态生成访问器（`hostLexicalBridge`），非严格 `arguments` 由静态工厂提供；不要以动态求值作为回退路径。
+- 改动运行时或产物拼装后，运行 `pnpm exec vitest run packages/core/test/csp-safe.test.ts` 验证动态代码禁用下的行为。
