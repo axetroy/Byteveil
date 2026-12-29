@@ -27,9 +27,9 @@ Test262 以**只读子模块**固定在 `test262/`（提交 `380d42b`），不�
 
 | 列表                    | 含义                                                                                                   |
 | ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `valid-list.txt`        | 可发布测试，唯一进入 runner 的清单                                                                     |
+| `valid-list.txt`        | 可执行测试，唯一进入 runner 的清单；含 `negative: parse/early, type: SyntaxError` 的负向解析用例       |
 | `invalid-list.txt`      | 明确不支持的语法（`eval` / `with` / `new Function` / 装饰器 / 动态 `import()` / 顶层 `await`），附原因 |
-| `syntax-error-list.txt` | 源码本身含语法错误的文件，附错误信息                                                                   |
+| `syntax-error-list.txt` | Acorn 解析失败且非负向解析用例的文件（真实语法错误或尚未支持的语法），附错误信息                       |
 
 ### 2.1 口径
 

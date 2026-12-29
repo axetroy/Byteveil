@@ -9,15 +9,19 @@
  * - 调用 / 构造 Function 构造器（callee 或 tag 为标识符 Function），
  *   与编译期拒绝的动态代码范围一致
  * - 装饰器语法（Decorator，尚未进入 ECMAScript 标准）
- * - 动态 import()（ImportExpression，尚未进入 ECMAScript 标准）
+ * - 动态 import()（ImportExpression，当前 runner 未注入 __bv_import_fn）
  * - frontmatter 标记 top-level-await 特性的模块用例，以及模块用例里顶层直接
  *   使用 await / await using 的文件（Byteveil 不支持顶层 await）
  *
- * 解析失败的文件（语法错误）被排除到 syntax-error-list，
- * 因为它们本身包含语法错误，不是有效的 ECMAScript 测试用例。
+ * 例外：frontmatter 声明 negative: phase: parse/early, type: SyntaxError 的
+ * 用例本来就应当被解析期拒绝，直接纳入 valid-list 由 runner 的
+ * expectsParseError 分支校验（它们即使含 eval / with / 语法错误也需要执行）。
+ *
+ * 其余 Acorn 解析失败的文件被排除到 syntax-error-list（真实语法错误用例，或
+ * 前端尚未支持的装饰器 / module 语法）。
  *
  * 用法：
- *   pnpm run test:262:list
+ *   node scripts/scan-test262.mjs
  *   node scripts/scan-test262.mjs --help
  *
  * 输出：
@@ -52,14 +56,48 @@ const DEFAULT_SYNTAX_ERROR_FILE = join(
 const WITH_RE = /(^|[;{}]|\n)\s*with\s*\(/;
 
 /**
- * 装饰器语法：@identifier 或 @identifier(args)
- */
-const DECORATOR_RE = /@\w+\s*\(?/;
-
-/**
  * 动态 import() 表达式
  */
 const DYNAMIC_IMPORT_RE = /import\s*\(/;
+
+/**
+ * 读取 Test262 frontmatter 的 negative 块，与 worker.mjs 的 parseNegative 对齐。
+ */
+function parseNegative(source) {
+  const block = /negative:\s*\n((?:[ \t]+.*\n?)+)/.exec(source);
+  if (!block) return null;
+  const type = /type:\s*(\w+)/.exec(block[1])?.[1];
+  if (!type) return null;
+  const phase = /phase:\s*(\w+)/.exec(block[1])?.[1] ?? "runtime";
+  return { type, phase };
+}
+
+/**
+ * 负向解析 / 早期错误用例：求值不应发生，只需前端以 SyntaxError 拒绝即可。
+ */
+function isNegativeSyntaxError(source) {
+  const negative = parseNegative(source);
+  return (
+    negative !== null &&
+    negative.type === "SyntaxError" &&
+    (negative.phase === "parse" || negative.phase === "early")
+  );
+}
+
+/**
+ * AST 中是否存在装饰器节点。不能用 `@\w+` 正则：字符串、注释或正则字面量里
+ * 出现的 `@word` 会被误判（历史上有 5 个用例因此被误排除）。
+ */
+function hasDecorator(node) {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some(hasDecorator);
+  if (node.type === "Decorator") return true;
+  for (const key of Object.keys(node)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    if (hasDecorator(node[key])) return true;
+  }
+  return false;
+}
 
 /**
  * frontmatter 的 features 列表中的 top-level-await 标记。
@@ -211,13 +249,16 @@ function getBody(source) {
  * - { kind: "syntax-error", message: string }
  */
 function classify(source) {
+  // 负向解析 / 早期错误用例故意包含非法语法或不支持的动态代码名字，
+  // 但不会真正求值，交给 runner 的 expectsParseError 分支验证前端拒绝即可。
+  if (isNegativeSyntaxError(source)) return { kind: "valid" };
+
   const body = getBody(source);
 
   // 先检查不支持的语法特征（不受解析成功与否影响）
   if (TOP_LEVEL_AWAIT_FEATURE_RE.test(source))
     return { kind: "invalid", reason: "top-level-await" };
   if (WITH_RE.test(body)) return { kind: "invalid", reason: "with-statement" };
-  if (DECORATOR_RE.test(body)) return { kind: "invalid", reason: "decorator" };
   if (DYNAMIC_IMPORT_RE.test(body))
     return { kind: "invalid", reason: "dynamic-import" };
 
@@ -229,6 +270,7 @@ function classify(source) {
       allowAwaitOutsideFunction: true,
       allowHashBang: true,
     });
+    if (hasDecorator(ast)) return { kind: "invalid", reason: "decorator" };
     // 有些模块用例没在 frontmatter 里标 top-level-await，却在顶层直接使用了
     // await（典型是 `for (await using x of ...)`）。模块标记 + 顶层 await
     // 同样没法在不支持顶层 await 的前提下运行，一并排除。
@@ -308,6 +350,9 @@ Description:
   - valid: publishable test files
   - invalid: files containing unsupported syntax (eval/Function constructor/with/decorator/dynamic import/top-level-await)
   - syntax-error: files with actual syntax errors (not valid ECMAScript)
+
+Note: Test262 negative parse/early SyntaxError cases are kept in the valid list
+so the runner can verify the frontend rejects them.
 
 Output format:
   valid list:       one relative path per line

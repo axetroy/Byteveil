@@ -6,11 +6,11 @@ English | [简体中文](./README.zh.md)
 
 ## 🎯 Why Byteveil?
 
-**Battle-tested semantic virtualization.** Byteveil's VM is differential-tested against the [ECMAScript Test262 conformance suite](https://github.com/tc39/test262), the official JavaScript standards test suite. The project uses `tests/test262/baseline.json` as its reference baseline — this baseline comprises 17,006 tests and serves as the compliance benchmark.
+**Battle-tested semantic virtualization.** Byteveil's VM is differential-tested against the [ECMAScript Test262 conformance suite](https://github.com/tc39/test262), the official JavaScript standards test suite. The project uses `tests/test262/baseline.json` as its reference baseline — this baseline comprises 21,220 tests and serves as the compliance benchmark.
 
 | Metric                        | Status                                                                                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| ✅ **Pass rate**              | **100%** of the project's Test262 baseline (17,066 tests pass)                                                                             |
+| ✅ **Pass rate**              | **100%** of the project's Test262 baseline (21,220 tests pass)                                                                             |
 | 🛡️ **Behavioral differences** | Tracked via the test262 runner; any reduction in pass count is flagged as a regression and addressed per the project's contribution guide. |
 
 The baseline ensures reliable semantic virtualization of annotated functions. The VM purposefully constrains some ES features to stay minimal and focused on the goal: making static analysis harder, not reimplementing the full language.
