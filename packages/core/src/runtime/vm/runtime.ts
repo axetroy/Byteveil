@@ -258,8 +258,13 @@ export class Runtime {
   private drivePromise: Promise<void> | null = null;
   private driveResolve: (() => void) | null = null;
   nameToFunc: Record<string, number> = {};
-  /** 按源码位置缓存的模板对象（每个模板字面量一个）。 */
-  templateCache = new Map<number, Value>();
+  /**
+   * 按模板站点常量索引缓存的模板对象（每个模板字面量一个）。
+   *
+   * 裸数组下标读写替代 Map 哈希：模板站点数有限且索引远小于常量池长度，
+   * 读取变为一次数组访问，也不会触发 Object.prototype 上的数字 setter。
+   */
+  templateCache: Value[] = createBareArray<Value>();
   /**
    * 位运算链计划的编译缓存：常量索引 → 专用执行函数。
    *

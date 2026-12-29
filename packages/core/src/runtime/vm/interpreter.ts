@@ -1224,15 +1224,12 @@ OP_HANDLERS[63] = (ctx) => {
   }
 };
 
-/** 模板对象缓存表：按字节码站点缓存，每次运行共享同一个模板对象。 */
-function templateStore(rt: Runtime): Map<number, Value> {
-  return rt.templateCache;
-}
-
+// 模板对象缓存表：操作数是站点常量的索引，按裸数组下标读写（无 Map 哈希，
+// 也避免原型链上的数字 setter）；每次运行共享同一个模板对象。
 OP_HANDLERS[85] = (ctx) => {
   {
     const site139 = ctx.reader.readOperand();
-    stPush(ctx.frame, templateStore(ctx.rt).get(site139));
+    stPush(ctx.frame, ctx.rt.templateCache[site139]);
   }
 };
 
@@ -1240,7 +1237,7 @@ OP_HANDLERS[86] = (ctx) => {
   {
     const site140 = ctx.reader.readOperand();
     const tmpl140 = stPop(ctx.frame);
-    templateStore(ctx.rt).set(site140, tmpl140);
+    ctx.rt.templateCache[site140] = tmpl140;
     stPush(ctx.frame, tmpl140);
   }
 };
