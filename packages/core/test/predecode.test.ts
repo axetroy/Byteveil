@@ -11,6 +11,12 @@ import {
 import { executeFunction } from "@byteveil/core/advanced";
 import { OP } from "../src/bytecode/isa.js";
 import type { BytecodeModule } from "../src/bytecode/container.js";
+import {
+  isShortTarget,
+  opcodeLayout,
+  widenLayout,
+  widenShortOpcode,
+} from "../src/bytecode/opcodes.js";
 import { predecodeModule } from "../src/runtime/predecode.js";
 
 /** 把 u16 小端写入指定位置。 */
@@ -133,7 +139,7 @@ describe("加载期预解码", () => {
     expect(predecoded.code[2]).toBe(loads * 4);
   });
 
-  it("短跳转展开后越界时整体回退原始模块", () => {
+  it("短跳转展开后越界时升格为长跳转并保持执行结果", () => {
     // 40 条 LOAD_LOCAL：旧跨度 120 字节（i8 可表示），新跨度 160 字节（越界）。
     const loads = 40;
     const code = new Uint8Array(3 + loads * 3 + 2);
@@ -169,9 +175,131 @@ describe("加载期预解码", () => {
     };
 
     const predecoded = predecodeModule(module);
+    expect(predecoded).not.toBe(module);
+    expect(predecoded.operandWidth).toBe(2);
+    // JUMP_SHORT 升格为 JUMP：opcode 2 字节 + 绝对目标 2 字节。
+    const returnAt = 4 + loads * 4;
+    expect(predecoded.code.length).toBe(returnAt + 2);
+    expect(predecoded.code[0]!).toBe(OP.JUMP & 0xff);
+    expect(predecoded.code[1]!).toBe((OP.JUMP >>> 8) & 0xff);
+    expect(predecoded.code[2]! | (predecoded.code[3]! << 8)).toBe(returnAt);
+    expect(predecoded.code[returnAt]!).toBe(OP.RETURN & 0xff);
+    expect(() => validateModule(predecoded)).not.toThrow();
+    expect(executeFunction(predecoded, 0, {})).toBeUndefined();
+  });
+
+  it("带槽位操作数的短跳越界时升格为长跳并保留操作数", () => {
+    // CMP_LESS_THAN_LOCALS_SHORT：opcode 2 + slot 1 + slot 1 + i8 1。
+    const loads = 40;
+    const code = new Uint8Array(5 + loads * 3 + 2);
+    writeU16(code, 0, OP.CMP_LESS_THAN_LOCALS_SHORT);
+    code[2] = 0;
+    code[3] = 0;
+    code[4] = (loads * 3) & 0xff;
+    for (let i = 0; i < loads; i++) {
+      const pos = 5 + i * 3;
+      writeU16(code, pos, OP.LOAD_LOCAL);
+      code[pos + 2] = 0;
+    }
+    writeU16(code, 5 + loads * 3, OP.RETURN);
+    const module: BytecodeModule = {
+      version: FORMAT_VERSION,
+      featureFlags: 0,
+      targetWidth: 2,
+      operandWidth: 1,
+      seed: 0,
+      constants: [],
+      functions: [
+        {
+          nameIndex: NO_NAME,
+          paramCount: 0,
+          length: 0,
+          localCount: 1,
+          codeOffset: 0,
+          codeLength: code.length,
+          flags: 0,
+          bodyOffset: 0,
+        },
+      ],
+      exceptions: [],
+      code,
+    };
+
+    const predecoded = predecodeModule(module);
+    expect(predecoded.operandWidth).toBe(2);
+    const targetAt = 8 + loads * 4;
+    expect(predecoded.code.length).toBe(targetAt + 2);
+    const op = predecoded.code[0]! | (predecoded.code[1]! << 8);
+    expect(op).toBe(OP.CMP_LESS_THAN_LOCALS);
+    expect(predecoded.code[2]! | (predecoded.code[3]! << 8)).toBe(0);
+    expect(predecoded.code[4]! | (predecoded.code[5]! << 8)).toBe(0);
+    expect(predecoded.code[6]! | (predecoded.code[7]! << 8)).toBe(targetAt);
+    expect(predecoded.code[targetAt]!).toBe(OP.RETURN & 0xff);
+    expect(() => validateModule(predecoded)).not.toThrow();
+  });
+
+  it("没有长跳变体的 PLAIN 短跳越界时整体回退原始模块", () => {
+    // PLAIN_CMP_LESS_THAN_LOCAL_CONST_SHORT：opcode 2 + slot 1 + const 1 + i8 1。
+    const loads = 40;
+    const code = new Uint8Array(5 + loads * 3 + 2);
+    writeU16(code, 0, OP.PLAIN_CMP_LESS_THAN_LOCAL_CONST_SHORT);
+    code[2] = 0;
+    code[3] = 0;
+    code[4] = (loads * 3) & 0xff;
+    for (let i = 0; i < loads; i++) {
+      const pos = 5 + i * 3;
+      writeU16(code, pos, OP.LOAD_LOCAL);
+      code[pos + 2] = 0;
+    }
+    writeU16(code, 5 + loads * 3, OP.RETURN);
+    const module: BytecodeModule = {
+      version: FORMAT_VERSION,
+      featureFlags: 0,
+      targetWidth: 2,
+      operandWidth: 1,
+      seed: 0,
+      constants: [1],
+      functions: [
+        {
+          nameIndex: NO_NAME,
+          paramCount: 0,
+          length: 0,
+          localCount: 1,
+          codeOffset: 0,
+          codeLength: code.length,
+          flags: 0,
+          bodyOffset: 0,
+        },
+      ],
+      exceptions: [],
+      code,
+    };
+
+    const predecoded = predecodeModule(module);
     expect(predecoded).toBe(module);
     expect(predecoded.operandWidth).toBe(1);
     expect(predecoded.code).toBe(code);
+  });
+
+  it("短跳与长跳 opcode/形状的升格映射与 isa 一致", () => {
+    const names = OP as unknown as Record<string, number>;
+    for (const [name, shortOp] of Object.entries(names)) {
+      if (!name.endsWith("_SHORT")) continue;
+      const base = name.slice(0, -6);
+      expect(isShortTarget(opcodeLayout(shortOp))).toBe(true);
+      if (base in names) {
+        expect(widenShortOpcode(shortOp)).toBe(names[base]);
+      } else {
+        expect(widenShortOpcode(shortOp)).toBe(-1);
+      }
+    }
+    // 升格后的长跳形状只增加目标位宽（i8 → targetWidth）。
+    expect(widenLayout(opcodeLayout(OP.JUMP_SHORT))).toBe(
+      opcodeLayout(OP.JUMP),
+    );
+    expect(widenLayout(opcodeLayout(OP.CMP_LESS_THAN_LOCAL_CONST_SHORT))).toBe(
+      opcodeLayout(OP.CMP_LESS_THAN_LOCAL_CONST),
+    );
   });
 
   it("重映射 targetWidth=4 的绝对跳转目标", () => {

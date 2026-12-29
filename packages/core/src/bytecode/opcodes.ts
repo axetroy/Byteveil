@@ -626,6 +626,48 @@ export function isShortTarget(layout: number): boolean {
   );
 }
 
+/** 短跳形状对应的长跳形状；非短跳形状原样返回。 */
+export function widenLayout(layout: number): number {
+  switch (layout) {
+    case LAYOUT_TARGET_I8:
+      return LAYOUT_TARGET;
+    case LAYOUT_SLOT2_TARGET_I8:
+      return LAYOUT_SLOT2_TARGET;
+    case LAYOUT_SLOT2_CONST_TARGET_I8:
+      return LAYOUT_SLOT2_CONST_TARGET;
+    case LAYOUT_SLOT_CONST_TARGET_I8:
+      return LAYOUT_SLOT_CONST_TARGET;
+    case LAYOUT_SLOT3_CONST_TARGET_I8:
+      return LAYOUT_SLOT3_CONST_TARGET;
+    case LAYOUT_SLOT4_TARGET_I8:
+      return LAYOUT_SLOT4_TARGET;
+    default:
+      return layout;
+  }
+}
+
+/**
+ * 短跳 opcode 对应的长跳 opcode。
+ *
+ * PLAIN_CMP_*_SHORT（无保护比较短跳）没有对应的长跳变体，返回 -1；
+ * 其余短跳与长跳在编号表中相邻（长跳 = 短跳 + 1），只有 JUMP / JUMP_IF_FALSE
+ * 两个早期指令是负偏移。编号由 isa-format 测试守护。
+ */
+export function widenShortOpcode(op: number): number {
+  if (op === 74) return 66;
+  if (op === 75) return 67;
+  if (
+    op === 326 ||
+    op === 327 ||
+    op === 332 ||
+    op === 333 ||
+    (op >= 371 && op <= 374)
+  ) {
+    return -1;
+  }
+  return op + 1;
+}
+
 /** 该形状在跳转目标之前有几个 u16 操作数（0–4）。 */
 export function operandCount(layout: number): number {
   switch (layout) {

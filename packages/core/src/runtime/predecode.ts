@@ -5,7 +5,8 @@
  * 里大量内联热路径都只在 operandWidth===2 时走「直读字节数组」快路径，否则只能
  * 调用 `readOperand()` / `readU8()`。运行时创建时一次性做这项预解码后，模块
  * 的 operandWidth 恒为 2，所有热路径都走内联直读分支。短跳转仍保持 i8 相对形态，
- * 展开后若偏移超出 i8 范围则整体回退原始字节码。字节码格式与序列化保持不变，
+ * 展开后若偏移超出 i8 范围则升格为对应的长跳转形态并重算目标；只有没有长跳
+ * 变体的 PLAIN 短跳越界时才整体回退原始字节码。字节码格式与序列化保持不变，
  * 只影响内存中的执行形态。
  */
 
@@ -30,6 +31,8 @@ import {
   layoutSize,
   operandCount,
   opcodeLayout,
+  widenLayout,
+  widenShortOpcode,
 } from "../bytecode/opcodes.js";
 
 function readU16(code: Uint8Array, pos: number): number {
@@ -73,21 +76,22 @@ function readTarget(
   );
 }
 
-/** 把模块预解码为固定 u16 操作数的形态（短跳转保持短形态）；已是 u16 时原样返回。 */
+/** 把模块预解码为固定 u16 操作数的形态（短跳转保持短形态，越界时升格）；已是 u16 时原样返回。 */
 export function predecodeModule(module: BytecodeModule): BytecodeModule {
   if (module.operandWidth !== 1) return module;
   const targetWidth = module.targetWidth;
   const code = module.code;
 
-  // 第一遍：确定每条旧指令的位置映射与新编码长度。
-  const starts = new Map<number, number>();
   interface Planned {
     readonly oldStart: number;
+    readonly oldOp: number;
     readonly oldLayout: number;
+    readonly oldSize: number;
+    /** 展开后短跳越界，需要升格为长跳形态。 */
+    wide: boolean;
   }
   const planned: Planned[] = [];
   let oldPos = 0;
-  let newPos = 0;
   while (oldPos < code.length) {
     if (oldPos + 2 > code.length) return module;
     const oldOp = readU16(code, oldPos);
@@ -95,28 +99,66 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     if (oldLayout === LAYOUT_INVALID) return module;
     const oldSize = layoutSize(oldLayout, targetWidth, 1);
     if (oldSize <= 0) return module;
-    // 保持原 opcode（短跳转仍用短跳转）；展开操作数后若短跳转偏移越界，
-    // 则整体放弃预解码，退回原始字节码，避免部分重写。
     const newSize = layoutSize(oldLayout, targetWidth, 2);
     if (newSize <= 0) return module;
-    starts.set(oldPos, newPos);
-    planned.push({ oldStart: oldPos, oldLayout });
+    planned.push({
+      oldStart: oldPos,
+      oldOp,
+      oldLayout,
+      oldSize,
+      wide: false,
+    });
     oldPos += oldSize;
-    newPos += newSize;
   }
-  starts.set(oldPos, newPos);
 
-  // 第二遍：生成新代码段并重映射绝对 / 相对跳转目标。
+  // 旧指令起点 → 新指令起点。短跳升格会改变后续所有位置，因此反复重算直到
+  // 没有短跳越界（每次至少升格一条，最多 planned.length 轮）。
+  const starts = new Map<number, number>();
+  let newPos = 0;
+  for (;;) {
+    starts.clear();
+    newPos = 0;
+    for (const item of planned) {
+      const layout = item.wide ? widenLayout(item.oldLayout) : item.oldLayout;
+      const newSize = layoutSize(layout, targetWidth, 2);
+      if (newSize <= 0) return module;
+      starts.set(item.oldStart, newPos);
+      newPos += newSize;
+    }
+    starts.set(oldPos, newPos);
+
+    let changed = false;
+    for (const item of planned) {
+      if (item.wide || !isShortTarget(item.oldLayout)) continue;
+      const rel = (code[item.oldStart + item.oldSize - 1]! << 24) >> 24;
+      const oldTarget = item.oldStart + item.oldSize + rel;
+      const newTarget = starts.get(oldTarget);
+      if (newTarget === undefined) return module;
+      const newStart = starts.get(item.oldStart)!;
+      const newSize = layoutSize(item.oldLayout, targetWidth, 2);
+      const newRel = newTarget - (newStart + newSize);
+      if (newRel < -128 || newRel > 127) {
+        // 没有长跳变体（PLAIN 短跳）时无法升格，整体退回原始字节码。
+        if (widenShortOpcode(item.oldOp) < 0) return module;
+        item.wide = true;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
   const out = new Uint8Array(newPos);
   const switchTableIndices: number[] = [];
   for (const item of planned) {
     const { oldStart, oldLayout } = item;
-    const oldSize = layoutSize(oldLayout, targetWidth, 1);
-    const newSize = layoutSize(oldLayout, targetWidth, 2);
     const newStart = starts.get(oldStart)!;
-    writeU16(out, newStart, readU16(code, oldStart));
+    const layout = item.wide ? widenLayout(oldLayout) : oldLayout;
+    const op = item.wide ? widenShortOpcode(item.oldOp) : item.oldOp;
+    const newSize = layoutSize(layout, targetWidth, 2);
+    writeU16(out, newStart, op);
     let cursor = newStart + 2;
     let oldCursor = oldStart + 2;
+
     if (isShortTarget(oldLayout)) {
       const n = operandCount(oldLayout);
       for (let i = 0; i < n; i++) {
@@ -125,12 +167,16 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
         oldCursor += 1;
       }
       const rel = (code[oldCursor]! << 24) >> 24;
-      const oldTarget = oldStart + oldSize + rel;
+      const oldTarget = oldStart + item.oldSize + rel;
       const newTarget = starts.get(oldTarget);
       if (newTarget === undefined) return module;
-      const newRel = newTarget - (newStart + newSize);
-      if (newRel < -128 || newRel > 127) return module;
-      out[cursor] = newRel & 0xff;
+      if (item.wide) {
+        writeTarget(out, cursor, newTarget, targetWidth);
+      } else {
+        const newRel = newTarget - (newStart + newSize);
+        if (newRel < -128 || newRel > 127) return module;
+        out[cursor] = newRel & 0xff;
+      }
       continue;
     }
     if (oldLayout === LAYOUT_CTOR) {
