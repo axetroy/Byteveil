@@ -216,6 +216,11 @@ export interface AnalyzedFunction {
   thisBinding?: BindingId;
   /** 隐藏 @arguments 绑定（非箭头函数，词法 arguments 捕获）。 */
   argumentsBinding?: BindingId;
+  /**
+   * @arguments 是否只被属性读取（不逃逸、不写入、不被方法调用借用 this）。
+   * 为 true 时运行时可构造轻量等价对象替代完整描述符对象。
+   */
+  argumentsReadOnly?: boolean;
   /** 隐藏 @newTarget 绑定（非箭头函数，词法 new.target 捕获）。 */
   newTargetBinding?: BindingId;
   /** 是否为派生类构造器（super() 之前 this 处于 TDZ）。 */

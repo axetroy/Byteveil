@@ -44,7 +44,8 @@ export interface FunctionEntry {
    * mark-tdz / refresh-binding 且非 async / generator / derived，槽位读取不会
    * 触发 TDZ 检查）/ 1024 flatEnvironment（函数无捕获外层环境与 arguments 映射，
    * 字节码已全部改写为 PLAIN_* 或无槽位敏感指令，运行时帧环境用裸值数组）/
-   * 2048 captureFreeNested（本函数及全部嵌套后代均不捕获外层绑定）。
+   * 2048 captureFreeNested（本函数及全部嵌套后代均不捕获外层绑定）/
+   * 4096 directRootName / 8192 argumentsReadOnly（arguments 只做属性读取）。
    */
   readonly flags: number;
   /** 生成器函数体起始偏移（prologue 之后的字节偏移）。非生成器为 0。 */

@@ -49,6 +49,12 @@ function capturesOuterScope(analyzed: AnalyzedFunction): boolean {
 
 export class IRBuilder extends StatementBuilder {
   build(): FunctionIR {
+    const mappedArguments =
+      !this.analyzed.strict &&
+      this.analyzed.paramPatterns.length > 0 &&
+      this.analyzed.paramPatterns.every(
+        (pattern) => pattern.kind === "identifier",
+      );
     const locals = [
       ...this.analyzed.locals,
       ...this.tempBindings.map((b) => b.id),
@@ -69,12 +75,9 @@ export class IRBuilder extends StatementBuilder {
       derived: this.analyzed.isDerivedConstructor,
       isClassConstructor: this.analyzed.isClassConstructor,
       nfe: this.analyzed.isNamedFunctionExpression === true,
-      mappedArguments:
-        !this.analyzed.strict &&
-        this.analyzed.paramPatterns.length > 0 &&
-        this.analyzed.paramPatterns.every(
-          (pattern) => pattern.kind === "identifier",
-        ),
+      mappedArguments,
+      argumentsReadOnly:
+        this.analyzed.argumentsReadOnly === true && !mappedArguments,
       // 体内创建了任何函数对象 → 本帧环境可能被闭包持有（保守判定：不区分
       // 闭包是否真的引用了本帧绑定，创建点本身即足以让环境逃逸）。
       hasNestedFunction: this.analyzed.children.length > 0,

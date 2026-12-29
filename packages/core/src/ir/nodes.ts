@@ -894,6 +894,8 @@ export interface FunctionIR {
   readonly nfe?: boolean;
   /** 是否为可创建映射 arguments 的简单参数列表（非严格、无解构/默认/rest）。 */
   readonly mappedArguments?: boolean;
+  /** arguments 是否只发生属性读取，可使用轻量等价对象替代完整描述符对象。 */
+  readonly argumentsReadOnly?: boolean;
   /**
    * 本函数体内是否创建了任何函数对象（嵌套函数 / 箭头 / 类方法与访问器 /
    * 静态块 / 默认参数里的函数）。

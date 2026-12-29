@@ -20,8 +20,103 @@ import type {
   ParamPattern,
   Scope,
 } from "./types.js";
+import { walk } from "../../frontend/ast/visitor.js";
 import { functionName } from "./helpers.js";
 import { ClassScope } from "./classes.js";
+
+/**
+ * 成员读取的父节点是否保证只消费读取值，而没有借用 arguments 对象本身作为
+ * this（方法调用）、写入目标或解构模式。未列入的节点一律按不安全处理。
+ */
+function isReadOnlyArgumentsMemberParent(
+  member: Node,
+  parent: Node | undefined,
+): boolean {
+  if (!parent) return false;
+  switch (parent.type) {
+    case "AssignmentExpression":
+      return field(parent, "left") !== member;
+    case "CallExpression":
+    case "NewExpression":
+      return field(parent, "callee") !== member;
+    case "TaggedTemplateExpression":
+      return field(parent, "tag") !== member;
+    case "UpdateExpression":
+    case "ChainExpression":
+    case "ArrayPattern":
+    case "ObjectPattern":
+    case "AssignmentPattern":
+    case "RestElement":
+    case "Property":
+      return false;
+    case "UnaryExpression":
+      return field(parent, "operator") !== "delete";
+    case "ForInStatement":
+    case "ForOfStatement":
+      return field(parent, "left") !== member;
+    case "VariableDeclarator":
+      return field(parent, "init") === member;
+    case "ExpressionStatement":
+    case "ReturnStatement":
+    case "ThrowStatement":
+    case "BinaryExpression":
+    case "LogicalExpression":
+    case "ConditionalExpression":
+    case "IfStatement":
+    case "WhileStatement":
+    case "DoWhileStatement":
+    case "ForStatement":
+    case "SwitchStatement":
+    case "SwitchCase":
+    case "TemplateLiteral":
+    case "ArrayExpression":
+    case "SpreadElement":
+    case "SequenceExpression":
+    case "YieldExpression":
+    case "AwaitExpression":
+    case "MemberExpression":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * 证明函数的隐式 arguments 绑定只发生属性读取。要求每个引用都是
+ * `arguments.<key>` / `arguments[<expr>]` 的读取，且该成员读取结果不作为
+ * 方法调用的 this、赋值目标或解构目标。
+ */
+function isArgumentsReadOnly(
+  fn: FunctionLikeNode,
+  analyzed: AnalyzedFunction,
+  bindingId: BindingId,
+): boolean {
+  const parents = new Map<Node, Node | null>();
+  walk(fn, (node, parent) => {
+    parents.set(node, parent);
+  });
+  for (const [node, resolved] of analyzed.references) {
+    if (!resolved || resolved.binding !== bindingId || resolved.depth !== 0) {
+      continue;
+    }
+    if (!parents.has(node)) continue;
+    const member = parents.get(node);
+    if (
+      !member ||
+      member.type !== "MemberExpression" ||
+      field(member, "object") !== node ||
+      field(member, "optional") === true
+    ) {
+      return false;
+    }
+    if (
+      !isReadOnlyArgumentsMemberParent(member, parents.get(member) ?? undefined)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export abstract class FunctionScope extends ClassScope {
   override analyzeFunction(
@@ -234,6 +329,23 @@ export abstract class FunctionScope extends ClassScope {
     } else {
       // 简洁体箭头函数：函数体是一个表达式，按返回值遍历。
       this.visitExpression(body, ctx);
+    }
+
+    // 只读 arguments 快路径只适用于非严格、未映射、未被闭包捕获的函数；
+    // 映射与捕获会经由形参单元格或外层作用域改写/共享对象，不能降级为普通对象。
+    if (
+      !analyzed.arrow &&
+      !analyzed.strict &&
+      analyzed.argumentsBinding !== undefined
+    ) {
+      const argBinding = this.bindings.get(analyzed.argumentsBinding);
+      if (argBinding && !argBinding.captured) {
+        analyzed.argumentsReadOnly = isArgumentsReadOnly(
+          fn,
+          analyzed,
+          analyzed.argumentsBinding,
+        );
+      }
     }
 
     return analyzed;

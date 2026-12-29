@@ -327,6 +327,8 @@ export function compileFunctionIRs(
           // 128：本函数体内创建了嵌套函数，环境可能被闭包持有（见
           // FunctionIR.hasNestedFunction 与 DESIGN §11.2.10）。
           (ir.hasNestedFunction ? 128 : 0) |
+          // 8192：arguments 只做属性读取，运行时可用轻量等价对象。
+          (ir.argumentsReadOnly ? 8192 : 0) |
           // 2048：本函数及全部嵌套后代均不捕获外层绑定，环境不会被闭包解引用，
           // 允许在 128 置位时仍参与平坦帧 / 无保护路径。
           (!nestedCapturesOuter ? 2048 : 0) |

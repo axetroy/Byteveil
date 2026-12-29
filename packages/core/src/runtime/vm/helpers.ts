@@ -274,15 +274,24 @@ function createStrictArguments(..._args: Value[]): Value {
 
 // 缓存在模块加载时，避免用户改写 Function.prototype.apply 影响内部构造。
 const reflectApply = Reflect.apply;
-const defineProperties = Object.defineProperties;
+const defineProperty = Object.defineProperty;
+const setPrototypeOf = Object.setPrototypeOf;
+const hasOwn = Object.prototype.hasOwnProperty;
+const objectPrototype = Object.prototype;
 const arrayIterator = Array.prototype[Symbol.iterator];
+const symbolIterator = Symbol.iterator;
+const symbolToStringTag = Symbol.toStringTag;
 
-const INDEX_DESC = {
+// 描述符对象复用：defineProperty 是同步内建，期间不执行任何用户代码，
+// 每次只改 value 字段即可，避免每次调用分配 4 个描述符对象。
+const LENGTH_DESC = {
+  value: 0,
   writable: true,
-  enumerable: true,
+  enumerable: false,
   configurable: true,
 };
-const LENGTH_DESC = {
+const CALLEE_DESC = {
+  value: undefined as unknown,
   writable: true,
   enumerable: false,
   configurable: true,
@@ -301,23 +310,96 @@ const TO_STRING_TAG_DESC = {
 };
 
 /**
- * 构造与宿主非严格 arguments exotic 语义等价的普通对象。
- * 逐项用 defineProperty 安装索引，避免 Object.prototype 上的数字 setter 被触发；
- * callee 由调用方按需覆盖，属性顺序与宿主 arguments 一致（索引 → length → callee）。
+ * 用对象字面量装入索引，再定义 length / callee / 迭代器与标签。
+ *
+ * 纯 JS 拿不到宿主 arguments exotic（ESM 恒严格，且 CSP 禁止动态函数），
+ * 只能用普通对象模拟；旧实现对每个索引逐项分配描述符后走 defineProperties，
+ * 单次约 1.6µs，是 arguments 场景相对基线的回退来源。字面量的数字键经
+ * CreateDataProperty 安装，既不触发 Object.prototype 上的数字 setter，也免掉
+ * 逐索引的 defineProperty；非枚举属性仍需 defineProperty（规范要求）。
  */
 function createSloppyArgumentsObject(
   args: Value[],
+  calleeValue: Value,
 ): Record<PropertyKey, unknown> {
-  // 描述符容器必须是无原型对象：宿主可能在 Object.prototype 上装了同名 setter，
-  // 往普通对象写 descriptors[i] / descriptors.length 会被劫持而丢掉属性。
-  const descriptors: PropertyDescriptorMap = Object.create(null);
-  for (let i = 0; i < args.length; i++) {
-    descriptors[i] = { ...INDEX_DESC, value: args[i] };
+  const n = args.length;
+  let object: Record<PropertyKey, unknown>;
+  // 常见实参个数展开为定长字面量：V8 可为相同形状复用隐藏类，且数字键走快元素。
+  switch (n) {
+    case 0:
+      object = {};
+      break;
+    case 1:
+      object = { 0: args[0] };
+      break;
+    case 2:
+      object = { 0: args[0], 1: args[1] };
+      break;
+    case 3:
+      object = { 0: args[0], 1: args[1], 2: args[2] };
+      break;
+    case 4:
+      object = { 0: args[0], 1: args[1], 2: args[2], 3: args[3] };
+      break;
+    case 5:
+      object = {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+      };
+      break;
+    case 6:
+      object = {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        5: args[5],
+      };
+      break;
+    case 7:
+      object = {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        5: args[5],
+        6: args[6],
+      };
+      break;
+    case 8:
+      object = {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        5: args[5],
+        6: args[6],
+        7: args[7],
+      };
+      break;
+    default: {
+      // 长实参列表走无原型对象：赋值不会经过 Object.prototype 的 setter，
+      // 随后再接回 Object.prototype，保持与宿主 arguments 一致的原型链。
+      const bare = Object.create(null) as Record<PropertyKey, unknown>;
+      for (let i = 0; i < n; i++) bare[i] = args[i];
+      setPrototypeOf(bare, objectPrototype);
+      object = bare;
+      break;
+    }
   }
-  descriptors.length = { ...LENGTH_DESC, value: args.length };
-  descriptors[Symbol.iterator] = ITERATOR_DESC;
-  descriptors[Symbol.toStringTag] = TO_STRING_TAG_DESC;
-  return defineProperties({}, descriptors) as Record<PropertyKey, unknown>;
+  LENGTH_DESC.value = n;
+  defineProperty(object, "length", LENGTH_DESC);
+  CALLEE_DESC.value = calleeValue;
+  defineProperty(object, "callee", CALLEE_DESC);
+  defineProperty(object, symbolIterator, ITERATOR_DESC);
+  defineProperty(object, symbolToStringTag, TO_STRING_TAG_DESC);
+  return object;
 }
 
 /**
@@ -326,6 +408,7 @@ function createSloppyArgumentsObject(
  * 该函数必须声明在产物的**非严格脚本作用域**，才能返回宿主原生 sloppy arguments
  * exotic（快元素存储 + 可写 callee）。ES module 恒为严格代码，拿不到 sloppy
  * arguments，此时探测失败并退回等价对象，语义不变。全程不执行动态代码。
+ * 运行时自身不生成任何动态代码，只接受产物注入的静态工厂。
  */
 let sloppyArgumentsFactory: ((...args: Value[]) => Value) | undefined;
 
@@ -342,47 +425,211 @@ function isSloppyArgumentsFactory(
   }
 }
 
+/**
+ * 只读 arguments 的轻量对象。
+ *
+ * 编译期已证明该函数的 arguments 只做属性读取（不逃逸、不被改写），因此属性
+ * 描述符与可枚举性不可能被观察到，无需逐项 defineProperty；用对象字面量一次性
+ * 建出相同读取结果即可。读取键的动态性不影响语义：缺失属性仍沿 Object.prototype
+ * 查找，内置符号迭代器与 callee 也与规范一致。
+ */
+function createReadOnlyArgumentsObject(
+  args: Value[],
+  calleeValue: Value,
+): Record<PropertyKey, unknown> {
+  switch (args.length) {
+    case 0:
+      return {
+        length: 0,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 1:
+      return {
+        0: args[0],
+        length: 1,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 2:
+      return {
+        0: args[0],
+        1: args[1],
+        length: 2,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 3:
+      return {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        length: 3,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 4:
+      return {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        length: 4,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 5:
+      return {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        length: 5,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 6:
+      return {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        5: args[5],
+        length: 6,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 7:
+      return {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        5: args[5],
+        6: args[6],
+        length: 7,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    case 8:
+      return {
+        0: args[0],
+        1: args[1],
+        2: args[2],
+        3: args[3],
+        4: args[4],
+        5: args[5],
+        6: args[6],
+        7: args[7],
+        length: 8,
+        callee: calleeValue,
+        [symbolIterator]: arrayIterator,
+      };
+    default:
+      return createSloppyArgumentsObject(args, calleeValue);
+  }
+}
+
 /** 注入产物静态生成的非严格 arguments 工厂；仅接受探测通过的实现。 */
 export function setSloppyArgumentsFactory(
   factory: (...args: Value[]) => Value,
 ): void {
-  sloppyArgumentsFactory = isSloppyArgumentsFactory(factory)
-    ? factory
-    : undefined;
+  if (isSloppyArgumentsFactory(factory)) sloppyArgumentsFactory = factory;
+}
+
+/**
+ * 仅当函数实际暴露 arguments.callee 时才为它安装 caller/arguments 自有属性，
+ * 避免污染箭头函数 / 生成器 / 方法等函数对象。
+ */
+function ensureCalleeProps(calleeValue: Value): void {
+  if (
+    calleeValue === null ||
+    (typeof calleeValue !== "object" && typeof calleeValue !== "function")
+  ) {
+    return;
+  }
+  if (!hasOwn.call(calleeValue, "caller")) {
+    defineProperty(calleeValue, "caller", {
+      value: undefined,
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  if (!hasOwn.call(calleeValue, "arguments")) {
+    defineProperty(calleeValue, "arguments", {
+      value: undefined,
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+  }
 }
 
 /**
  * 创建符合规范的 arguments 对象，完全不依赖动态代码执行。
  * strict 分支复用宿主原生 arguments exotic（自带快元素存储与 callee 毒丸）；
- * 非严格分支优先使用产物静态工厂，缺省时用 defineProperties 构造等价对象。
+ * 非严格分支优先使用产物静态工厂，缺省时用普通对象模拟等价语义。
  */
 export function makeArgumentsObject(
   args: Value[],
   strict: boolean,
   mappedCells?: Cell[],
   callee?: Value,
+  readOnly = false,
 ): Value {
+  // 编译期证明 arguments 只读时用对象字面量构造：不需要 ensureProperty 级别的
+  // 描述符，构造开销从数百纳秒降到几十纳秒；该标记只会在非严格、未映射、
+  // 未捕获且所有引用都是属性读取的函数上置位。
+  if (
+    readOnly &&
+    !strict &&
+    (mappedCells === undefined || mappedCells.length === 0)
+  ) {
+    const readOnlyCallee = callee ?? argumentsCalleePlaceholder;
+    ensureCalleeProps(readOnlyCallee);
+    return createReadOnlyArgumentsObject(args, readOnlyCallee);
+  }
+
+  // 无映射非严格分支再抽一条快路径：热路径不移交数组参数、也不做多余的
+  // 标签 / 映射检查，直接构造等价对象并返回。
+  if (
+    !strict &&
+    !sloppyArgumentsFactory &&
+    (mappedCells === undefined || mappedCells.length === 0)
+  ) {
+    const fastCallee = callee ?? argumentsCalleePlaceholder;
+    ensureCalleeProps(fastCallee);
+    return createSloppyArgumentsObject(args, fastCallee);
+  }
+
   const hasMapping =
     !strict && Array.isArray(mappedCells) && mappedCells.length > 0;
 
-  const object: Value = strict
-    ? (reflectApply(createStrictArguments, undefined, args) as Value)
-    : sloppyArgumentsFactory
-      ? (reflectApply(sloppyArgumentsFactory, undefined, args) as Value)
-      : createSloppyArgumentsObject(args);
-  if (
-    (strict || hasMapping) &&
-    !Object.prototype.hasOwnProperty.call(object, Symbol.toStringTag)
-  ) {
-    Object.defineProperty(object, Symbol.toStringTag, {
-      value: "Arguments",
-      writable: false,
-      enumerable: false,
-      configurable: true,
-    });
+  let object: Value;
+  let fallbackSloppy = false;
+  let calleeValue: Value;
+  if (strict) {
+    object = reflectApply(createStrictArguments, undefined, args) as Value;
+  } else {
+    calleeValue = callee ?? argumentsCalleePlaceholder;
+    ensureCalleeProps(calleeValue);
+    if (sloppyArgumentsFactory) {
+      object = reflectApply(sloppyArgumentsFactory, undefined, args) as Value;
+    } else {
+      // 回退对象已自带 callee 与标签，下面不再重复定义。
+      object = createSloppyArgumentsObject(args, calleeValue);
+      fallbackSloppy = true;
+    }
   }
-  if (strict && !Object.prototype.hasOwnProperty.call(object, "callee")) {
-    Object.defineProperty(object, "callee", {
+  if ((strict || hasMapping) && !hasOwn.call(object, symbolToStringTag)) {
+    defineProperty(object, symbolToStringTag, TO_STRING_TAG_DESC);
+  }
+  if (strict && !hasOwn.call(object, "callee")) {
+    defineProperty(object, "callee", {
       get() {
         throw new TypeError(
           "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
@@ -396,33 +643,11 @@ export function makeArgumentsObject(
       enumerable: false,
       configurable: false,
     });
-  } else if (!strict) {
-    const calleeValue = callee ?? argumentsCalleePlaceholder;
-    // 仅当函数实际暴露 arguments.callee 时才为它安装 caller/arguments 自有
-    // 属性，避免污染箭头函数 / 生成器 / 方法等函数对象。
-    if (
-      calleeValue !== null &&
-      (typeof calleeValue === "object" || typeof calleeValue === "function")
-    ) {
-      for (const key of ["caller", "arguments"] as const) {
-        if (!Object.prototype.hasOwnProperty.call(calleeValue, key)) {
-          Object.defineProperty(calleeValue, key, {
-            value: undefined,
-            writable: false,
-            enumerable: false,
-            configurable: true,
-          });
-        }
-      }
-    }
+  } else if (!strict && !fallbackSloppy) {
     // 只能用 defineOwnProperty 安装：宿主可能在 Object.prototype 上放了只读
     // 的 callee，普通赋值会沿原型链失败或被 setter 劫持。
-    Object.defineProperty(object, "callee", {
-      value: calleeValue,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
+    CALLEE_DESC.value = calleeValue!;
+    defineProperty(object, "callee", CALLEE_DESC);
   }
 
   if (!mappedCells || mappedCells.length === 0) return object;

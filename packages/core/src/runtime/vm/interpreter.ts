@@ -1411,6 +1411,7 @@ OP_HANDLERS[92] = (ctx) => {
         af.strict,
         cells92,
         af.callee,
+        !!fn92 && (fn92.flags & 8192) !== 0,
       );
     }
     stPush(ctx.frame, af.argumentsObject);
