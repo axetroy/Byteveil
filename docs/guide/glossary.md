@@ -65,15 +65,51 @@ Byteveil 需要准确知道变量的作用域，才能正确地把代码编译�
 
 资格分析会拒绝无法证明安全的语法，或者回退到原生执行。
 
+### 标注指令 (Annotation Directives)
+
+写在注释里的编译指令，用来指定哪些代码需要虚拟化：
+
+- `/* @virtualize */`：只虚拟化紧邻的函数
+- `/* @virtualize-file */`：虚拟化整个文件
+- `/* @native */`：让该函数保持原生代码，不做虚拟化
+
+### 选择 (Selection)
+
+决定哪些函数进入虚拟化的方式。`selection: "auto"`（默认）在源码有标注时只选标注函数，没有标注时选全部函数；`"annotated"` 只选标注函数。构建插件不使用这个选项，范围由 `include` 与标注共同决定。
+
+### 回退 (Fallback)
+
+某个目标函数编译失败时的处理方式。`fallback: "error"`（默认）直接抛错；`"native"` 跳过该函数，保留原始 JavaScript 实现，并产生诊断信息。
+
+### 模块体虚拟化 (Module Body)
+
+`moduleBody: true` 时保留 `import` / `export` 语句，把模块其余顶层语句整体当作一个目标编译。适合保护整个模块的顶层逻辑。
+
+### 宿主绑定 (Host Bindings)
+
+虚拟化函数引用的模块顶层绑定（变量、函数等）。默认 `hostBindings: "bridge"` 会在模块作用域生成 getter / setter 桥接，让字节码读写这些绑定；`"off"` 关闭桥接，`"error"` 遇到这类引用直接报错。引用外层函数的局部变量无法桥接。
+
+### 聚合编译 (Aggregate)
+
+`aggregate: "module"` 把同一文件里的多个目标函数编译进同一个字节码容器，共用常量池和一份运行时实例；默认 `"function"` 让每个函数单独编译。
+
 ### 指令融合 (Instruction Fusion)
 
 把多条简单的字节码指令合并成一条复杂的指令，以减少字节码体积和执行开销。
 
 例如，把“加载常量 1”、“加载常量 2”、“相加”三条指令，融合成一条“加载常量 3”的指令。
 
+### 常量池 (Constant Pool)
+
+字节码用到的常量（字符串、数字、函数名等）集中存放在一张表里，指令通过下标访问它们。常量单独存放可以减小指令体积，也方便统一重排或压缩。
+
 ### 常量池扰动 (Constant Pool Shuffle)
 
 把字节码中使用的常量（如字符串、数字）重新排序，打乱原有的顺序，增加逆向分析的难度。
+
+### 逻辑 Opcode / 物理 Opcode (Logical / Physical Opcode)
+
+逻辑 Opcode 是编译器输出的、带可读名称的指令编号，用于反汇编、校验和调试；物理 Opcode 是写入产物时按 `seed` 映射后的实际编号。同一份字节码可以映射成不同的物理编号。
 
 ### Opcode 随机化 (Opcode Randomization)
 
@@ -84,6 +120,10 @@ Byteveil 需要准确知道变量的作用域，才能正确地把代码编译�
 负责解释执行字节码的代码，包含栈式 VM 和各种特性处理器。
 
 默认 `module` 产物通过 `import { createRuntime } from "byteveil/runtime"` 引用运行时，交给打包器解析；也可以显式传入运行时源码（`runtime: { mode: "inline", source }`）把运行时内嵌进产物，使产物自包含、无需额外依赖。
+
+### 内嵌运行时 (Inline Runtime)
+
+通过 `runtime: { mode: "inline", source }` 把打包好的运行时源码直接写进产物。产物不再 `import` 外部运行时，可以独立运行；`source` 需要调用方自己提供，`obfuscate()` 不会代为打包。
 
 ### 运行时特性 (Runtime Feature)
 
@@ -102,6 +142,10 @@ Byteveil 需要准确知道变量的作用域，才能正确地把代码编译�
 - 虚拟化后的字节码
 - 源码补丁（把原函数替换为调用 VM 调用的代码）
 - 运行时入口的 `import`；显式内嵌运行时（`inline`）时则包含运行时代码
+
+### 压缩 (Compression, LZSS)
+
+`compression: true` 时对字节码容器载荷使用 LZSS 压缩。只有压缩后确实变小时才采用，否则保留原始载荷。
 
 ### 源码补丁 (Source Patch)
 
@@ -140,11 +184,19 @@ NFE 的名称绑定仅在函数自身作用域内可见，外部无法通过名�
 
 Byteveil 在编译期会为 NFE 的名称创建一个单独的绑定槽位，并在函数入口时用 `INIT_FUNCTION_NAME` 指令将当前函数句柄写入该槽位，实现与原生 JavaScript 一致的名称引用语义。
 
+### 反汇编 (Disassembly)
+
+把字节码还原成可读的指令列表，显示逻辑 Opcode、常量池、函数表和跳转目标。CLI 的 `inspect` 命令和 API 的 `disassemble()` 都基于反汇编器，用于开发期核对指令序列和差分测试。
+
 ### 差分测试 (Differential Testing)
 
 一种测试方法：把同一段代码分别用“原生 JavaScript 引擎”和“Byteveil VM”执行，比较返回值、异常和副作用是否一致。如果不一致，说明虚拟化有语义错误。
 
 Byteveil 依赖大量差分测试来确保语义正确性。
+
+### 模糊测试 (Fuzz Testing)
+
+随机生成受支持子集内的程序，比较原生执行与 VM 执行的结果。Byteveil 用它批量发现语义差异，发现不一致时会保存可复现的用例。
 
 ### 槽位 (Slot)
 

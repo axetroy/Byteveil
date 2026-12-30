@@ -1,3 +1,8 @@
+/* 首页由自定义组件铺满，取消默认主题给首页预留的底部间距。 */
+.VPHome {
+  margin-bottom: 0 !important;
+}
+
 /* 使用自定义语言切换器，隐藏默认主题自带的语言下拉菜单。 */
 .VPNavBarTranslations {
   display: none !important;

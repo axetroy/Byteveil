@@ -65,15 +65,51 @@ Determining whether a function can be safely virtualized. Not all JavaScript cod
 
 Eligibility analysis rejects syntax that can't be proven safe, or falls back to native execution.
 
+### Annotation Directives
+
+Directives written in comments that specify which code to virtualize:
+
+- `/* @virtualize */`: virtualize only the adjacent function
+- `/* @virtualize-file */`: virtualize the whole file
+- `/* @native */`: keep the function as native code
+
+### Selection
+
+How target functions are chosen for virtualization. `selection: "auto"` (default) selects only annotated functions when the source has annotations, otherwise all functions; `"annotated"` selects only annotated functions. The build plugin does not use this option—its scope comes from `include` and annotations.
+
+### Fallback
+
+What happens when a target function fails to compile. `fallback: "error"` (default) throws an error; `"native"` skips the function, keeps its original JavaScript, and reports a diagnostic.
+
+### Module Body
+
+With `moduleBody: true`, `import` / `export` statements are kept, and the rest of the module's top-level statements are compiled as one target. Useful for protecting the whole top-level logic of a module.
+
+### Host Bindings
+
+Module top-level bindings (variables, functions, etc.) referenced by a virtualized function. With the default `hostBindings: "bridge"`, getter / setter accessors are generated in module scope so bytecode can read and write these bindings; `"off"` disables the bridge, and `"error"` rejects such references. Local variables of an outer function cannot be bridged.
+
+### Aggregate
+
+With `aggregate: "module"`, multiple target functions in the same file are compiled into one bytecode container that shares a constant pool and a single runtime instance; the default `"function"` compiles each function separately.
+
 ### Instruction Fusion
 
 Merging multiple simple bytecode instructions into one complex instruction, to reduce bytecode size and execution overhead.
 
 For example, merging "load constant 1", "load constant 2", "add" into a single "load constant 3" instruction.
 
+### Constant Pool
+
+Constants used by bytecode (strings, numbers, function names, etc.) are stored in one table, and instructions access them by index. Keeping them separate shrinks instructions and makes reordering or compression easier.
+
 ### Constant Pool Shuffle
 
 Reordering the constants (strings, numbers, etc.) used in bytecode, scrambling their original order to make reverse engineering harder.
+
+### Logical / Physical Opcode
+
+A logical Opcode is the readable instruction number emitted by the compiler, used for disassembly, validation and debugging. A physical Opcode is the actual number written to the output after mapping with `seed`. The same bytecode can map to different physical numbers.
 
 ### Opcode Randomization
 
@@ -84,6 +120,10 @@ Remapping instruction codes (Opcodes) based on a seed, so different builds produ
 The code that interprets and executes bytecode. It contains the stack VM and feature processors.
 
 By default a `module` output imports the runtime via `import { createRuntime } from "byteveil/runtime"`, which the bundler resolves. You can also pass runtime source explicitly (`runtime: { mode: "inline", source }`) to embed it in the output, making the product self-contained with no additional dependencies.
+
+### Inline Runtime
+
+With `runtime: { mode: "inline", source }`, the bundled runtime source is written directly into the output. The output no longer imports an external runtime and can run on its own; the caller must supply `source`—`obfuscate()` does not bundle it.
 
 ### Runtime Feature
 
@@ -102,6 +142,10 @@ The final file generated after compilation, usually a `.js` file. It contains:
 - Virtualized bytecode
 - Source patches (replacing original functions with calls to the VM runtime)
 - An `import` of the runtime entry, or runtime code when the runtime is embedded explicitly (`inline`)
+
+### Compression (LZSS)
+
+With `compression: true`, the bytecode container payload is compressed with LZSS. It is used only when the result is actually smaller; otherwise the raw payload is kept.
 
 ### Source Patch
 
@@ -140,11 +184,19 @@ The NFE name binding is only visible inside the function's own scope; the outsid
 
 Byteveil creates a separate binding slot for the NFE name at compile time, and emits an `INIT_FUNCTION_NAME` instruction at function entry to write the current function handle into that slot, implementing name-reference semantics consistent with native JavaScript.
 
+### Disassembly
+
+Turning bytecode back into a readable instruction list that shows logical Opcodes, the constant pool, the function table and jump targets. The CLI `inspect` command and the API `disassemble()` both use the disassembler for development checks and differential testing.
+
 ### Differential Testing
 
 A testing method: executing the same code with both "native JavaScript engine" and "Byteveil VM", comparing return values, exceptions, and side effects. If they differ, the virtualization has a semantic error.
 
 Byteveil relies heavily on differential testing to ensure semantic correctness.
+
+### Fuzz Testing
+
+Generating random programs inside the supported subset and comparing native execution with VM execution. Byteveil uses it to find semantic differences in bulk and saves a reproducible case when a mismatch appears.
 
 ### Slot
 

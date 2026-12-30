@@ -5,6 +5,7 @@ import "./custom.css";
 import Layout from "./Layout.vue";
 import Playground from "./components/Playground.vue";
 import BenchmarkTable from "./components/BenchmarkTable.vue";
+import HomeShowcase from "./components/home/HomeShowcase.vue";
 
 export default {
   extends: DefaultTheme,
@@ -12,5 +13,6 @@ export default {
   enhanceApp({ app }) {
     app.component("Playground", Playground);
     app.component("BenchmarkTable", BenchmarkTable);
+    app.component("HomeShowcase", HomeShowcase);
   },
 } satisfies Theme;
