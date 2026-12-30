@@ -15,9 +15,17 @@
   display: none !important;
 }
 
-/* 窄屏使用移动端菜单里的语言切换器，避免导航栏重复显示。 */
+/* 使用自定义外观切换器，隐藏默认主题自带的外观切换入口。 */
+.VPNavBarAppearance,
+.VPNavScreenAppearance,
+.VPNavBarExtra .item.appearance {
+  display: none !important;
+}
+
+/* 窄屏使用移动端菜单里的切换器，避免导航栏重复显示。 */
 @media (max-width: 767px) {
-  .VPNavBar .bv-lang-switch {
+  .VPNavBar .bv-lang-dropdown,
+  .VPNavBar .bv-theme-dropdown {
     display: none !important;
   }
 }

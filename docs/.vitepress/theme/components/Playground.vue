@@ -2002,7 +2002,10 @@ onMounted(() => {
   justify-content: space-between;
   gap: 4px 12px;
   min-width: 0;
-  padding: 8px 12px;
+  /* 固定标题栏高度：产物面板含标签页，避免比其它面板标题高出几像素。 */
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 12px;
   border-bottom: 1px solid var(--vp-c-divider);
   background: var(--vp-c-bg-alt);
   color: var(--vp-c-text-2);

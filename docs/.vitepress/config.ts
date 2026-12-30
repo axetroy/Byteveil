@@ -14,17 +14,17 @@ const base = `${(process.env.DOCS_BASE ?? "/Byteveil/").replace(/\/+$/, "")}/`;
 const languageRedirect = `(function () {
   try {
     var key = "byteveil-lang";
-    if (localStorage.getItem(key)) return;
+    var saved = localStorage.getItem(key);
     var base = ${JSON.stringify(base)};
     var enBase = base + "en/";
     var path = window.location.pathname;
     var inEn = path === enBase.slice(0, -1) || path.indexOf(enBase) === 0;
     var lang = (navigator.languages && navigator.languages[0]) || navigator.language || "zh";
-    var prefersEn = lang.toLowerCase().indexOf("zh") !== 0;
+    var systemEn = lang.toLowerCase().indexOf("zh") !== 0;
+    var prefersEn = saved === "en" ? true : saved === "zh" ? false : systemEn;
     if (prefersEn === inEn) return;
     var rest = inEn ? path.slice(enBase.length) : path.slice(base.length);
     var target = prefersEn ? enBase + rest : base + rest;
-    localStorage.setItem(key, prefersEn ? "en" : "zh");
     window.location.replace(target + window.location.search + window.location.hash);
   } catch {
     /* 隐私模式等场景下忽略，保持当前页面。 */
