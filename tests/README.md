@@ -10,6 +10,7 @@
 | `fuzz/`          | 差分模糊测试：随机生成程序并对比原生与 VM 的执行结果          |
 | `integration/`   | 跨包集成测试：构建产物在 Node 中的运行与打包器集成            |
 | `fixtures/`      | 测试用的源码片段与 fixture 文件                               |
+| `npm-packages/`  | 真实 npm 包回归测试：固定版本社区包的自包含函数差分执行       |
 | `test262/`       | Test262 只读 git submodule，用于 CI 语法层差分与无回退门禁    |
 | `setup-build.ts` | Vitest 构建前置脚本                                           |
 | `tmp-*.json`     | 运行器临时报告（开发诊断用，提交前清理）                      |
@@ -25,6 +26,9 @@ pnpm run test:coverage
 
 # 差分模糊测试（需先 pnpm run build；固定 seed 可复现，默认 200 次迭代）
 pnpm run test:fuzz --seed 1 --iterations 1000
+
+# 真实 npm 包回归测试（需先 pnpm run build；默认要求 1000+ 个包有可测函数）
+pnpm run test:npm-packages
 
 # 仅跑 Test262 诊断（需要先 --init 子模块；加 --baseline 即为门禁）
 node tests/test262/runner.mjs --baseline tests/test262/baseline.json --report test262-report.json

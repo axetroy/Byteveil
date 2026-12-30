@@ -1,0 +1,7206 @@
+{
+  "description": "npm registry 搜索快照：按关键词月下载量排序的社区包，供真实场景回归测试使用",
+  "generatedAt": "2026-12-30T19:06:10.585Z",
+  "packages": [
+    {
+      "name": "minimatch",
+      "version": "11.0.31"
+    },
+    {
+      "name": "debug",
+      "version": "4.4.3"
+    },
+    {
+      "name": "tslib",
+      "version": "2.9.1"
+    },
+    {
+      "name": "glob",
+      "version": "15.0.20"
+    },
+    {
+      "name": "type-fest",
+      "version": "6.0.3"
+    },
+    {
+      "name": "react-is",
+      "version": "19.3.1"
+    },
+    {
+      "name": "zod",
+      "version": "4.6.7"
+    },
+    {
+      "name": "typescript",
+      "version": "7.1.2"
+    },
+    {
+      "name": "postcss",
+      "version": "8.5.35"
+    },
+    {
+      "name": "iconv-lite",
+      "version": "1.1.0"
+    },
+    {
+      "name": "esbuild",
+      "version": "0.28.2"
+    },
+    {
+      "name": "mime-types",
+      "version": "3.0.2"
+    },
+    {
+      "name": "@babel/parser",
+      "version": "8.1.9"
+    },
+    {
+      "name": "@esbuild/linux-x64",
+      "version": "0.28.2"
+    },
+    {
+      "name": "js-tokens",
+      "version": "10.0.3"
+    },
+    {
+      "name": "string_decoder",
+      "version": "1.4.0"
+    },
+    {
+      "name": "argparse",
+      "version": "3.0.5"
+    },
+    {
+      "name": "webidl-conversions",
+      "version": "8.0.1"
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.1"
+    },
+    {
+      "name": "es-errors",
+      "version": "1.3.0"
+    },
+    {
+      "name": "pretty-format",
+      "version": "30.5.1"
+    },
+    {
+      "name": "inherits",
+      "version": "2.0.4"
+    },
+    {
+      "name": "globals",
+      "version": "17.15.1"
+    },
+    {
+      "name": "has-symbols",
+      "version": "1.1.0"
+    },
+    {
+      "name": "get-intrinsic",
+      "version": "1.3.2"
+    },
+    {
+      "name": "vite",
+      "version": "8.4.6"
+    },
+    {
+      "name": "estraverse",
+      "version": "5.3.0"
+    },
+    {
+      "name": "scheduler",
+      "version": "0.28.0"
+    },
+    {
+      "name": "react",
+      "version": "19.3.1"
+    },
+    {
+      "name": "jiti",
+      "version": "2.7.0"
+    },
+    {
+      "name": "side-channel",
+      "version": "1.1.1"
+    },
+    {
+      "name": "baseline-browser-mapping",
+      "version": "2.11.46"
+    },
+    {
+      "name": "object-inspect",
+      "version": "1.14.0"
+    },
+    {
+      "name": "csstype",
+      "version": "3.2.4"
+    },
+    {
+      "name": "react-dom",
+      "version": "19.3.1"
+    },
+    {
+      "name": "@babel/helper-globals",
+      "version": "8.1.7"
+    },
+    {
+      "name": "base64-js",
+      "version": "1.5.1"
+    },
+    {
+      "name": "call-bound",
+      "version": "1.0.4"
+    },
+    {
+      "name": "jose",
+      "version": "6.3.1"
+    },
+    {
+      "name": "buffer",
+      "version": "6.0.3"
+    },
+    {
+      "name": "has-tostringtag",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@typescript-eslint/types",
+      "version": "8.79.0"
+    },
+    {
+      "name": "side-channel-map",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@typescript-eslint/typescript-estree",
+      "version": "8.79.0"
+    },
+    {
+      "name": "@typescript-eslint/visitor-keys",
+      "version": "8.79.0"
+    },
+    {
+      "name": "util-deprecate",
+      "version": "1.0.2"
+    },
+    {
+      "name": "espree",
+      "version": "11.2.0"
+    },
+    {
+      "name": "chai",
+      "version": "6.3.0"
+    },
+    {
+      "name": "@typescript-eslint/scope-manager",
+      "version": "8.79.0"
+    },
+    {
+      "name": "std-env",
+      "version": "4.3.0"
+    },
+    {
+      "name": "playwright-core",
+      "version": "1.66.1"
+    },
+    {
+      "name": "express",
+      "version": "5.3.0"
+    },
+    {
+      "name": "eslint",
+      "version": "10.17.0"
+    },
+    {
+      "name": "pathe",
+      "version": "2.0.3"
+    },
+    {
+      "name": "ini",
+      "version": "7.0.0"
+    },
+    {
+      "name": "@typescript-eslint/utils",
+      "version": "8.79.0"
+    },
+    {
+      "name": "rolldown",
+      "version": "1.6.0"
+    },
+    {
+      "name": "pako",
+      "version": "3.0.3"
+    },
+    {
+      "name": "rimraf",
+      "version": "6.1.7"
+    },
+    {
+      "name": "diff",
+      "version": "10.0.1"
+    },
+    {
+      "name": "levn",
+      "version": "0.4.1"
+    },
+    {
+      "name": "@standard-schema/spec",
+      "version": "1.1.0"
+    },
+    {
+      "name": "toidentifier",
+      "version": "1.0.1"
+    },
+    {
+      "name": "supports-preserve-symlinks-flag",
+      "version": "1.0.0"
+    },
+    {
+      "name": "obug",
+      "version": "3.0.0"
+    },
+    {
+      "name": "playwright",
+      "version": "1.66.1"
+    },
+    {
+      "name": "mdn-data",
+      "version": "2.39.0"
+    },
+    {
+      "name": "@typescript-eslint/parser",
+      "version": "8.79.0"
+    },
+    {
+      "name": "why-is-node-running",
+      "version": "3.2.3"
+    },
+    {
+      "name": "@typescript-eslint/project-service",
+      "version": "8.79.0"
+    },
+    {
+      "name": "@vitest/pretty-format",
+      "version": "5.1.2"
+    },
+    {
+      "name": "@typescript-eslint/eslint-plugin",
+      "version": "8.79.0"
+    },
+    {
+      "name": "@typescript-eslint/type-utils",
+      "version": "8.79.0"
+    },
+    {
+      "name": "@eslint/js",
+      "version": "10.0.1"
+    },
+    {
+      "name": "cli-cursor",
+      "version": "5.0.0"
+    },
+    {
+      "name": "saxes",
+      "version": "6.0.0"
+    },
+    {
+      "name": "restore-cursor",
+      "version": "5.1.0"
+    },
+    {
+      "name": "@sinclair/typebox",
+      "version": "0.34.52"
+    },
+    {
+      "name": "jsdom",
+      "version": "31.3.0"
+    },
+    {
+      "name": "@noble/hashes",
+      "version": "2.5.1"
+    },
+    {
+      "name": "extend",
+      "version": "3.0.2"
+    },
+    {
+      "name": "loose-envify",
+      "version": "1.4.0"
+    },
+    {
+      "name": "decimal.js",
+      "version": "10.6.0"
+    },
+    {
+      "name": "@floating-ui/dom",
+      "version": "1.8.1"
+    },
+    {
+      "name": "@img/colour",
+      "version": "1.1.0"
+    },
+    {
+      "name": "core-util-is",
+      "version": "1.0.3"
+    },
+    {
+      "name": "tsx",
+      "version": "4.23.18"
+    },
+    {
+      "name": "@vitejs/plugin-react",
+      "version": "6.4.0"
+    },
+    {
+      "name": "is-regex",
+      "version": "1.2.1"
+    },
+    {
+      "name": "lucide-react",
+      "version": "1.97.0"
+    },
+    {
+      "name": "is-callable",
+      "version": "1.2.7"
+    },
+    {
+      "name": "@opentelemetry/instrumentation",
+      "version": "0.303.0"
+    },
+    {
+      "name": "rxjs",
+      "version": "7.8.2"
+    },
+    {
+      "name": "axios",
+      "version": "1.23.0"
+    },
+    {
+      "name": "schema-utils",
+      "version": "4.8.8"
+    },
+    {
+      "name": "web-streams-polyfill",
+      "version": "4.5.1"
+    },
+    {
+      "name": "node-addon-api",
+      "version": "8.9.2"
+    },
+    {
+      "name": "sax",
+      "version": "2.0.1"
+    },
+    {
+      "name": "sprintf-js",
+      "version": "1.1.3"
+    },
+    {
+      "name": "jws",
+      "version": "4.0.1"
+    },
+    {
+      "name": "protobufjs",
+      "version": "8.8.1"
+    },
+    {
+      "name": "@playwright/test",
+      "version": "1.66.1"
+    },
+    {
+      "name": "arg",
+      "version": "5.0.2"
+    },
+    {
+      "name": "pg-protocol",
+      "version": "1.16.1"
+    },
+    {
+      "name": "@floating-ui/react-dom",
+      "version": "2.1.10"
+    },
+    {
+      "name": "oxc-parser",
+      "version": "0.165.1"
+    },
+    {
+      "name": "fs.realpath",
+      "version": "1.0.0"
+    },
+    {
+      "name": "has-bigints",
+      "version": "1.1.0"
+    },
+    {
+      "name": "functions-have-names",
+      "version": "1.2.3"
+    },
+    {
+      "name": "which-boxed-primitive",
+      "version": "1.1.1"
+    },
+    {
+      "name": "is-shared-array-buffer",
+      "version": "1.0.4"
+    },
+    {
+      "name": "hono",
+      "version": "5.0.7"
+    },
+    {
+      "name": "axe-core",
+      "version": "4.14.1"
+    },
+    {
+      "name": "date-fns",
+      "version": "4.4.0"
+    },
+    {
+      "name": "tar",
+      "version": "8.2.3"
+    },
+    {
+      "name": "typescript-eslint",
+      "version": "8.79.0"
+    },
+    {
+      "name": "is-array-buffer",
+      "version": "3.0.5"
+    },
+    {
+      "name": "unbox-primitive",
+      "version": "1.1.0"
+    },
+    {
+      "name": "hermes-parser",
+      "version": "0.37.0"
+    },
+    {
+      "name": "eslint-plugin-react-hooks",
+      "version": "7.1.1"
+    },
+    {
+      "name": "pg-types",
+      "version": "4.1.1"
+    },
+    {
+      "name": "@babel/plugin-syntax-typescript",
+      "version": "8.1.5"
+    },
+    {
+      "name": "terser",
+      "version": "5.51.4"
+    },
+    {
+      "name": "unist-util-is",
+      "version": "6.0.2"
+    },
+    {
+      "name": "which-builtin-type",
+      "version": "1.2.1"
+    },
+    {
+      "name": "micromark-util-types",
+      "version": "2.0.3"
+    },
+    {
+      "name": "pg",
+      "version": "8.23.1"
+    },
+    {
+      "name": "istanbul-lib-instrument",
+      "version": "6.0.3"
+    },
+    {
+      "name": "bowser",
+      "version": "2.15.1"
+    },
+    {
+      "name": "@protobufjs/aspromise",
+      "version": "1.1.2"
+    },
+    {
+      "name": "react-refresh",
+      "version": "0.19.0"
+    },
+    {
+      "name": "@oxc-parser/binding-linux-x64-gnu",
+      "version": "0.165.1"
+    },
+    {
+      "name": "property-information",
+      "version": "7.2.0"
+    },
+    {
+      "name": "@sentry/core",
+      "version": "11.30.0"
+    },
+    {
+      "name": "pg-pool",
+      "version": "3.14.0"
+    },
+    {
+      "name": "json-schema-typed",
+      "version": "9.0.0"
+    },
+    {
+      "name": "@testing-library/react",
+      "version": "16.3.3"
+    },
+    {
+      "name": "mdast-util-to-string",
+      "version": "4.0.0"
+    },
+    {
+      "name": "safe-stable-stringify",
+      "version": "3.0.1"
+    },
+    {
+      "name": "default-browser",
+      "version": "5.5.1"
+    },
+    {
+      "name": "react-remove-scroll",
+      "version": "2.7.2"
+    },
+    {
+      "name": "fetch-blob",
+      "version": "4.0.0"
+    },
+    {
+      "name": "formdata-polyfill",
+      "version": "4.0.10"
+    },
+    {
+      "name": "@octokit/types",
+      "version": "19.0.0"
+    },
+    {
+      "name": "abbrev",
+      "version": "5.0.0"
+    },
+    {
+      "name": "default-browser-id",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@modelcontextprotocol/sdk",
+      "version": "1.32.3"
+    },
+    {
+      "name": "detect-node-es",
+      "version": "1.1.0"
+    },
+    {
+      "name": "use-sidecar",
+      "version": "1.1.3"
+    },
+    {
+      "name": "ast-types",
+      "version": "0.16.4"
+    },
+    {
+      "name": "@tanstack/react-query",
+      "version": "5.109.0"
+    },
+    {
+      "name": "web-vitals",
+      "version": "6.2.3"
+    },
+    {
+      "name": "unist-util-position",
+      "version": "5.0.0"
+    },
+    {
+      "name": "next",
+      "version": "16.5.3"
+    },
+    {
+      "name": "object-hash",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@emnapi/wasi-threads",
+      "version": "2.3.1"
+    },
+    {
+      "name": "@adobe/css-tools",
+      "version": "5.0.0"
+    },
+    {
+      "name": "methods",
+      "version": "2.0.0"
+    },
+    {
+      "name": "node-int64",
+      "version": "0.4.0"
+    },
+    {
+      "name": "magicast",
+      "version": "0.6.1"
+    },
+    {
+      "name": "@grpc/grpc-js",
+      "version": "1.14.7"
+    },
+    {
+      "name": "@sinonjs/fake-timers",
+      "version": "15.5.0"
+    },
+    {
+      "name": "@babel/plugin-transform-typescript",
+      "version": "8.1.8"
+    },
+    {
+      "name": "immediate",
+      "version": "3.3.0"
+    },
+    {
+      "name": "jsonwebtoken",
+      "version": "9.0.3"
+    },
+    {
+      "name": "style-to-object",
+      "version": "2.0.4"
+    },
+    {
+      "name": "unrs-resolver",
+      "version": "1.13.0"
+    },
+    {
+      "name": "babel-plugin-polyfill-corejs3",
+      "version": "1.0.0"
+    },
+    {
+      "name": "bidi-js",
+      "version": "1.1.0"
+    },
+    {
+      "name": "react-router",
+      "version": "8.5.5"
+    },
+    {
+      "name": "@babel/preset-typescript",
+      "version": "8.1.8"
+    },
+    {
+      "name": "type-detect",
+      "version": "4.1.0"
+    },
+    {
+      "name": "@anthropic-ai/sdk",
+      "version": "1.25.0"
+    },
+    {
+      "name": "eslint-import-resolver-node",
+      "version": "0.4.0"
+    },
+    {
+      "name": "crc-32",
+      "version": "1.2.2"
+    },
+    {
+      "name": "regjsparser",
+      "version": "1.0.2"
+    },
+    {
+      "name": "eslint-plugin-react",
+      "version": "7.37.5"
+    },
+    {
+      "name": "fs-constants",
+      "version": "1.0.0"
+    },
+    {
+      "name": "node-gyp-build",
+      "version": "4.8.4"
+    },
+    {
+      "name": "bn.js",
+      "version": "5.2.5"
+    },
+    {
+      "name": "json-schema-to-ts",
+      "version": "3.1.1"
+    },
+    {
+      "name": "@tybys/wasm-util",
+      "version": "0.11.3"
+    },
+    {
+      "name": "bare-events",
+      "version": "2.10.3"
+    },
+    {
+      "name": "@typescript/typescript-linux-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "deep-eql",
+      "version": "5.0.2"
+    },
+    {
+      "name": "@unrs/resolver-binding-linux-x64-gnu",
+      "version": "1.13.0"
+    },
+    {
+      "name": "core-js-compat",
+      "version": "3.52.0"
+    },
+    {
+      "name": "framer-motion",
+      "version": "15.0.4"
+    },
+    {
+      "name": "@jest/expect-utils",
+      "version": "30.5.2"
+    },
+    {
+      "name": "oxc-resolver",
+      "version": "11.25.1"
+    },
+    {
+      "name": "check-error",
+      "version": "2.1.3"
+    },
+    {
+      "name": "ufo",
+      "version": "1.6.4"
+    },
+    {
+      "name": "yauzl",
+      "version": "3.4.0"
+    },
+    {
+      "name": "mdast-util-mdxjs-esm",
+      "version": "2.0.1"
+    },
+    {
+      "name": "fast-safe-stringify",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@standard-schema/utils",
+      "version": "0.3.0"
+    },
+    {
+      "name": "standardwebhooks",
+      "version": "1.4.2"
+    },
+    {
+      "name": "redux",
+      "version": "5.0.1"
+    },
+    {
+      "name": "recharts",
+      "version": "3.11.3"
+    },
+    {
+      "name": "fast-check",
+      "version": "5.0.1"
+    },
+    {
+      "name": "decimal.js-light",
+      "version": "2.5.1"
+    },
+    {
+      "name": "react-hook-form",
+      "version": "7.94.0"
+    },
+    {
+      "name": "@supabase/functions-js",
+      "version": "2.121.0"
+    },
+    {
+      "name": "@supabase/supabase-js",
+      "version": "2.121.0"
+    },
+    {
+      "name": "xml2js",
+      "version": "0.6.2"
+    },
+    {
+      "name": "jest-watcher",
+      "version": "30.5.2"
+    },
+    {
+      "name": "openai",
+      "version": "7.82.1"
+    },
+    {
+      "name": "@noble/ciphers",
+      "version": "2.5.0"
+    },
+    {
+      "name": "ast-types-flow",
+      "version": "0.0.8"
+    },
+    {
+      "name": "eslint-import-resolver-typescript",
+      "version": "4.4.6"
+    },
+    {
+      "name": "react-redux",
+      "version": "9.3.3"
+    },
+    {
+      "name": "lazystream",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@webassemblyjs/ast",
+      "version": "1.14.1"
+    },
+    {
+      "name": "node-exports-info",
+      "version": "3.0.0"
+    },
+    {
+      "name": "hashery",
+      "version": "4.0.0"
+    },
+    {
+      "name": "loader-utils",
+      "version": "3.3.1"
+    },
+    {
+      "name": "ejs",
+      "version": "7.0.2"
+    },
+    {
+      "name": "workerd",
+      "version": "1.20261227.1"
+    },
+    {
+      "name": "react-markdown",
+      "version": "10.1.0"
+    },
+    {
+      "name": "@pinojs/redact",
+      "version": "0.4.0"
+    },
+    {
+      "name": "@oxc-resolver/binding-linux-x64-gnu",
+      "version": "11.25.1"
+    },
+    {
+      "name": "uglify-js",
+      "version": "3.19.3"
+    },
+    {
+      "name": "big-integer",
+      "version": "1.6.52"
+    },
+    {
+      "name": "jest",
+      "version": "30.5.2"
+    },
+    {
+      "name": "@aws-crypto/sha256-js",
+      "version": "6.0.1"
+    },
+    {
+      "name": "ts-interface-checker",
+      "version": "1.0.2"
+    },
+    {
+      "name": "jest-cli",
+      "version": "30.5.2"
+    },
+    {
+      "name": "bare-path",
+      "version": "3.1.3"
+    },
+    {
+      "name": "@jest/core",
+      "version": "30.5.2"
+    },
+    {
+      "name": "@sentry/node",
+      "version": "11.30.0"
+    },
+    {
+      "name": "style-to-js",
+      "version": "2.0.3"
+    },
+    {
+      "name": "bare-stream",
+      "version": "2.13.5"
+    },
+    {
+      "name": "@cloudflare/workerd-linux-64",
+      "version": "1.20261227.1"
+    },
+    {
+      "name": "serialize-javascript",
+      "version": "7.1.7"
+    },
+    {
+      "name": "oxlint",
+      "version": "1.100.0"
+    },
+    {
+      "name": "react-router-dom",
+      "version": "7.18.8"
+    },
+    {
+      "name": "bare-url",
+      "version": "2.7.0"
+    },
+    {
+      "name": "@babel/plugin-transform-react-jsx",
+      "version": "8.1.5"
+    },
+    {
+      "name": "effect",
+      "version": "4.2.3"
+    },
+    {
+      "name": "through2",
+      "version": "5.0.15"
+    },
+    {
+      "name": "@flmngr/flmngr-react",
+      "version": "2.0.13"
+    },
+    {
+      "name": "tweetnacl",
+      "version": "1.0.3"
+    },
+    {
+      "name": "tmpl",
+      "version": "1.0.5"
+    },
+    {
+      "name": "react-day-picker",
+      "version": "10.0.3"
+    },
+    {
+      "name": "@graphql-tools/utils",
+      "version": "13.2.4"
+    },
+    {
+      "name": "@tsconfig/node10",
+      "version": "1.0.14"
+    },
+    {
+      "name": "ohash",
+      "version": "2.0.12"
+    },
+    {
+      "name": "hoist-non-react-statics",
+      "version": "3.3.2"
+    },
+    {
+      "name": "react-transition-group",
+      "version": "4.4.5"
+    },
+    {
+      "name": "@aws-sdk/util-user-agent-node",
+      "version": "3.973.83"
+    },
+    {
+      "name": "@noble/curves",
+      "version": "2.5.2"
+    },
+    {
+      "name": "@tsconfig/node14",
+      "version": "14.1.10"
+    },
+    {
+      "name": "@tsconfig/node16",
+      "version": "16.1.10"
+    },
+    {
+      "name": "error-stack-parser-es",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@aws-sdk/util-user-agent-browser",
+      "version": "3.972.68"
+    },
+    {
+      "name": "katex",
+      "version": "0.19.6"
+    },
+    {
+      "name": "cross-fetch",
+      "version": "4.1.0"
+    },
+    {
+      "name": "@tsconfig/node12",
+      "version": "12.1.9"
+    },
+    {
+      "name": "@babel/plugin-transform-react-jsx-development",
+      "version": "8.1.5"
+    },
+    {
+      "name": "node-gyp-build-optional-packages",
+      "version": "5.2.2"
+    },
+    {
+      "name": "@shikijs/langs",
+      "version": "4.8.3"
+    },
+    {
+      "name": "@octokit/graphql",
+      "version": "9.0.6"
+    },
+    {
+      "name": "@shikijs/themes",
+      "version": "4.8.3"
+    },
+    {
+      "name": "@tokenizer/token",
+      "version": "1.0.0"
+    },
+    {
+      "name": "cli-table3",
+      "version": "0.6.5"
+    },
+    {
+      "name": "@azure/msal-common",
+      "version": "16.18.1"
+    },
+    {
+      "name": "citty",
+      "version": "0.2.2"
+    },
+    {
+      "name": "ua-parser-js",
+      "version": "2.0.11"
+    },
+    {
+      "name": "stable-hash",
+      "version": "0.0.6"
+    },
+    {
+      "name": "node-abi",
+      "version": "4.45.0"
+    },
+    {
+      "name": "@date-fns/tz",
+      "version": "1.5.0"
+    },
+    {
+      "name": "@oxlint/binding-linux-x64-gnu",
+      "version": "1.100.0"
+    },
+    {
+      "name": "seroval",
+      "version": "1.9.12"
+    },
+    {
+      "name": "rou3",
+      "version": "1.0.0"
+    },
+    {
+      "name": "js-cookie",
+      "version": "3.0.8"
+    },
+    {
+      "name": "meow",
+      "version": "14.1.0"
+    },
+    {
+      "name": "postcss-js",
+      "version": "5.1.1"
+    },
+    {
+      "name": "@vue/shared",
+      "version": "3.5.48"
+    },
+    {
+      "name": "three",
+      "version": "0.188.0"
+    },
+    {
+      "name": "@smithy/hash-node",
+      "version": "4.5.2"
+    },
+    {
+      "name": "verkit",
+      "version": "0.5.0"
+    },
+    {
+      "name": "web-namespaces",
+      "version": "2.0.1"
+    },
+    {
+      "name": "sass",
+      "version": "2.3.0"
+    },
+    {
+      "name": "fast-diff",
+      "version": "1.3.0"
+    },
+    {
+      "name": "mlly",
+      "version": "1.8.2"
+    },
+    {
+      "name": "@react-native/normalize-colors",
+      "version": "0.89.1"
+    },
+    {
+      "name": "ts-morph",
+      "version": "29.1.1"
+    },
+    {
+      "name": "@oxc-parser/binding-linux-x64-musl",
+      "version": "0.165.1"
+    },
+    {
+      "name": "is-reference",
+      "version": "3.0.3"
+    },
+    {
+      "name": "jake",
+      "version": "13.0.3"
+    },
+    {
+      "name": "seroval-plugins",
+      "version": "1.9.4"
+    },
+    {
+      "name": "@unrs/resolver-binding-linux-x64-musl",
+      "version": "1.13.0"
+    },
+    {
+      "name": "@smithy/util-defaults-mode-browser",
+      "version": "4.6.2"
+    },
+    {
+      "name": "@azure/abort-controller",
+      "version": "2.2.0"
+    },
+    {
+      "name": "http-parser-js",
+      "version": "0.5.10"
+    },
+    {
+      "name": "@tanstack/table-core",
+      "version": "9.3.8"
+    },
+    {
+      "name": "stackframe",
+      "version": "1.3.4"
+    },
+    {
+      "name": "error-stack-parser",
+      "version": "2.1.4"
+    },
+    {
+      "name": "happy-dom",
+      "version": "21.0.4"
+    },
+    {
+      "name": "@modelcontextprotocol/server",
+      "version": "2.6.0"
+    },
+    {
+      "name": "@hapi/hoek",
+      "version": "11.0.8"
+    },
+    {
+      "name": "bcrypt-pbkdf",
+      "version": "1.0.2"
+    },
+    {
+      "name": "flow-parser",
+      "version": "0.354.0"
+    },
+    {
+      "name": "@sentry/server-utils",
+      "version": "11.30.0"
+    },
+    {
+      "name": "motion",
+      "version": "15.0.4"
+    },
+    {
+      "name": "@formatjs/fast-memoize",
+      "version": "3.1.8"
+    },
+    {
+      "name": "mri",
+      "version": "1.2.0"
+    },
+    {
+      "name": "oniguruma-to-es",
+      "version": "4.3.6"
+    },
+    {
+      "name": "@tanstack/react-table",
+      "version": "9.3.8"
+    },
+    {
+      "name": "vscode-languageserver-types",
+      "version": "3.18.6"
+    },
+    {
+      "name": "@posthog/types",
+      "version": "1.430.2"
+    },
+    {
+      "name": "@babel/preset-react",
+      "version": "8.1.5"
+    },
+    {
+      "name": "pdf-lib",
+      "version": "1.17.1"
+    },
+    {
+      "name": "@sentry/cli",
+      "version": "4.9.0"
+    },
+    {
+      "name": "bindings",
+      "version": "1.5.0"
+    },
+    {
+      "name": "@cloudflare/workers-types",
+      "version": "5.20261227.1"
+    },
+    {
+      "name": "@sentry/browser-utils",
+      "version": "11.30.0"
+    },
+    {
+      "name": "tunnel",
+      "version": "0.0.6"
+    },
+    {
+      "name": "@aws-crypto/crc32",
+      "version": "6.0.1"
+    },
+    {
+      "name": "detect-node",
+      "version": "2.1.0"
+    },
+    {
+      "name": "@floating-ui/react",
+      "version": "0.27.20"
+    },
+    {
+      "name": "@storybook/react",
+      "version": "11.1.2"
+    },
+    {
+      "name": "strip-literal",
+      "version": "4.0.0"
+    },
+    {
+      "name": "oxfmt",
+      "version": "0.85.0"
+    },
+    {
+      "name": "metro",
+      "version": "0.88.2"
+    },
+    {
+      "name": "@tiptap/react",
+      "version": "3.35.3"
+    },
+    {
+      "name": "fastest-levenshtein",
+      "version": "1.0.16"
+    },
+    {
+      "name": "superagent",
+      "version": "10.4.2"
+    },
+    {
+      "name": "redis-parser",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@mdx-js/react",
+      "version": "3.2.0"
+    },
+    {
+      "name": "@sentry/cli-linux-x64",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@tanstack/react-router",
+      "version": "1.172.1"
+    },
+    {
+      "name": "@azure/msal-node",
+      "version": "7.2.5"
+    },
+    {
+      "name": "react-resizable-panels",
+      "version": "4.28.2"
+    },
+    {
+      "name": "@emotion/utils",
+      "version": "1.4.2"
+    },
+    {
+      "name": "babel-plugin-react-compiler",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@sentry/node-core",
+      "version": "10.75.2"
+    },
+    {
+      "name": "@emotion/serialize",
+      "version": "1.3.3"
+    },
+    {
+      "name": "fontkit",
+      "version": "3.1.1"
+    },
+    {
+      "name": "icss-utils",
+      "version": "5.1.0"
+    },
+    {
+      "name": "@azure/msal-browser",
+      "version": "5.32.0"
+    },
+    {
+      "name": "@azure/logger",
+      "version": "1.4.0"
+    },
+    {
+      "name": "js-base64",
+      "version": "3.9.11"
+    },
+    {
+      "name": "@firebase/logger",
+      "version": "0.5.2"
+    },
+    {
+      "name": "react-docgen-typescript",
+      "version": "2.4.0"
+    },
+    {
+      "name": "@smithy/eventstream-serde-node",
+      "version": "4.5.2"
+    },
+    {
+      "name": "@edsdk/n1ed-react",
+      "version": "2.0.0"
+    },
+    {
+      "name": "oauth4webapi",
+      "version": "3.8.9"
+    },
+    {
+      "name": "astring",
+      "version": "1.9.0"
+    },
+    {
+      "name": "@storybook/react-vite",
+      "version": "11.1.2"
+    },
+    {
+      "name": "raf",
+      "version": "3.4.1"
+    },
+    {
+      "name": "react-i18next",
+      "version": "18.0.5"
+    },
+    {
+      "name": "@emotion/react",
+      "version": "11.14.0"
+    },
+    {
+      "name": "@react-native/codegen",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@open-draft/logger",
+      "version": "0.3.0"
+    },
+    {
+      "name": "tsyringe",
+      "version": "4.10.0"
+    },
+    {
+      "name": "@oxfmt/binding-linux-x64-gnu",
+      "version": "0.85.0"
+    },
+    {
+      "name": "vscode-languageserver-textdocument",
+      "version": "1.0.16"
+    },
+    {
+      "name": "@aws-sdk/eventstream-handler-node",
+      "version": "3.972.47"
+    },
+    {
+      "name": "@babel/highlight",
+      "version": "7.25.9"
+    },
+    {
+      "name": "browserify-zlib",
+      "version": "0.2.0"
+    },
+    {
+      "name": "posthog-js",
+      "version": "1.467.18"
+    },
+    {
+      "name": "@firebase/database-compat",
+      "version": "2.1.10"
+    },
+    {
+      "name": "openid-client",
+      "version": "6.9.1"
+    },
+    {
+      "name": "sha.js",
+      "version": "2.4.12"
+    },
+    {
+      "name": "html2canvas",
+      "version": "1.4.1"
+    },
+    {
+      "name": "@smithy/eventstream-serde-browser",
+      "version": "4.5.2"
+    },
+    {
+      "name": "@vitest/browser",
+      "version": "5.1.2"
+    },
+    {
+      "name": "@smithy/md5-js",
+      "version": "4.5.2"
+    },
+    {
+      "name": "@react-native/js-polyfills",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@joshwooding/vite-plugin-react-docgen-typescript",
+      "version": "0.9.1"
+    },
+    {
+      "name": "jwt-decode",
+      "version": "4.0.0"
+    },
+    {
+      "name": "regexp-tree",
+      "version": "0.1.27"
+    },
+    {
+      "name": "mustache",
+      "version": "4.2.0"
+    },
+    {
+      "name": "vite-tsconfig-paths",
+      "version": "6.1.1"
+    },
+    {
+      "name": "@tootallnate/quickjs-emscripten",
+      "version": "0.23.0"
+    },
+    {
+      "name": "react-smooth",
+      "version": "4.0.4"
+    },
+    {
+      "name": "@graphql-tools/merge",
+      "version": "10.0.12"
+    },
+    {
+      "name": "jpeg-js",
+      "version": "0.4.4"
+    },
+    {
+      "name": "@redis/client",
+      "version": "6.4.0"
+    },
+    {
+      "name": "@oxc-resolver/binding-linux-x64-musl",
+      "version": "11.25.1"
+    },
+    {
+      "name": "fastify",
+      "version": "5.12.10"
+    },
+    {
+      "name": "@react-email/render",
+      "version": "2.3.2"
+    },
+    {
+      "name": "fork-ts-checker-webpack-plugin",
+      "version": "9.2.4"
+    },
+    {
+      "name": "@graphql-tools/schema",
+      "version": "11.0.12"
+    },
+    {
+      "name": "@react-native/dev-middleware",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@react-native/debugger-frontend",
+      "version": "0.89.1"
+    },
+    {
+      "name": "react-devtools-core",
+      "version": "8.0.1"
+    },
+    {
+      "name": "@xyflow/react",
+      "version": "13.1.0"
+    },
+    {
+      "name": "@expo/image-utils",
+      "version": "0.12.7"
+    },
+    {
+      "name": "npm",
+      "version": "12.2.3"
+    },
+    {
+      "name": "js-levenshtein",
+      "version": "1.1.6"
+    },
+    {
+      "name": "avvio",
+      "version": "10.0.0"
+    },
+    {
+      "name": "react-reconciler",
+      "version": "0.34.0"
+    },
+    {
+      "name": "@aws-crypto/crc32c",
+      "version": "6.0.1"
+    },
+    {
+      "name": "md5",
+      "version": "2.3.0"
+    },
+    {
+      "name": "verror",
+      "version": "1.10.1"
+    },
+    {
+      "name": "@react-native/virtualized-lists",
+      "version": "0.89.1"
+    },
+    {
+      "name": "fuzzysort",
+      "version": "4.1.0"
+    },
+    {
+      "name": "react-native",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@whatwg-node/node-fetch",
+      "version": "0.9.8"
+    },
+    {
+      "name": "thingies",
+      "version": "2.6.1"
+    },
+    {
+      "name": "@react-native/gradle-plugin",
+      "version": "0.89.1"
+    },
+    {
+      "name": "xmlhttprequest-ssl",
+      "version": "5.0.1"
+    },
+    {
+      "name": "css-to-react-native",
+      "version": "3.2.0"
+    },
+    {
+      "name": "html-minifier-terser",
+      "version": "8.0.0"
+    },
+    {
+      "name": "postal-mime",
+      "version": "4.3.1"
+    },
+    {
+      "name": "@smithy/hash-blob-browser",
+      "version": "4.5.2"
+    },
+    {
+      "name": "@react-native/community-cli-plugin",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@react-types/shared",
+      "version": "3.37.1"
+    },
+    {
+      "name": "jspdf",
+      "version": "4.2.1"
+    },
+    {
+      "name": "load-esm",
+      "version": "1.0.3"
+    },
+    {
+      "name": "@better-auth/core",
+      "version": "1.7.32"
+    },
+    {
+      "name": "@redocly/openapi-core",
+      "version": "2.99.0"
+    },
+    {
+      "name": "unist-util-position-from-estree",
+      "version": "2.0.0"
+    },
+    {
+      "name": "pdfkit",
+      "version": "0.21.0"
+    },
+    {
+      "name": "assert",
+      "version": "2.1.0"
+    },
+    {
+      "name": "canvg",
+      "version": "4.0.3"
+    },
+    {
+      "name": "unist-util-find-after",
+      "version": "5.0.0"
+    },
+    {
+      "name": "aproba",
+      "version": "2.1.0"
+    },
+    {
+      "name": "jsep",
+      "version": "1.6.0"
+    },
+    {
+      "name": "@slack/types",
+      "version": "3.6.0"
+    },
+    {
+      "name": "jsprim",
+      "version": "2.0.2"
+    },
+    {
+      "name": "react-error-boundary",
+      "version": "6.1.7"
+    },
+    {
+      "name": "format",
+      "version": "1.0.1"
+    },
+    {
+      "name": "ecc-jsbn",
+      "version": "0.2.0"
+    },
+    {
+      "name": "@react-native/debugger-shell",
+      "version": "0.89.1"
+    },
+    {
+      "name": "micromark-extension-mdx-expression",
+      "version": "3.0.1"
+    },
+    {
+      "name": "micromark-extension-mdxjs-esm",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@expo/osascript",
+      "version": "2.8.1"
+    },
+    {
+      "name": "@slack/web-api",
+      "version": "8.10.0"
+    },
+    {
+      "name": "stylehacks",
+      "version": "9.0.8"
+    },
+    {
+      "name": "@graphql-codegen/plugin-helpers",
+      "version": "8.0.0"
+    },
+    {
+      "name": "@slack/logger",
+      "version": "5.0.0"
+    },
+    {
+      "name": "@vitest/browser-playwright",
+      "version": "5.1.2"
+    },
+    {
+      "name": "@jsonjoy.com/fs-core",
+      "version": "4.80.1"
+    },
+    {
+      "name": "goober",
+      "version": "2.2.0"
+    },
+    {
+      "name": "openapi-typescript",
+      "version": "7.13.0"
+    },
+    {
+      "name": "openapi-typescript-helpers",
+      "version": "0.1.0"
+    },
+    {
+      "name": "@vercel/cli-exec",
+      "version": "2.0.4"
+    },
+    {
+      "name": "bare-buffer",
+      "version": "3.7.4"
+    },
+    {
+      "name": "swagger-ui-dist",
+      "version": "5.36.0"
+    },
+    {
+      "name": "remeda",
+      "version": "2.62.4"
+    },
+    {
+      "name": "@expo/cli",
+      "version": "58.1.27"
+    },
+    {
+      "name": "@typescript/typescript6",
+      "version": "6.0.2"
+    },
+    {
+      "name": "openapi3-ts",
+      "version": "4.7.0"
+    },
+    {
+      "name": "vscode-languageserver",
+      "version": "11.0.2"
+    },
+    {
+      "name": "@posthog/browser-common",
+      "version": "0.16.21"
+    },
+    {
+      "name": "@react-native/babel-preset",
+      "version": "0.89.1"
+    },
+    {
+      "name": "aws4fetch",
+      "version": "1.0.20"
+    },
+    {
+      "name": "@sentry/types",
+      "version": "10.75.2"
+    },
+    {
+      "name": "shimmer",
+      "version": "1.2.1"
+    },
+    {
+      "name": "babel-plugin-react-native-web",
+      "version": "0.22.0"
+    },
+    {
+      "name": "roarr",
+      "version": "7.21.7"
+    },
+    {
+      "name": "@oxc-parser/binding-linux-arm64-gnu",
+      "version": "0.165.1"
+    },
+    {
+      "name": "esm-env",
+      "version": "1.2.2"
+    },
+    {
+      "name": "agent-cli-detector",
+      "version": "0.1.8"
+    },
+    {
+      "name": "type",
+      "version": "2.7.3"
+    },
+    {
+      "name": "js-beautify",
+      "version": "2.0.3"
+    },
+    {
+      "name": "onnxruntime-common",
+      "version": "1.31.1"
+    },
+    {
+      "name": "@lezer/javascript",
+      "version": "1.5.8"
+    },
+    {
+      "name": "adler-32",
+      "version": "1.3.1"
+    },
+    {
+      "name": "@firebase/app",
+      "version": "0.16.8"
+    },
+    {
+      "name": "stable-hash-x",
+      "version": "0.2.0"
+    },
+    {
+      "name": "@tanstack/react-start",
+      "version": "1.170.3"
+    },
+    {
+      "name": "@codemirror/lang-javascript",
+      "version": "6.2.5"
+    },
+    {
+      "name": "@tanstack/react-start-client",
+      "version": "1.168.48"
+    },
+    {
+      "name": "@tanstack/react-start-server",
+      "version": "1.167.55"
+    },
+    {
+      "name": "@firebase/firestore",
+      "version": "4.21.0"
+    },
+    {
+      "name": "firebase",
+      "version": "13.5.1"
+    },
+    {
+      "name": "react-native-screens",
+      "version": "4.31.0"
+    },
+    {
+      "name": "react-native-is-edge-to-edge",
+      "version": "1.3.1"
+    },
+    {
+      "name": "qrcode.react",
+      "version": "4.2.0"
+    },
+    {
+      "name": "css-in-js-utils",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@azure/storage-blob",
+      "version": "12.34.0"
+    },
+    {
+      "name": "@firebase/remote-config",
+      "version": "0.10.1"
+    },
+    {
+      "name": "react-aria",
+      "version": "3.54.0"
+    },
+    {
+      "name": "@firebase/performance",
+      "version": "0.7.15"
+    },
+    {
+      "name": "react-native-reanimated",
+      "version": "4.9.0"
+    },
+    {
+      "name": "react-stately",
+      "version": "3.52.0"
+    },
+    {
+      "name": "@firebase/firestore-compat",
+      "version": "0.4.19"
+    },
+    {
+      "name": "@firebase/app-check",
+      "version": "0.14.0"
+    },
+    {
+      "name": "@sentry-internal/browser-utils",
+      "version": "10.57.0"
+    },
+    {
+      "name": "renderkid",
+      "version": "3.0.0"
+    },
+    {
+      "name": "react-freeze",
+      "version": "1.0.4"
+    },
+    {
+      "name": "@mapbox/tiny-sdf",
+      "version": "2.3.0"
+    },
+    {
+      "name": "sf-symbols-typescript",
+      "version": "2.2.0"
+    },
+    {
+      "name": "@ecies/ciphers",
+      "version": "0.2.8"
+    },
+    {
+      "name": "minimalistic-crypto-utils",
+      "version": "1.0.1"
+    },
+    {
+      "name": "copy-to-clipboard",
+      "version": "4.0.2"
+    },
+    {
+      "name": "ts-loader",
+      "version": "10.0.1"
+    },
+    {
+      "name": "sade",
+      "version": "1.8.1"
+    },
+    {
+      "name": "react-native-worklets",
+      "version": "0.15.0"
+    },
+    {
+      "name": "touch",
+      "version": "3.1.1"
+    },
+    {
+      "name": "@dual-bundle/import-meta-resolve",
+      "version": "4.2.1"
+    },
+    {
+      "name": "hls.js",
+      "version": "1.7.5"
+    },
+    {
+      "name": "@babel/runtime-corejs3",
+      "version": "8.1.8"
+    },
+    {
+      "name": "jquery",
+      "version": "4.1.0"
+    },
+    {
+      "name": "utility-types",
+      "version": "3.11.0"
+    },
+    {
+      "name": "pacote",
+      "version": "22.0.2"
+    },
+    {
+      "name": "@sentry/utils",
+      "version": "8.55.2"
+    },
+    {
+      "name": "codepage",
+      "version": "1.15.0"
+    },
+    {
+      "name": "scule",
+      "version": "1.3.0"
+    },
+    {
+      "name": "rehype-recma",
+      "version": "1.0.0"
+    },
+    {
+      "name": "recma-stringify",
+      "version": "1.0.0"
+    },
+    {
+      "name": "recma-parse",
+      "version": "1.0.0"
+    },
+    {
+      "name": "murmurhash-js",
+      "version": "1.0.0"
+    },
+    {
+      "name": "web-push",
+      "version": "4.0.0"
+    },
+    {
+      "name": "monaco-editor",
+      "version": "0.58.0"
+    },
+    {
+      "name": "react-native-svg",
+      "version": "15.16.2"
+    },
+    {
+      "name": "dd-trace",
+      "version": "6.32.0"
+    },
+    {
+      "name": "expo-modules-jsi",
+      "version": "58.0.24"
+    },
+    {
+      "name": "toggle-selection",
+      "version": "2.1.0"
+    },
+    {
+      "name": "@react-native/metro-babel-transformer",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@npmcli/node-gyp",
+      "version": "6.0.0"
+    },
+    {
+      "name": "sandbox-cli-detector",
+      "version": "0.2.0"
+    },
+    {
+      "name": "confusing-browser-globals",
+      "version": "1.0.11"
+    },
+    {
+      "name": "arch",
+      "version": "3.0.0"
+    },
+    {
+      "name": "web-worker",
+      "version": "1.5.0"
+    },
+    {
+      "name": "ext",
+      "version": "1.7.0"
+    },
+    {
+      "name": "railroad-diagrams",
+      "version": "4.0.1"
+    },
+    {
+      "name": "@opentelemetry/auto-instrumentations-node",
+      "version": "0.85.0"
+    },
+    {
+      "name": "@stripe/react-stripe-js",
+      "version": "8.0.1"
+    },
+    {
+      "name": "history",
+      "version": "5.3.0"
+    },
+    {
+      "name": "@react-native/metro-config",
+      "version": "0.89.1"
+    },
+    {
+      "name": "tuf-js",
+      "version": "6.0.3"
+    },
+    {
+      "name": "@aws-sdk/crc64-nvme",
+      "version": "3.972.62"
+    },
+    {
+      "name": "create-hmac",
+      "version": "1.1.7"
+    },
+    {
+      "name": "@graphql-codegen/typescript",
+      "version": "7.0.3"
+    },
+    {
+      "name": "react-textarea-autosize",
+      "version": "8.5.9"
+    },
+    {
+      "name": "js-tiktoken",
+      "version": "1.0.21"
+    },
+    {
+      "name": "webpack-cli",
+      "version": "8.0.0"
+    },
+    {
+      "name": "crypto-browserify",
+      "version": "3.12.1"
+    },
+    {
+      "name": "@nestjs/cli",
+      "version": "12.1.0"
+    },
+    {
+      "name": "react-test-renderer",
+      "version": "19.3.1"
+    },
+    {
+      "name": "@angular-devkit/schematics-cli",
+      "version": "22.3.2"
+    },
+    {
+      "name": "sinon",
+      "version": "22.1.0"
+    },
+    {
+      "name": "constants-browserify",
+      "version": "1.0.0"
+    },
+    {
+      "name": "browserify-cipher",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@rspack/binding",
+      "version": "2.4.0"
+    },
+    {
+      "name": "@graphql-codegen/typescript-operations",
+      "version": "7.0.5"
+    },
+    {
+      "name": "diffie-hellman",
+      "version": "5.0.3"
+    },
+    {
+      "name": "stream-http",
+      "version": "3.2.0"
+    },
+    {
+      "name": "react-native-web",
+      "version": "0.22.0"
+    },
+    {
+      "name": "@react-native/asset-utils",
+      "version": "0.89.1"
+    },
+    {
+      "name": "bufferutil",
+      "version": "4.3.0"
+    },
+    {
+      "name": "eta",
+      "version": "4.6.2"
+    },
+    {
+      "name": "cosmiconfig-typescript-loader",
+      "version": "6.3.0"
+    },
+    {
+      "name": "@doubao-dev/cli",
+      "version": "1.0.15"
+    },
+    {
+      "name": "unctx",
+      "version": "3.0.1"
+    },
+    {
+      "name": "@react-native/assets-registry",
+      "version": "0.88.2"
+    },
+    {
+      "name": "@react-aria/interactions",
+      "version": "3.28.1"
+    },
+    {
+      "name": "@azure/storage-common",
+      "version": "12.5.0"
+    },
+    {
+      "name": "@datadog/browser-core",
+      "version": "7.22.0"
+    },
+    {
+      "name": "@react-aria/focus",
+      "version": "3.22.1"
+    },
+    {
+      "name": "react-icons",
+      "version": "5.7.0"
+    },
+    {
+      "name": "@aws-sdk/util-utf8-browser",
+      "version": "3.259.0"
+    },
+    {
+      "name": "domain-browser",
+      "version": "5.7.0"
+    },
+    {
+      "name": "react-lifecycles-compat",
+      "version": "3.0.4"
+    },
+    {
+      "name": "jmespath",
+      "version": "0.16.0"
+    },
+    {
+      "name": "vm-browserify",
+      "version": "1.1.2"
+    },
+    {
+      "name": "@clerk/shared",
+      "version": "4.55.0"
+    },
+    {
+      "name": "expo-web-browser",
+      "version": "58.1.0"
+    },
+    {
+      "name": "browser-stdout",
+      "version": "1.3.1"
+    },
+    {
+      "name": "@xterm/xterm",
+      "version": "6.0.0"
+    },
+    {
+      "name": "react-native-drawer-layout",
+      "version": "4.2.14"
+    },
+    {
+      "name": "svelte",
+      "version": "5.64.0"
+    },
+    {
+      "name": "react-draggable",
+      "version": "5.0.0"
+    },
+    {
+      "name": "node-api-version",
+      "version": "0.2.1"
+    },
+    {
+      "name": "dir-compare",
+      "version": "5.0.0"
+    },
+    {
+      "name": "@react-pdf/fns",
+      "version": "3.1.3"
+    },
+    {
+      "name": "lit",
+      "version": "3.3.3"
+    },
+    {
+      "name": "lit-html",
+      "version": "3.3.3"
+    },
+    {
+      "name": "hyphen",
+      "version": "1.14.1"
+    },
+    {
+      "name": "@monaco-editor/react",
+      "version": "4.7.0"
+    },
+    {
+      "name": "css-functions-list",
+      "version": "3.3.3"
+    },
+    {
+      "name": "update-notifier",
+      "version": "7.3.1"
+    },
+    {
+      "name": "react-pdf",
+      "version": "11.1.0"
+    },
+    {
+      "name": "cron",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@rspack/binding-linux-x64-gnu",
+      "version": "2.4.0"
+    },
+    {
+      "name": "@octokit/auth-app",
+      "version": "8.3.1"
+    },
+    {
+      "name": "viem",
+      "version": "2.58.16"
+    },
+    {
+      "name": "@react-pdf/types",
+      "version": "2.15.0"
+    },
+    {
+      "name": "bmp-js",
+      "version": "0.1.0"
+    },
+    {
+      "name": "@datadog/browser-rum-core",
+      "version": "7.22.0"
+    },
+    {
+      "name": "@typescript/typescript-linux-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "koa",
+      "version": "3.3.1"
+    },
+    {
+      "name": "third-party-web",
+      "version": "0.30.0"
+    },
+    {
+      "name": "@algolia/requester-node-http",
+      "version": "5.68.0"
+    },
+    {
+      "name": "tiny-case",
+      "version": "1.0.3"
+    },
+    {
+      "name": "@algolia/requester-browser-xhr",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@sveltejs/acorn-typescript",
+      "version": "1.0.13"
+    },
+    {
+      "name": "@dagrejs/dagre",
+      "version": "3.1.5"
+    },
+    {
+      "name": "bin-links",
+      "version": "7.0.1"
+    },
+    {
+      "name": "@ionic/utils-terminal",
+      "version": "2.3.5"
+    },
+    {
+      "name": "@yuku-toolchain/types",
+      "version": "0.19.0"
+    },
+    {
+      "name": "ink",
+      "version": "8.0.0"
+    },
+    {
+      "name": "expo-haptics",
+      "version": "58.0.8"
+    },
+    {
+      "name": "@algolia/client-search",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@use-gesture/react",
+      "version": "10.3.1"
+    },
+    {
+      "name": "argue-cli",
+      "version": "3.2.1"
+    },
+    {
+      "name": "esm",
+      "version": "3.2.25"
+    },
+    {
+      "name": "regexp-ast-analysis",
+      "version": "0.7.1"
+    },
+    {
+      "name": "web-tree-sitter",
+      "version": "0.27.3"
+    },
+    {
+      "name": "unimport",
+      "version": "7.2.2"
+    },
+    {
+      "name": "supabase",
+      "version": "3.8.0"
+    },
+    {
+      "name": "google-protobuf",
+      "version": "4.0.3"
+    },
+    {
+      "name": "@react-native-masked-view/masked-view",
+      "version": "0.3.2"
+    },
+    {
+      "name": "@vercel/analytics",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@algolia/client-analytics",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@react-three/fiber",
+      "version": "9.8.2"
+    },
+    {
+      "name": "@apm-js-collab/tracing-hooks",
+      "version": "0.14.0"
+    },
+    {
+      "name": "sitemap",
+      "version": "10.0.0"
+    },
+    {
+      "name": "suspend-react",
+      "version": "0.1.3"
+    },
+    {
+      "name": "browser-process-hrtime",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@ionic/utils-subprocess",
+      "version": "3.0.1"
+    },
+    {
+      "name": "@ionic/utils-process",
+      "version": "2.1.12"
+    },
+    {
+      "name": "typed-inject",
+      "version": "5.0.0"
+    },
+    {
+      "name": "@ionic/utils-stream",
+      "version": "3.1.7"
+    },
+    {
+      "name": "@algolia/client-personalization",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@algolia/recommend",
+      "version": "5.68.0"
+    },
+    {
+      "name": "livekit-client",
+      "version": "2.26.3"
+    },
+    {
+      "name": "i18next-browser-languagedetector",
+      "version": "8.3.2"
+    },
+    {
+      "name": "ts-essentials",
+      "version": "10.2.1"
+    },
+    {
+      "name": "@react-aria/utils",
+      "version": "3.34.1"
+    },
+    {
+      "name": "class-utils",
+      "version": "0.3.6"
+    },
+    {
+      "name": "react-compiler-runtime",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@wry/equality",
+      "version": "0.5.7"
+    },
+    {
+      "name": "@xmldom/is-dom-node",
+      "version": "1.0.1"
+    },
+    {
+      "name": "sift",
+      "version": "17.1.4"
+    },
+    {
+      "name": "@nx/js",
+      "version": "24.2.1"
+    },
+    {
+      "name": "react-leaflet",
+      "version": "5.0.0"
+    },
+    {
+      "name": "log4js",
+      "version": "6.9.1"
+    },
+    {
+      "name": "@react-aria/ssr",
+      "version": "3.10.1"
+    },
+    {
+      "name": "guid-typescript",
+      "version": "1.0.9"
+    },
+    {
+      "name": "@opentelemetry/instrumentation-fetch",
+      "version": "0.303.0"
+    },
+    {
+      "name": "@react-leaflet/core",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@phosphor-icons/react",
+      "version": "2.1.10"
+    },
+    {
+      "name": "ip",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@msgpack/msgpack",
+      "version": "3.1.3"
+    },
+    {
+      "name": "@base44/sdk",
+      "version": "0.8.75"
+    },
+    {
+      "name": "react-window",
+      "version": "2.5.7"
+    },
+    {
+      "name": "@edge-runtime/vm",
+      "version": "5.0.0"
+    },
+    {
+      "name": "@lexical/react",
+      "version": "0.54.0"
+    },
+    {
+      "name": "javascript-natural-sort",
+      "version": "0.7.1"
+    },
+    {
+      "name": "@ionic/utils-fs",
+      "version": "3.1.7"
+    },
+    {
+      "name": "@swc/cli",
+      "version": "0.8.2"
+    },
+    {
+      "name": "zone.js",
+      "version": "0.16.4"
+    },
+    {
+      "name": "rc-util",
+      "version": "5.44.4"
+    },
+    {
+      "name": "zen-observable-ts",
+      "version": "1.1.0"
+    },
+    {
+      "name": "@typescript-eslint/experimental-utils",
+      "version": "5.62.0"
+    },
+    {
+      "name": "@typescript/vfs",
+      "version": "1.6.6"
+    },
+    {
+      "name": "ts-invariant",
+      "version": "0.10.3"
+    },
+    {
+      "name": "pptxgenjs",
+      "version": "4.0.1"
+    },
+    {
+      "name": "@algolia/client-abtesting",
+      "version": "5.68.0"
+    },
+    {
+      "name": "reserved-identifiers",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@angular/platform-browser",
+      "version": "22.3.4"
+    },
+    {
+      "name": "@react-stately/utils",
+      "version": "3.12.1"
+    },
+    {
+      "name": "@supabase/cli-linux-x64",
+      "version": "3.8.0"
+    },
+    {
+      "name": "@react-pdf/svg",
+      "version": "1.1.1"
+    },
+    {
+      "name": "@algolia/client-insights",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@ionic/utils-array",
+      "version": "2.1.6"
+    },
+    {
+      "name": "babel-plugin-transform-typescript-metadata",
+      "version": "0.4.0"
+    },
+    {
+      "name": "@ionic/utils-object",
+      "version": "2.1.6"
+    },
+    {
+      "name": "@angular/compiler-cli",
+      "version": "22.3.4"
+    },
+    {
+      "name": "@typescript/native-preview",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "@algolia/client-query-suggestions",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@algolia/ingestion",
+      "version": "1.68.0"
+    },
+    {
+      "name": "@algolia/monitoring",
+      "version": "1.68.0"
+    },
+    {
+      "name": "@ionic/cli-framework-output",
+      "version": "2.2.8"
+    },
+    {
+      "name": "@vue/test-utils",
+      "version": "2.6.0"
+    },
+    {
+      "name": "tesseract.js",
+      "version": "7.0.0"
+    },
+    {
+      "name": "babel-plugin-const-enum",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@angular/cli",
+      "version": "22.3.2"
+    },
+    {
+      "name": "tesseract.js-core",
+      "version": "6.1.2"
+    },
+    {
+      "name": "dom-walk",
+      "version": "0.1.2"
+    },
+    {
+      "name": "jscodeshift",
+      "version": "17.4.1"
+    },
+    {
+      "name": "memoizerific",
+      "version": "1.11.3"
+    },
+    {
+      "name": "@shadcn/react",
+      "version": "0.3.1"
+    },
+    {
+      "name": "react-native-url-polyfill",
+      "version": "4.0.0"
+    },
+    {
+      "name": "@algolia/abtesting",
+      "version": "1.34.0"
+    },
+    {
+      "name": "@react-spring/animated",
+      "version": "10.1.2"
+    },
+    {
+      "name": "@react-spring/core",
+      "version": "10.1.2"
+    },
+    {
+      "name": "emmet",
+      "version": "2.4.11"
+    },
+    {
+      "name": "nexus-rpc",
+      "version": "0.0.3"
+    },
+    {
+      "name": "volar-service-typescript",
+      "version": "0.0.72"
+    },
+    {
+      "name": "@js-joda/core",
+      "version": "6.3.2"
+    },
+    {
+      "name": "typescript-auto-import-cache",
+      "version": "0.3.6"
+    },
+    {
+      "name": "read-excel-file",
+      "version": "9.3.34"
+    },
+    {
+      "name": "@rspack/plugin-react-refresh",
+      "version": "2.0.4"
+    },
+    {
+      "name": "@react-navigation/native",
+      "version": "7.5.5"
+    },
+    {
+      "name": "react-hotkeys-hook",
+      "version": "5.4.0"
+    },
+    {
+      "name": "inflection",
+      "version": "3.0.2"
+    },
+    {
+      "name": "prosemirror-trailing-node",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@hey-api/codegen-core",
+      "version": "0.9.1"
+    },
+    {
+      "name": "@tanstack/react-form",
+      "version": "1.33.6"
+    },
+    {
+      "name": "prism-react-renderer",
+      "version": "2.4.1"
+    },
+    {
+      "name": "json-schema-to-typescript",
+      "version": "18.2.0"
+    },
+    {
+      "name": "libheif-js",
+      "version": "1.23.7"
+    },
+    {
+      "name": "rrweb",
+      "version": "2.4.2"
+    },
+    {
+      "name": "volar-service-typescript-twoslash-queries",
+      "version": "0.0.72"
+    },
+    {
+      "name": "@auth/core",
+      "version": "0.41.3"
+    },
+    {
+      "name": "react-datepicker",
+      "version": "9.1.0"
+    },
+    {
+      "name": "babel-plugin-dynamic-import-node",
+      "version": "2.3.3"
+    },
+    {
+      "name": "@tanstack/react-router-ssr-query",
+      "version": "1.167.4"
+    },
+    {
+      "name": "@typescript/native-preview-linux-x64",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "promise-worker-transferable",
+      "version": "1.0.4"
+    },
+    {
+      "name": "readable-web-to-node-stream",
+      "version": "5.0.0"
+    },
+    {
+      "name": "vite-plus",
+      "version": "1.12.0"
+    },
+    {
+      "name": "@emotion/css",
+      "version": "11.13.5"
+    },
+    {
+      "name": "react-dnd",
+      "version": "16.0.1"
+    },
+    {
+      "name": "@react-navigation/elements",
+      "version": "2.9.49"
+    },
+    {
+      "name": "@react-spring/web",
+      "version": "10.1.2"
+    },
+    {
+      "name": "@openfeature/core",
+      "version": "1.12.0"
+    },
+    {
+      "name": "react-promise-suspense",
+      "version": "0.3.4"
+    },
+    {
+      "name": "@jitl/quickjs-wasmfile-release-sync",
+      "version": "0.32.0"
+    },
+    {
+      "name": "typedoc",
+      "version": "0.28.20"
+    },
+    {
+      "name": "getopts",
+      "version": "2.3.0"
+    },
+    {
+      "name": "react-dnd-html5-backend",
+      "version": "16.0.1"
+    },
+    {
+      "name": "stats.js",
+      "version": "0.17.0"
+    },
+    {
+      "name": "@scalar/openapi-parser",
+      "version": "0.29.38"
+    },
+    {
+      "name": "@tanstack/react-router-devtools",
+      "version": "1.167.7"
+    },
+    {
+      "name": "browser-resolve",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@neoconfetti/react",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@swc-node/register",
+      "version": "1.12.1"
+    },
+    {
+      "name": "@react-three/drei",
+      "version": "10.7.9"
+    },
+    {
+      "name": "yuku",
+      "version": "0.31.0"
+    },
+    {
+      "name": "react-chartjs-2",
+      "version": "6.0.2"
+    },
+    {
+      "name": "node-source-walk",
+      "version": "8.0.0"
+    },
+    {
+      "name": "@vitest/browser-preview",
+      "version": "5.1.2"
+    },
+    {
+      "name": "ts-deepmerge",
+      "version": "8.0.0"
+    },
+    {
+      "name": "unzipper-esm",
+      "version": "0.13.3"
+    },
+    {
+      "name": "@sentry/react-native",
+      "version": "8.41.0"
+    },
+    {
+      "name": "node-cache",
+      "version": "5.1.2"
+    },
+    {
+      "name": "react-popper",
+      "version": "2.3.0"
+    },
+    {
+      "name": "@workos-inc/node",
+      "version": "12.6.0"
+    },
+    {
+      "name": "passport-jwt",
+      "version": "4.0.1"
+    },
+    {
+      "name": "@react-native/jest-preset",
+      "version": "0.89.1"
+    },
+    {
+      "name": "@remix-run/node-fetch-server",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@apollo/protobufjs",
+      "version": "1.2.8"
+    },
+    {
+      "name": "detective-typescript",
+      "version": "15.0.1"
+    },
+    {
+      "name": "html-react-parser",
+      "version": "6.1.15"
+    },
+    {
+      "name": "please-upgrade-node",
+      "version": "3.2.0"
+    },
+    {
+      "name": "@launchdarkly/js-sdk-common",
+      "version": "2.34.0"
+    },
+    {
+      "name": "@clerk/react",
+      "version": "6.22.4"
+    },
+    {
+      "name": "browser-tabs-lock",
+      "version": "1.3.0"
+    },
+    {
+      "name": "react-helmet-async",
+      "version": "3.2.0"
+    },
+    {
+      "name": "react-property",
+      "version": "2.1.2"
+    },
+    {
+      "name": "rtl-css-js",
+      "version": "1.16.1"
+    },
+    {
+      "name": "@react-navigation/native-stack",
+      "version": "7.22.0"
+    },
+    {
+      "name": "@openfeature/server-sdk",
+      "version": "1.23.0"
+    },
+    {
+      "name": "@lit/react",
+      "version": "1.0.8"
+    },
+    {
+      "name": "@react-stately/flags",
+      "version": "3.2.1"
+    },
+    {
+      "name": "@algolia/autocomplete-shared",
+      "version": "1.19.15"
+    },
+    {
+      "name": "oxlint-plugin-react-doctor",
+      "version": "0.9.23"
+    },
+    {
+      "name": "@sentry/cli-linux-arm64",
+      "version": "3.8.4"
+    },
+    {
+      "name": "react-toastify",
+      "version": "11.2.0"
+    },
+    {
+      "name": "@ant-design/react-slick",
+      "version": "2.0.0"
+    },
+    {
+      "name": "fp-ts",
+      "version": "2.16.11"
+    },
+    {
+      "name": "react-intl",
+      "version": "13.0.1"
+    },
+    {
+      "name": "@duckdb/node-api",
+      "version": "2.0.1-r.2"
+    },
+    {
+      "name": "@duckdb/node-bindings",
+      "version": "2.0.1-r.2"
+    },
+    {
+      "name": "@storybook/react-docgen-typescript-plugin",
+      "version": "1.0.1"
+    },
+    {
+      "name": "browser-or-node",
+      "version": "3.0.0"
+    },
+    {
+      "name": "pg-cursor",
+      "version": "2.22.1"
+    },
+    {
+      "name": "@mdn/browser-compat-data",
+      "version": "8.1.14"
+    },
+    {
+      "name": "cli-table",
+      "version": "0.3.11"
+    },
+    {
+      "name": "typed-function",
+      "version": "4.2.2"
+    },
+    {
+      "name": "@angular/platform-browser-dynamic",
+      "version": "22.3.4"
+    },
+    {
+      "name": "to-valid-identifier",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@xstate/react",
+      "version": "6.1.0"
+    },
+    {
+      "name": "@apollo/utils.fetcher",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@google/generative-ai",
+      "version": "0.24.1"
+    },
+    {
+      "name": "@rspack/binding-linux-x64-musl",
+      "version": "2.4.0"
+    },
+    {
+      "name": "@react-router/dev",
+      "version": "8.5.5"
+    },
+    {
+      "name": "@jitl/quickjs-wasmfile-release-asyncify",
+      "version": "0.32.0"
+    },
+    {
+      "name": "identifier-regex",
+      "version": "1.1.0"
+    },
+    {
+      "name": "react-phone-number-input",
+      "version": "3.4.18"
+    },
+    {
+      "name": "@react-native-community/datetimepicker",
+      "version": "9.3.1"
+    },
+    {
+      "name": "@opentelemetry/web-common",
+      "version": "0.303.0"
+    },
+    {
+      "name": "@datadog/browser-logs",
+      "version": "7.22.0"
+    },
+    {
+      "name": "react-use",
+      "version": "17.6.1"
+    },
+    {
+      "name": "@storybook/preset-react-webpack",
+      "version": "11.1.2"
+    },
+    {
+      "name": "@apollo/cache-control-types",
+      "version": "1.1.0"
+    },
+    {
+      "name": "@apollo/utils.createhash",
+      "version": "3.0.1"
+    },
+    {
+      "name": "babylon",
+      "version": "6.18.0"
+    },
+    {
+      "name": "@jitl/quickjs-wasmfile-debug-sync",
+      "version": "0.32.0"
+    },
+    {
+      "name": "is-mobile",
+      "version": "5.0.0"
+    },
+    {
+      "name": "nano-css",
+      "version": "5.6.2"
+    },
+    {
+      "name": "react-virtualized-auto-sizer",
+      "version": "2.0.5"
+    },
+    {
+      "name": "@jitl/quickjs-wasmfile-debug-asyncify",
+      "version": "0.32.0"
+    },
+    {
+      "name": "@apollo/utils.isnodelike",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@xterm/addon-web-links",
+      "version": "0.12.0"
+    },
+    {
+      "name": "node-schedule",
+      "version": "2.1.2"
+    },
+    {
+      "name": "react-image-crop",
+      "version": "12.0.1"
+    },
+    {
+      "name": "@nx/web",
+      "version": "24.2.1"
+    },
+    {
+      "name": "import-from-esm",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@segment/analytics-node",
+      "version": "3.1.0"
+    },
+    {
+      "name": "cloudevents",
+      "version": "10.0.0"
+    },
+    {
+      "name": "emoji-mart",
+      "version": "5.6.0"
+    },
+    {
+      "name": "@rollup/plugin-typescript",
+      "version": "12.4.0"
+    },
+    {
+      "name": "@react-aria/i18n",
+      "version": "3.13.1"
+    },
+    {
+      "name": "node-libs-browser",
+      "version": "2.2.1"
+    },
+    {
+      "name": "react-universal-interface",
+      "version": "0.6.2"
+    },
+    {
+      "name": "oxc-transform-react",
+      "version": "0.164.0"
+    },
+    {
+      "name": "lucide-react-native",
+      "version": "1.97.0"
+    },
+    {
+      "name": "slate-react",
+      "version": "0.148.2"
+    },
+    {
+      "name": "@angular-eslint/builder",
+      "version": "22.9.0"
+    },
+    {
+      "name": "@mongodb-js/zstd",
+      "version": "8.0.0"
+    },
+    {
+      "name": "@renovatebot/pep440",
+      "version": "6.0.1"
+    },
+    {
+      "name": "@apollo/utils.withrequired",
+      "version": "3.0.0"
+    },
+    {
+      "name": "unwasm",
+      "version": "0.6.5"
+    },
+    {
+      "name": "js2xmlparser",
+      "version": "5.0.0"
+    },
+    {
+      "name": "@astrojs/react",
+      "version": "7.1.11"
+    },
+    {
+      "name": "detect-browser",
+      "version": "5.3.0"
+    },
+    {
+      "name": "@teppeis/multimaps",
+      "version": "3.0.0"
+    },
+    {
+      "name": "dagre",
+      "version": "0.8.5"
+    },
+    {
+      "name": "custom-event",
+      "version": "1.0.1"
+    },
+    {
+      "name": "react-qr-code",
+      "version": "2.2.0"
+    },
+    {
+      "name": "simple-lru-cache",
+      "version": "0.0.2"
+    },
+    {
+      "name": "mixpanel-browser",
+      "version": "2.88.0"
+    },
+    {
+      "name": "@amplitude/analytics-browser",
+      "version": "2.55.3"
+    },
+    {
+      "name": "react-base16-styling",
+      "version": "0.10.1"
+    },
+    {
+      "name": "csscolorparser",
+      "version": "1.0.3"
+    },
+    {
+      "name": "argon2",
+      "version": "0.45.3"
+    },
+    {
+      "name": "@solana/functional",
+      "version": "8.7.0"
+    },
+    {
+      "name": "ag-grid-react",
+      "version": "37.0.0"
+    },
+    {
+      "name": "asn1.js-rfc5280",
+      "version": "3.0.0"
+    },
+    {
+      "name": "react-helmet",
+      "version": "6.1.0"
+    },
+    {
+      "name": "react-doctor",
+      "version": "0.9.23"
+    },
+    {
+      "name": "@lydell/node-pty",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "@marsidev/react-turnstile",
+      "version": "1.8.0"
+    },
+    {
+      "name": "@antfu/utils",
+      "version": "9.3.0"
+    },
+    {
+      "name": "stream",
+      "version": "0.0.3"
+    },
+    {
+      "name": "asn1.js-rfc2560",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@nuxt/cli",
+      "version": "4.2.0"
+    },
+    {
+      "name": "antlr4",
+      "version": "4.13.2"
+    },
+    {
+      "name": "@react-types/button",
+      "version": "3.16.0"
+    },
+    {
+      "name": "react-quill",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@remotion/web-renderer",
+      "version": "4.0.553"
+    },
+    {
+      "name": "@date-fns/utc",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@textlint/ast-node-types",
+      "version": "16.2.6"
+    },
+    {
+      "name": "react-shallow-renderer",
+      "version": "16.15.0"
+    },
+    {
+      "name": "karma",
+      "version": "6.4.4"
+    },
+    {
+      "name": "@react-aria/overlays",
+      "version": "3.32.1"
+    },
+    {
+      "name": "node-sql-parser",
+      "version": "5.4.0"
+    },
+    {
+      "name": "@module-federation/cli",
+      "version": "2.9.7"
+    },
+    {
+      "name": "dom-serialize",
+      "version": "2.2.1"
+    },
+    {
+      "name": "@npmcli/config",
+      "version": "11.2.1"
+    },
+    {
+      "name": "@react-native-community/cli",
+      "version": "21.1.2"
+    },
+    {
+      "name": "react-map-gl",
+      "version": "8.2.0"
+    },
+    {
+      "name": "@solana/web3.js",
+      "version": "3.2.1"
+    },
+    {
+      "name": "@opentelemetry/browser-instrumentation",
+      "version": "0.15.0"
+    },
+    {
+      "name": "load-script",
+      "version": "2.0.0"
+    },
+    {
+      "name": "avsc",
+      "version": "5.7.10"
+    },
+    {
+      "name": "allure-js-commons",
+      "version": "3.17.0"
+    },
+    {
+      "name": "jks-js",
+      "version": "1.1.7"
+    },
+    {
+      "name": "@solana/kit",
+      "version": "8.7.0"
+    },
+    {
+      "name": "@react-stately/overlays",
+      "version": "3.7.1"
+    },
+    {
+      "name": "@typescript/typescript-darwin-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "highcharts",
+      "version": "13.1.1"
+    },
+    {
+      "name": "@unpic/react",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@node-minify/utils",
+      "version": "11.1.3"
+    },
+    {
+      "name": "launchdarkly-js-client-sdk",
+      "version": "3.9.7"
+    },
+    {
+      "name": "expo-auth-session",
+      "version": "58.0.21"
+    },
+    {
+      "name": "@node-minify/core",
+      "version": "11.1.3"
+    },
+    {
+      "name": "@react-types/overlays",
+      "version": "3.10.0"
+    },
+    {
+      "name": "await-to-js",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@walletconnect/logger",
+      "version": "3.0.2"
+    },
+    {
+      "name": "@node-minify/terser",
+      "version": "11.1.3"
+    },
+    {
+      "name": "vitest-browser-react",
+      "version": "2.3.0"
+    },
+    {
+      "name": "react-inspector",
+      "version": "9.0.0"
+    },
+    {
+      "name": "node-stdlib-browser",
+      "version": "1.3.1"
+    },
+    {
+      "name": "agent-browser",
+      "version": "0.45.1"
+    },
+    {
+      "name": "@lydell/node-pty-linux-x64",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "@lhci/utils",
+      "version": "0.18.0"
+    },
+    {
+      "name": "@sentry/cli-darwin",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@figspec/react",
+      "version": "2.0.1"
+    },
+    {
+      "name": "cuint",
+      "version": "0.2.2"
+    },
+    {
+      "name": "@csstools/normalize.css",
+      "version": "12.1.1"
+    },
+    {
+      "name": "eslint-config-standard",
+      "version": "17.1.0"
+    },
+    {
+      "name": "@typescript/typescript-win32-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@capacitor/browser",
+      "version": "9.0.3"
+    },
+    {
+      "name": "@reactflow/node-toolbar",
+      "version": "1.3.14"
+    },
+    {
+      "name": "@tiptap/extension-node-range",
+      "version": "3.35.3"
+    },
+    {
+      "name": "nanotar",
+      "version": "0.3.0"
+    },
+    {
+      "name": "acorn-node",
+      "version": "2.0.1"
+    },
+    {
+      "name": "printj",
+      "version": "1.3.1"
+    },
+    {
+      "name": "@shopify/react-native-skia",
+      "version": "2.14.0"
+    },
+    {
+      "name": "@lhci/cli",
+      "version": "0.18.0"
+    },
+    {
+      "name": "fengari-interop",
+      "version": "0.1.4"
+    },
+    {
+      "name": "@react-grab/cli",
+      "version": "0.2.0"
+    },
+    {
+      "name": "eslint-plugin-react-web-api",
+      "version": "5.30.10"
+    },
+    {
+      "name": "groq-js",
+      "version": "2.0.4"
+    },
+    {
+      "name": "browser-fs-access",
+      "version": "0.40.0"
+    },
+    {
+      "name": "@react-pdf/png-js",
+      "version": "3.0.0"
+    },
+    {
+      "name": "azure-devops-node-api",
+      "version": "17.0.2"
+    },
+    {
+      "name": "@expo/rudder-sdk-node",
+      "version": "1.1.1"
+    },
+    {
+      "name": "@react-aria/button",
+      "version": "3.15.1"
+    },
+    {
+      "name": "@mixpanel/rrweb",
+      "version": "2.0.0-alpha.18.6"
+    },
+    {
+      "name": "apexcharts",
+      "version": "8.10.2"
+    },
+    {
+      "name": "is-in-browser",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@react-stately/toggle",
+      "version": "3.10.1"
+    },
+    {
+      "name": "path-unified",
+      "version": "0.2.0"
+    },
+    {
+      "name": "@json-render/react",
+      "version": "0.24.0"
+    },
+    {
+      "name": "init-package-json",
+      "version": "9.0.1"
+    },
+    {
+      "name": "node-readable-to-web-readable-stream",
+      "version": "0.4.2"
+    },
+    {
+      "name": "@microsoft/applicationinsights-web-snippet",
+      "version": "1.2.3"
+    },
+    {
+      "name": "@portabletext/react",
+      "version": "8.0.3"
+    },
+    {
+      "name": "react-copy-to-clipboard",
+      "version": "5.1.1"
+    },
+    {
+      "name": "@react-stately/collections",
+      "version": "3.13.1"
+    },
+    {
+      "name": "@fortawesome/react-fontawesome",
+      "version": "3.5.0"
+    },
+    {
+      "name": "@twilio/voice-sdk",
+      "version": "2.19.2"
+    },
+    {
+      "name": "@react-aria/dialog",
+      "version": "3.6.1"
+    },
+    {
+      "name": "@fallow-cli/linux-x64-gnu",
+      "version": "4.1.0"
+    },
+    {
+      "name": "react-tooltip",
+      "version": "6.0.16"
+    },
+    {
+      "name": "cropperjs",
+      "version": "2.3.1"
+    },
+    {
+      "name": "@inversifyjs/reflect-metadata-utils",
+      "version": "1.5.2"
+    },
+    {
+      "name": "@inversifyjs/common",
+      "version": "2.0.3"
+    },
+    {
+      "name": "xxhashjs",
+      "version": "0.2.2"
+    },
+    {
+      "name": "mobx-react",
+      "version": "10.0.4"
+    },
+    {
+      "name": "@workflow/typescript-plugin",
+      "version": "5.0.1"
+    },
+    {
+      "name": "react-confetti",
+      "version": "6.4.0"
+    },
+    {
+      "name": "@react-types/checkbox",
+      "version": "3.11.0"
+    },
+    {
+      "name": "@supabase/cli-linux-x64-musl",
+      "version": "3.8.0"
+    },
+    {
+      "name": "@opentelemetry/browser-api",
+      "version": "0.4.0"
+    },
+    {
+      "name": "@react-aria/listbox",
+      "version": "3.16.1"
+    },
+    {
+      "name": "@cspell/dict-typescript",
+      "version": "3.2.4"
+    },
+    {
+      "name": "@react-stately/menu",
+      "version": "3.10.1"
+    },
+    {
+      "name": "@lottiefiles/dotlottie-web",
+      "version": "0.86.0"
+    },
+    {
+      "name": "@hugeicons/react",
+      "version": "1.1.11"
+    },
+    {
+      "name": "pica",
+      "version": "10.0.3"
+    },
+    {
+      "name": "react-merge-refs",
+      "version": "3.0.2"
+    },
+    {
+      "name": "node-cleanup",
+      "version": "2.1.2"
+    },
+    {
+      "name": "kapsule",
+      "version": "1.16.3"
+    },
+    {
+      "name": "@eslint-react/eslint",
+      "version": "5.30.10"
+    },
+    {
+      "name": "flatpickr",
+      "version": "4.6.13"
+    },
+    {
+      "name": "react-onclickoutside",
+      "version": "6.13.2"
+    },
+    {
+      "name": "@lovable.dev/email-js",
+      "version": "0.21.0"
+    },
+    {
+      "name": "@sentry/node-cpu-profiler",
+      "version": "2.5.0"
+    },
+    {
+      "name": "graphology-types",
+      "version": "0.24.8"
+    },
+    {
+      "name": "ts-pnp",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@lovable.dev/webhooks-js",
+      "version": "0.0.3"
+    },
+    {
+      "name": "size-limit",
+      "version": "14.3.0"
+    },
+    {
+      "name": "@mjackson/node-fetch-server",
+      "version": "0.7.0"
+    },
+    {
+      "name": "@zxing/browser",
+      "version": "0.2.1"
+    },
+    {
+      "name": "@squawk-cli/linux-x64",
+      "version": "2.77.0"
+    },
+    {
+      "name": "@graphql-codegen/typescript-resolvers",
+      "version": "7.0.1"
+    },
+    {
+      "name": "@lingui/react",
+      "version": "6.13.0"
+    },
+    {
+      "name": "@vue/eslint-config-typescript",
+      "version": "14.9.0"
+    },
+    {
+      "name": "@nx/node",
+      "version": "24.2.1"
+    },
+    {
+      "name": "@chakra-ui/react",
+      "version": "3.38.0"
+    },
+    {
+      "name": "@browserbasehq/stagehand",
+      "version": "4.5.0"
+    },
+    {
+      "name": "@lovable.dev/cloud-auth-js",
+      "version": "1.3.0"
+    },
+    {
+      "name": "@sanity/eventsource",
+      "version": "5.0.4"
+    },
+    {
+      "name": "react-innertext",
+      "version": "1.1.5"
+    },
+    {
+      "name": "echarts-for-react",
+      "version": "3.1.0"
+    },
+    {
+      "name": "eslint-flat-config-utils",
+      "version": "3.2.0"
+    },
+    {
+      "name": "tree-sitter-javascript",
+      "version": "0.25.0"
+    },
+    {
+      "name": "create-react-class",
+      "version": "15.7.0"
+    },
+    {
+      "name": "lottie-react-native",
+      "version": "7.5.4"
+    },
+    {
+      "name": "@livekit/rtc-node",
+      "version": "1.2.4"
+    },
+    {
+      "name": "dprint-node",
+      "version": "1.0.8"
+    },
+    {
+      "name": "i18next-cli",
+      "version": "1.100.1"
+    },
+    {
+      "name": "react-scan",
+      "version": "0.5.7"
+    },
+    {
+      "name": "tiktoken",
+      "version": "1.0.22"
+    },
+    {
+      "name": "imask",
+      "version": "7.6.1"
+    },
+    {
+      "name": "@probe.gl/env",
+      "version": "4.1.2"
+    },
+    {
+      "name": "@module-federation/node",
+      "version": "2.7.57"
+    },
+    {
+      "name": "lazy",
+      "version": "1.0.11"
+    },
+    {
+      "name": "@e2b/dockerfile-utils",
+      "version": "0.1.3"
+    },
+    {
+      "name": "@react-spring/three",
+      "version": "10.1.2"
+    },
+    {
+      "name": "@fastify/compress",
+      "version": "9.4.3"
+    },
+    {
+      "name": "@solana/spl-token",
+      "version": "0.4.15"
+    },
+    {
+      "name": "@lingui/cli",
+      "version": "6.13.0"
+    },
+    {
+      "name": "@math.gl/types",
+      "version": "4.1.1"
+    },
+    {
+      "name": "@sentry/cli-win32-x64",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@ethersproject/web",
+      "version": "5.8.0"
+    },
+    {
+      "name": "@stencil/core",
+      "version": "4.45.8"
+    },
+    {
+      "name": "slow-redact",
+      "version": "0.3.2"
+    },
+    {
+      "name": "graphemesplit",
+      "version": "2.6.0"
+    },
+    {
+      "name": "react-to-print",
+      "version": "3.3.0"
+    },
+    {
+      "name": "rollup-plugin-node-polyfills",
+      "version": "0.2.1"
+    },
+    {
+      "name": "@probe.gl/log",
+      "version": "4.1.2"
+    },
+    {
+      "name": "vite-plugin-solid",
+      "version": "2.11.17"
+    },
+    {
+      "name": "@rspack/cli",
+      "version": "2.4.0"
+    },
+    {
+      "name": "browser-image-compression",
+      "version": "2.0.2"
+    },
+    {
+      "name": "base16",
+      "version": "1.0.0"
+    },
+    {
+      "name": "config",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@revenuecat/purchases-js",
+      "version": "1.85.0"
+    },
+    {
+      "name": "launchdarkly-react-client-sdk",
+      "version": "3.9.4"
+    },
+    {
+      "name": "react-plaid-link",
+      "version": "5.0.0"
+    },
+    {
+      "name": "@grafana/faro-web-sdk",
+      "version": "2.18.0"
+    },
+    {
+      "name": "@ui-sdk/react",
+      "version": "0.1.0-beta.26"
+    },
+    {
+      "name": "react-rnd",
+      "version": "10.5.6"
+    },
+    {
+      "name": "@amplitude/ua-parser-js",
+      "version": "0.7.33"
+    },
+    {
+      "name": "graphology-utils",
+      "version": "2.5.2"
+    },
+    {
+      "name": "@playwright/cli",
+      "version": "0.1.27"
+    },
+    {
+      "name": "esm-resolve",
+      "version": "1.0.11"
+    },
+    {
+      "name": "react-input-autosize",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@math.gl/web-mercator",
+      "version": "4.1.1"
+    },
+    {
+      "name": "eslint-plugin-compat",
+      "version": "7.0.2"
+    },
+    {
+      "name": "unescape-js",
+      "version": "1.1.4"
+    },
+    {
+      "name": "@walletconnect/safe-json",
+      "version": "1.0.2"
+    },
+    {
+      "name": "pn",
+      "version": "1.1.0"
+    },
+    {
+      "name": "cf",
+      "version": "1.4.0"
+    },
+    {
+      "name": "@braintree/browser-detection",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@zag-js/file-utils",
+      "version": "1.50.0"
+    },
+    {
+      "name": "web-features",
+      "version": "3.51.0"
+    },
+    {
+      "name": "@microsoft/applicationinsights-web",
+      "version": "3.4.8"
+    },
+    {
+      "name": "react-slick",
+      "version": "0.31.0"
+    },
+    {
+      "name": "typescript-language-server",
+      "version": "6.1.0"
+    },
+    {
+      "name": "react-resize-detector",
+      "version": "12.3.1"
+    },
+    {
+      "name": "@walletconnect/time",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@walletconnect/events",
+      "version": "1.0.1"
+    },
+    {
+      "name": "qs-esm",
+      "version": "8.0.2"
+    },
+    {
+      "name": "@zag-js/auto-resize",
+      "version": "1.50.0"
+    },
+    {
+      "name": "@sentry/cli-linux-i686",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@sentry/cli-linux-arm",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@sentry/cli-win32-i686",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@clerk/clerk-js",
+      "version": "6.50.6"
+    },
+    {
+      "name": "lz-utils",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@tanstack/react-db",
+      "version": "1.0.0-rc.1.10"
+    },
+    {
+      "name": "@docusaurus/babel",
+      "version": "3.10.2"
+    },
+    {
+      "name": "@openfeature/web-sdk",
+      "version": "1.10.0"
+    },
+    {
+      "name": "@atlaskit/feature-gate-js-client",
+      "version": "8.2.0"
+    },
+    {
+      "name": "@sveltejs/adapter-node",
+      "version": "6.0.8"
+    },
+    {
+      "name": "react-responsive",
+      "version": "10.0.1"
+    },
+    {
+      "name": "@develar/schema-utils",
+      "version": "2.6.5"
+    },
+    {
+      "name": "@arethetypeswrong/cli",
+      "version": "0.18.6"
+    },
+    {
+      "name": "@daypicker/react",
+      "version": "10.0.3"
+    },
+    {
+      "name": "@inversifyjs/prototype-utils",
+      "version": "0.2.3"
+    },
+    {
+      "name": "react-google-recaptcha",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@revenuecat/purchases-js-hybrid-mappings",
+      "version": "22.4.0"
+    },
+    {
+      "name": "@jsii/check-node",
+      "version": "1.501.1"
+    },
+    {
+      "name": "@typescript/typescript-darwin-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "focus-trap-react",
+      "version": "12.0.4"
+    },
+    {
+      "name": "js-file-download",
+      "version": "0.4.12"
+    },
+    {
+      "name": "vue-inbrowser-compiler-independent-utils",
+      "version": "4.71.1"
+    },
+    {
+      "name": "@algolia/cache-browser-local-storage",
+      "version": "4.26.0"
+    },
+    {
+      "name": "jstat",
+      "version": "1.9.6"
+    },
+    {
+      "name": "react-native-qrcode-svg",
+      "version": "6.3.60"
+    },
+    {
+      "name": "@napi-rs/cli",
+      "version": "3.13.0"
+    },
+    {
+      "name": "tree-sitter-typescript",
+      "version": "0.23.2"
+    },
+    {
+      "name": "eslint-config-airbnb-typescript",
+      "version": "18.0.0"
+    },
+    {
+      "name": "xmlhttprequest",
+      "version": "1.8.0"
+    },
+    {
+      "name": "coffeescript",
+      "version": "2.7.1"
+    },
+    {
+      "name": "@hcaptcha/react-hcaptcha",
+      "version": "2.2.0"
+    },
+    {
+      "name": "react-rx",
+      "version": "7.1.1"
+    },
+    {
+      "name": "@sentry/cli-win32-arm64",
+      "version": "3.8.4"
+    },
+    {
+      "name": "@total-typescript/ts-reset",
+      "version": "0.6.1"
+    },
+    {
+      "name": "@gql.tada/cli-utils",
+      "version": "1.10.0"
+    },
+    {
+      "name": "react-bootstrap",
+      "version": "2.10.10"
+    },
+    {
+      "name": "html2pdf.js",
+      "version": "0.14.0"
+    },
+    {
+      "name": "pluralize-esm",
+      "version": "9.0.5"
+    },
+    {
+      "name": "@stitches/react",
+      "version": "1.2.8"
+    },
+    {
+      "name": "@stitches/core",
+      "version": "1.2.8"
+    },
+    {
+      "name": "javascript-obfuscator",
+      "version": "5.12.4"
+    },
+    {
+      "name": "@sanity/cli",
+      "version": "8.45.2"
+    },
+    {
+      "name": "@javascript-obfuscator/escodegen",
+      "version": "2.4.2"
+    },
+    {
+      "name": "@javascript-obfuscator/estraverse",
+      "version": "5.4.0"
+    },
+    {
+      "name": "json-schema-to-typescript-lite",
+      "version": "15.0.0"
+    },
+    {
+      "name": "browserify",
+      "version": "17.0.1"
+    },
+    {
+      "name": "sequelize-cli",
+      "version": "6.6.5"
+    },
+    {
+      "name": "@sanity/runtime-cli",
+      "version": "17.30.1"
+    },
+    {
+      "name": "node-html-markdown",
+      "version": "2.0.0"
+    },
+    {
+      "name": "livereload-js",
+      "version": "4.0.3"
+    },
+    {
+      "name": "@milkdown/utils",
+      "version": "7.28.1"
+    },
+    {
+      "name": "postcss-cli",
+      "version": "12.0.0"
+    },
+    {
+      "name": "@bugsnag/browser",
+      "version": "9.1.0"
+    },
+    {
+      "name": "react-calendar",
+      "version": "6.0.1"
+    },
+    {
+      "name": "cli-tableau",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@material-ui/utils",
+      "version": "4.11.3"
+    },
+    {
+      "name": "howler",
+      "version": "2.2.4"
+    },
+    {
+      "name": "@rollup/wasm-node",
+      "version": "5.2.1"
+    },
+    {
+      "name": "@wxt-dev/browser",
+      "version": "0.3.10"
+    },
+    {
+      "name": "bessel",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@rexxars/react-json-inspector",
+      "version": "9.0.1"
+    },
+    {
+      "name": "@lydell/node-pty-win32-x64",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "static-browser-server",
+      "version": "1.1.0"
+    },
+    {
+      "name": "@grafana/faro-web-tracing",
+      "version": "2.18.0"
+    },
+    {
+      "name": "@react-three/postprocessing",
+      "version": "3.2.4"
+    },
+    {
+      "name": "@sanity/cli-core",
+      "version": "3.21.1"
+    },
+    {
+      "name": "@react-native/typescript-config",
+      "version": "0.89.1"
+    },
+    {
+      "name": "cli-sprintf-format",
+      "version": "1.1.1"
+    },
+    {
+      "name": "mastra",
+      "version": "1.44.1"
+    },
+    {
+      "name": "wxt",
+      "version": "0.21.5"
+    },
+    {
+      "name": "@percy/sdk-utils",
+      "version": "1.33.2"
+    },
+    {
+      "name": "@e2e-dev/web",
+      "version": "0.17.2"
+    },
+    {
+      "name": "@formatjs/cli",
+      "version": "7.0.0"
+    },
+    {
+      "name": "@fastify/jwt",
+      "version": "10.2.10"
+    },
+    {
+      "name": "@panva/asn1.js",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@fallow-cli/linux-x64-musl",
+      "version": "4.1.0"
+    },
+    {
+      "name": "@tippyjs/react",
+      "version": "4.2.6"
+    },
+    {
+      "name": "react-imask",
+      "version": "7.6.1"
+    },
+    {
+      "name": "@storybook/cli",
+      "version": "11.1.2"
+    },
+    {
+      "name": "tailwind-api-utils",
+      "version": "1.0.3"
+    },
+    {
+      "name": "@lydell/node-pty-linux-arm64",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "@ariakit/react-components",
+      "version": "0.8.1"
+    },
+    {
+      "name": "react-cookie",
+      "version": "8.1.2"
+    },
+    {
+      "name": "@eshaz/web-worker",
+      "version": "1.2.2"
+    },
+    {
+      "name": "@typescript/typescript-win32-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@ariakit/react-store",
+      "version": "0.1.16"
+    },
+    {
+      "name": "@solana/spl-token-group",
+      "version": "0.0.7"
+    },
+    {
+      "name": "@paypal/paypal-js",
+      "version": "12.0.0"
+    },
+    {
+      "name": "util-promisify",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@ariakit/react-utils",
+      "version": "0.2.11"
+    },
+    {
+      "name": "@elevenlabs/react",
+      "version": "1.26.8"
+    },
+    {
+      "name": "js-xxhash",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@openfeature/react-sdk",
+      "version": "1.4.1"
+    },
+    {
+      "name": "@microsoft/vally-cli",
+      "version": "0.23.0"
+    },
+    {
+      "name": "@lydell/node-pty-darwin-arm64",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "react-responsive-carousel",
+      "version": "3.2.23"
+    },
+    {
+      "name": "@es-joy/estraverse",
+      "version": "7.1.1"
+    },
+    {
+      "name": "browser-request",
+      "version": "0.3.3"
+    },
+    {
+      "name": "cli",
+      "version": "1.0.1"
+    },
+    {
+      "name": "linkify-react",
+      "version": "4.4.0"
+    },
+    {
+      "name": "pyodide",
+      "version": "314.0.8"
+    },
+    {
+      "name": "react-swipeable",
+      "version": "7.0.2"
+    },
+    {
+      "name": "@livekit/react-native-webrtc",
+      "version": "150.2.0"
+    },
+    {
+      "name": "@fullstory/browser",
+      "version": "2.1.2"
+    },
+    {
+      "name": "@stryker-mutator/typescript-checker",
+      "version": "10.3.0"
+    },
+    {
+      "name": "datadog-lambda-js",
+      "version": "12.146.0"
+    },
+    {
+      "name": "browser-pack",
+      "version": "6.1.0"
+    },
+    {
+      "name": "@lydell/node-pty-win32-arm64",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "node-api-headers",
+      "version": "1.9.0"
+    },
+    {
+      "name": "@livekit/react-native",
+      "version": "3.2.0"
+    },
+    {
+      "name": "node-linux-x64",
+      "version": "27.0.0-alpha.0.5.0"
+    },
+    {
+      "name": "@flmngr/flmngr-server-node",
+      "version": "1.5.3"
+    },
+    {
+      "name": "promise-toolbox",
+      "version": "0.21.0"
+    },
+    {
+      "name": "@typescript/typescript-linux-arm",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-freebsd-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-aix-ppc64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-linux-s390x",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-linux-ppc64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "unleash-client",
+      "version": "6.12.2"
+    },
+    {
+      "name": "yet-another-react-lightbox",
+      "version": "3.33.3"
+    },
+    {
+      "name": "@lydell/node-pty-darwin-x64",
+      "version": "1.2.0-beta.19"
+    },
+    {
+      "name": "@typescript/typescript-openbsd-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-freebsd-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "ollama",
+      "version": "0.6.4"
+    },
+    {
+      "name": "@typescript/typescript-openbsd-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@udecode/utils",
+      "version": "52.3.4"
+    },
+    {
+      "name": "@typescript/typescript-netbsd-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-linux-riscv64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@typescript/typescript-linux-mips64el",
+      "version": "7.1.2"
+    },
+    {
+      "name": "swagger-ui-react",
+      "version": "5.36.0"
+    },
+    {
+      "name": "@udecode/react-utils",
+      "version": "52.3.4"
+    },
+    {
+      "name": "@typescript/typescript-sunos-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "node",
+      "version": "27.0.0-alpha.0.5.0"
+    },
+    {
+      "name": "@typescript/typescript-netbsd-x64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@sentry-internal/node-cpu-profiler",
+      "version": "2.4.1"
+    },
+    {
+      "name": "react-native-webrtc",
+      "version": "155.0.2"
+    },
+    {
+      "name": "vite-plugin-css-injected-by-js",
+      "version": "5.0.3"
+    },
+    {
+      "name": "@typescript/typescript-linux-loong64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@pkgr/utils",
+      "version": "4.1.0"
+    },
+    {
+      "name": "is-browser",
+      "version": "2.1.0"
+    },
+    {
+      "name": "node-addon-native-custom-loader",
+      "version": "0.1.10"
+    },
+    {
+      "name": "typescript-json-schema",
+      "version": "0.68.0"
+    },
+    {
+      "name": "@rudderstack/analytics-js",
+      "version": "3.37.1"
+    },
+    {
+      "name": "@depot/cli",
+      "version": "0.0.1-cli.2.103.56"
+    },
+    {
+      "name": "broccoli-node-info",
+      "version": "2.2.0"
+    },
+    {
+      "name": "@daybrush/utils",
+      "version": "1.13.0"
+    },
+    {
+      "name": "framework-utils",
+      "version": "1.1.0"
+    },
+    {
+      "name": "@agent-browser/cli-linux-x64-gnu",
+      "version": "0.45.1"
+    },
+    {
+      "name": "@shopify/cli",
+      "version": "5.2.10"
+    },
+    {
+      "name": "typescript-plugin-css-modules",
+      "version": "5.3.1"
+    },
+    {
+      "name": "@typescript/native-preview-linux-arm64",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "@braze/web-sdk",
+      "version": "7.2.0"
+    },
+    {
+      "name": "@remix-run/web-fetch",
+      "version": "4.4.2"
+    },
+    {
+      "name": "@remix-run/web-blob",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@remix-run/web-stream",
+      "version": "1.1.0"
+    },
+    {
+      "name": "@remix-run/web-form-data",
+      "version": "3.1.0"
+    },
+    {
+      "name": "git-sha1",
+      "version": "0.1.2"
+    },
+    {
+      "name": "git-node-fs",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@mdi/js",
+      "version": "7.4.47"
+    },
+    {
+      "name": "json-diff-ts",
+      "version": "5.2.0"
+    },
+    {
+      "name": "yamux-js",
+      "version": "0.2.1"
+    },
+    {
+      "name": "@remix-run/web-file",
+      "version": "3.1.0"
+    },
+    {
+      "name": "auth",
+      "version": "1.7.32"
+    },
+    {
+      "name": "@tslab/typescript-for-tslab",
+      "version": "5.1.3"
+    },
+    {
+      "name": "@udecode/react-hotkeys",
+      "version": "52.0.11"
+    },
+    {
+      "name": "react-spinners",
+      "version": "0.20.0"
+    },
+    {
+      "name": "web-haptics",
+      "version": "0.0.6"
+    },
+    {
+      "name": "react-ace",
+      "version": "15.0.0"
+    },
+    {
+      "name": "gl-util",
+      "version": "3.1.3"
+    },
+    {
+      "name": "@pstdio/sdk",
+      "version": "0.53.0"
+    },
+    {
+      "name": "typescript-compare",
+      "version": "0.0.2"
+    },
+    {
+      "name": "typescript-logic",
+      "version": "0.0.0"
+    },
+    {
+      "name": "@qdrant/openapi-typescript-fetch",
+      "version": "1.2.6"
+    },
+    {
+      "name": "@solidjs/web",
+      "version": "2.0.6"
+    },
+    {
+      "name": "react-inlinesvg",
+      "version": "4.6.0"
+    },
+    {
+      "name": "react-native-appsflyer",
+      "version": "7.0.4"
+    },
+    {
+      "name": "typescript-tuple",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@ffmpeg/util",
+      "version": "0.13.0"
+    },
+    {
+      "name": "@unocss/preset-web-fonts",
+      "version": "66.15.0"
+    },
+    {
+      "name": "@unocss/cli",
+      "version": "66.15.0"
+    },
+    {
+      "name": "@copilotkit/web-inspector",
+      "version": "1.93.2"
+    },
+    {
+      "name": "@nangohq/node",
+      "version": "0.72.10"
+    },
+    {
+      "name": "photoswipe",
+      "version": "5.4.4"
+    },
+    {
+      "name": "ember-cli-babel",
+      "version": "8.3.2"
+    },
+    {
+      "name": "@adyen/adyen-web",
+      "version": "6.51.0"
+    },
+    {
+      "name": "@tinyhttp/type-is",
+      "version": "2.2.7"
+    },
+    {
+      "name": "@tinyhttp/proxy-addr",
+      "version": "3.0.1"
+    },
+    {
+      "name": "@tinyhttp/forwarded",
+      "version": "2.1.2"
+    },
+    {
+      "name": "remark-cli",
+      "version": "12.0.1"
+    },
+    {
+      "name": "sync-request",
+      "version": "6.1.0"
+    },
+    {
+      "name": "browser-sync",
+      "version": "3.0.4"
+    },
+    {
+      "name": "@allurereport/web-commons",
+      "version": "3.34.1"
+    },
+    {
+      "name": "@platejs/utils",
+      "version": "53.6.4"
+    },
+    {
+      "name": "@copilotkit/web-components",
+      "version": "1.93.2"
+    },
+    {
+      "name": "@privy-io/js-sdk-core",
+      "version": "0.83.0"
+    },
+    {
+      "name": "react-simple-animate",
+      "version": "4.1.0"
+    },
+    {
+      "name": "@textlint/utils",
+      "version": "16.2.6"
+    },
+    {
+      "name": "cleye",
+      "version": "2.7.0"
+    },
+    {
+      "name": "deepl-node",
+      "version": "2.2.0"
+    },
+    {
+      "name": "browser-split",
+      "version": "0.0.1"
+    },
+    {
+      "name": "@backstage/cli-common",
+      "version": "0.4.0"
+    },
+    {
+      "name": "teleport-javascript",
+      "version": "1.0.0"
+    },
+    {
+      "name": "es-vary",
+      "version": "0.1.2"
+    },
+    {
+      "name": "@react-spring/native",
+      "version": "10.1.2"
+    },
+    {
+      "name": "es-fresh",
+      "version": "0.0.11"
+    },
+    {
+      "name": "es-content-type",
+      "version": "0.1.0"
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-web",
+      "version": "0.4.0-rc.2"
+    },
+    {
+      "name": "es-mime-types",
+      "version": "0.1.4"
+    },
+    {
+      "name": "opus-decoder",
+      "version": "0.7.12"
+    },
+    {
+      "name": "graphql-jit",
+      "version": "0.10.2"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-frontend",
+      "version": "0.4.0-rc.2"
+    },
+    {
+      "name": "react-measure",
+      "version": "2.5.2"
+    },
+    {
+      "name": "airbnb-js-shims",
+      "version": "2.2.1"
+    },
+    {
+      "name": "customerio-node",
+      "version": "5.15.0"
+    },
+    {
+      "name": "object-component",
+      "version": "0.0.3"
+    },
+    {
+      "name": "@snowplow/browser-tracker-core",
+      "version": "4.12.0"
+    },
+    {
+      "name": "@electron-forge/template-webpack-typescript",
+      "version": "7.11.2"
+    },
+    {
+      "name": "@callstack/react-theme-provider",
+      "version": "3.0.9"
+    },
+    {
+      "name": "vite-plugin-wasm",
+      "version": "3.6.0"
+    },
+    {
+      "name": "@devcontainers/cli",
+      "version": "0.93.0"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "version": "0.4.0-rc.2"
+    },
+    {
+      "name": "@endemolshinegroup/cosmiconfig-typescript-loader",
+      "version": "3.0.2"
+    },
+    {
+      "name": "openapi-typescript-codegen",
+      "version": "0.32.0"
+    },
+    {
+      "name": "@aw-web-design/x-default-browser",
+      "version": "1.4.126"
+    },
+    {
+      "name": "@splitsoftware/splitio-commons",
+      "version": "3.4.1"
+    },
+    {
+      "name": "react-popper-tooltip",
+      "version": "4.4.2"
+    },
+    {
+      "name": "@wordpress/escape-html",
+      "version": "4.4.1"
+    },
+    {
+      "name": "@formatjs/cli-lib",
+      "version": "11.0.0"
+    },
+    {
+      "name": "@vue/cli-shared-utils",
+      "version": "5.0.9"
+    },
+    {
+      "name": "compressorjs",
+      "version": "1.4.0"
+    },
+    {
+      "name": "tree-sitter-cli",
+      "version": "0.27.3"
+    },
+    {
+      "name": "node-loader",
+      "version": "2.1.0"
+    },
+    {
+      "name": "typescript-memoize",
+      "version": "1.1.1"
+    },
+    {
+      "name": "@pnpm/lockfile.utils",
+      "version": "1102.1.13"
+    },
+    {
+      "name": "@segment/tsub",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@istanbuljs/nyc-config-typescript",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@paypal/react-paypal-js",
+      "version": "11.0.0"
+    },
+    {
+      "name": "@near-js/types",
+      "version": "2.5.1"
+    },
+    {
+      "name": "cli-columns",
+      "version": "4.0.0"
+    },
+    {
+      "name": "tiny-secp256k1",
+      "version": "2.2.5"
+    },
+    {
+      "name": "@storybook/react-native-web-vite",
+      "version": "11.1.2"
+    },
+    {
+      "name": "web-ext",
+      "version": "10.10.0"
+    },
+    {
+      "name": "react-cropper",
+      "version": "2.3.3"
+    },
+    {
+      "name": "node-datachannel",
+      "version": "0.33.7"
+    },
+    {
+      "name": "@tsd/typescript",
+      "version": "6.0.3"
+    },
+    {
+      "name": "@block65/webcrypto-web-push",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@total-typescript/shoehorn",
+      "version": "0.1.2"
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-browser",
+      "version": "0.4.0-rc.2"
+    },
+    {
+      "name": "@descope/web-js-sdk",
+      "version": "1.58.6"
+    },
+    {
+      "name": "prosemirror-utils",
+      "version": "1.2.2"
+    },
+    {
+      "name": "@jitl/quickjs-singlefile-browser-release-sync",
+      "version": "0.32.0"
+    },
+    {
+      "name": "@analytics/type-utils",
+      "version": "0.6.4"
+    },
+    {
+      "name": "@allurereport/cli-commons",
+      "version": "3.34.1"
+    },
+    {
+      "name": "web-ifc",
+      "version": "0.0.81"
+    },
+    {
+      "name": "@atproto/common-web",
+      "version": "0.5.23"
+    },
+    {
+      "name": "@hpcc-js/wasm-graphviz",
+      "version": "1.32.2"
+    },
+    {
+      "name": "ghostty-web",
+      "version": "0.4.0"
+    },
+    {
+      "name": "@prisma/cli-engine",
+      "version": "0.12.5"
+    },
+    {
+      "name": "@unhead/shared",
+      "version": "3.5.5"
+    },
+    {
+      "name": "@bytecodealliance/componentize-js",
+      "version": "0.25.1"
+    },
+    {
+      "name": "@vue/cli-service",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@turbo/repository",
+      "version": "0.0.1-canary.0"
+    },
+    {
+      "name": "wink-eng-lite-web-model",
+      "version": "1.8.1"
+    },
+    {
+      "name": "react-webcam",
+      "version": "7.2.0"
+    },
+    {
+      "name": "@usebruno/lang",
+      "version": "0.42.0"
+    },
+    {
+      "name": "@google/gemini-cli",
+      "version": "0.74.1"
+    },
+    {
+      "name": "@cloudflare/playwright",
+      "version": "1.5.0"
+    },
+    {
+      "name": "@agent-browser/cli-linux-arm64-gnu",
+      "version": "0.45.1"
+    },
+    {
+      "name": "aws-rum-web",
+      "version": "3.2.1"
+    },
+    {
+      "name": "@vue/cli-overlay",
+      "version": "5.0.9"
+    },
+    {
+      "name": "oclif",
+      "version": "6.0.22"
+    },
+    {
+      "name": "@jsverse/transloco-utils",
+      "version": "8.4.1"
+    },
+    {
+      "name": "ember-cli-htmlbars",
+      "version": "7.0.1"
+    },
+    {
+      "name": "react-select-event",
+      "version": "5.5.1"
+    },
+    {
+      "name": "xero-node",
+      "version": "21.0.0"
+    },
+    {
+      "name": "@memlab/e2e",
+      "version": "2.0.7"
+    },
+    {
+      "name": "@salesforce/cli",
+      "version": "2.162.7"
+    },
+    {
+      "name": "@vue/web-component-wrapper",
+      "version": "1.3.0"
+    },
+    {
+      "name": "@vue/cli-plugin-vuex",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@peggyjs/from-mem",
+      "version": "4.0.2"
+    },
+    {
+      "name": "@myriaddreamin/typst-ts-node-compiler",
+      "version": "0.7.0"
+    },
+    {
+      "name": "web-ext-run",
+      "version": "0.2.4"
+    },
+    {
+      "name": "@vue/cli-plugin-router",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@snowplow/browser-tracker",
+      "version": "4.12.0"
+    },
+    {
+      "name": "optional-js",
+      "version": "2.3.0"
+    },
+    {
+      "name": "handlebars-utils",
+      "version": "1.0.6"
+    },
+    {
+      "name": "get-browser-rtc",
+      "version": "1.1.0"
+    },
+    {
+      "name": "@mintlify/cli",
+      "version": "4.1.206"
+    },
+    {
+      "name": "ember-cli-typescript",
+      "version": "5.3.0"
+    },
+    {
+      "name": "@atlaskit/browser-apis",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@newrelic/browser-agent",
+      "version": "1.325.0"
+    },
+    {
+      "name": "typescript-transform-paths",
+      "version": "4.0.0"
+    },
+    {
+      "name": "@vue/cli-plugin-babel",
+      "version": "5.0.9"
+    },
+    {
+      "name": "gts",
+      "version": "7.0.0"
+    },
+    {
+      "name": "@stylistic/eslint-plugin-ts",
+      "version": "4.4.1"
+    },
+    {
+      "name": "standard",
+      "version": "17.1.2"
+    },
+    {
+      "name": "@medplum/core",
+      "version": "5.3.1"
+    },
+    {
+      "name": "overlayscrollbars-react",
+      "version": "0.5.8"
+    },
+    {
+      "name": "@giphy/js-types",
+      "version": "5.1.0"
+    },
+    {
+      "name": "diagram-js-direct-editing",
+      "version": "3.6.0"
+    },
+    {
+      "name": "@myriaddreamin/typst-ts-node-compiler-linux-x64-gnu",
+      "version": "0.7.0"
+    },
+    {
+      "name": "@percy/cli-command",
+      "version": "1.33.2"
+    },
+    {
+      "name": "@clickhouse/client-web",
+      "version": "1.26.0"
+    },
+    {
+      "name": "@node-ipc/js-queue",
+      "version": "2.0.3"
+    },
+    {
+      "name": "@google/adk",
+      "version": "2.7.0"
+    },
+    {
+      "name": "acorn-typescript",
+      "version": "1.4.13"
+    },
+    {
+      "name": "@aws-rum/web-core",
+      "version": "3.2.1"
+    },
+    {
+      "name": "vitest-browser-svelte",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@aws-rum/web-slim",
+      "version": "3.2.1"
+    },
+    {
+      "name": "@bpmn-io/diagram-js-ui",
+      "version": "0.2.4"
+    },
+    {
+      "name": "gatsby-core-utils",
+      "version": "4.16.1"
+    },
+    {
+      "name": "@datadog/openfeature-browser",
+      "version": "2.6.0"
+    },
+    {
+      "name": "@percy/cli",
+      "version": "1.33.2"
+    },
+    {
+      "name": "@js-joda/timezone",
+      "version": "3.2.1"
+    },
+    {
+      "name": "@wasm-audio-decoders/flac",
+      "version": "0.2.12"
+    },
+    {
+      "name": "@unovis/dagre-layout",
+      "version": "0.8.8-3"
+    },
+    {
+      "name": "@mantine/utils",
+      "version": "6.0.22"
+    },
+    {
+      "name": "@effect/platform-browser",
+      "version": "4.2.3"
+    },
+    {
+      "name": "@storybook/web-components",
+      "version": "11.1.2"
+    },
+    {
+      "name": "@web/config-loader",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@percy/cli-app",
+      "version": "1.33.2"
+    },
+    {
+      "name": "@pnpm/manifest-utils",
+      "version": "1002.0.5"
+    },
+    {
+      "name": "@pandacss/cli",
+      "version": "2.8.0"
+    },
+    {
+      "name": "@usebruno/cli",
+      "version": "4.4.0"
+    },
+    {
+      "name": "@sapphi-red/web-noise-suppressor",
+      "version": "0.4.2"
+    },
+    {
+      "name": "rollup-plugin-polyfill-node",
+      "version": "0.13.0"
+    },
+    {
+      "name": "modern-web-guidance",
+      "version": "1.0.5"
+    },
+    {
+      "name": "@electron-toolkit/utils",
+      "version": "4.0.0"
+    },
+    {
+      "name": "@storybook/web-components-vite",
+      "version": "11.1.2"
+    },
+    {
+      "name": "@astryxdesign/cli",
+      "version": "0.7.36"
+    },
+    {
+      "name": "@ant-design/charts-util",
+      "version": "0.0.3"
+    },
+    {
+      "name": "x-default-browser",
+      "version": "0.5.2"
+    },
+    {
+      "name": "babar",
+      "version": "1.0.0"
+    },
+    {
+      "name": "launchdarkly-api-typescript",
+      "version": "27.0.0"
+    },
+    {
+      "name": "typescript-strict-plugin",
+      "version": "2.4.4"
+    },
+    {
+      "name": "@myriaddreamin/typst-ts-node-compiler-linux-x64-musl",
+      "version": "0.7.0"
+    },
+    {
+      "name": "@aws-amplify/cli",
+      "version": "14.7.0"
+    },
+    {
+      "name": "choices.js",
+      "version": "11.2.4"
+    },
+    {
+      "name": "tsutils-etc",
+      "version": "1.4.2"
+    },
+    {
+      "name": "@vue/cli-plugin-eslint",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@heroui/aria-utils",
+      "version": "2.2.29"
+    },
+    {
+      "name": "@web/dev-server-core",
+      "version": "1.0.5"
+    },
+    {
+      "name": "js-yaml-js-types",
+      "version": "1.0.1"
+    },
+    {
+      "name": "chartjs-node-canvas",
+      "version": "5.0.0"
+    },
+    {
+      "name": "node-vibrant",
+      "version": "4.0.4"
+    },
+    {
+      "name": "diff-match-patch-es",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@shopify/web-pixels-extension",
+      "version": "2.18.0"
+    },
+    {
+      "name": "tshy",
+      "version": "5.1.0"
+    },
+    {
+      "name": "dc-browser",
+      "version": "1.0.4"
+    },
+    {
+      "name": "@webcomponents/webcomponentsjs",
+      "version": "2.8.1"
+    },
+    {
+      "name": "typescript-collections",
+      "version": "1.3.3"
+    },
+    {
+      "name": "utf8-codec",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@opentelemetry/opentelemetry-browser-detector",
+      "version": "0.303.0"
+    },
+    {
+      "name": "@vibrant/image-browser",
+      "version": "4.0.4"
+    },
+    {
+      "name": "@typescript/native-preview-darwin-arm64",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "@stoplight/prism-cli",
+      "version": "5.16.0"
+    },
+    {
+      "name": "@amplitude/plugin-engaged-time-tracking-browser",
+      "version": "1.1.5"
+    },
+    {
+      "name": "@trezor/utils",
+      "version": "10.0.1"
+    },
+    {
+      "name": "mint",
+      "version": "4.3.206"
+    },
+    {
+      "name": "@graphql-hive/cli",
+      "version": "0.70.3"
+    },
+    {
+      "name": "check-node-version",
+      "version": "4.2.1"
+    },
+    {
+      "name": "@devexpress/utils",
+      "version": "2.1.5"
+    },
+    {
+      "name": "@web/parse5-utils",
+      "version": "3.0.1"
+    },
+    {
+      "name": "@php-wasm/node-8-1",
+      "version": "3.1.73"
+    },
+    {
+      "name": "eslint-etc",
+      "version": "5.2.1"
+    },
+    {
+      "name": "@rudderstack/rudder-sdk-node",
+      "version": "3.1.3"
+    },
+    {
+      "name": "@php-wasm/node-8-0",
+      "version": "3.1.73"
+    },
+    {
+      "name": "@statoscope/helpers",
+      "version": "5.28.1"
+    },
+    {
+      "name": "@php-wasm/node-8-4",
+      "version": "3.1.73"
+    },
+    {
+      "name": "fumadocs-typescript",
+      "version": "6.0.2"
+    },
+    {
+      "name": "@microsoft/1ds-core-js",
+      "version": "4.4.8"
+    },
+    {
+      "name": "@microsoft/1ds-post-js",
+      "version": "4.4.8"
+    },
+    {
+      "name": "browserstack-node-sdk",
+      "version": "1.82.1"
+    },
+    {
+      "name": "@larksuite/cli",
+      "version": "1.0.102"
+    },
+    {
+      "name": "@php-wasm/node-8-2",
+      "version": "3.1.73"
+    },
+    {
+      "name": "@php-wasm/node-8-3",
+      "version": "3.1.73"
+    },
+    {
+      "name": "@php-wasm/node-7-4",
+      "version": "3.1.73"
+    },
+    {
+      "name": "@php-wasm/node-8-5",
+      "version": "3.1.73"
+    },
+    {
+      "name": "@byted-supabase/cli",
+      "version": "0.1.46"
+    },
+    {
+      "name": "is-js-type",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@mergeapi/merge-node-client",
+      "version": "4.0.4"
+    },
+    {
+      "name": "@mark.probst/typescript-json-schema",
+      "version": "0.55.0"
+    },
+    {
+      "name": "@tanstack/browser-db-sqlite-persistence",
+      "version": "1.0.0-rc.1.10"
+    },
+    {
+      "name": "@bundle-stats/utils",
+      "version": "4.23.1"
+    },
+    {
+      "name": "signal-utils",
+      "version": "0.21.1"
+    },
+    {
+      "name": "web-bot-auth",
+      "version": "0.3.0"
+    },
+    {
+      "name": "ember-cli-string-utils",
+      "version": "1.1.0"
+    },
+    {
+      "name": "pocketbase",
+      "version": "0.30.0"
+    },
+    {
+      "name": "@pixiv/three-vrm-node-constraint",
+      "version": "3.7.0"
+    },
+    {
+      "name": "@bundle-stats/cli-utils",
+      "version": "4.23.1"
+    },
+    {
+      "name": "@udecode/cn",
+      "version": "52.3.4"
+    },
+    {
+      "name": "@agora-js/shared",
+      "version": "4.25.0"
+    },
+    {
+      "name": "@agora-js/report",
+      "version": "4.25.0"
+    },
+    {
+      "name": "@argos-ci/browser",
+      "version": "6.7.0"
+    },
+    {
+      "name": "@r2wc/react-to-web-component",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@editorjs/helpers",
+      "version": "1.2.3"
+    },
+    {
+      "name": "gatsby-plugin-utils",
+      "version": "4.16.1"
+    },
+    {
+      "name": "esm-import-transformer",
+      "version": "4.0.0"
+    },
+    {
+      "name": "trpc-cli",
+      "version": "0.17.1"
+    },
+    {
+      "name": "@agora-js/media",
+      "version": "4.25.0"
+    },
+    {
+      "name": "@ant-design/pro-utils",
+      "version": "2.18.0"
+    },
+    {
+      "name": "@web/test-runner-core",
+      "version": "1.0.3"
+    },
+    {
+      "name": "@mariozechner/jiti",
+      "version": "2.6.5"
+    },
+    {
+      "name": "typescript-native-bridge",
+      "version": "6.0.3-tsgo.7.1.2.bridge.3"
+    },
+    {
+      "name": "@tus/utils",
+      "version": "0.7.8"
+    },
+    {
+      "name": "@web/browser-logs",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@gltf-transform/cli",
+      "version": "4.5.1"
+    },
+    {
+      "name": "gatsby-plugin-typescript",
+      "version": "5.16.1"
+    },
+    {
+      "name": "ember-cli-path-utils",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@hyperjump/browser",
+      "version": "2.3.0"
+    },
+    {
+      "name": "@fallow-cli/linux-arm64-gnu",
+      "version": "4.1.0"
+    },
+    {
+      "name": "grpc-web",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@strapi/typescript-utils",
+      "version": "5.68.0"
+    },
+    {
+      "name": "@darabonba/typescript",
+      "version": "1.0.7"
+    },
+    {
+      "name": "@typescript/native-preview-darwin-x64",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "web-component-analyzer",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@giphy/js-util",
+      "version": "5.2.1"
+    },
+    {
+      "name": "@unocss/autocomplete",
+      "version": "66.15.0"
+    },
+    {
+      "name": "@amplitude/ampli",
+      "version": "1.36.11"
+    },
+    {
+      "name": "cli-list",
+      "version": "1.0.0"
+    },
+    {
+      "name": "lz-string-es",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@web/test-runner-commands",
+      "version": "1.1.1"
+    },
+    {
+      "name": "@openpanel/web",
+      "version": "1.5.0"
+    },
+    {
+      "name": "cdktf-cli",
+      "version": "0.21.0"
+    },
+    {
+      "name": "@tamagui/react-native-web-lite",
+      "version": "3.3.3"
+    },
+    {
+      "name": "@tamagui/react-native-web-internals",
+      "version": "3.3.3"
+    },
+    {
+      "name": "@opencode/plugin-browser",
+      "version": "2.7.0"
+    },
+    {
+      "name": "vite-plugin-react-native-web",
+      "version": "3.2.0"
+    },
+    {
+      "name": "@nrwl/web",
+      "version": "19.8.4"
+    },
+    {
+      "name": "@contentful/f36-utils",
+      "version": "6.1.2"
+    },
+    {
+      "name": "@medusajs/test-utils",
+      "version": "2.25.8"
+    },
+    {
+      "name": "@onesignal/node-onesignal",
+      "version": "5.23.0"
+    },
+    {
+      "name": "@powersync/web",
+      "version": "2.7.2"
+    },
+    {
+      "name": "@typescript/native-preview-win32-x64",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "@turnkey/sdk-browser",
+      "version": "8.11.0"
+    },
+    {
+      "name": "browser-cookies",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@cdktf/cli-core",
+      "version": "0.21.0"
+    },
+    {
+      "name": "@ui-sdk/web",
+      "version": "0.1.0-beta.26"
+    },
+    {
+      "name": "@anycable/web",
+      "version": "1.1.2"
+    },
+    {
+      "name": "@vitest/web-worker",
+      "version": "5.1.2"
+    },
+    {
+      "name": "@genspark/cli",
+      "version": "1.16.11"
+    },
+    {
+      "name": "sirv-cli",
+      "version": "3.0.1"
+    },
+    {
+      "name": "@fuman/utils",
+      "version": "0.0.24"
+    },
+    {
+      "name": "@open-rpc/schema-utils-js",
+      "version": "2.2.1"
+    },
+    {
+      "name": "node-version",
+      "version": "4.3.0"
+    },
+    {
+      "name": "@datadog/browser-worker",
+      "version": "7.22.0"
+    },
+    {
+      "name": "@web/dev-server-rollup",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@improbable-eng/grpc-web",
+      "version": "0.15.0"
+    },
+    {
+      "name": "@emotion/babel-utils",
+      "version": "0.6.10"
+    },
+    {
+      "name": "@wp-playground/cli",
+      "version": "3.1.73"
+    },
+    {
+      "name": "@agora-js/protocol",
+      "version": "4.25.0"
+    },
+    {
+      "name": "@microsoft/fast-web-utilities",
+      "version": "6.0.0"
+    },
+    {
+      "name": "@web/dev-server",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@mapbox/search-js-web",
+      "version": "1.6.0"
+    },
+    {
+      "name": "@trezor/connect-web",
+      "version": "10.0.1"
+    },
+    {
+      "name": "ember-cli-preprocess-registry",
+      "version": "5.0.1"
+    },
+    {
+      "name": "@trezor/device-utils",
+      "version": "10.0.1"
+    },
+    {
+      "name": "@accio-ai/cli",
+      "version": "0.1.75"
+    },
+    {
+      "name": "@pnpm/cli-utils",
+      "version": "1001.3.10"
+    },
+    {
+      "name": "@microsoft/m365agentstoolkit-cli",
+      "version": "1.1.19"
+    },
+    {
+      "name": "@pnpm/lockfile-utils",
+      "version": "11.0.4"
+    },
+    {
+      "name": "@chialab/node-resolve",
+      "version": "0.19.1"
+    },
+    {
+      "name": "ruv-fann-wasm",
+      "version": "0.1.3"
+    },
+    {
+      "name": "@pact-foundation/pact-cli",
+      "version": "19.0.1"
+    },
+    {
+      "name": "@backstage/cli",
+      "version": "0.37.0"
+    },
+    {
+      "name": "@web/test-runner-chrome",
+      "version": "1.0.2"
+    },
+    {
+      "name": "ember-cli-typescript-blueprint-polyfill",
+      "version": "0.1.0"
+    },
+    {
+      "name": "@near-js/keystores-browser",
+      "version": "2.5.1"
+    },
+    {
+      "name": "browser-hrtime",
+      "version": "1.1.8"
+    },
+    {
+      "name": "@tolgee/web",
+      "version": "7.4.1"
+    },
+    {
+      "name": "@web/test-runner",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@originjs/vite-plugin-commonjs",
+      "version": "1.0.3"
+    },
+    {
+      "name": "vitest-browser-vue",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@redocly/cli-otel",
+      "version": "0.5.0"
+    },
+    {
+      "name": "@tapjs/typescript",
+      "version": "3.5.14"
+    },
+    {
+      "name": "@wordpress/e2e-test-utils-playwright",
+      "version": "3.5.1"
+    },
+    {
+      "name": "openapi-merge-cli",
+      "version": "2.0.4"
+    },
+    {
+      "name": "@alwaysmeticulous/cli",
+      "version": "3.21.0"
+    },
+    {
+      "name": "kafkajs-snappy-typescript",
+      "version": "1.0.3"
+    },
+    {
+      "name": "@web/test-runner-mocha",
+      "version": "1.1.1"
+    },
+    {
+      "name": "@allurereport/web-components",
+      "version": "3.34.1"
+    },
+    {
+      "name": "hot-hook",
+      "version": "1.1.0"
+    },
+    {
+      "name": "arweave",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@hyperdx/browser",
+      "version": "0.26.0"
+    },
+    {
+      "name": "@catladder/cli",
+      "version": "5.24.0"
+    },
+    {
+      "name": "crisp-sdk-web",
+      "version": "1.2.1"
+    },
+    {
+      "name": "node-opcua-crypto",
+      "version": "6.9.0"
+    },
+    {
+      "name": "@jitl/quickjs-ng-wasmfile-release-sync",
+      "version": "0.32.0"
+    },
+    {
+      "name": "@typescript/native-preview-win32-arm64",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "@azure/static-web-apps-cli",
+      "version": "2.1.0"
+    },
+    {
+      "name": "statsig-node-vercel",
+      "version": "0.8.1"
+    },
+    {
+      "name": "camoufox-js",
+      "version": "0.14.0"
+    },
+    {
+      "name": "@aws-amplify/cli-core",
+      "version": "2.2.7"
+    },
+    {
+      "name": "gulp-typescript",
+      "version": "6.0.0-alpha.1"
+    },
+    {
+      "name": "aws-elasticsearch-js",
+      "version": "1.0.3"
+    },
+    {
+      "name": "react-google-charts",
+      "version": "5.2.1"
+    },
+    {
+      "name": "typescript-retry-decorator",
+      "version": "2.6.1"
+    },
+    {
+      "name": "react-docgen-typescript-plugin",
+      "version": "1.0.8"
+    },
+    {
+      "name": "@fuman/node",
+      "version": "0.0.24"
+    },
+    {
+      "name": "@snowplow/node-tracker",
+      "version": "4.12.0"
+    },
+    {
+      "name": "fathom-typescript",
+      "version": "0.0.43"
+    },
+    {
+      "name": "@typescript/native-preview-linux-arm",
+      "version": "7.0.0-dev.20260707.2"
+    },
+    {
+      "name": "@yume-chan/async",
+      "version": "4.2.2"
+    },
+    {
+      "name": "@jahands/cli-tools",
+      "version": "0.11.7"
+    },
+    {
+      "name": "@phosphor-icons/web",
+      "version": "2.1.2"
+    },
+    {
+      "name": "@nrwl/node",
+      "version": "19.8.4"
+    },
+    {
+      "name": "typescript-string-operations",
+      "version": "1.6.1"
+    },
+    {
+      "name": "@chialab/cjs-to-esm",
+      "version": "0.19.2"
+    },
+    {
+      "name": "@dash0/sdk-web",
+      "version": "0.40.1"
+    },
+    {
+      "name": "@serverless/typescript",
+      "version": "4.50.0"
+    },
+    {
+      "name": "@chialab/esbuild-plugin-commonjs",
+      "version": "0.19.1"
+    },
+    {
+      "name": "@backstage/cli-module-new",
+      "version": "0.1.10"
+    },
+    {
+      "name": "@spotify/eslint-config-typescript",
+      "version": "15.0.0"
+    },
+    {
+      "name": "@vue/cli-plugin-unit-jest",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@backstage/cli-module-auth",
+      "version": "0.1.7"
+    },
+    {
+      "name": "@groundcover/browser",
+      "version": "2.5.1"
+    },
+    {
+      "name": "@rnx-kit/types-plugin-typescript",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@backstage/cli-defaults",
+      "version": "0.1.9"
+    },
+    {
+      "name": "@argos-ci/cli",
+      "version": "7.4.1"
+    },
+    {
+      "name": "@backstage/cli-module-build",
+      "version": "0.2.0"
+    },
+    {
+      "name": "browser-use-sdk",
+      "version": "3.16.0"
+    },
+    {
+      "name": "@backstage/cli-module-maintenance",
+      "version": "0.1.8"
+    },
+    {
+      "name": "@backstage/cli-module-lint",
+      "version": "0.2.0"
+    },
+    {
+      "name": "@oxc-node/cli",
+      "version": "1.3.0"
+    },
+    {
+      "name": "@backstage/cli-module-config",
+      "version": "0.1.10"
+    },
+    {
+      "name": "reakit-utils",
+      "version": "0.15.2"
+    },
+    {
+      "name": "@backstage/cli-module-migrate",
+      "version": "0.2.4"
+    },
+    {
+      "name": "stream-to",
+      "version": "2.0.0"
+    },
+    {
+      "name": "@backstage/cli-module-test-jest",
+      "version": "0.1.9"
+    },
+    {
+      "name": "@backstage/cli-module-github",
+      "version": "0.1.7"
+    },
+    {
+      "name": "web-animations-js",
+      "version": "2.3.2"
+    },
+    {
+      "name": "@backstage/cli-module-translations",
+      "version": "0.1.7"
+    },
+    {
+      "name": "@backstage/cli-module-info",
+      "version": "0.1.7"
+    },
+    {
+      "name": "sa-sdk-javascript",
+      "version": "1.29.2"
+    },
+    {
+      "name": "node-opcua-pki",
+      "version": "7.4.4"
+    },
+    {
+      "name": "@mastra/agent-browser",
+      "version": "0.8.1"
+    },
+    {
+      "name": "@vue/cli-plugin-typescript",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@microsoft/applicationinsights-web-basic",
+      "version": "3.4.8"
+    },
+    {
+      "name": "node-opcua-utils",
+      "version": "2.190.0"
+    },
+    {
+      "name": "node-opcua-buffer-utils",
+      "version": "2.190.0"
+    },
+    {
+      "name": "@aptos-labs/aptos-cli",
+      "version": "3.0.2"
+    },
+    {
+      "name": "@wecom/cli",
+      "version": "1.3.6"
+    },
+    {
+      "name": "md5-typescript",
+      "version": "1.0.5"
+    },
+    {
+      "name": "@rollup/browser",
+      "version": "5.2.1"
+    },
+    {
+      "name": "@pnpm/env.system-node-version",
+      "version": "1000.0.16"
+    },
+    {
+      "name": "tiktoken-rs-node",
+      "version": "1.0.6"
+    },
+    {
+      "name": "js-search",
+      "version": "2.0.1"
+    },
+    {
+      "name": "@shikijs/langs-precompiled",
+      "version": "4.8.3"
+    },
+    {
+      "name": "@stripe/cli",
+      "version": "1.57.0"
+    },
+    {
+      "name": "@qwen-code/browser-use",
+      "version": "0.33.3"
+    },
+    {
+      "name": "@hyperdx/node-opentelemetry",
+      "version": "0.11.0"
+    },
+    {
+      "name": "@tolgee/cli",
+      "version": "2.21.1"
+    },
+    {
+      "name": "@clerc/utils",
+      "version": "1.3.1"
+    },
+    {
+      "name": "toastify-js",
+      "version": "1.12.0"
+    },
+    {
+      "name": "toxiproxy-node-client",
+      "version": "4.1.0"
+    },
+    {
+      "name": "@web/test-runner-playwright",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@ui5/cli",
+      "version": "4.1.0"
+    },
+    {
+      "name": "node-stream",
+      "version": "1.7.0"
+    },
+    {
+      "name": "@dprint/typescript",
+      "version": "0.104.2"
+    },
+    {
+      "name": "@azure/web-pubsub",
+      "version": "1.2.1"
+    },
+    {
+      "name": "node-jq",
+      "version": "6.3.1"
+    },
+    {
+      "name": "@material/web",
+      "version": "2.5.0"
+    },
+    {
+      "name": "@bugsnag/cli",
+      "version": "3.10.9"
+    },
+    {
+      "name": "@ampcode/cli",
+      "version": "0.0.1798646444-g22e454"
+    },
+    {
+      "name": "node-range",
+      "version": "0.1.0"
+    },
+    {
+      "name": "ts-add-js-extension",
+      "version": "1.6.6"
+    },
+    {
+      "name": "@opentelemetry/browser-sdk",
+      "version": "0.11.0"
+    },
+    {
+      "name": "@vouchington/browser-crawl",
+      "version": "0.1.0"
+    },
+    {
+      "name": "browser-detect",
+      "version": "0.2.28"
+    },
+    {
+      "name": "prettier-eslint-cli",
+      "version": "9.2.1"
+    },
+    {
+      "name": "@builder.io/ai-utils",
+      "version": "0.151.0"
+    },
+    {
+      "name": "node-geocoder",
+      "version": "4.4.1"
+    },
+    {
+      "name": "@tsconfig/node-lts",
+      "version": "26.0.1"
+    },
+    {
+      "name": "@pgtyped/cli",
+      "version": "2.6.0"
+    },
+    {
+      "name": "@agent-browser/cli-linux-x64-musl",
+      "version": "0.45.1"
+    },
+    {
+      "name": "@agent-browser/cli-win32-x64-msvc",
+      "version": "0.45.1"
+    },
+    {
+      "name": "@pollyjs/adapter-node-http",
+      "version": "6.0.6"
+    },
+    {
+      "name": "@stripe/cli-linux-x64",
+      "version": "1.57.0"
+    },
+    {
+      "name": "react-docgen-typescript-loader",
+      "version": "3.7.2"
+    },
+    {
+      "name": "lmnr-cli",
+      "version": "0.6.1"
+    },
+    {
+      "name": "@web-std/stream",
+      "version": "1.0.3"
+    },
+    {
+      "name": "flame-chart-js",
+      "version": "3.3.0"
+    },
+    {
+      "name": "@portone/browser-sdk",
+      "version": "0.2.3"
+    },
+    {
+      "name": "@techdocs/cli",
+      "version": "1.15.1"
+    },
+    {
+      "name": "hast-util-is-javascript",
+      "version": "3.0.1"
+    },
+    {
+      "name": "@suprsend/node-sdk",
+      "version": "1.15.1"
+    },
+    {
+      "name": "node-zip",
+      "version": "1.1.1"
+    },
+    {
+      "name": "ember-cli-sri",
+      "version": "2.1.1"
+    },
+    {
+      "name": "@rolldown/plugin-node-polyfills",
+      "version": "1.0.4"
+    },
+    {
+      "name": "@ionic/cli-framework",
+      "version": "6.0.1"
+    },
+    {
+      "name": "browser-readablestream-to-it",
+      "version": "2.0.12"
+    },
+    {
+      "name": "@typescript/typescript-android-arm64",
+      "version": "7.1.2"
+    },
+    {
+      "name": "@optimizely/js-sdk-utils",
+      "version": "0.4.0"
+    },
+    {
+      "name": "@azure/web-pubsub-client",
+      "version": "1.2.0"
+    },
+    {
+      "name": "@tinyhttp/content-type",
+      "version": "0.1.4"
+    },
+    {
+      "name": "@mparticle/web-sdk",
+      "version": "2.83.0"
+    },
+    {
+      "name": "@marker.io/browser",
+      "version": "0.20.2"
+    },
+    {
+      "name": "modal-react-native-web",
+      "version": "0.2.0"
+    },
+    {
+      "name": "local-web-server",
+      "version": "5.4.2"
+    },
+    {
+      "name": "@ng-web-apis/common",
+      "version": "5.5.0"
+    },
+    {
+      "name": "@hpcc-js/wasm-zstd",
+      "version": "1.19.2"
+    },
+    {
+      "name": "supertokens-web-js",
+      "version": "0.16.0"
+    },
+    {
+      "name": "@kount/kount-web-client-sdk",
+      "version": "2.2.4"
+    },
+    {
+      "name": "node-win-x64",
+      "version": "27.0.0-alpha.0.5.0"
+    },
+    {
+      "name": "@hpcc-js/wasm",
+      "version": "2.38.3"
+    },
+    {
+      "name": "node-bin-darwin-arm64",
+      "version": "27.0.0-alpha.0.5.0"
+    },
+    {
+      "name": "@1password/op-js",
+      "version": "0.1.13"
+    },
+    {
+      "name": "ember-cli-terser",
+      "version": "4.0.2"
+    },
+    {
+      "name": "workbox-cli",
+      "version": "7.4.1"
+    },
+    {
+      "name": "node-ipinfo",
+      "version": "4.4.0"
+    },
+    {
+      "name": "fix-esm",
+      "version": "1.0.1"
+    },
+    {
+      "name": "esmock",
+      "version": "3.0.0"
+    },
+    {
+      "name": "@harperfast/rocksdb-js-linux-x64-glibc",
+      "version": "2.18.0"
+    },
+    {
+      "name": "@hackbg/miscreant-esm",
+      "version": "0.3.2-patch.3"
+    },
+    {
+      "name": "readable-stream-node-to-web",
+      "version": "1.0.1"
+    },
+    {
+      "name": "emoji-js",
+      "version": "3.9.0"
+    },
+    {
+      "name": "@metabase/cli",
+      "version": "0.10.3"
+    },
+    {
+      "name": "@logto/js",
+      "version": "6.2.0"
+    },
+    {
+      "name": "web-locks",
+      "version": "0.0.9"
+    },
+    {
+      "name": "@capgo/cli",
+      "version": "8.132.7"
+    },
+    {
+      "name": "@ionic/utils-network",
+      "version": "2.1.7"
+    },
+    {
+      "name": "node-web-audio-api",
+      "version": "2.3.0"
+    },
+    {
+      "name": "aws-cloudfront-sign",
+      "version": "4.0.0"
+    },
+    {
+      "name": "react-refresh-typescript",
+      "version": "2.0.12"
+    },
+    {
+      "name": "@rexxars/jiti",
+      "version": "2.6.2"
+    },
+    {
+      "name": "storyblok",
+      "version": "4.35.1"
+    },
+    {
+      "name": "@codama/node-types",
+      "version": "1.11.1"
+    },
+    {
+      "name": "@flatfile/embedded-utils",
+      "version": "1.3.6"
+    },
+    {
+      "name": "@tsparticles/animation-utils",
+      "version": "4.6.0"
+    },
+    {
+      "name": "@wordpress/media-utils",
+      "version": "6.4.1"
+    },
+    {
+      "name": "@progress/kendo-angular-utils",
+      "version": "27.0.0"
+    },
+    {
+      "name": "@definitelytyped/typescript-versions",
+      "version": "0.1.17"
+    },
+    {
+      "name": "karma-typescript",
+      "version": "5.5.4"
+    },
+    {
+      "name": "@tsparticles/canvas-utils",
+      "version": "4.6.0"
+    },
+    {
+      "name": "@asyncapi/cli",
+      "version": "6.3.1"
+    },
+    {
+      "name": "cli-welcome",
+      "version": "3.0.3"
+    },
+    {
+      "name": "@statoscope/cli",
+      "version": "5.29.0"
+    },
+    {
+      "name": "vite-plugin-node",
+      "version": "8.0.0"
+    },
+    {
+      "name": "ember-cli-test-loader",
+      "version": "3.1.0"
+    },
+    {
+      "name": "@pydantic/logfire-browser",
+      "version": "0.44.5"
+    },
+    {
+      "name": "@ckeditor/ckeditor5-dev-utils",
+      "version": "65.3.0"
+    },
+    {
+      "name": "@dbml/cli",
+      "version": "13.1.1"
+    },
+    {
+      "name": "node-opcua",
+      "version": "2.198.5"
+    },
+    {
+      "name": "@vscode/test-web",
+      "version": "0.0.81"
+    },
+    {
+      "name": "@survicate/survicate-web-package",
+      "version": "29.4.0"
+    },
+    {
+      "name": "swc-node",
+      "version": "1.0.0"
+    },
+    {
+      "name": "browser-md5-file",
+      "version": "1.1.1"
+    },
+    {
+      "name": "@web-std/file",
+      "version": "3.0.3"
+    },
+    {
+      "name": "unipile-node-sdk",
+      "version": "1.10.0"
+    },
+    {
+      "name": "@channel.io/channel-web-sdk-loader",
+      "version": "2.0.2"
+    },
+    {
+      "name": "vue-cli-plugin-vuetify",
+      "version": "2.5.8"
+    },
+    {
+      "name": "@agent-browser/sandbox",
+      "version": "0.45.1"
+    },
+    {
+      "name": "@expo/agent-cli",
+      "version": "1.0.48"
+    },
+    {
+      "name": "hookdeck-cli",
+      "version": "3.3.0"
+    },
+    {
+      "name": "@web-std/blob",
+      "version": "3.0.5"
+    },
+    {
+      "name": "@node-rs/helper",
+      "version": "1.6.2"
+    },
+    {
+      "name": "locize-cli",
+      "version": "12.15.0"
+    },
+    {
+      "name": "@tinyhttp/vary",
+      "version": "0.1.4"
+    },
+    {
+      "name": "@uipath/uipath-typescript",
+      "version": "1.8.10"
+    },
+    {
+      "name": "bpmn-js-properties-panel",
+      "version": "5.65.4"
+    },
+    {
+      "name": "@sourcegraph/scip-typescript",
+      "version": "0.6.2"
+    },
+    {
+      "name": "@asyncapi/modelina-cli",
+      "version": "5.10.1"
+    },
+    {
+      "name": "@rushstack/heft-typescript-plugin",
+      "version": "1.3.32"
+    },
+    {
+      "name": "@betterer/cli",
+      "version": "6.0.0-alpha.1"
+    },
+    {
+      "name": "react-native-svg-web",
+      "version": "1.0.9"
+    },
+    {
+      "name": "@mlc-ai/web-tokenizers",
+      "version": "0.1.6"
+    },
+    {
+      "name": "@rstest/browser",
+      "version": "1.0.1"
+    },
+    {
+      "name": "sharp-cli",
+      "version": "6.1.2"
+    },
+    {
+      "name": "@fusionauth/typescript-client",
+      "version": "1.72.0"
+    },
+    {
+      "name": "@lightdash/cli",
+      "version": "3.563.2"
+    },
+    {
+      "name": "@unlighthouse/cli",
+      "version": "0.20.0"
+    },
+    {
+      "name": "contentful-cli",
+      "version": "4.0.20"
+    },
+    {
+      "name": "@coralogix/rum-cli",
+      "version": "1.2.1"
+    },
+    {
+      "name": "@axe-core/cli",
+      "version": "4.14.1"
+    },
+    {
+      "name": "@alloyidentity/web-sdk",
+      "version": "2.16.0"
+    },
+    {
+      "name": "@arco-design/color",
+      "version": "0.4.0"
+    },
+    {
+      "name": "react-native-web-webview",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@draft-js-plugins/utils",
+      "version": "4.2.1"
+    },
+    {
+      "name": "nemar-cli",
+      "version": "0.10.82"
+    },
+    {
+      "name": "@nextui-org/aria-utils",
+      "version": "2.2.7"
+    },
+    {
+      "name": "@node-red/editor-client",
+      "version": "5.0.12"
+    },
+    {
+      "name": "node-hook",
+      "version": "1.0.0"
+    },
+    {
+      "name": "@knocklabs/cli",
+      "version": "1.9.0"
+    },
+    {
+      "name": "@fontsource/titillium-web",
+      "version": "6.0.0"
+    },
+    {
+      "name": "@walletconnect/encoding",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@rspack/plugin-node-polyfill",
+      "version": "0.5.8"
+    },
+    {
+      "name": "@agent-browser-io/browser",
+      "version": "0.3.0"
+    },
+    {
+      "name": "@nextcloud/files",
+      "version": "4.2.1"
+    },
+    {
+      "name": "@freedomofpress/tuf-browser",
+      "version": "0.3.0"
+    },
+    {
+      "name": "@node-red/util",
+      "version": "5.0.12"
+    },
+    {
+      "name": "@freedomofpress/crypto-browser",
+      "version": "0.3.0"
+    },
+    {
+      "name": "@node-red/runtime",
+      "version": "5.0.12"
+    },
+    {
+      "name": "@node-red/registry",
+      "version": "5.0.12"
+    },
+    {
+      "name": "jsonwebtoken-esm",
+      "version": "2.0.1"
+    },
+    {
+      "name": "strong-type",
+      "version": "2.0.2"
+    },
+    {
+      "name": "@mercadopago/sdk-js",
+      "version": "0.0.3"
+    },
+    {
+      "name": "@lovable.dev/lovable-auth-js",
+      "version": "1.38.0"
+    },
+    {
+      "name": "@bpmn-io/moddle-utils",
+      "version": "0.3.0"
+    },
+    {
+      "name": "@node-red/nodes",
+      "version": "5.0.12"
+    },
+    {
+      "name": "@agent-browser/eve",
+      "version": "0.45.1"
+    },
+    {
+      "name": "@cesdk/node-native",
+      "version": "1.89.1"
+    },
+    {
+      "name": "@mockoon/cli",
+      "version": "9.12.0"
+    },
+    {
+      "name": "jquery.browser",
+      "version": "0.1.0"
+    },
+    {
+      "name": "@node-red/editor-api",
+      "version": "5.0.12"
+    },
+    {
+      "name": "@seontechnologies/seon-javascript-sdk",
+      "version": "6.13.1"
+    },
+    {
+      "name": "@markuplint/cli-utils",
+      "version": "5.3.0"
+    },
+    {
+      "name": "@freedomofpress/sigstore-browser",
+      "version": "0.3.1"
+    },
+    {
+      "name": "@picovoice/web-utils",
+      "version": "1.4.8"
+    },
+    {
+      "name": "@metamask/keyring-utils",
+      "version": "6.0.1"
+    },
+    {
+      "name": "typescript-compiler",
+      "version": "1.4.1-2"
+    },
+    {
+      "name": "@logtail/browser",
+      "version": "0.6.1"
+    },
+    {
+      "name": "readline-utils",
+      "version": "2.2.3"
+    },
+    {
+      "name": "dynamics-web-api",
+      "version": "2.6.0"
+    },
+    {
+      "name": "linked-list-typescript",
+      "version": "1.0.15"
+    },
+    {
+      "name": "@verdaccio/web",
+      "version": "6.0.0-6-next.63"
+    },
+    {
+      "name": "@web-kits/audio",
+      "version": "0.2.0"
+    },
+    {
+      "name": "@verdaccio/node-api",
+      "version": "6.0.0-6-next.76"
+    },
+    {
+      "name": "@verdaccio/cli",
+      "version": "6.0.0-6-next.76"
+    },
+    {
+      "name": "@nsure-ai/web-client-sdk",
+      "version": "1.1.114"
+    },
+    {
+      "name": "@brillout/require-shim",
+      "version": "0.1.2"
+    },
+    {
+      "name": "slack-node",
+      "version": "0.3.2"
+    },
+    {
+      "name": "gtx-cli",
+      "version": "12.2.1"
+    },
+    {
+      "name": "@redux-saga/testing-utils",
+      "version": "1.2.3"
+    },
+    {
+      "name": "camunda-bpmn-js-behaviors",
+      "version": "1.18.0"
+    },
+    {
+      "name": "deepcopy-esm",
+      "version": "2.1.3"
+    },
+    {
+      "name": "@serverless/cli",
+      "version": "1.6.0"
+    },
+    {
+      "name": "ai-motion",
+      "version": "0.4.8"
+    },
+    {
+      "name": "react-native-promise-rejection-utils",
+      "version": "0.0.1"
+    },
+    {
+      "name": "oc-client-browser",
+      "version": "2.1.13"
+    },
+    {
+      "name": "@e2b/cli",
+      "version": "2.26.2"
+    },
+    {
+      "name": "vite-plugin-monaco-editor-esm",
+      "version": "2.0.3"
+    },
+    {
+      "name": "@spectrum-web-components/tray",
+      "version": "1.12.6"
+    },
+    {
+      "name": "@walletconnect/browser-utils",
+      "version": "1.8.0"
+    },
+    {
+      "name": "luau-web",
+      "version": "1.5.1"
+    },
+    {
+      "name": "@node-ntlm/core",
+      "version": "0.3.2"
+    },
+    {
+      "name": "@spectrum-web-components/help-text",
+      "version": "1.12.6"
+    },
+    {
+      "name": "@fluentui/web-components",
+      "version": "3.3.0"
+    },
+    {
+      "name": "@asciidoctor/cli",
+      "version": "4.0.0"
+    },
+    {
+      "name": "amazon-ivs-web-broadcast",
+      "version": "1.43.0"
+    },
+    {
+      "name": "@strapi/pack-up",
+      "version": "5.1.1"
+    },
+    {
+      "name": "esno",
+      "version": "4.8.0"
+    },
+    {
+      "name": "@storybook/addon-react-native-web",
+      "version": "0.0.29"
+    },
+    {
+      "name": "@codama/cli",
+      "version": "1.6.4"
+    },
+    {
+      "name": "@factory/cli",
+      "version": "1.42.0"
+    },
+    {
+      "name": "@square/web-payments-sdk-types",
+      "version": "1.87.5"
+    },
+    {
+      "name": "node-fzf",
+      "version": "0.14.0"
+    },
+    {
+      "name": "@bitcoin-js/tiny-secp256k1-asmjs",
+      "version": "2.2.5"
+    },
+    {
+      "name": "tsc-esm-fix",
+      "version": "3.1.2"
+    },
+    {
+      "name": "cdktn-cli",
+      "version": "0.25.3"
+    },
+    {
+      "name": "enc-utils",
+      "version": "3.0.0"
+    },
+    {
+      "name": "stack-typescript",
+      "version": "1.0.4"
+    },
+    {
+      "name": "@soniox/node",
+      "version": "2.7.1"
+    },
+    {
+      "name": "@nextcloud/browser-storage",
+      "version": "0.5.0"
+    },
+    {
+      "name": "openapi-typescript-fetch",
+      "version": "2.2.1"
+    },
+    {
+      "name": "@eppo/node-server-sdk",
+      "version": "4.0.0"
+    },
+    {
+      "name": "@vue/cli-plugin-pwa",
+      "version": "5.0.9"
+    },
+    {
+      "name": "@vuepress/utils",
+      "version": "2.0.0-rc.2"
+    },
+    {
+      "name": "typescript-coverage-report",
+      "version": "2.1.2"
+    },
+    {
+      "name": "ews-javascript-api",
+      "version": "0.15.3"
+    },
+    {
+      "name": "@hubspot/cli",
+      "version": "8.21.0"
+    },
+    {
+      "name": "endpoint-utils",
+      "version": "1.0.2"
+    },
+    {
+      "name": "@clickhouse/clickstack-browser",
+      "version": "1.2.1"
+    },
+    {
+      "name": "@openapi-codegen/typescript",
+      "version": "12.1.0"
+    },
+    {
+      "name": "cli-usage",
+      "version": "0.1.10"
+    },
+    {
+      "name": "@windicss/plugin-utils",
+      "version": "1.9.4"
+    },
+    {
+      "name": "@spectrum-web-components/alert-dialog",
+      "version": "1.12.6"
+    },
+    {
+      "name": "@carbon/web-components",
+      "version": "2.70.0"
+    },
+    {
+      "name": "@openapi-codegen/cli",
+      "version": "4.0.1"
+    },
+    {
+      "name": "@rstest/browser-react",
+      "version": "1.0.1"
+    },
+    {
+      "name": "@spectrum-web-components/number-field",
+      "version": "1.12.6"
+    },
+    {
+      "name": "dmn-js-shared",
+      "version": "18.2.0"
+    },
+    {
+      "name": "@spectrum-web-components/infield-button",
+      "version": "1.12.6"
+    },
+    {
+      "name": "@kinde-oss/kinde-typescript-sdk",
+      "version": "2.17.0"
+    },
+    {
+      "name": "web-auth-library",
+      "version": "1.0.3"
+    },
+    {
+      "name": "@posthog/openfeature-node-provider",
+      "version": "0.3.1"
+    },
+    {
+      "name": "browser-update",
+      "version": "3.3.63"
+    },
+    {
+      "name": "@elevenlabs/cli",
+      "version": "1.21.0"
+    },
+    {
+      "name": "@didit-protocol/sdk-web",
+      "version": "0.9.0"
+    },
+    {
+      "name": "@square/web-sdk",
+      "version": "2.3.0"
+    },
+    {
+      "name": "@tanstack/cli",
+      "version": "0.73.10"
+    },
+    {
+      "name": "dmn-js-decision-table",
+      "version": "18.2.0"
+    },
+    {
+      "name": "@metamask/eslint-config-typescript",
+      "version": "15.0.1"
+    },
+    {
+      "name": "browser-image-hash",
+      "version": "0.0.7"
+    }
+  ]
+}
