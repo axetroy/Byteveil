@@ -3,6 +3,13 @@
   margin-bottom: 0 !important;
 }
 
+/* Playground 页面宽屏渲染：仅内容区取消宽度限制，导航栏保持默认。 */
+.bv-playground-page .VPContent,
+.bv-playground-page .VPContent .container {
+  max-width: none !important;
+  width: 100% !important;
+}
+
 /* 使用自定义语言切换器，隐藏默认主题自带的语言下拉菜单。 */
 .VPNavBarTranslations {
   display: none !important;

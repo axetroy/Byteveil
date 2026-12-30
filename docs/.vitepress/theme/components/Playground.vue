@@ -1950,10 +1950,10 @@ onMounted(() => {
    宽度分配：左栏加宽以容纳配置项；中栏最宽承载主要代码；右栏收窄展示结果。 */
 .bv-pg-main {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1.5fr) minmax(0, 0.85fr);
+  grid-template-columns: 320px minmax(0, 1.6fr) minmax(0, 1fr);
   /* 行高固定：IR / 字节码等长文本面板在自身内部滚动，不撑开整行，
      否则切到长内容标签时输入面板会跟着被动变高。 */
-  grid-auto-rows: 640px;
+  grid-auto-rows: 720px;
   gap: 12px;
   margin-top: 12px;
 }
@@ -1965,6 +1965,7 @@ onMounted(() => {
   padding: 12px;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .bv-pg-code-column,

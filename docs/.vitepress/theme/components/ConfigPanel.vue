@@ -394,7 +394,18 @@ const selectedExampleLabel = computed(
 .bv-pg-toolbar.is-vertical .bv-pg-field,
 .bv-pg-toolbar.is-vertical .bv-pg-check {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.bv-pg-toolbar.is-vertical .bv-pg-field span,
+.bv-pg-toolbar.is-vertical .bv-pg-check span {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .bv-pg-toolbar.is-vertical .bv-pg-field input,
