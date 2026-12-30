@@ -20,21 +20,3 @@
     max-width: 1200px !important;
   }
 }
-
-/* Playground 在窄屏下保持可滚动，不撑破文档布局。 */
-.vp-doc .bv-playground {
-  margin: 24px 0;
-}
-
-/* Playground 页面横向占满屏幕：取消文档正文的宽度限制。 */
-.bv-playground-page .VPDoc .container,
-.bv-playground-page .VPDoc .content,
-.bv-playground-page .VPDoc .content-container,
-.bv-playground-page .VPDoc.has-aside .content-container {
-  max-width: none !important;
-  width: 100% !important;
-}
-
-.bv-playground-page .aside {
-  display: none !important;
-}
