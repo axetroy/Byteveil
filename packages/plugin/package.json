@@ -33,7 +33,6 @@
     "clean": "rimraf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@byteveil/core": "workspace:*",
     "byteveil": "workspace:*"
   },
   "publishConfig": {

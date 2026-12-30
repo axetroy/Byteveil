@@ -176,7 +176,6 @@ function scanCodeMarkers(code: string): CodeMarkers {
  *   `wholeFile` 为 true 时整文件虚拟化，否则只虚拟化标注函数。
  */
 function selectFile(
-  code: string,
   path: string,
   options: ByteveilPluginOptions,
   markers: CodeMarkers,
@@ -512,7 +511,7 @@ export function transformSource(
   if (markers.hasProductMarker || markers.hasRuntimeMarker) return null;
 
   // 文件选择预判：决定是否需要进入 obfuscate 编译。
-  const selection = selectFile(code, path, options, markers);
+  const selection = selectFile(path, options, markers);
 
   // 明确无需编译且文件体积过大：直接返回 null，不计算缓存 key、不写缓存，
   // 避免对一次性出现的大文件做无效的 md5 哈希计算。

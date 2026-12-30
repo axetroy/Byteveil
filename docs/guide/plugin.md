@@ -161,13 +161,18 @@ export function helper(value) {
 | `compression`                     | `false`                   | 对载荷做 LZSS 压缩，仅在确实变小时采用                                             |
 | `functionName`                    | `undefined`               | 只处理同名函数，优先级高于 `@virtualize` 注释                                      |
 | `moduleBody`                      | `false`                   | 显式整模块虚拟化；命中文件或文件级指令本来就按整模块处理                           |
+| `hostBindings`                    | `"bridge"`                | 模块顶层绑定的桥接方式：`"bridge"` / `"off"` / `"error"`                           |
+| `aggregate`                       | `"function"`              | 聚合粒度：`"function"` 每个函数独立编译；`"module"` 同文件共用一个运行时实例       |
 | `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                                                 |
+| `runtimeMode`                     | `"import"`                | 运行时输出方式；`"inline"` 尚未内置运行时源码，选用会抛错                          |
 | `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                                           |
 | `include`                         | `undefined`               | 显式参与虚拟化的模块 id 正则                                                       |
 | `includeMode`                     | `"whole-file"`            | 命中 `include` 的文件：`"whole-file"` 整文件虚拟化；`"annotated"` 只虚拟化标注函数 |
 | `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                                      |
 
 `runtime`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：插件固定把运行时写成 `import`，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
+
+`runtimeMode: "inline"` 目前会直接报错：插件包没有携带已打包的运行时源码。需要自包含产物时，请直接调用 `@byteveil/core` 的 `obfuscate()` 并传入 `runtime: { mode: "inline", source }`，或使用 CLI 的对应模式。
 
 ## 执行顺序
 

@@ -278,9 +278,6 @@ importers:
 
   packages/plugin:
     dependencies:
-      '@byteveil/core':
-        specifier: workspace:*
-        version: link:../core
       byteveil:
         specifier: workspace:*
         version: link:../cli
