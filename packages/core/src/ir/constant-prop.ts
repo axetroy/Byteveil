@@ -37,6 +37,7 @@ import { blockSuccessors } from "./successors.js";
 import {
   TEMP_BINDING_BASE,
   type BasicBlock,
+  type BinaryOperator,
   type BlockId,
   type FunctionIR,
   type IRInstruction,
@@ -199,6 +200,42 @@ function transferBlock(
   for (let index = 0; index < source.length; index++) {
     const current = source[index]!;
     if (rewrite) {
+      // 已融合的 `*-locals` 在后续传播轮次里仍可能两个操作数都是常量：
+      // 窥孔融合会先把 `load-local; load-local; binary` 合掉，若只认 `binary`
+      // 形态，第一轮融合后就再也折不动了。这里直接折成字面量。
+      if (
+        current.op === "add-locals" ||
+        current.op === "sub-locals" ||
+        current.op === "mul-locals" ||
+        current.op === "div-locals" ||
+        current.op === "mod-locals"
+      ) {
+        const operator: BinaryOperator =
+          current.op === "add-locals"
+            ? "+"
+            : current.op === "sub-locals"
+              ? "-"
+              : current.op === "mul-locals"
+                ? "*"
+                : current.op === "div-locals"
+                  ? "/"
+                  : "%";
+        if (facts.has(current.first) && facts.has(current.second)) {
+          const folded = foldConstantBinary(
+            operator,
+            facts.get(current.first)!,
+            facts.get(current.second)!,
+          );
+          if (folded !== undefined) {
+            instructions.push({ op: "push-const", value: folded });
+            constantRun = 1;
+            pendingKnown = true;
+            pendingValue = folded;
+            changed = true;
+            continue;
+          }
+        }
+      }
       // 两个操作数都已是常量：就地折叠。提前做掉这一步很关键——窥孔融合在
       // `optimizeFunctionIR` 里，而它跑在本 pass 之后；不在这里折，折叠链
       // （`A * B + A + B`）的中间结果就不会变成「已知常量」，后续读取也就
@@ -358,6 +395,53 @@ function transferBlock(
           facts.set(current.target, source);
         } else {
           facts.delete(current.target);
+        }
+        pendingKnown = false;
+        continue;
+      }
+      // 复合赋值 / 自增：槽位旧值已知且写回合法时，把运算结果常量记回事实表。
+      // 运行时对 const / NFE 名称的写回会抛错，不能记成新值；无法折叠时丢弃事实。
+      case "accum-const-local":
+      case "accum-local": {
+        const target =
+          current.op === "accum-local" ? current.first : current.binding;
+        let folded: Constant | undefined;
+        if (facts.has(target) && trackable(target) && writable(target)) {
+          const left = facts.get(target)!;
+          if (current.op === "accum-const-local") {
+            folded = foldConstantBinary(current.operator, left, current.value);
+          } else if (facts.has(current.second)) {
+            folded = foldConstantBinary(
+              current.operator,
+              left,
+              facts.get(current.second)!,
+            );
+          }
+        }
+        if (folded !== undefined) {
+          facts.set(target, folded);
+        } else {
+          facts.delete(target);
+        }
+        pendingKnown = false;
+        continue;
+      }
+      case "inc-local": {
+        const target = current.binding;
+        const old = facts.get(target);
+        let next: Constant | undefined;
+        if (facts.has(target) && trackable(target) && writable(target)) {
+          // `++` / `--` 先做 ToNumeric：字符串会被转成数字，不能按 `+` 折叠。
+          if (typeof old === "number") {
+            next = old + current.delta;
+          } else if (typeof old === "bigint") {
+            next = old + BigInt(current.delta);
+          }
+        }
+        if (next !== undefined) {
+          facts.set(target, next);
+        } else {
+          facts.delete(target);
         }
         pendingKnown = false;
         continue;
@@ -701,6 +785,46 @@ function foldBranchTerminator(
 }
 
 /**
+ * 用常量判别值折叠 `switch-int-table`。
+ *
+ * 跳转表只在判别值为范围内的整数 Number 时命中（见解释器 SWITCH_INT_TABLE
+ * 处理器）；其余值（字符串、bigint、NaN、小数、越界）一律落到 default。
+ * 常量判别值来自 `push-const` 或已知常量的 `load-local`，两者都无副作用，
+ * 可以连同跳转表一起删掉，把块终结符改成直达目标块的跳转。
+ */
+function foldSwitchTerminator(
+  terminator: Terminator,
+  instructions: IRInstruction[],
+  endFacts: Facts,
+): { instructions: IRInstruction[]; terminator: Terminator; changed: boolean } {
+  const length = instructions.length;
+  if (length < 2) {
+    return { instructions, terminator, changed: false };
+  }
+  const table = instructions[length - 1]!;
+  if (table.op !== "switch-int-table") {
+    return { instructions, terminator, changed: false };
+  }
+  const source = constantLoadValue(instructions[length - 2], endFacts);
+  if (!source.found) {
+    return { instructions, terminator, changed: false };
+  }
+  let target = table.defaultTarget;
+  const value = source.value;
+  if (typeof value === "number" && value >= table.min) {
+    const idx = value - table.min;
+    if (idx < table.targets.length && idx === (idx | 0)) {
+      target = table.targets[idx]!;
+    }
+  }
+  return {
+    instructions: instructions.slice(0, length - 2),
+    terminator: { op: "jump", target },
+    changed: true,
+  };
+}
+
+/**
  * 对单个函数做常量传播、常量分支折叠与死存储删除。
  *
  * 折叠分支后可能让某些块不再可达；把它们移除后，汇合点前驱变少，原本被死
@@ -754,10 +878,16 @@ export function propagateConstants(
         transferred.out,
       );
       if (folded.changed) changed = true;
+      const switched = foldSwitchTerminator(
+        folded.terminator,
+        folded.instructions,
+        transferred.out,
+      );
+      if (switched.changed) changed = true;
       return {
         ...block,
-        instructions: folded.instructions,
-        terminator: folded.terminator,
+        instructions: switched.instructions,
+        terminator: switched.terminator,
       };
     });
 

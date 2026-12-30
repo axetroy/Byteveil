@@ -97,6 +97,58 @@ export interface CompileGroupResult {
   readonly unresolved: ReadonlySet<string>;
 }
 
+/** IR 结构相等判断：只用于判断中端优化是否还在产生变化。 */
+function irEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a instanceof RegExp && b instanceof RegExp) {
+    return a.source === b.source && a.flags === b.flags;
+  }
+  if (
+    typeof a !== "object" ||
+    a === null ||
+    typeof b !== "object" ||
+    b === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!irEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  for (const key of ak) {
+    if (!Object.hasOwn(bRecord, key)) return false;
+    if (!irEqual(aRecord[key], bRecord[key])) return false;
+  }
+  return true;
+}
+
+/** 常量传播与窥孔融合交替执行直到收敛（上限防异常形态下无限循环）。 */
+function optimizeToFixedPoint(
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId>,
+): FunctionIR {
+  let current = ir;
+  for (let round = 0; round < 8; round++) {
+    const next = optimizeFunctionIR(
+      propagateConstants(current, captured),
+      captured,
+    );
+    if (irEqual(current, next)) break;
+    current = next;
+  }
+  return current;
+}
+
 /** 分析 + 降级 + 单函数优化，得到一个目标的全部函数 IR（含嵌套闭包）。 */
 function lowerFunction(
   fn: FunctionLikeNode,
@@ -140,17 +192,11 @@ function lowerFunction(
   }
 
   // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
-  // 跑两轮：第一轮融合 / 折叠会暴露新的常量邻接（如 load-local 后接常量运算、
-  // 常量比较分支），再传播一次才能继续收紧；上限固定为两轮，避免震荡或无界迭代。
+  // 传播与融合互为输入：折叠会暴露新的常量邻接，融合又会暴露新的可折形状。
+  // 迭代到 IR 指纹不再变化为止（上限防止异常形态下无限循环）。
   const optimized = rawIrs
     .map((ir) => scalarizeLocalAggregates(ir, captured))
-    .map((ir) => {
-      const first = optimizeFunctionIR(
-        propagateConstants(ir, captured),
-        captured,
-      );
-      return optimizeFunctionIR(propagateConstants(first, captured), captured);
-    })
+    .map((ir) => optimizeToFixedPoint(ir, captured))
     .map((ir) => proveIteratorNextSlots(ir, captured))
     .map(shareLocalSlots);
   // 只保留从根函数沿闭包 / 类引用可达的函数；不可达函数不进入函数表与常量池。

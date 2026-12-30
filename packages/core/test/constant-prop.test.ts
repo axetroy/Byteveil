@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { compile } from "@byteveil/core";
+import { compile, disassemble } from "@byteveil/core";
 
-import { native, runVM } from "./helpers.js";
+import { expectVM, expectVMThrows, native, runVM } from "./helpers.js";
 
 /**
  * 中端数据流：跨块常量传播 + 死存储删除。
@@ -326,5 +326,92 @@ describe("常量条件分支折叠（死分支不生成字节码）", () => {
     }`;
     expect(runVM(source, "f", [])).toBe(native(source, "f", []));
     expect(runVM(source, "f", [])).toBe("after");
+  });
+});
+
+describe("复合赋值与自增的常量传播", () => {
+  const compileF = (source: string) =>
+    compile(source, { functionName: "f", sourceType: "script" });
+
+  it("常量累加与位运算赋值的结果继续参与折叠", () => {
+    const add = `function f() { let x = 1; x += 2; return x * x; }`;
+    expect(compileF(add).module.constants).toContain(9);
+    expect(runVM(add, "f", [])).toBe(native(add, "f", []));
+    expect(runVM(add, "f", [])).toBe(9);
+
+    const bit = `function f() { let x = 6; x &= 3; return x * x; }`;
+    expect(compileF(bit).module.constants).toContain(4);
+    expect(runVM(bit, "f", [])).toBe(native(bit, "f", []));
+    expect(runVM(bit, "f", [])).toBe(4);
+
+    const chain = `function f() { let a = 1; a += 2; let b = a * a; b += 1; return b * b; }`;
+    expect(compileF(chain).module.constants).toContain(100);
+    expect(runVM(chain, "f", [])).toBe(native(chain, "f", []));
+    expect(runVM(chain, "f", [])).toBe(100);
+  });
+
+  it("自增在数值与 BigInt 上传播，字符串仍按 ToNumeric 语义执行", () => {
+    const num = `function f() { let x = 1; x++; return x * x; }`;
+    expect(compileF(num).module.constants).toContain(4);
+    expectVM(num, "f", 4);
+
+    const big = `function f() { let x = 2n; x++; return x * x; }`;
+    expect(compileF(big).module.constants).toContain(9n);
+    expectVM(big, "f", 9n);
+
+    // `x++` 不是 `x + 1`：字符串 "5" 先转成数字 6，不能折成 "51"。
+    const str = `function f() { let x = "5"; x++; return x * 2; }`;
+    expectVM(str, "f", 12);
+  });
+
+  it("对 const 的复合赋值不记常量且仍抛 TypeError", () => {
+    const source = `function f() { const c = 1; c += 2; return c; }`;
+    expectVMThrows(source, "f", "TypeError");
+  });
+});
+
+describe("常量 switch 跳转表折叠", () => {
+  const compileF = (source: string) =>
+    compile(source, { functionName: "f", sourceType: "script" });
+  const switchSource = (literal: string) => `function f() {
+    const K = ${literal};
+    let r;
+    switch (K) {
+      case 0: r = "dead-0"; break;
+      case 1: r = "dead-1"; break;
+      case 2: r = "live-two"; break;
+      case 3: r = "dead-3"; break;
+      default: r = "live-default"; break;
+    }
+    return r;
+  }`;
+
+  it("命中 case 与落入 default 都折叠为直接跳转", () => {
+    const hit = switchSource("2");
+    const hitModule = compileF(hit);
+    expect(disassemble(hitModule.module)).not.toContain("SWITCH_INT_TABLE");
+    expect(
+      hitModule.module.constants.filter(
+        (value) => typeof value === "string" && value.startsWith("dead-"),
+      ),
+    ).toEqual([]);
+    expect(runVM(hit, "f", [])).toBe(native(hit, "f", []));
+    expect(runVM(hit, "f", [])).toBe("live-two");
+
+    // 字符串 / 小数 / 越界值都不命中跳转表，应落到 default。
+    for (const literal of ['"2"', "2.5", "-1", "9", "0 / 0"]) {
+      const source = switchSource(literal);
+      const { module } = compileF(source);
+      expect(disassemble(module), literal).not.toContain("SWITCH_INT_TABLE");
+      expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+      expect(runVM(source, "f", [])).toBe("live-default");
+    }
+  });
+
+  it("常量判别值的边界整数与 -0 语义保持正确", () => {
+    for (const literal of ["0", "-0", "3"]) {
+      const source = switchSource(literal);
+      expect(runVM(source, "f", [])).toBe(native(source, "f", []));
+    }
   });
 });
