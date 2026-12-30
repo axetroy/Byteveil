@@ -105,7 +105,7 @@ Byteveil 需要准确知道变量的作用域，才能正确地把代码编译�
 
 ### 常量池扰动 (Constant Pool Shuffle)
 
-把字节码中使用的常量（如字符串、数字）重新排序，打乱原有的顺序，增加逆向分析的难度。
+把字节码中使用的常量（如字符串、数字）重新排序，打乱原有的顺序，增加逆向分析的难度。默认开启，按 `seed` 生成可复现的置换；可通过 `obfuscation.constantPoolShuffle: false` 关闭。
 
 ### 逻辑 Opcode / 物理 Opcode (Logical / Physical Opcode)
 

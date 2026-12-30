@@ -165,7 +165,7 @@ export function helper(value) {
 | `aggregate`                       | `"function"`              | 聚合粒度：`"function"` 每个函数独立编译；`"module"` 同文件共用一个运行时实例       |
 | `runtimeSpecifier`                | `"byteveil/runtime"`      | 注入 import 使用的运行时模块标识符                                                 |
 | `runtimeMode`                     | `"import"`                | 运行时输出方式；`"inline"` 尚未内置运行时源码，选用会抛错                          |
-| `obfuscation.constantPoolShuffle` | `false`                   | 常量池随 `seed` 一起打乱                                                           |
+| `obfuscation.constantPoolShuffle` | `true`                    | 默认开启；常量池随 `seed` 一起打乱，设 `false` 关闭                                |
 | `include`                         | `undefined`               | 显式参与虚拟化的模块 id 正则                                                       |
 | `includeMode`                     | `"whole-file"`            | 命中 `include` 的文件：`"whole-file"` 整文件虚拟化；`"annotated"` 只虚拟化标注函数 |
 | `exclude`                         | `[/node_modules/]`        | 跳过的模块 id                                                                      |

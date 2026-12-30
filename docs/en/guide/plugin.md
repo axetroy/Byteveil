@@ -165,7 +165,7 @@ The plugin always injects the complete `byteveil/runtime`: the core interpreter 
 | `aggregate`                       | `"function"`                    | Aggregation granularity: `"function"` compiles each function separately; `"module"` shares one runtime instance per file |
 | `runtimeSpecifier`                | `"byteveil/runtime"`            | Runtime module specifier used for the injected import                                                                    |
 | `runtimeMode`                     | `"import"`                      | Runtime output mode; `"inline"` has no bundled runtime source yet and throws when selected                               |
-| `obfuscation.constantPoolShuffle` | `false`                         | Shuffle the constant pool together with `seed`                                                                           |
+| `obfuscation.constantPoolShuffle` | `true`                          | Enabled by default; shuffle the constant pool with `seed`, set `false` to disable                                        |
 | `include`                         | `undefined`                     | Module ids to virtualize explicitly                                                                                      |
 | `includeMode`                     | `"whole-file"`                  | How files matching `include` are virtualized: `"whole-file"` whole file; `"annotated"` only marked functions             |
 | `exclude`                         | `[/node_modules/]`              | Module ids to skip                                                                                                       |

@@ -40,7 +40,7 @@ Byteveil processes JavaScript code after TypeScript compilation. With the CLI / 
 
 ### Q: Will the output code be larger?
 
-Yes. The product includes bytecode, runtime code, and source patches, so it's typically larger than the original source. You can enable bytecode compression, constant pool shuffling and other options to reduce size.
+Yes. The product includes bytecode, runtime code, and source patches, so it's typically larger than the original source. You can enable bytecode compression (`compression`) to reduce size; constant pool shuffling is on by default and does not change size.
 
 ### Q: Does it work with source maps?
 

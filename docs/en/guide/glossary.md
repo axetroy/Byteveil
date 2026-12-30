@@ -105,7 +105,7 @@ Constants used by bytecode (strings, numbers, function names, etc.) are stored i
 
 ### Constant Pool Shuffle
 
-Reordering the constants (strings, numbers, etc.) used in bytecode, scrambling their original order to make reverse engineering harder.
+Reordering the constants (strings, numbers, etc.) used in bytecode, scrambling their original order to make reverse engineering harder. Enabled by default with a reproducible permutation derived from `seed`; disable with `obfuscation.constantPoolShuffle: false`.
 
 ### Logical / Physical Opcode
 

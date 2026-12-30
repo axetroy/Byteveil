@@ -239,8 +239,9 @@ export interface ObfuscateOptions {
   /** 字节码层的可选混淆项。 */
   obfuscation?: {
     /**
-     * 打乱常量池顺序；需要同时提供 {@link ObfuscateOptions.seed} 才能稳定复现。
-     * @default false
+     * 打乱常量池顺序。默认开启；传 `false` 可关闭。
+     * 置换序列由 {@link ObfuscateOptions.seed} 决定，相同种子可复现。
+     * @default true
      */
     constantPoolShuffle?: boolean;
   };
@@ -387,9 +388,10 @@ function buildTarget(
 
 /** 解析本次产物实际使用的种子；常量池、opcode 与宿主桥接共享同一份。 */
 function resolveSeed(options: ObfuscateOptions): number {
-  const seed = options.seed ?? 0;
+  // 显式传入 seed（包括 0）时按调用方要求执行，不再套用混淆默认种子。
+  if (options.seed !== undefined) return options.seed;
   // 启用 obfuscation 但没给 seed 时用一个固定默认值，保证产物仍可复现。
-  return options.obfuscation && seed === 0 ? 0x5b5b5b5b : seed;
+  return options.obfuscation ? 0x5b5b5b5b : 0;
 }
 
 /** 按当前选项从已解析模块中挑选候选函数。 */
@@ -461,7 +463,7 @@ function serializeModule(
   // 一旦启用 obfuscation 选项，常量池字符串即按 seed 异或编码，使产物中
   // 不再出现明文变量名、字符串字面量与函数名；seed 也用于 opcode 随机化
   // 与常量池置换，三者共享同一份种子，容器头部已下发，无需额外字节。
-  if (obfuscation?.constantPoolShuffle) {
+  if (obfuscation?.constantPoolShuffle !== false) {
     prepared = permuteConstantPool(prepared, seed);
   }
   prepared = { ...prepared, seed };

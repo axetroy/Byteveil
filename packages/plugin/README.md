@@ -69,24 +69,24 @@ export default {
 
 ## Plugin Options
 
-| Option             | Description                                                                | Default                          |
-| ------------------ | -------------------------------------------------------------------------- | -------------------------------- |
-| `include`          | Module id regexps to virtualize explicitly                                 | `undefined`                      |
-| `includeMode`      | How matched files are virtualized: `"whole-file"` / `"annotated"`          | `"whole-file"`                   |
-| `exclude`          | Module id regexps to skip                                                  | `[/node_modules/]`               |
-| `format`           | Output module format; only `"module"` is supported                         | `"module"`                       |
-| `sourceType`       | How source modules are parsed                                              | `"module"`                       |
-| `ecmaVersion`      | ECMAScript parse version                                                   | `"latest"`                       |
-| `fallback`         | Fallback strategy for unsupported syntax: `"native"` / `"error"`           | `"error"`                        |
-| `hostBindings`     | How module-level bindings are bridged: `"bridge"` / `"off"` / `"error"`    | `"bridge"`                       |
-| `moduleBody`       | Force whole-module virtualization                                          | `false`                          |
-| `runtimeSpecifier` | Runtime module specifier for the injected import                           | `"byteveil/runtime"`             |
-| `runtimeMode`      | Runtime output mode: `"import"` / `"inline"` (inline is not available yet) | `"import"`                       |
-| `seed`             | Opcode randomization seed for reproducible builds                          | `undefined` (same as `0`)        |
-| `compression`      | Compress the bytecode payload when it gets smaller                         | `false`                          |
-| `aggregate`        | Aggregation granularity: `"function"` / `"module"`                         | `"function"`                     |
-| `functionName`     | Only process functions with this name                                      | `undefined`                      |
-| `obfuscation`      | Bytecode-level options such as `constantPoolShuffle`                       | `{ constantPoolShuffle: false }` |
+| Option             | Description                                                                | Default                         |
+| ------------------ | -------------------------------------------------------------------------- | ------------------------------- |
+| `include`          | Module id regexps to virtualize explicitly                                 | `undefined`                     |
+| `includeMode`      | How matched files are virtualized: `"whole-file"` / `"annotated"`          | `"whole-file"`                  |
+| `exclude`          | Module id regexps to skip                                                  | `[/node_modules/]`              |
+| `format`           | Output module format; only `"module"` is supported                         | `"module"`                      |
+| `sourceType`       | How source modules are parsed                                              | `"module"`                      |
+| `ecmaVersion`      | ECMAScript parse version                                                   | `"latest"`                      |
+| `fallback`         | Fallback strategy for unsupported syntax: `"native"` / `"error"`           | `"error"`                       |
+| `hostBindings`     | How module-level bindings are bridged: `"bridge"` / `"off"` / `"error"`    | `"bridge"`                      |
+| `moduleBody`       | Force whole-module virtualization                                          | `false`                         |
+| `runtimeSpecifier` | Runtime module specifier for the injected import                           | `"byteveil/runtime"`            |
+| `runtimeMode`      | Runtime output mode: `"import"` / `"inline"` (inline is not available yet) | `"import"`                      |
+| `seed`             | Opcode randomization seed for reproducible builds                          | `undefined` (same as `0`)       |
+| `compression`      | Compress the bytecode payload when it gets smaller                         | `false`                         |
+| `aggregate`        | Aggregation granularity: `"function"` / `"module"`                         | `"function"`                    |
+| `functionName`     | Only process functions with this name                                      | `undefined`                     |
+| `obfuscation`      | Bytecode-level options such as `constantPoolShuffle`                       | `{ constantPoolShuffle: true }` |
 
 ## Framework files (TS / JSX / Vue)
 

@@ -49,7 +49,7 @@ const { code, diagnostics } = obfuscate(source, {
 | `compression`                     | `false`            | LZSS-compress the container payload when it actually gets smaller                                                     |
 | `globalCode`                      | `false`            | Target represents script global code; used in special cases such as test runners                                      |
 | `aggregate`                       | `"function"`       | `"module"` merges targets into one module with a shared pool and runtime instance                                     |
-| `obfuscation.constantPoolShuffle` | `false`            | Shuffle the constant pool together with `seed`                                                                        |
+| `obfuscation.constantPoolShuffle` | `true`             | Enabled by default; shuffle the constant pool with `seed`, set `false` to disable                                     |
 
 ### Result
 

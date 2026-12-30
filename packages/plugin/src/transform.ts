@@ -42,6 +42,7 @@ export type RuntimeMode = "import" | "inline";
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
  * | `moduleBody` | `false` | 显式开启整模块虚拟化；是否生效还取决于文件选择（见 {@link includeMode}） |
  * | `runtimeMode` | `"import"` | 运行时输出方式：`import` 写 import 语句，`inline` 内联运行时源码 |
+ * | `obfuscation` | `{ constantPoolShuffle: true }` | 常量池扰动默认开启 |
  *
  * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件默认把
  * 运行时写成 `import`，或这些字段只用于编程式调用，传入会得到类型错误而不是静默忽略。

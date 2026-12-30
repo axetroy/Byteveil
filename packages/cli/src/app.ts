@@ -59,6 +59,7 @@ export function createProgram(): Command {
     .option("--function <name>", "指定要虚拟化的函数名")
     .option("--module-body", "虚拟化整个模块体（保留 import/export）")
     .option("--seed <n>", "随机种子（相同种子产生可复现的物理 Opcode 映射）")
+    .option("--no-constant-pool-shuffle", "关闭常量池扰动（默认开启）")
     .description("将受限函数编译为自包含的虚拟化 JS 文件")
     .action(
       async (
@@ -69,15 +70,20 @@ export function createProgram(): Command {
           function?: string;
           moduleBody?: boolean;
           seed?: string;
+          constantPoolShuffle?: boolean;
         },
       ) => {
         const source = await readFile(file, "utf8");
         const format = parseFormat(opts.format);
+        const seed = opts.seed !== undefined ? Number(opts.seed) : undefined;
+        const shuffle = opts.constantPoolShuffle !== false;
         const result = obfuscate(source, {
           format,
           functionName: opts.function,
           moduleBody: opts.moduleBody === true,
-          seed: opts.seed !== undefined ? Number(opts.seed) : undefined,
+          // 显式关闭扰动时固定 seed=0，避免触发混淆默认种子带来的链路副作用。
+          seed: shuffle ? seed : (seed ?? 0),
+          obfuscation: shuffle ? undefined : { constantPoolShuffle: false },
           // 多个目标默认共用一份运行时和字节码容器，避免逐个编译膨胀产物。
           aggregate: "module",
           // 宿主绑定固定使用活桥接，普通使用不需要了解或关闭它。

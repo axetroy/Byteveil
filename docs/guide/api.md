@@ -49,7 +49,7 @@ const { code, diagnostics } = obfuscate(source, {
 | `compression`                     | `false`            | 对容器载荷使用 LZSS 压缩，仅在确实变小时采用                                  |
 | `globalCode`                      | `false`            | 目标函数代表脚本全局代码；测试等特殊场景使用                                  |
 | `aggregate`                       | `"function"`       | `"module"` 把多个目标合进同一模块，共享常量池与一份运行时实例                 |
-| `obfuscation.constantPoolShuffle` | `false`            | 配合 `seed` 扰动常量池布局                                                    |
+| `obfuscation.constantPoolShuffle` | `true`             | 默认开启；配合 `seed` 扰动常量池布局，设 `false` 关闭                         |
 
 ### 返回值
 
