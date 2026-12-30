@@ -131,6 +131,7 @@ describe("差分：AOT 常量折叠与保护标记省略", () => {
       "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
       "function f(n) { const x = n * 2; return x + 1; }",
       "function f(n) { let s = 0; switch (n) { case 1: { let x = 2; s += x; break; } default: { let y = 3; s += y; } } return s; }",
+      "function f(n) { let s = 0; try { for (let i = 0; i < n; i++) s += i; } catch (e) { return -1; } return s; }",
     ];
     for (const source of flatSources) {
       const { module } = compile(source, {
@@ -146,7 +147,6 @@ describe("差分：AOT 常量折叠与保护标记省略", () => {
     const protectedSources = [
       "function f() { return x; let x = 1; }",
       "function f() { const c = 1; c = 2; return c; }",
-      "function f(n) { let s = 0; try { for (let i = 0; i < n; i++) s += i; } catch (e) { return -1; } return s; }",
       "function f() { let x = 1; return () => x; }",
     ];
     for (const source of protectedSources) {

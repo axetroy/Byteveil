@@ -196,7 +196,10 @@ const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
  * - mark-tdz 是 tdz / 未初始化状态的来源；异步 / 生成器 / 派生构造器的帧可能
  *   从 bodyOffset 开始执行（跳过 prologue）或依赖隐藏绑定状态，保守排除。
  */
-function computeGuardFlags(ir: FunctionIR, nestedCapturesOuter = true): number {
+function computeGuardFlags(
+  ir: FunctionIR,
+  nestedAccessesProtected = true,
+): number {
   let hasConstMark = false;
   let hasTdzMark = false;
   for (const block of ir.blocks) {
@@ -229,7 +232,7 @@ function computeGuardFlags(ir: FunctionIR, nestedCapturesOuter = true): number {
     !ir.async &&
     !ir.generator &&
     !ir.derived &&
-    lexicalGuardsRemovable(ir, nestedCapturesOuter)
+    lexicalGuardsRemovable(ir, nestedAccessesProtected)
   ) {
     flags |= 768;
   }
@@ -291,6 +294,69 @@ function computeSubtreeCapturesOuter(irs: FunctionIR[]): boolean[] {
   return irs.map((_, fi) => visit(fi));
 }
 
+/**
+ * 计算每个函数的嵌套后代是否可能访问本函数声明的受保护绑定（let / const）。
+ *
+ * 后代通过 upvalue 指令按 BindingId 引用外层槽位；只要某个受保护绑定出现在任意
+ * 后代（含多级嵌套）的 upvalue 访问里，就不能去掉该绑定的运行时保护检查。
+ * 仅捕获参数 / var 等非受保护绑定的闭包不影响本函数的保护检查证明。
+ */
+function computeNestedProtectedAccess(irs: FunctionIR[]): boolean[] {
+  const children: number[][] = irs.map(() => []);
+  const ownUpvalueBindings: Set<BindingId>[] = irs.map(
+    () => new Set<BindingId>(),
+  );
+  const protectedBindings: Set<BindingId>[] = irs.map(() => new Set());
+  for (let fi = 0; fi < irs.length; fi++) {
+    for (const block of irs[fi]!.blocks) {
+      for (const instruction of block.instructions) {
+        const ref = instructionFunction(instruction);
+        if (ref !== undefined) children[fi]!.push(ref.id);
+        switch (instruction.op) {
+          case "load-up":
+          case "store-up":
+          case "accum-up-local":
+          case "accum-up-up":
+            ownUpvalueBindings[fi]!.add(instruction.binding);
+            break;
+          case "mark-tdz":
+          case "mark-const":
+            protectedBindings[fi]!.add(instruction.binding);
+            break;
+          default:
+            break;
+        }
+      }
+    }
+  }
+  // desc(fi)：fi 的所有后代各自直接访问的 upvalue 绑定并集。
+  const memo = new Map<number, Set<BindingId>>();
+  const descendants = (fi: number): Set<BindingId> => {
+    const cached = memo.get(fi);
+    if (cached !== undefined) return cached;
+    const result = new Set<BindingId>();
+    memo.set(fi, result);
+    for (const child of children[fi] ?? []) {
+      const childIR = irs[child];
+      if (childIR === undefined) continue;
+      for (const binding of ownUpvalueBindings[child] ?? []) {
+        result.add(binding);
+      }
+      for (const binding of descendants(child)) result.add(binding);
+    }
+    return result;
+  };
+  return irs.map((_, fi) => {
+    const protectedIds = protectedBindings[fi]!;
+    if (protectedIds.size === 0) return false;
+    const accessed = descendants(fi);
+    for (const binding of protectedIds) {
+      if (accessed.has(binding)) return true;
+    }
+    return false;
+  });
+}
+
 function buildSlotOf(ir: FunctionIR): Map<BindingId, number> {
   const slotOf = new Map<BindingId, number>();
   [...ir.params, ...ir.locals].forEach((binding, index) =>
@@ -316,6 +382,7 @@ export function compileFunctionIRs(
     const builder = new BytecodeBuilder(targetWidth, operandWidth);
 
     const subtreeCapturesOuter = computeSubtreeCapturesOuter(irs);
+    const nestedProtectedAccess = computeNestedProtectedAccess(irs);
     // 与 Runtime 构造函数注册 nameToFunc 的条件保持一致：只有「有名字且不是
     // 命名函数表达式」的模块入口函数，其名字才会被全局解析优先映射到入口句柄。
     const rootIR = irs[0];
@@ -328,7 +395,7 @@ export function compileFunctionIRs(
       const nestedCapturesOuter = subtreeCapturesOuter[fii]!;
       // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
       const slotOf = slotMap ?? buildSlotOf(ir);
-      const guardFlags = computeGuardFlags(ir, nestedCapturesOuter);
+      const guardFlags = computeGuardFlags(ir, nestedProtectedAccess[fii]!);
       // 已证明 constFree + tdzFree 时槽位读写走 PLAIN 变体、不读保护标志，
       // mark-const / mark-tdz 只剩纯状态写入，编译期直接不发射。
       const skipGuardMarks = (guardFlags & 768) === 768;

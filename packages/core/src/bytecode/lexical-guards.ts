@@ -7,8 +7,10 @@
  * 写入前都已被初始化，且 const 绑定不存在初始化之外的写入。证明通过时可以
  * 把该函数视为 constFree + tdzFree（flag 256 / 512）。
  *
- * 任何拿不准的形态（异常处理器、refresh-binding、NFE 名绑定、using、嵌套
- * 函数、async / generator / 派生构造器）都直接放弃证明，回退到受保护路径。
+ * 异常处理器按保守异常边建模：处理器入口状态取「所有可能抛出的前缀状态」的
+ * 交集；嵌套函数只在可能读到受保护绑定时才放弃证明，不触碰受保护绑定的闭包
+ * 仍可无保护。其它拿不准的形态（refresh-binding、NFE 名绑定、using、async /
+ * generator / 派生构造器）直接放弃证明，回退到受保护路径。
  * 这是纯优化判定：返回 false 不影响语义。
  */
 
@@ -39,23 +41,18 @@ function initTarget(instruction: IRInstruction): BindingId | undefined {
  */
 export function lexicalGuardsRemovable(
   ir: FunctionIR,
-  nestedCapturesOuter = true,
+  nestedAccessesProtected = true,
 ): boolean {
   if (
     ir.async ||
     ir.generator ||
     ir.derived ||
-    (ir.hasNestedFunction && nestedCapturesOuter)
+    (ir.hasNestedFunction && nestedAccessesProtected)
   ) {
     return false;
   }
-  // 异常处理器可能在块内任意指令处进入（包括初始化之前），需要更细粒度的
-  // 异常边建模，这里直接保守放弃。
   const blockById = new Map<number, BasicBlock>();
   for (const block of ir.blocks) {
-    if (block.handler !== undefined || block.finallyHandler !== undefined) {
-      return false;
-    }
     blockById.set(block.id, block);
   }
   const protectedIds = new Set<BindingId>();
@@ -81,21 +78,37 @@ export function lexicalGuardsRemovable(
   }
   if (protectedIds.size === 0) return true;
 
-  // 所有块必须可达（不可达块不参与运行，但保守起见直接放弃证明）。
-  const successors = new Map<number, number[]>();
+  // 正常边与异常边分开：异常可能在块内任意指令处发生，处理器入口只能假设
+  // 块内所有前缀状态都成立的事实。
+  const normalTargets = new Map<number, number[]>();
+  const exceptionTargets = new Map<number, number[]>();
   for (const block of ir.blocks) {
-    successors.set(
+    normalTargets.set(
       block.id,
       controlSuccessors(block).filter((id) => blockById.has(id)),
     );
+    const handlers: number[] = [];
+    if (block.handler !== undefined && blockById.has(block.handler)) {
+      handlers.push(block.handler);
+    }
+    if (
+      block.finallyHandler !== undefined &&
+      blockById.has(block.finallyHandler) &&
+      block.finallyHandler !== block.handler
+    ) {
+      handlers.push(block.finallyHandler);
+    }
+    exceptionTargets.set(block.id, handlers);
   }
+  // 所有块必须可达（不可达块不参与运行，但保守起见直接放弃证明）。
   const reachable = new Set<number>();
   const pending = [ir.entry];
   while (pending.length > 0) {
     const id = pending.pop()!;
     if (reachable.has(id)) continue;
     reachable.add(id);
-    for (const next of successors.get(id) ?? []) pending.push(next);
+    for (const next of normalTargets.get(id) ?? []) pending.push(next);
+    for (const next of exceptionTargets.get(id) ?? []) pending.push(next);
   }
   if (reachable.size !== ir.blocks.length) return false;
 
@@ -110,35 +123,51 @@ export function lexicalGuardsRemovable(
   const transfer = (
     block: BasicBlock,
     input: ReadonlySet<BindingId>,
-  ): Set<BindingId> => {
+  ): { out: Set<BindingId>; exc: Set<BindingId> } => {
     const state = new Set(input);
+    // 异常边入口：取块内所有前缀状态的交集（含入口与每条指令之后）。
+    const exc = new Set(state);
     for (const instruction of block.instructions) {
       if (instruction.op === "mark-tdz") {
         state.delete(instruction.binding);
-        continue;
+      } else {
+        const target = initTarget(instruction);
+        if (target !== undefined) state.add(target);
       }
-      const target = initTarget(instruction);
-      if (target !== undefined) state.add(target);
+      for (const id of [...exc]) {
+        if (!state.has(id)) exc.delete(id);
+      }
     }
-    return state;
+    return { out: state, exc };
+  };
+
+  const shrink = (
+    targetId: number,
+    source: ReadonlySet<BindingId>,
+  ): boolean => {
+    if (targetId === ir.entry) return false;
+    const current = stateIn.get(targetId);
+    if (current === undefined) return false;
+    let shrunk = false;
+    for (const id of [...current]) {
+      if (!source.has(id)) {
+        current.delete(id);
+        shrunk = true;
+      }
+    }
+    return shrunk;
   };
 
   let changed = true;
   while (changed) {
     changed = false;
     for (const block of ir.blocks) {
-      const out = transfer(block, stateIn.get(block.id)!);
-      for (const nextId of successors.get(block.id) ?? []) {
-        if (nextId === ir.entry) continue;
-        const current = stateIn.get(nextId)!;
-        let shrunk = false;
-        for (const id of [...current]) {
-          if (!out.has(id)) {
-            current.delete(id);
-            shrunk = true;
-          }
-        }
-        if (shrunk) changed = true;
+      const { out, exc } = transfer(block, stateIn.get(block.id)!);
+      for (const nextId of normalTargets.get(block.id) ?? []) {
+        if (shrink(nextId, out)) changed = true;
+      }
+      for (const nextId of exceptionTargets.get(block.id) ?? []) {
+        if (shrink(nextId, exc)) changed = true;
       }
     }
   }

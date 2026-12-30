@@ -167,19 +167,11 @@ describe("差分：let / const 平坦帧", () => {
     expect(vmLog).toEqual(["a", "b", "a", "b"]);
   });
 
-  it("需要刷新绑定 / 异常处理器的形态保持非平坦且语义一致", () => {
+  it("需要刷新绑定的形态保持非平坦且语义一致", () => {
     const guarded: Array<[string, unknown[]]> = [
       [
         "function f(n) { const a = []; for (let i = 0; i < n; i++) a.push(() => i); return a.map((g) => g()).join(','); }",
         [4],
-      ],
-      [
-        "function f(n) { let s = 0; try { for (let i = 0; i < n; i++) s += i; } catch (e) { return -1; } return s; }",
-        [5],
-      ],
-      [
-        "function f(n) { let s = 0; for (let i = 0; i < n; i++) { try { s += i; } finally { s += 0; } } return s; }",
-        [5],
       ],
       ["function f(a, b) { let x = a; [x] = [b]; return x + 1; }", [1, 7]],
       [
@@ -197,6 +189,27 @@ describe("差分：let / const 平坦帧", () => {
       expect(isFlat(module.functions[0]!.flags), src).toBe(
         src.includes("while (i < n)"),
       );
+    }
+  });
+
+  it("可证明的 try/catch/finally 不再被保护检查挡住", () => {
+    const cases: Array<[string, unknown[]]> = [
+      [
+        "function f(n) { let s = 0; try { for (let i = 0; i < n; i++) s += i; } catch (e) { return -1; } return s; }",
+        [5],
+      ],
+      [
+        "function f(n) { let s = 0; for (let i = 0; i < n; i++) { try { s += i; } finally { s += 0; } } return s; }",
+        [5],
+      ],
+    ];
+    for (const [src, args] of cases) {
+      expectMatchesNative(src, "f", args);
+      const { module } = compile(src, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(module.functions[0]!.flags & 768, src).toBe(768);
     }
   });
 
