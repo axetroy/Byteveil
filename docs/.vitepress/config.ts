@@ -71,6 +71,7 @@ const searchTranslationsEn = {
 
 const englishThemeConfig = {
   nav: [
+    { text: "Home", link: "/en/" },
     {
       text: "Guide",
       link: "/en/guide/getting-started",
@@ -167,6 +168,7 @@ export default defineConfig({
     logo: "/logo.svg",
     siteTitle: "Byteveil",
     nav: [
+      { text: "首页", link: "/" },
       {
         text: "指南",
         link: "/guide/getting-started",

@@ -28,12 +28,16 @@ const outLines: Tok[][] = [
   [],
   [
     { c: "k", t: "function" },
-    { c: "p", t: " checksum(input) { " },
+    { c: "p", t: " checksum(input) {" },
+  ],
+  [
+    { c: "p", t: "  " },
     { c: "k", t: "return" },
     { c: "p", t: " __byteveil." },
     { c: "f", t: "call" },
-    { c: "p", t: "(0, Array.prototype.slice.call(arguments), this); }" },
+    { c: "p", t: "(0, Array.prototype.slice.call(arguments), this);" },
   ],
+  [{ c: "p", t: "}" }],
 ];
 
 const { lang, site } = useData();
@@ -639,11 +643,12 @@ const quickLinks = computed(() =>
   font-size: 11px;
   line-height: 1.8;
   background: rgba(94, 234, 212, 0.04);
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 
 .bv-out-line {
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .bv-visual-hex {
