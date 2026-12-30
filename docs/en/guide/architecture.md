@@ -44,7 +44,7 @@ module / iife output
 
 - Function locals live in a **flat Cell array**; closures share the same cells.
 - The VM uses stack instructions with operands from the constant pool, local slots and the global object.
-- Optional features (class, iteration protocol, methods/accessors) are loaded on demand and can be tree-shaken when unused.
+- The runtime is a single complete entry (`byteveil/runtime`): the core interpreter is assembled together with class, iteration protocol, methods/accessors and other feature handlers.
 - `async` / generators suspend and resume through the host; the runtime owns frames and scheduling.
 - TDZ, exception tables, iterator closing and `finally` cleanup are expressed at the bytecode level.
 
@@ -53,7 +53,7 @@ module / iife output
 1. **Semantics before obfuscation strength**: reject or fall back when correctness cannot be proven.
 2. **Selective virtualization**: only process annotated functions.
 3. **Replaceable frontend**: IR does not depend on Acorn node types.
-4. **Minimal runtime**: self-contained output with on-demand features.
+4. **Minimal runtime**: output only references the runtime entry (or embeds bundled runtime source explicitly); virtualized logic and bytecode ship together.
 5. **Disassemblable and diff-testable**: keep diagnostics in development, trim in release.
 6. **Parsing ≠ VM support**: the two states are tracked separately.
 

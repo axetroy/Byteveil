@@ -83,15 +83,25 @@ const englishThemeConfig = {
   sidebar: {
     "/en/guide/": [
       {
-        text: "Guide",
+        text: "Get Started",
         items: [
           { text: "Getting Started", link: "/en/guide/getting-started" },
           { text: "CLI", link: "/en/guide/cli" },
           { text: "Programmatic API", link: "/en/guide/api" },
           { text: "Build Plugins", link: "/en/guide/plugin" },
+        ],
+      },
+      {
+        text: "Reference",
+        items: [
           { text: "Supported Syntax", link: "/en/guide/supported-syntax" },
           { text: "Glossary", link: "/en/guide/glossary" },
           { text: "FAQ", link: "/en/guide/faq" },
+        ],
+      },
+      {
+        text: "Internals",
+        items: [
           { text: "Architecture", link: "/en/guide/architecture" },
           { text: "Benchmark", link: "/en/guide/benchmark" },
         ],
@@ -169,15 +179,25 @@ export default defineConfig({
     sidebar: {
       "/guide/": [
         {
-          text: "使用指南",
+          text: "开始",
           items: [
             { text: "快速开始", link: "/guide/getting-started" },
             { text: "命令行（CLI）", link: "/guide/cli" },
             { text: "编程式 API", link: "/guide/api" },
             { text: "构建插件", link: "/guide/plugin" },
+          ],
+        },
+        {
+          text: "参考",
+          items: [
             { text: "语法支持", link: "/guide/supported-syntax" },
             { text: "名词解释", link: "/guide/glossary" },
             { text: "常见问题（FAQ）", link: "/guide/faq" },
+          ],
+        },
+        {
+          text: "深入",
+          items: [
             { text: "架构概览", link: "/guide/architecture" },
             { text: "性能基准", link: "/guide/benchmark" },
           ],

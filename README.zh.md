@@ -29,38 +29,7 @@
 
 ## 快速开始
 
-### 使用 CLI
-
-```bash
-pnpm install byteveil
-byteveil build src.js -o protected.js
-```
-
-### 使用编程式 API
-
-```ts
-import { obfuscate } from "byteveil";
-
-const source = `
-// @virtualize
-function checksum(input) {
-  let hash = 0;
-  for (let i = 0; i < input.length; i++) {
-    hash = (hash * 31 + input.charCodeAt(i)) | 0;
-  }
-  return hash >>> 0;
-}
-`;
-
-const { code } = obfuscate(source, {
-  format: "module",
-  runtime: { mode: "import" },
-  fallback: "native",
-  seed: 2026,
-});
-
-console.log(code); // 可运行的受保护源码
-```
+### 1. 标记要虚拟化的函数
 
 在函数前加 `// @virtualize`，编译器只会虚拟化带注释的函数：
 
@@ -80,6 +49,7 @@ function checksum(input) {
 ### 2. 构建（CLI）
 
 ```bash
+pnpm add -D byteveil
 byteveil build src.js -o protected.js
 ```
 
@@ -125,6 +95,7 @@ console.log(code); // 完整可运行的源码
 
 更多用法：
 
+- [文档站点](https://axetroy.github.io/Byteveil/)
 - [快速开始](./docs/guide/getting-started.md)
 - [命令行（CLI）](./docs/guide/cli.md)
 - [编程式 API](./docs/guide/api.md)
@@ -147,8 +118,8 @@ console.log(code); // 完整可运行的源码
 | `pnpm run test:coverage` | Vitest + V8 覆盖率           |
 | `pnpm run release`       | 构建并通过 Changesets 发布   |
 
-CI 只在 Node 26 上执行 `format → lint → typecheck → test → build`（测试用例使用
-`using` / `await using`）。
+CI 只在 Node 26 上执行 `format → lint → typecheck → test → build → fuzz`（测试用例使用
+`using` / `await using`），随后运行 Test262 无回退门禁。
 
 ## 关于 test262 子模块（可选）
 

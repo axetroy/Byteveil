@@ -12,7 +12,7 @@
 
 ### Q：运行时体积大吗？
 
-可以通过按需裁剪运行时特性来减小体积。如果你的代码不使用类、迭代器等特性，可以裁剪掉对应的运行时处理器。
+默认运行时是完整的单一入口（`byteveil/runtime`），包含核心解释器和全部语法特性处理器，不再按产物拆出精简版本。需要评估精简空间时，可以用 `obfuscate()` 返回的 `usedOpcodes` 配合 `scripts/generate-runtime.mjs` 生成裁剪原型。
 
 ### Q：性能会下降吗？
 
@@ -28,7 +28,7 @@
 
 ### Q：能和 Vite / Rollup / Webpack 一起用吗？
 
-可以。Byteveil 提供对应的构建插件（`@byteveil/plugin`），在打包阶段自动虚拟化选中函数，并按需注入运行时。详情见 [构建插件](./plugin.md)。
+可以。Byteveil 提供对应的构建插件（`@byteveil/plugin`），在打包阶段自动虚拟化选中函数，并注入 `byteveil/runtime` 的 import。详情见 [构建插件](./plugin.md)。
 
 ### Q：虚拟化后代码还能调试吗？
 
@@ -36,7 +36,7 @@
 
 ### Q：支持 TypeScript 吗？
 
-Byteveil 处理的是已编译成 JavaScript 的代码。如果你使用 TypeScript，先用 tsc 或构建工具把 TS 编译成 JS，再对生成的 JS 做虚拟化。
+Byteveil 处理的是已编译成 JavaScript 的代码。用 CLI / API 时，先用 tsc 或构建工具把 TS 编译成 JS，再对生成的 JS 做虚拟化。使用构建插件时，可以在前置转译完成后通过 include 圈定 `.ts` / `.tsx` 等文件；由于转译器通常会剥离注释，这类文件建议用默认的 `includeMode: "whole-file"`，详见 [构建插件](./plugin.md#框架变体文件typescript--jsx--vue)。
 
 ### Q：生成的代码体积会变大吗？
 

@@ -172,7 +172,7 @@ The plugin always injects the complete `byteveil/runtime`: the core interpreter 
 
 `runtime`, `bytecode`, `functionId` and `globalCode` are not part of the plugin options type: the plugin always writes the runtime as an `import`, and the rest only apply to programmatic calls, so passing them is a type error instead of being silently ignored.
 
-`runtimeMode: "inline"` currently throws: the plugin package does not carry bundled runtime source. For a self-contained output, call `obfuscate()` from `@byteveil/core` directly with `runtime: { mode: "inline", source }`, or use the matching CLI mode.
+`runtimeMode: "inline"` currently throws: the plugin package does not carry bundled runtime source. For a self-contained output, call `obfuscate()` from `@byteveil/core` directly with `runtime: { mode: "inline", source }`, where `source` is bundled runtime source that includes `createRuntime`.
 
 ## Execution order
 
@@ -189,7 +189,7 @@ Preceding loaders must therefore keep their output as ESM (for example babel's `
 - Only `format: "module"` (the default) is supported; passing `"iife"` throws, because bundlers need top-level `import` / `export`.
 - Virtualization happens in the `transform` / loader stage, so the source map is `null`. Verify the output in a test environment before release.
 - Compiler diagnostics become bundler warnings (`BYV101` native fallback, `BYV102` no candidates) instead of being dropped, and compile errors mention the module path.
-- The plugin runs after transpilation. If a preceding transpiler (such as babel, ts-loader or an esbuild setting) strips comments, both `@virtualize-file` and `@virtualize` are lost and the file is skipped. Keep comments in preceding transforms, or use explicit `include` (with `functionName` / `moduleBody` when needed).
+- The plugin runs after transpilation. If a preceding transpiler (such as babel, ts-loader or an esbuild setting) strips comments, both `@virtualize-file` and `@virtualize` are lost and annotated mode is skipped. Keep comments in preceding transforms, or use explicit `include` (with `functionName` / `moduleBody` when needed).
 - When an annotated function references a module-level binding, the plugin emits a getter / setter bridge (`hostBindings`, default `"bridge"`). The output must stay in the same module scope as those declarations; splitting chunks or hoisting the declaration breaks the bridge. Bindings local to an enclosing function cannot be bridged: the build fails with `BYV108` (or keeps that function native when `fallback: "native"`).
 - Modules already rewritten by the plugin are detected and skipped, so registering the plugin twice will not double-virtualize.
 - A module that declares its own `createRuntime` binding makes the build fail: rename it so the plugin can inject the runtime.

@@ -33,15 +33,15 @@ features:
     icon: 🛡️
     link: /en/guide/supported-syntax
   - title: Reproducible obfuscation
-    details: Seeded opcode randomization, constant-pool shuffling, instruction fusion and runtime feature trimming.
+    details: Seeded opcode randomization, constant-pool shuffling and instruction fusion; the same seed gives stable output.
     icon: 🎲
     link: /en/guide/cli
   - title: Build integrations
-    details: Vite / Rollup / Webpack plugins virtualize at build time and inject only the runtime features that are needed.
+    details: Vite / Rollup / Webpack plugins virtualize at build time and inject the complete byteveil/runtime import.
     icon: 🔌
     link: /en/guide/plugin
   - title: Observable
-    details: Disassembly, diagnostics and runtime feature reporting; development builds keep diagnostics, release builds trim them.
+    details: Disassembly, diagnostics and usedOpcodes reporting for checking instruction sequences and semantics during development.
     icon: 🔍
     link: /en/guide/cli
 ---
@@ -74,7 +74,7 @@ function checksum(input) {
 
 ## Compilation Pipeline
 
-Source code is parsed, analyzed, converted to IR, serialized as bytecode, and embedded with a stack-based VM runtime.
+Source code is parsed, analyzed, converted to IR and serialized as bytecode; the output references the VM runtime entry.
 
 `Acorn Parse` ▶ `Scope / Binding Analysis` ▶ `Intermediate Representation` ▶ `Bytecode Serialization` ▶ `Stack-based VM Runtime`
 

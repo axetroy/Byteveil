@@ -6,12 +6,12 @@
 import {
   obfuscate,
   compile,
-  execute,
   findVirtualizationCandidates,
   disassemble,
-  version,
 } from "byteveil";
 ```
+
+`execute()` and other compiler building blocks live in the advanced entry `@byteveil/core/advanced`; see "Advanced entry" below.
 
 ## obfuscate(source, options?)
 
@@ -32,28 +32,32 @@ const { code, diagnostics } = obfuscate(source, {
 
 ### Options
 
-| Option                            | Default            | Description                                                                       |
-| --------------------------------- | ------------------ | --------------------------------------------------------------------------------- |
-| `sourceType`                      | `"module"`         | `"script"` or `"module"`                                                          |
-| `ecmaVersion`                     | `"latest"`         | ECMAScript version passed to the parser                                           |
-| `functionName`                    | —                  | Virtualize only the named function                                                |
-| `moduleBody`                      | `false`            | Keep `import` / `export` and virtualize the rest of the module body as a whole    |
-| `format`                          | `"module"`         | `"module"` or `"iife"`                                                            |
-| `seed`                            | `0`                | Opcode randomization seed; the same seed reproduces the mapping                   |
-| `fallback`                        | `"error"`          | `"native"` keeps uncompilable functions; `"error"` throws                         |
-| `runtime`                         | `{ mode: "none" }` | How the output gets the runtime: `none`, `import` (module only) or `inline`       |
-| `bytecode`                        | —                  | Supply serialized bytecode and skip source compilation                            |
-| `functionId`                      | `0`                | Entry function id when using external bytecode                                    |
-| `compression`                     | `false`            | LZSS-compress the container payload when it actually gets smaller                 |
-| `aggregate`                       | `"function"`       | `"module"` merges targets into one module with a shared pool and runtime instance |
-| `obfuscation.constantPoolShuffle` | `false`            | Shuffle the constant pool together with `seed`                                    |
+| Option                            | Default            | Description                                                                                                           |
+| --------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `sourceType`                      | `"module"`         | `"script"` or `"module"`                                                                                              |
+| `ecmaVersion`                     | `"latest"`         | ECMAScript version passed to the parser                                                                               |
+| `functionName`                    | —                  | Virtualize only the named function                                                                                    |
+| `selection`                       | `"auto"`           | `"auto"` selects annotated functions when present, else all functions; `"annotated"` selects annotated functions only |
+| `moduleBody`                      | `false`            | Keep `import` / `export` and virtualize the rest of the module body as a whole                                        |
+| `hostBindings`                    | `"bridge"`         | How module-level bindings are bridged: `"bridge"` / `"off"` / `"error"`                                               |
+| `format`                          | `"module"`         | `"module"` or `"iife"`                                                                                                |
+| `seed`                            | `0`                | Opcode randomization seed; the same seed reproduces the mapping                                                       |
+| `fallback`                        | `"error"`          | `"native"` keeps uncompilable functions; `"error"` throws                                                             |
+| `runtime`                         | `{ mode: "none" }` | How the output gets the runtime: `none`, `import` (module only) or `inline` (requires `source`)                       |
+| `bytecode`                        | —                  | Supply serialized bytecode and skip source compilation                                                                |
+| `functionId`                      | `0`                | Entry function id when using external bytecode                                                                        |
+| `compression`                     | `false`            | LZSS-compress the container payload when it actually gets smaller                                                     |
+| `globalCode`                      | `false`            | Target represents script global code; used in special cases such as test runners                                      |
+| `aggregate`                       | `"function"`       | `"module"` merges targets into one module with a shared pool and runtime instance                                     |
+| `obfuscation.constantPoolShuffle` | `false`            | Shuffle the constant pool together with `seed`                                                                        |
 
 ### Result
 
-| Field         | Description                                           |
-| ------------- | ----------------------------------------------------- |
-| `code`        | Final source with runtime initialization and wrappers |
-| `diagnostics` | `Diagnostic[]` with info / warning entries            |
+| Field         | Description                                                                  |
+| ------------- | ---------------------------------------------------------------------------- |
+| `code`        | Final source with runtime initialization and wrappers                        |
+| `diagnostics` | `Diagnostic[]` with info / warning entries                                   |
+| `usedOpcodes` | Logical opcodes used by this product; usable for a trimmed runtime prototype |
 
 ::: tip Output format and runtime
 Default output is `module` format, which automatically inserts `import { createRuntime } from "byteveil/runtime";`. If using `format: "iife"`, `createRuntime(...)` in the output is a free variable that must be provided globally.
@@ -67,14 +71,15 @@ There is a single, complete runtime: the core interpreter plus class / private m
 | ------------------ | -------------------------------------- |
 | `byteveil/runtime` | Core interpreter + all syntax features |
 
-`@byteveil/core/runtime` is an equivalent entry. `runtime: { mode: "import", specifier }` can replace it with a custom runtime module.
+`@byteveil/core/runtime` is an equivalent entry. `runtime: { mode: "import", specifier }` can replace it with a custom runtime module; `runtime: { mode: "inline", source }` requires bundled runtime source (including `createRuntime`) and makes the output self-contained.
 
 ## compile(source, options?)
 
 Compile without generating source; returns the bytecode module and IR.
 
 ```ts
-import { compile, execute } from "byteveil";
+import { compile } from "byteveil";
+import { execute } from "@byteveil/core/advanced";
 
 const { module, name } = compile(`function add(a, b) { return a + b; }`, {
   functionName: "add",
@@ -100,6 +105,10 @@ for (const fn of report.functions) {
   console.log(fn.name, fn.eligible, fn.reason);
 }
 ```
+
+## Advanced entry `@byteveil/core/advanced`
+
+The main entry keeps the stable API only. IR, bytecode builders, opcode maps, the `execute()` bridge and other implementation building blocks live in `@byteveil/core/advanced`; they may change between releases without compatibility guarantees.
 
 ## Disassembly
 

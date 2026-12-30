@@ -7,9 +7,11 @@ Byteveil 把一个**受限的 JavaScript 函数**编译成自定义字节码，�
 - Node.js >= 20
 - pnpm、npm 或 yarn 之一
 
+> 仅使用 Byteveil 构建产物需要 Node.js 20+；参与本仓库开发需要 Node.js 26（测试用例使用 `using` / `await using`）。
+
 ### 运行时宿主要求
 
-Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAScript 语言特性与标准库。编译产物本身不包含运行时，运行时通过 `import`（或 IIFE 注入）引入，宿主必须满足下表要求才能正确执行。
+Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAScript 语言特性与标准库。默认 `module` 产物通过 `import` 引用 `byteveil/runtime`，也可以显式内嵌打包好的运行时源码；IIFE 产物则由宿主提供全局 `createRuntime`。宿主必须满足下表要求才能正确执行。
 
 #### 运行时版本兼容性
 

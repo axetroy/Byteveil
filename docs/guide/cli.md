@@ -1,6 +1,6 @@
 # 命令行（CLI）
 
-安装 `byteveil` 包后即可使用 `byteveil` 命令。不带子命令时默认执行 `list`。
+安装 `byteveil` 包后即可使用 `byteveil` 命令。不带子命令时默认执行 `list`。`byteveil --version`（或 `-v`）打印版本号。
 
 ## byteveil list
 
@@ -47,6 +47,10 @@ byteveil build src.js --function checksum
 byteveil inspect output.js
 byteveil inspect output.js --function checksum
 ```
+
+| 选项                    | 说明                   |
+| ----------------------- | ---------------------- |
+| `-f, --function <name>` | 只反汇编指定名称的函数 |
 
 解析模式同样自动识别：优先按 ES 模块解析，失败时回退按脚本解析。
 

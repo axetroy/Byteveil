@@ -30,7 +30,7 @@ The output area provides the following sub-tabs for deeper inspection of virtual
 - **Size breakdown**: splits the product into "bytecode", "inline runtime" and "wrapper & source", measured in UTF-8 bytes. The runtime row is the segment actually embedded in the product (absent when not inlined), and its size comes from build-time statistics (raw / gzip); folding only affects the display, not the numbers.
 
 ::: warning Demo environment
-The playground uses the full runtime; compression and constant-pool shuffling are optional. For real projects, build through the CLI / API so the bundler can include only the runtime features you need.
+The playground uses the complete single runtime. Compression and constant-pool shuffling are optional. For real projects, build through the CLI / API or the build plugins so the bundler resolves the `byteveil/runtime` entry.
 :::
 
 ## Run locally

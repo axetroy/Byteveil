@@ -1,6 +1,6 @@
 # CLI
 
-The `byteveil` package installs the `byteveil` command. Running it without a subcommand is equivalent to `list`.
+The `byteveil` package installs the `byteveil` command. Running it without a subcommand is equivalent to `list`. `byteveil --version` (or `-v`) prints the version.
 
 ## byteveil list
 
@@ -47,6 +47,10 @@ Compile the source to bytecode first, then print the disassembly: logical opcode
 byteveil inspect output.js
 byteveil inspect output.js --function checksum
 ```
+
+| Option                  | Description                         |
+| ----------------------- | ----------------------------------- |
+| `-f, --function <name>` | Disassemble only the named function |
 
 The parse mode is also detected automatically: it tries ES module first and falls back to script.
 

@@ -12,7 +12,7 @@ Code using `eval`, `with`, `new Function()`, certain `try/catch/finally` edge ca
 
 ### Q: Is the runtime large?
 
-You can trim runtime features to reduce size. If your code doesn't use classes, iterators, etc., you can trim corresponding runtime processors.
+The default runtime is a single complete entry (`byteveil/runtime`), with the core interpreter and all feature handlers; no trimmed entry is produced per output. To explore size reduction, use the `usedOpcodes` set returned by `obfuscate()` with `scripts/generate-runtime.mjs` to generate a trimmed prototype.
 
 ### Q: Is there a performance overhead?
 
@@ -28,7 +28,7 @@ Standard obfuscators mainly do variable name mangling, string encryption, and co
 
 ### Q: Can it work with Vite / Rollup / Webpack?
 
-Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject only the needed runtime features. See [Build Plugins](./plugin.md).
+Yes. Byteveil provides build plugins (`@byteveil/plugin`) that virtualize selected functions at build time and inject the `byteveil/runtime` import. See [Build Plugins](./plugin.md).
 
 ### Q: Can I debug virtualized code?
 
@@ -36,7 +36,7 @@ Not directly—the product contains bytecode, not original source. We recommend 
 
 ### Q: Does it support TypeScript?
 
-Byteveil processes JavaScript code after TypeScript compilation. If you use TypeScript, compile it to JS first with tsc or your build tool, then virtualize the generated JS.
+Byteveil processes JavaScript code after TypeScript compilation. With the CLI / API, compile TypeScript to JS first with tsc or your build tool, then virtualize the generated JS. With the build plugin, select `.ts` / `.tsx` files via `include` after the preceding transform; because transpilers usually strip comments, use the default `includeMode: "whole-file"` for these files. See [Build Plugins](./plugin.md#framework-variant-files-typescript-jsx-vue).
 
 ### Q: Will the output code be larger?
 

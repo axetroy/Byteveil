@@ -7,9 +7,11 @@ Byteveil compiles a **constrained subset of JavaScript functions** into custom b
 - Node.js >= 20
 - pnpm, npm or yarn
 
+> Building outputs with Byteveil needs Node.js 20+; contributing to this repository needs Node.js 26 (the test suite uses `using` / `await using`).
+
 ## Runtime Host Requirements
 
-Byteveil's output depends on the host (browser or Node.js) providing the following ECMAScript language features and standard library APIs. The compiled product does not include the runtime itself—the runtime is imported via `import` (or injected via IIFE), and the host must meet the requirements below for correct execution.
+Byteveil's output depends on the host (browser or Node.js) providing the following ECMAScript language features and standard library APIs. By default a `module` output imports `byteveil/runtime`; you can also embed bundled runtime source explicitly, while IIFE output needs a global `createRuntime` from the host. The host must meet the requirements below for correct execution.
 
 ### Runtime Version Compatibility
 

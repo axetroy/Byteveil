@@ -81,19 +81,15 @@ Remapping instruction codes (Opcodes) based on a seed, so different builds produ
 
 ### Runtime
 
-The runtime is code embedded in the output product that interprets and executes the bytecode. It contains the stack VM, feature processors, etc.
+The code that interprets and executes bytecode. It contains the stack VM and feature processors.
 
-Byteveil's runtime is self-contained—the output product can run directly in target environments (browser or Node.js) without additional dependencies.
+By default a `module` output imports the runtime via `import { createRuntime } from "byteveil/runtime"`, which the bundler resolves. You can also pass runtime source explicitly (`runtime: { mode: "inline", source }`) to embed it in the output, making the product self-contained with no additional dependencies.
 
 ### Runtime Feature
 
-Optional feature modules that can be included or excluded from the runtime. For example:
+Runtime modules that handle specific syntax features, such as classes, iterators and methods.
 
-- Class support
-- Iterator support
-- Method call support
-
-If your code doesn't use classes, you can exclude class support to reduce runtime size.
+The default runtime is a single complete entry with all features assembled together; no trimmed variant is produced per output. The `usedOpcodes` set returned by `obfuscate()` can be used to generate a trimmed prototype.
 
 ### Feature Handler
 
@@ -104,8 +100,8 @@ A runtime code module responsible for handling specific language features. For e
 The final file generated after compilation, usually a `.js` file. It contains:
 
 - Virtualized bytecode
-- Runtime code
 - Source patches (replacing original functions with calls to the VM runtime)
+- An `import` of the runtime entry, or runtime code when the runtime is embedded explicitly (`inline`)
 
 ### Source Patch
 

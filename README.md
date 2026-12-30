@@ -29,38 +29,7 @@ It is not an encryption tool; logic is compiled into bytecode to make static ana
 
 ## Quick Start
 
-### Using the CLI
-
-```bash
-pnpm install byteveil
-byteveil build src.js -o protected.js
-```
-
-### Using the Programmatic API
-
-```ts
-import { obfuscate } from "byteveil";
-
-const source = `
-// @virtualize
-function checksum(input) {
-  let hash = 0;
-  for (let i = 0; i < input.length; i++) {
-    hash = (hash * 31 + input.charCodeAt(i)) | 0;
-  }
-  return hash >>> 0;
-}
-`;
-
-const { code } = obfuscate(source, {
-  format: "module",
-  runtime: { mode: "import" },
-  fallback: "native",
-  seed: 2026,
-});
-
-console.log(code); // runnable protected source
-```
+### 1. Mark functions for virtualization
 
 Add `// @virtualize` before a function; the compiler will only virtualize annotated functions:
 
@@ -80,6 +49,7 @@ Without `// @virtualize`, all compilable top-level functions become candidates; 
 ### 2. Build (CLI)
 
 ```bash
+pnpm add -D byteveil
 byteveil build src.js -o protected.js
 ```
 
@@ -125,11 +95,12 @@ console.log(code); // complete runnable source code
 
 More usage:
 
-- [Quick Start](./docs/guide/getting-started.md)
-- [Command Line (CLI)](./docs/guide/cli.md)
-- [Programmatic API](./docs/guide/api.md)
+- [Documentation site](https://axetroy.github.io/Byteveil/en/)
+- [Quick Start](./docs/en/guide/getting-started.md)
+- [Command Line (CLI)](./docs/en/guide/cli.md)
+- [Programmatic API](./docs/en/guide/api.md)
 - [Build Plugins](./docs/en/guide/plugin.md)
-- [Supported Syntax Matrix](./docs/guide/supported-syntax.md)
+- [Supported Syntax Matrix](./docs/en/guide/supported-syntax.md)
 - [Architecture Design](./DESIGN.md)
 
 ## Development Scripts
@@ -147,7 +118,7 @@ More usage:
 | `pnpm run test:coverage` | Vitest + V8 coverage                    |
 | `pnpm run release`       | Build and release via Changesets        |
 
-CI runs `format → lint → typecheck → test → build` on Node 26 only (the test suite uses `using` / `await using`).
+CI runs `format → lint → typecheck → test → build → fuzz` on Node 26 only (the test suite uses `using` / `await using`), followed by the Test262 no-regression gate.
 
 ## About test262 Submodule (Optional)
 

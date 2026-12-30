@@ -172,7 +172,7 @@ export function helper(value) {
 
 `runtime`、`bytecode`、`functionId`、`globalCode` 不在插件配置类型中：插件固定把运行时写成 `import`，其余字段只用于编程式调用，传入会得到类型错误，而不是被静默忽略。
 
-`runtimeMode: "inline"` 目前会直接报错：插件包没有携带已打包的运行时源码。需要自包含产物时，请直接调用 `@byteveil/core` 的 `obfuscate()` 并传入 `runtime: { mode: "inline", source }`，或使用 CLI 的对应模式。
+`runtimeMode: "inline"` 目前会直接报错：插件包没有携带已打包的运行时源码。需要自包含产物时，请直接调用 `@byteveil/core` 的 `obfuscate()` 并传入 `runtime: { mode: "inline", source }`，其中 `source` 是已打包好、包含 `createRuntime` 的运行时源码。
 
 ## 执行顺序
 
