@@ -517,7 +517,7 @@ const sourceType = ref<"module" | "script">("module");
 type OutputFormat = "module" | "iife" | "commonjs";
 const outputFormat = ref<OutputFormat>("module");
 const compression = ref(false);
-const constantPoolShuffle = ref(false);
+const constantPoolShuffle = ref(true);
 const inlineRuntime = ref(false);
 const compiledSourceSize = ref(0);
 const copied = ref(false);
@@ -1011,12 +1011,8 @@ async function compileProduct() {
       : functionName.value.trim() || undefined,
     moduleBody: moduleBody.value,
     compression: compression.value,
-    // `obfuscation` 对象本身就是「启用混淆」的开关：只要传了它（哪怕子选项为
-    // false），core 就会用默认种子编码桥接键与标识符。没勾选常量池扰动时不要
-    // 传，否则 seed=0 也拿不到可读产物。
-    obfuscation: constantPoolShuffle.value
-      ? { constantPoolShuffle: true }
-      : undefined,
+    // 常量池扰动默认开启，与 core 默认配置一致；关闭时显式传 false。
+    obfuscation: { constantPoolShuffle: constantPoolShuffle.value },
     runtime: inlineRuntime.value
       ? { mode: "inline", source: inlineRuntimeSource }
       : { mode: "none" },
