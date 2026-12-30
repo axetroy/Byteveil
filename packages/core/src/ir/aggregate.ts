@@ -7,7 +7,8 @@
  *
  * 以及：
  *   const arr = [expr1, expr2] / [...[expr1, expr2]];
- *   ... 只通过常量下标读取 arr[0] / arr[1] ...
+ *   ... 只通过常量下标读取 arr[0] / arr[1]，
+ *   或稠密数组字面量的 arr.length ...
  *
  * 编译期证明绑定不逃逸（未被捕获、唯一写入为初始化、全部读取都是静态
  * 属性 / 下标访问）后，去掉对象 / 数组分配与属性读取，把各字段值直接落到
@@ -47,6 +48,7 @@ interface ReadSite {
 
 interface Candidate {
   readonly block: BasicBlock;
+  readonly kind: "object" | "array";
   readonly makeIndex: number;
   readonly initIndex: number;
   readonly spreadIndex: number | undefined;
@@ -232,7 +234,15 @@ function simulateBlock(
           const keys: string[] = [];
           for (let j = 0; j < candidate.count; j++) keys.push(String(j));
           const keySet = new Set(keys);
-          if (candidate.reads.every((read) => keySet.has(read.key))) {
+          // 稠密数组字面量（非展开形态）的长度恒为元素个数；展开形态被篡改
+          // 迭代器时结果长度可能不同，不能折叠 .length。
+          const allowsLength = candidate.spreadIndex === undefined;
+          if (
+            candidate.reads.every(
+              (read) =>
+                keySet.has(read.key) || (allowsLength && read.key === "length"),
+            )
+          ) {
             pending.push({ candidate, keyIndices: [], keys });
           }
         }
@@ -274,13 +284,16 @@ export function scalarizeLocalAggregates(
     const instructions = block.instructions;
     for (let i = 0; i < instructions.length; i++) {
       const ins = instructions[i]!;
+      let kind: "object" | "array";
       let count: number;
       let initIndex: number;
       let spreadIndex: number | undefined;
       if (ins.op === "make-object") {
+        kind = "object";
         count = ins.count;
         initIndex = i + 1;
       } else if (ins.op === "make-array") {
+        kind = "array";
         count = ins.count;
         if (instructions[i + 1]?.op === "spread-to-array") {
           spreadIndex = i + 1;
@@ -295,6 +308,7 @@ export function scalarizeLocalAggregates(
       if (!init || init.op !== "init-binding" || count <= 0) continue;
       candidates.push({
         block,
+        kind,
         makeIndex: i,
         initIndex,
         spreadIndex,
@@ -389,8 +403,18 @@ export function scalarizeLocalAggregates(
       replacements.set(candidate.initIndex, stores);
       for (const read of candidate.reads) {
         if (read.block !== block) continue;
-        const temp = keyToTemp.get(read.key)!;
-        replacements.set(read.index, [{ op: "load-local", binding: temp }]);
+        if (
+          candidate.kind === "array" &&
+          candidate.spreadIndex === undefined &&
+          read.key === "length"
+        ) {
+          replacements.set(read.index, [
+            { op: "push-const", value: candidate.count },
+          ]);
+        } else {
+          const temp = keyToTemp.get(read.key)!;
+          replacements.set(read.index, [{ op: "load-local", binding: temp }]);
+        }
         skips.add(read.index + 1);
         skips.add(read.index + 2);
       }

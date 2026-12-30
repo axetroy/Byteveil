@@ -82,6 +82,22 @@ describe("差分：局部字面量聚合标量替换", () => {
     for (const [src, args] of cases) expectMatchesNative(src, "f", args);
   });
 
+  it("稠密数组字面量的 .length 折叠为常量，下标与长度读取混合仍正确", () => {
+    const src =
+      "function f() { const a = [1, 2, 3]; return a.length + a[0] + a[2] * a.length; }";
+    const asm = disassemble(compile(src, { functionName: "f" }).module);
+    expect(asm).not.toContain("MAKE_ARRAY");
+    expect(asm).not.toContain("GET_PROPERTY");
+    expectMatchesNative(src, "f", []);
+
+    const loopSrc =
+      "function f(n) { let s = 0; for (let i = 0; i < n; i++) { const a = [i, i + 1]; s += a.length + a[0] + a[1]; } return s; }";
+    const loopAsm = disassemble(compile(loopSrc, { functionName: "f" }).module);
+    expect(loopAsm).not.toContain("MAKE_ARRAY");
+    expect(loopAsm).not.toContain("GET_PROPERTY");
+    expectMatchesNative(loopSrc, "f", [5]);
+  });
+
   it("逃逸 / 写入 / 动态键 / 闭包捕获 / 非静态读取均正确回退", () => {
     const cases: Array<[string, unknown[]]> = [
       ["function f() { const o = { a: 1 }; return o; }", []],
@@ -89,7 +105,6 @@ describe("差分：局部字面量聚合标量替换", () => {
       ["function f() { const o = { a: 1 }; o.a = 5; return o.a; }", []],
       ["function f() { const o = { a: 1 }; const k = 'a'; return o[k]; }", []],
       ["function f() { const o = { a: 1 }; return (() => o.a)(); }", []],
-      ["function f() { const a = [1, 2, 3]; return a.length; }", []],
       [
         "function f() { const a = [1, 2, 3]; let s = 0; for (const x of a) s += x; return s; }",
         [],
