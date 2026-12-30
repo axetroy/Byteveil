@@ -90,6 +90,7 @@ describe("差分：词法保护检查证明放宽", () => {
     const cases: string[] = [
       "function f(x) { try { if (x) throw new Error('x'); } catch (e) { return y; } let y = 1; return y; }",
       "function f(x) { try { if (x) throw new Error('x'); } finally { if (x) return y; } let y = 1; return y; }",
+      "function f(x) { try { if (x) throw new Error('x'); } catch (e) { y = 2; } let y; return y; }",
     ];
     for (const src of cases) {
       const { module } = compile(src, {
@@ -128,6 +129,7 @@ describe("差分：词法保护检查证明放宽", () => {
     const cases: string[] = [
       "function f(n) { let total = 0; const g = () => total + 1; for (let i = 0; i < n; i++) total = g(); return total; }",
       "function f(n) { let s = 1; function g() { return function () { return s; }; } return g()() + n; }",
+      "function f(n) { var total = 0; const g = () => { total += inc; }; try { g(); } catch (e) { return e.constructor.name; } let inc = n; g(); return total; }",
     ];
     for (const src of cases) {
       const { module } = compile(src, {
@@ -139,6 +141,10 @@ describe("差分：词法保护检查证明放宽", () => {
       expect(text, src).toMatch(
         /MARK_TEMPORAL_DEAD_ZONE|MARK_CONSTANT_BINDING/,
       );
+      if (src.includes("total += inc")) {
+        // 确认走了融合后的双上值形态，而不是能直接看到 load-up 的未融合形态。
+        expect(text).toContain("ADD_ACCUMULATE_UPVALUE_UPVALUE");
+      }
       expectMatchesNative(src, "f", [4]);
     }
   });

@@ -96,6 +96,19 @@ describe("差分：局部字面量聚合标量替换", () => {
     expect(loopAsm).not.toContain("MAKE_ARRAY");
     expect(loopAsm).not.toContain("GET_PROPERTY");
     expectMatchesNative(loopSrc, "f", [5]);
+
+    const onlyLengthSrc =
+      "function f() { const a = [1, 2, 3]; return a.length; }";
+    const onlyLengthAsm = disassemble(
+      compile(onlyLengthSrc, { functionName: "f" }).module,
+    );
+    expect(onlyLengthAsm).not.toContain("MAKE_ARRAY");
+    expect(onlyLengthAsm).not.toContain("GET_PROPERTY");
+    expect(expectMatchesNative(onlyLengthSrc, "f", [])).toEqual({ value: 3 });
+
+    const orderSrc =
+      "function f() { const log = []; const a = [log.push('a'), log.push('b')]; return a.length + ':' + log.join(''); }";
+    expect(expectMatchesNative(orderSrc, "f", [])).toEqual({ value: "2:ab" });
   });
 
   it("逃逸 / 写入 / 动态键 / 闭包捕获 / 非静态读取均正确回退", () => {
@@ -110,6 +123,9 @@ describe("差分：局部字面量聚合标量替换", () => {
         [],
       ],
       ["function f() { const a = [1, , 3]; return a[0] + a[2]; }", []],
+      ["function f() { const a = [1, , 3]; return a.length; }", []],
+      ["function f() { const a = [...[1, 2, 3]]; return a.length; }", []],
+      ["function f() { const a = [1, 2, 3]; return [a.length]; }", []],
       ["function f(x) { const o = { a: x }; return String(o); }", [7]],
       [
         "function f() { const o = { a: 1 }; const p = { ...o, b: 2 }; return p.a + p.b; }",

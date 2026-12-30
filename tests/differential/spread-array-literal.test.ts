@@ -91,6 +91,37 @@ describe("差分：数组字面量展开折叠", () => {
     }
   });
 
+  it("展开数组的 .length 不折叠，迭代器篡改时长度与原生一致", () => {
+    const src = `function f() { const a = [...[1, 2, 3]]; return a.length; }`;
+    const { module } = compile(src, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    const executor = createExecutor(module);
+    const nativeFn = new Function(`${src}\nreturn f;`)() as () => unknown;
+    const original = Array.prototype[Symbol.iterator];
+    const check = (label: string): void => {
+      const vm = outcome(() => executor.call(0, []));
+      const native = outcome(() => nativeFn());
+      if (JSON.stringify(vm) !== JSON.stringify(native)) {
+        throw new Error(
+          `${label}: vm=${JSON.stringify(vm)} native=${JSON.stringify(native)}`,
+        );
+      }
+    };
+    try {
+      check("default");
+      Array.prototype[Symbol.iterator] = function* (this: number[]) {
+        yield this.length;
+        yield "tampered";
+        return undefined;
+      };
+      check("generator tamper");
+    } finally {
+      Array.prototype[Symbol.iterator] = original;
+    }
+  });
+
   it("基本展开 / 空数组 / 稀疏 / 嵌套 / 不同元素类型与原生一致", () => {
     const cases: Array<[string, unknown[]]> = [
       ["function f() { return [...[1, 2, 3]]; }", []],

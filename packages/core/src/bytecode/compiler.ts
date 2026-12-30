@@ -316,8 +316,12 @@ function computeNestedProtectedAccess(irs: FunctionIR[]): boolean[] {
           case "load-up":
           case "store-up":
           case "accum-up-local":
-          case "accum-up-up":
             ownUpvalueBindings[fi]!.add(instruction.binding);
+            break;
+          case "accum-up-up":
+            // 融合形态的两个上值绑定都可能指向外层受保护槽位。
+            ownUpvalueBindings[fi]!.add(instruction.binding);
+            ownUpvalueBindings[fi]!.add(instruction.source);
             break;
           case "mark-tdz":
           case "mark-const":
