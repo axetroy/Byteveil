@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -167,7 +167,39 @@ describe("byteveil CLI", () => {
       "esm",
     ]);
 
-    expect(stderr).toContain("module 或 iife");
+    expect(stderr).toContain("module、commonjs 或 iife");
+  });
+
+  it("build --format commonjs 生成可用 require 运行的文件", async () => {
+    const input = join(dir, "input.js");
+    const out = join(dir, "out.cjs");
+    await writeFile(
+      input,
+      `/* @virtualize */\nfunction add(a, b) { return a + b; }\nmodule.exports = { add };`,
+    );
+
+    await runCli(["build", input, "--out", out, "--format", "commonjs"]);
+
+    const code = await readFile(out, "utf8");
+    expect(code).toContain('require("byteveil/runtime")');
+    expect(code).not.toMatch(/^\s*import\s/m);
+    const runnable = join(dir, "runnable.cjs");
+    await writeFile(
+      runnable,
+      code.replace(
+        /require\("byteveil\/runtime[^"]*"\)/,
+        `require(${JSON.stringify(fileURLToPath(runtimeEntry))})`,
+      ),
+    );
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `const m = require(${JSON.stringify(runnable)}); console.log(m.add(2, 3));`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(stdout.trim()).toBe("5");
   });
 
   it("inspect 打印字节码反汇编", async () => {

@@ -31,7 +31,7 @@ interface Emits {
   (e: "update:moduleBody", value: boolean): void;
   (e: "update:selectedExample", value: string): void;
   (e: "update:sourceType", value: "module" | "script"): void;
-  (e: "update:outputFormat", value: "iife" | "module"): void;
+  (e: "update:outputFormat", value: "iife" | "module" | "commonjs"): void;
   (e: "update:hostBindings", value: HostBindingMode): void;
   (e: "update:fallbackNative", value: boolean): void;
   (e: "update:compression", value: boolean): void;
@@ -52,7 +52,7 @@ const props = defineProps<{
   functionName: string;
   moduleBody: boolean;
   sourceType: "module" | "script";
-  outputFormat: "iife" | "module";
+  outputFormat: "iife" | "module" | "commonjs";
   fallbackNative: boolean;
   hostBindings: HostBindingMode;
   compression: boolean;
@@ -147,12 +147,14 @@ const selectedExampleLabel = computed(
           @change="
             $emit(
               'update:outputFormat',
-              ($event.target as HTMLSelectElement).value as 'iife' | 'module',
+              ($event.target as HTMLSelectElement).value as
+                'iife' | 'module' | 'commonjs',
             )
           "
         >
           <option value="iife">iife</option>
           <option value="module">module</option>
+          <option value="commonjs">commonjs</option>
         </select>
       </label>
       <label class="bv-pg-field">

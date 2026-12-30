@@ -186,7 +186,7 @@ Preceding loaders must therefore keep their output as ESM (for example babel's `
 ## Notes
 
 - The plugin processes no file without annotations: a file matched by `include` or marked with `/* @virtualize-file */` is virtualized as a whole file; with only function-level `/* @virtualize */` markers, only those functions are virtualized. The `selection` and `test` options have been removed.
-- Only `format: "module"` (the default) is supported; passing `"iife"` throws, because bundlers need top-level `import` / `export`.
+- Only `format: "module"` (the default) is supported; passing `"iife"` or `"commonjs"` throws, because bundlers need top-level `import` / `export`.
 - Virtualization happens in the `transform` / loader stage, so the source map is `null`. Verify the output in a test environment before release.
 - Compiler diagnostics become bundler warnings (`BYV101` native fallback, `BYV102` no candidates) instead of being dropped, and compile errors mention the module path.
 - The plugin runs after transpilation. If a preceding transpiler (such as babel, ts-loader or an esbuild setting) strips comments, both `@virtualize-file` and `@virtualize` are lost and annotated mode is skipped. Keep comments in preceding transforms, or use explicit `include` (with `functionName` / `moduleBody` when needed).

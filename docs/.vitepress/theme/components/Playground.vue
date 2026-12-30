@@ -514,7 +514,8 @@ const hostBindings = ref<"bridge" | "off" | "error">("bridge");
 const functionName = ref("");
 const moduleBody = ref(false);
 const sourceType = ref<"module" | "script">("module");
-const outputFormat = ref<"module" | "iife">("module");
+type OutputFormat = "module" | "iife" | "commonjs";
+const outputFormat = ref<OutputFormat>("module");
 const compression = ref(false);
 const constantPoolShuffle = ref(false);
 const inlineRuntime = ref(false);
@@ -632,7 +633,7 @@ interface PlaygroundRuntimeGlobals {
 /** 在隔离的作用域里执行产物，并注入完整运行时与 console 收集器。 */
 function execute(
   code: string,
-  format: "iife" | "module",
+  format: OutputFormat,
   quiet: boolean,
   phases?: PhaseTimes,
 ): void | Promise<void> {
@@ -737,6 +738,63 @@ function execute(
     return;
   }
 
+  if (format === "commonjs") {
+    const previousGlobalConsole = globalThis.console;
+    (globalThis as any).console = sandboxConsole;
+    const restore = () => {
+      globalThis.console = previousGlobalConsole;
+    };
+    const moduleObject = { exports: {} as Record<string, unknown> };
+    const requireFn = (id: string): unknown => {
+      if (id === "byteveil/runtime") {
+        return { createRuntime: runtimeFactory };
+      }
+      throw new Error(`Cannot find module '${id}'`);
+    };
+    try {
+      let run: (...args: unknown[]) => unknown;
+      try {
+        run = new Function(
+          "require",
+          "module",
+          "exports",
+          "console",
+          "createRuntime",
+          code,
+        ) as typeof run;
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
+        // 顶层 await 在 CommonJS 里不是合法语法，改用 async 包装执行。
+        run = new Function(
+          "require",
+          "module",
+          "exports",
+          "console",
+          "createRuntime",
+          "return (async function () {\n" + code + "\n})();",
+        ) as typeof run;
+      }
+      const pending = run(
+        requireFn,
+        moduleObject,
+        moduleObject.exports,
+        sandboxConsole,
+        runtimeFactory,
+      );
+      if (isThenable(pending)) {
+        return Promise.resolve(pending).then(restore, (err: unknown) => {
+          restore();
+          throw err;
+        });
+      }
+      restore();
+    } catch (err) {
+      restore();
+      throw err;
+    }
+    return;
+  }
+
   // module 产物可能含 import/export，不能交给 new Function；
   // 用 Blob 模块执行，并通过全局变量注入运行时与 console。
   const scope = globalThis as typeof globalThis & PlaygroundRuntimeGlobals;
@@ -825,9 +883,11 @@ function loadStateFromHash(): void {
     if (params.has("sourceType"))
       sourceType.value =
         (params.get("sourceType") as "module" | "script") ?? "module";
-    if (params.has("format"))
+    if (params.has("format")) {
+      const value = params.get("format");
       outputFormat.value =
-        (params.get("format") as "module" | "iife") ?? "module";
+        value === "iife" || value === "commonjs" ? value : "module";
+    }
     if (params.has("fallback"))
       fallbackNative.value = params.get("fallback") === "1";
     if (params.has("hostBindings"))
@@ -1009,7 +1069,7 @@ function withCapture<T>(sink: string[] | null, fn: () => T): T {
 /** 执行虚拟化产物；quiet 模式跳过响应式写入与调用栈插桩，专用于批量计时。 */
 function runVMExecution(
   code: string,
-  format: "iife" | "module",
+  format: OutputFormat,
   quiet: boolean,
 ): MeasureResult | Promise<MeasureResult> {
   const captured: string[] = [];

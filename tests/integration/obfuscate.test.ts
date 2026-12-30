@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -55,6 +55,37 @@ function mul(a, b) { return a * b; }
 console.log(mul(4, 5));`;
     const { code } = obfuscate(src, { format: "module" });
     expect((await runNode(code)).trim()).toBe("20");
+  });
+
+  it("commonjs 输出可在 Node 中以 require 运行", async () => {
+    const src = `import { helper } from "./helper.cjs";
+/* @virtualize */
+export function f(x) { return helper(x) + 1; }
+export default f(4);
+export const tag = "cjs";`;
+    const { code } = obfuscate(src, {
+      format: "commonjs",
+      runtime: { mode: "import" },
+    });
+    const runnable = code.replace(
+      /require\("byteveil\/runtime[^"]*"\)/,
+      `require(${JSON.stringify(fileURLToPath(runtimeEntry))})`,
+    );
+    await writeFile(
+      join(dir, "helper.cjs"),
+      "module.exports = { helper: (x) => x * 2 };\n",
+    );
+    const file = join(dir, "out.cjs");
+    await writeFile(file, runnable);
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `const m = require(${JSON.stringify(file)}); console.log(m.f(5), m.default, m.tag);`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(stdout.trim()).toBe("11 9 cjs");
   });
 
   it("递归函数在 VM 中运行正确", async () => {

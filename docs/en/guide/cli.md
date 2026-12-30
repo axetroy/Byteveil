@@ -27,16 +27,16 @@ byteveil build src.js -o protected.js --format module --seed 42
 byteveil build src.js --function checksum
 ```
 
-| Option                       | Default        | Description                                                                        |
-| ---------------------------- | -------------- | ---------------------------------------------------------------------------------- |
-| `-o, --out <file>`           | `byteveil.js`  | Output file                                                                        |
-| `--format <format>`          | `module`       | `module` (inserts a runtime import) or `iife` (`createRuntime` is a free variable) |
-| `--function <name>`          | all candidates | Virtualize only the named function                                                 |
-| `--module-body`              | off            | Keep `import` / `export` and virtualize the rest of the module body as a whole     |
-| `--seed <n>`                 | unset          | Seed for a reproducible physical opcode mapping                                    |
-| `--no-constant-pool-shuffle` | on             | Disable constant pool shuffling (enabled by default; deterministic with `seed`)    |
+| Option                       | Default        | Description                                                                                                |
+| ---------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `-o, --out <file>`           | `byteveil.js`  | Output file                                                                                                |
+| `--format <format>`          | `module`       | `module` (inserts a runtime import), `commonjs` (`require`) or `iife` (`createRuntime` is a free variable) |
+| `--function <name>`          | all candidates | Virtualize only the named function                                                                         |
+| `--module-body`              | off            | Keep `import` / `export` and virtualize the rest of the module body as a whole                             |
+| `--seed <n>`                 | unset          | Seed for a reproducible physical opcode mapping                                                            |
+| `--no-constant-pool-shuffle` | on             | Disable constant pool shuffling (enabled by default; deterministic with `seed`)                            |
 
-Default output is `module` format, which inserts `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve. If using `--format iife`, the output does not embed the runtime; `createRuntime` is a free variable in the product and must be provided globally.
+Default output is `module` format, which inserts `import { createRuntime } from "byteveil/runtime";` for a bundler to resolve. With `--format commonjs`, the runtime is loaded with `require("byteveil/runtime")` and `import` / `export` declarations become CommonJS. If using `--format iife`, the output does not embed the runtime; `createRuntime` is a free variable in the product and must be provided globally.
 
 Multiple targets in one file are always aggregated into one runtime and bytecode container. References to module-level bindings get live accessor bridges by default, with no extra configuration.
 

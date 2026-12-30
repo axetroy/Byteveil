@@ -23,6 +23,7 @@ import {
   applyEdits,
   type SourceEdit,
 } from "./backend/output/source-patcher.js";
+import { convertEsmToCommonJs } from "./backend/output/commonjs.js";
 import {
   assembleOutput,
   INLINE_RUNTIME_CLOSE,
@@ -121,7 +122,7 @@ import {
 export type RuntimeOutput =
   /** 不写入运行时；产物中的 `createRuntime` 由使用方提供。 */
   | { readonly mode: "none" }
-  /** 产物头部写入 `import { createRuntime } from "<specifier>"`。 */
+  /** 引入运行时：module 格式写 `import`，commonjs 格式写 `require`。 */
   | { readonly mode: "import"; readonly specifier?: string }
   /** 把 `source`（已打包、含 `createRuntime` 的脚本）前置进产物，自包含。 */
   | { readonly mode: "inline"; readonly source: string };
@@ -158,8 +159,8 @@ export interface ObfuscateOptions {
    */
   selection?: "auto" | "annotated";
   /**
-   * 产物模块格式：`"module"` 保留顶层 import/export，`"iife"` / `"script"`
-   * 会把代码包进函数作用域。打包器场景只能用 `"module"`。
+   * 产物模块格式：`"module"` 保留顶层 import/export，`"commonjs"` 改用
+   * require / exports 输出，`"iife"` 会把代码包进函数作用域。打包器场景只能用 `"module"`。
    * @default "module"
    */
   format?: OutputFormat;
@@ -573,9 +574,13 @@ export function obfuscate(
   // 选项组合先校验：不合法的组合不必等到编译完才发现。
   const format = options.format ?? "module";
   const runtime: RuntimeOutput = options.runtime ?? { mode: "none" };
-  if (runtime.mode === "import" && format !== "module") {
+  if (
+    runtime.mode === "import" &&
+    format !== "module" &&
+    format !== "commonjs"
+  ) {
     throw new Error(
-      'byteveil: runtime mode "import" requires format=module (imports are not valid in iife/script)',
+      'byteveil: runtime mode "import" requires format=module or commonjs (imports are not valid in iife/script)',
     );
   }
   if (runtime.mode === "inline" && typeof runtime.source !== "string") {
@@ -976,10 +981,21 @@ export function obfuscate(
     injectRuntimeImport && hostScopes.globalReferences.has("createRuntime")
       ? reserveName("createRuntime", usedNames)
       : "createRuntime";
+  const runtimeSpecifier = JSON.stringify(
+    runtime.mode === "import"
+      ? (runtime.specifier ?? "byteveil/runtime")
+      : "byteveil/runtime",
+  );
+  const runtimeBinding =
+    runtimeFactory === "createRuntime"
+      ? "createRuntime"
+      : `createRuntime: ${runtimeFactory}`;
   const importLine = injectRuntimeImport
-    ? `import { createRuntime${
-        runtimeFactory === "createRuntime" ? "" : ` as ${runtimeFactory}`
-      } } from ${JSON.stringify(runtime.specifier ?? "byteveil/runtime")};\n`
+    ? format === "commonjs"
+      ? `const { ${runtimeBinding} } = require(${runtimeSpecifier});\n`
+      : `import { createRuntime${
+          runtimeFactory === "createRuntime" ? "" : ` as ${runtimeFactory}`
+        } } from ${runtimeSpecifier};\n`
     : "";
   // 只为实际需要的宿主能力生成选项；多个目标共享同一个选项对象。
   // 辅助变量名按源码已有的顶层标识符派生，避免与用户声明撞名。
@@ -1097,7 +1113,7 @@ export function obfuscate(
     const runtimeParseError = checkInlineRuntime(runtime.source);
     if (runtimeParseError) {
       throw new Error(
-        'byteveil: runtime mode "inline" requires a script without import/export statements (bundle it with format: "iife")',
+        'byteveil: runtime mode "inline" requires a script without import/export statements (bundle it with format: "iife" or "commonjs")',
         { cause: runtimeParseError },
       );
     }
@@ -1131,12 +1147,13 @@ export function obfuscate(
     /\/\/[ \t]*@virtualize(?:-file)?[ \t]*(\r?\n|$)/g,
     "",
   );
-  const code = assembleOutput(
-    runtimeSource,
-    stripped,
-    format,
-    sloppyFactoryDecl,
-  );
+  // commonjs 产物把剩余 ESM 声明转成 require / exports；源码本身按模块解析，
+  // 这样 mangle 与 moduleBody 生成的导出契约在转换前已经固定。
+  const body =
+    format === "commonjs" && sourceType === "module"
+      ? convertEsmToCommonJs(stripped, options.ecmaVersion)
+      : stripped;
+  const code = assembleOutput(runtimeSource, body, format, sloppyFactoryDecl);
 
   diagnostics.unshift(
     info("BYV100", `已虚拟化 ${builds.length} 个函数 (${format})`),

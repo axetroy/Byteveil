@@ -53,7 +53,7 @@ export function createProgram(): Command {
     .option("-o, --out <file>", "输出文件", "byteveil.js")
     .option(
       "--format <format>",
-      "输出格式：module（默认，含运行时 import）或 iife",
+      "输出格式：module（默认，含运行时 import）、commonjs（require）或 iife",
       "module",
     )
     .option("--function <name>", "指定要虚拟化的函数名")
@@ -88,8 +88,8 @@ export function createProgram(): Command {
           aggregate: "module",
           // 宿主绑定固定使用活桥接，普通使用不需要了解或关闭它。
           hostBindings: "bridge",
-          // 运行时不再内嵌：module 产物自带 import，交给使用方打包器解析。
-          runtime: { mode: format === "module" ? "import" : "none" },
+          // 运行时不再内嵌：module / commonjs 产物自动写入 import 或 require。
+          runtime: { mode: format === "iife" ? "none" : "import" },
         });
         if (format === "iife") {
           process.stderr.write(
@@ -139,9 +139,13 @@ function withSourceType<T>(
   }
 }
 
-function parseFormat(value: string): "module" | "iife" {
-  if (value === "module" || value === "iife") return value;
-  throw new Error(`未知的输出格式 "${value}"，可选值为 module 或 iife`);
+function parseFormat(value: string): "module" | "commonjs" | "iife" {
+  if (value === "module" || value === "commonjs" || value === "iife") {
+    return value;
+  }
+  throw new Error(
+    `未知的输出格式 "${value}"，可选值为 module、commonjs 或 iife`,
+  );
 }
 
 function printReport(

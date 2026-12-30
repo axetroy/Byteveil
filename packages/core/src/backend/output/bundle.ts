@@ -3,14 +3,15 @@
  *
  * 运行时不内嵌：产物引用 `createRuntime`（由使用方 `import`，或用插件自动插入）。
  *
- * 支持两种格式：
+ * 支持三种格式：
  * - "iife"：整体包裹在立即执行函数中，适合直接 <script> 加载。
  * - "module"：在模块作用域前置运行时代码，保留源码原有的 import/export。
+ * - "commonjs"：普通脚本作用域输出，运行时用 require 引入，import/export 转成 CommonJS。
  */
 
 import { encodeBase64 } from "../../bytecode/base64.js";
 
-export type OutputFormat = "iife" | "module";
+export type OutputFormat = "iife" | "module" | "commonjs";
 
 /** 把字节数组编码为 base64 字符串字面量；运行时 createRuntime 直接接受。 */
 export function toBytecodeLiteral(bytes: Uint8Array): string {
@@ -108,8 +109,10 @@ export function assembleOutput(
   const { shebang, body } = splitShebang(patchedSource);
   const prefix = shebang ? `${shebang}\n` : "";
 
-  if (format === "module") {
-    return `${prefix}${runtimeSource}\n${body}`;
+  if (format === "module" || format === "commonjs") {
+    // commonjs 与 module 都不包 IIFE：前者依赖 Node 的模块包装提供
+    // module / exports / require，顶层声明也不会泄漏到全局。
+    return `${prefix}${sloppyFactoryDecl}${runtimeSource}\n${body}`;
   }
 
   return `${prefix}${sloppyFactoryDecl}(function () {\n${runtimeSource}\n${body}\n})();\n`;

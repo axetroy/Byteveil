@@ -186,7 +186,7 @@ export function helper(value) {
 ## 注意
 
 - 插件默认不处理没有标注的文件：命中 `include` 或带文件级 `/* @virtualize-file */` 时整文件虚拟化；只有函数级 `/* @virtualize */` 时只虚拟化被标注的函数。`selection` 和 `test` 选项已移除。
-- 只支持 `format: "module"`（默认），传入 `"iife"` 会直接报错：打包器需要保留顶层 `import` / `export`。
+- 只支持 `format: "module"`（默认），传入 `"iife"` 或 `"commonjs"` 会直接报错：打包器需要保留顶层 `import` / `export`。
 - 虚拟化发生在 `transform` / loader 阶段，因此 sourcemap 为 `null`；发布前请在测试环境验证产物行为。
 - 编译诊断会转成打包器 warning（`BYV101` 回退原生、`BYV102` 无候选），不会被静默丢弃；编译失败的错误信息包含模块路径。
 - 插件在转译之后运行。如果前置转译器（如 babel、ts-loader 或 esbuild 配置）剥离了注释，`@virtualize-file` 和 `@virtualize` 都会丢失，annotated 模式会被跳过。请让前置转译保留注释，或改用默认 `"whole-file"` 的 `include`（必要时配合 `functionName`）。TypeScript / JSX / Vue 等变体文件的具体选择见上方「框架变体文件」。

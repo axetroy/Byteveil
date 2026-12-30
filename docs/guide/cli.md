@@ -27,16 +27,16 @@ byteveil build src.js -o protected.js --format module --seed 42
 byteveil build src.js --function checksum
 ```
 
-| 选项                         | 默认值        | 说明                                                                   |
-| ---------------------------- | ------------- | ---------------------------------------------------------------------- |
-| `-o, --out <file>`           | `byteveil.js` | 输出文件                                                               |
-| `--format <format>`          | `module`      | `module`（自动插入运行时 import）或 `iife`（createRuntime 为自由变量） |
-| `--function <name>`          | 全部候选      | 只虚拟化指定函数                                                       |
-| `--module-body`              | 关闭          | 保留 `import` / `export`，把其余模块顶层语句整体虚拟化                 |
-| `--seed <n>`                 | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射                         |
-| `--no-constant-pool-shuffle` | 开启          | 关闭常量池扰动（默认开启，随 `seed` 生成可复现的置换）                 |
+| 选项                         | 默认值        | 说明                                                                                          |
+| ---------------------------- | ------------- | --------------------------------------------------------------------------------------------- |
+| `-o, --out <file>`           | `byteveil.js` | 输出文件                                                                                      |
+| `--format <format>`          | `module`      | `module`（自动插入运行时 import）、`commonjs`（require）或 `iife`（createRuntime 为自由变量） |
+| `--function <name>`          | 全部候选      | 只虚拟化指定函数                                                                              |
+| `--module-body`              | 关闭          | 保留 `import` / `export`，把其余模块顶层语句整体虚拟化                                        |
+| `--seed <n>`                 | 未设置        | 随机种子；相同种子产生可复现的物理 Opcode 映射                                                |
+| `--no-constant-pool-shuffle` | 开启          | 关闭常量池扰动（默认开启，随 `seed` 生成可复现的置换）                                        |
 
-默认输出 `module` 格式，产物会带一行 `import { createRuntime } from "byteveil/runtime";`，由打包器解析。若使用 `--format iife`，产物不会内嵌运行时，其中的 `createRuntime` 是自由变量，需要在使用方全局提供。
+默认输出 `module` 格式，产物会带一行 `import { createRuntime } from "byteveil/runtime";`，由打包器解析。若使用 `--format commonjs`，运行时改用 `require("byteveil/runtime")` 引入，`import` / `export` 会转成 CommonJS。若使用 `--format iife`，产物不会内嵌运行时，其中的 `createRuntime` 是自由变量，需要在使用方全局提供。
 
 同一文件有多个目标时默认聚合编译，共用一份运行时与字节码容器。引用模块顶层绑定时默认生成 accessor 活桥接，无需额外配置。
 
