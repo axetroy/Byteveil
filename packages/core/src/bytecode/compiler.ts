@@ -27,6 +27,7 @@ import {
 } from "./builder.js";
 import { matchBitwiseChain } from "./bitwise-chain.js";
 import { lexicalGuardsRemovable } from "./lexical-guards.js";
+import { instructionFunction } from "../ir/relocate.js";
 import { OP, type Opcode } from "./isa.js";
 import type {
   BytecodeModule,
@@ -247,18 +248,35 @@ function computeSubtreeCapturesOuter(irs: FunctionIR[]): boolean[] {
   for (let fi = 0; fi < irs.length; fi++) {
     for (const block of irs[fi]!.blocks) {
       for (const instruction of block.instructions) {
-        if (instruction.op === "make-closure") {
-          children[fi]!.push(instruction.function);
-        }
+        // 不只 make-closure：类方法 / 访问器 / 类构造器也引用嵌套函数。
+        const ref = instructionFunction(instruction);
+        if (ref !== undefined) children[fi]!.push(ref.id);
       }
     }
   }
   const memo = new Map<number, boolean>();
+  const accessesOuter = (ir: FunctionIR | undefined): boolean => {
+    if (ir === undefined) return false;
+    for (const block of ir.blocks) {
+      for (const instruction of block.instructions) {
+        if (
+          instruction.op === "load-up" ||
+          instruction.op === "store-up" ||
+          instruction.op === "accum-up-local" ||
+          instruction.op === "accum-up-up"
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   const visit = (fi: number): boolean => {
     const cached = memo.get(fi);
     if (cached !== undefined) return cached;
     memo.set(fi, false);
-    let captures = irs[fi]?.capturesOuter === true;
+    // capturesOuter 依赖引用分析；写上值等形态可能不在引用表里，再扫一遍指令兜底。
+    let captures = irs[fi]?.capturesOuter === true || accessesOuter(irs[fi]);
     if (!captures) {
       for (const child of children[fi] ?? []) {
         if (visit(child)) {
@@ -310,6 +328,10 @@ export function compileFunctionIRs(
       const nestedCapturesOuter = subtreeCapturesOuter[fii]!;
       // 槽位 = 绑定在 [params, ...locals] 中的下标（分析器按此顺序分配 slot）。
       const slotOf = slotMap ?? buildSlotOf(ir);
+      const guardFlags = computeGuardFlags(ir, nestedCapturesOuter);
+      // 已证明 constFree + tdzFree 时槽位读写走 PLAIN 变体、不读保护标志，
+      // mark-const / mark-tdz 只剩纯状态写入，编译期直接不发射。
+      const skipGuardMarks = (guardFlags & 768) === 768;
 
       builder.beginFunction({
         name: ir.name,
@@ -333,7 +355,7 @@ export function compileFunctionIRs(
           // 允许在 128 置位时仍参与平坦帧 / 无保护路径。
           (!nestedCapturesOuter ? 2048 : 0) |
           // 256 / 512：绑定保护检查静态化标志（见 computeGuardFlags）。
-          computeGuardFlags(ir, nestedCapturesOuter) |
+          guardFlags |
           // 4096：模块顶层函数声明根且其名字绑定已由调用方证明不会被宿主改写；
           // 运行时把该名字直接注册到 nameToFunc，跳过后桥接包装器的调用往返。
           (directRootFids?.has(fii) ? 4096 : 0),
@@ -435,6 +457,7 @@ export function compileFunctionIRs(
             slotOf,
             entryGlobalName,
             selfCalls.get(ii),
+            skipGuardMarks,
           );
           ii++;
         }
@@ -697,6 +720,7 @@ function emitInstruction(
   slotOf: Map<BindingId, number>,
   entryGlobalName: string | undefined,
   selfCallArgc: number | undefined,
+  skipGuardMarks: boolean,
 ): void {
   switch (instruction.op) {
     case "push-const":
@@ -1125,7 +1149,10 @@ function emitInstruction(
       builder.superSet();
       return;
     case "mark-const":
-      builder.markConst(requireSlot(slotOf, instruction.binding));
+      // 已证明无保护时该状态位不会被读取，跳过发送。
+      if (!skipGuardMarks) {
+        builder.markConst(requireSlot(slotOf, instruction.binding));
+      }
       return;
     case "has-priv":
       builder.hasPriv(instruction.priv, instruction.depth);
@@ -1137,7 +1164,9 @@ function emitInstruction(
       builder.refreshBinding(requireSlot(slotOf, instruction.binding));
       return;
     case "mark-tdz":
-      builder.markTdz(requireSlot(slotOf, instruction.binding));
+      if (!skipGuardMarks) {
+        builder.markTdz(requireSlot(slotOf, instruction.binding));
+      }
       return;
     case "init-binding":
       builder.initBinding(requireSlot(slotOf, instruction.binding));
