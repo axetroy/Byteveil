@@ -954,8 +954,14 @@ OP_HANDLERS[36] = (ctx) => {
       // 排除名多时建 Set 做 O(1) 判定：原先对每个自有键线性扫描全部排除名，
       // 剩余解构属性一多就退化成 O(K×E)。只在排除名超过小阈值时才付建表成本。
       // Set 只用于「是否排除」判定，不影响下面先 ownKeys、再按序 gopd/Get 的陷阱顺序。
+      // stTakeTop 在数量 > 4 时返回裸数组（不可迭代），不能直接传给 Set 构造器。
       const excludedSet =
-        excluded171.length > 4 ? new Set<PropertyKey>(excluded171) : undefined;
+        excluded171.length > 4 ? new Set<PropertyKey>() : undefined;
+      if (excludedSet !== undefined) {
+        for (let i = 0; i < excluded171.length; i++) {
+          excludedSet.add(excluded171[i]!);
+        }
+      }
       for (let i = 0; i < keys171.length; i++) {
         const key171 = keys171[i]!;
         if (

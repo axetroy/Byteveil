@@ -2250,7 +2250,8 @@ export abstract class ExpressionBuilder extends PatternBuilder {
           const vTemp = this.newTemp();
           this.emit({ op: "store-local", binding: vTemp });
           this.emit({ op: "pop" });
-          this.emit({ op: "load-local", binding: obj });
+          // 此前压栈的 obj 仍在栈上，只需补上值；重复加载 obj 会让外层
+          // MAKE_OBJECT / MAKE_ARRAY 错位消费栈值。
           this.emit({ op: "load-local", binding: vTemp });
           // 原始值不改变原型，也不创建属性。
           this.emit({ op: "set-proto-literal" });
