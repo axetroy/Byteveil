@@ -75,7 +75,7 @@ function checksum(input) {
 }
 ```
 
-Without `// @virtualize`, all compilable top-level functions become candidates; uncompilable candidates cause build failure by default, or you can use `fallback: "native"` to keep the original implementation. The build plugin defaults to `selection: "annotated"`, virtualizing only annotated functions and passing unannotated modules through untouched.
+Without `// @virtualize`, all compilable top-level functions become candidates; uncompilable candidates cause build failure by default, or you can use `fallback: "native"` to keep the original implementation. The build plugin does not process files without annotations by default; select files with `include` or a file-level `/* @virtualize-file */` marker.
 
 ### 2. Build (CLI)
 
@@ -128,7 +128,7 @@ More usage:
 - [Quick Start](./docs/guide/getting-started.md)
 - [Command Line (CLI)](./docs/guide/cli.md)
 - [Programmatic API](./docs/guide/api.md)
-- [Build Plugins](./docs/guide/plugin.md)
+- [Build Plugins](./docs/en/guide/plugin.md)
 - [Supported Syntax Matrix](./docs/guide/supported-syntax.md)
 - [Architecture Design](./DESIGN.md)
 

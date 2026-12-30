@@ -63,6 +63,15 @@ const ANNOTATED =
   "export function g(b) { return b * 2; }\n";
 
 describe("Webpack loader", () => {
+  it("包入口可通过 require 加载", () => {
+    const pkg = require("@byteveil/plugin") as {
+      byteveilPlugin?: unknown;
+      ByteveilWebpackPlugin?: unknown;
+    };
+    expect(typeof pkg.byteveilPlugin).toBe("function");
+    expect(typeof pkg.ByteveilWebpackPlugin).toBe("function");
+  });
+
   it("声明自身结果可缓存", async () => {
     const result = await runLoader(PLAIN);
     expect(result.cacheable).toEqual([true]);

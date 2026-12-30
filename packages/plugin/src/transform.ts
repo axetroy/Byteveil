@@ -304,7 +304,10 @@ function cachedTransform(
 const RUNTIME_IN_NODE_MODULES =
   /\/node_modules\/(?:byteveil|@byteveil\/[^/]+)\//;
 
-/** 运行时自身模块：按文件内的标记判断，不看安装路径。 */
+/**
+ * 安装在 `node_modules` 下的 byteveil 自身包：按安装路径快速跳过。
+ * workspace 软链等非 `node_modules` 路径由文件内的 {@link RUNTIME_MARKER} 判断。
+ */
 function isRuntimeModule(id: string): boolean {
   return RUNTIME_IN_NODE_MODULES.test(id.replace(/\\/g, "/"));
 }

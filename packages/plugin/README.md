@@ -90,10 +90,10 @@ export default {
 
 ## Framework files (TS / JSX / Vue)
 
-Variant extensions (`.ts`, `.tsx`, `.jsx`, `.vue`) are **not** default candidates — configure `include` to select them. Because transpilers may strip `/* @virtualize */` comments, use the default `includeMode: "whole-file"` for TS/JSX/TSX, and `includeMode: "annotated"` for Vue `<script setup>` without `lang.ts`. Vue SFCs require `@vitejs/plugin-vue` to run before the Byteveil plugin. See the [plugin guide](../../docs/guide/plugin.md#框架变体文件typescript--jsx--vue) for details.
+Variant extensions (`.ts`, `.tsx`, `.jsx`, `.vue`) are **not** default candidates — configure `include` to select them. Because transpilers may strip `/* @virtualize */` comments, use the default `includeMode: "whole-file"` for TS/JSX/TSX, and `includeMode: "annotated"` for Vue `<script setup>` without `lang.ts`. Vue SFCs require `@vitejs/plugin-vue` to run before the Byteveil plugin. See the [plugin guide](../../docs/en/guide/plugin.md) for details.
 
 ## More
 
 - [Root README](../../README.md): quick start and CLI usage
 - [@byteveil/core](../core/): compiler core and public API
-- [Plugin guide](../../docs/guide/plugin.md): plugin options and integration details
+- [Plugin guide](../../docs/en/guide/plugin.md): plugin options and integration details
