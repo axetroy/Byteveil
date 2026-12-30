@@ -281,7 +281,12 @@ function cachedTransform(
 ): TransformResult | null {
   const key = cacheKey(code, options, path);
   const cached = transformCache.get(key);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    // 命中后重新插入，维持最近使用顺序，避免热模块被新条目挤出缓存。
+    transformCache.delete(key);
+    transformCache.set(key, cached);
+    return cached;
+  }
 
   const { result, shouldCache } = compute();
 
@@ -339,10 +344,23 @@ function isHardExcluded(id: string): boolean {
   return isRuntimeModule(filePathOf(id));
 }
 
+/**
+ * 用正则列表匹配路径。
+ *
+ * `test()` 会推进带 `g` / `y` 标志的正则的 `lastIndex`，同一正则重复使用时会
+ * 交替命中与漏判；匹配前统一归零，保证用户传入任意标志都得到稳定结果。
+ */
+function matchesAny(regexps: readonly RegExp[], value: string): boolean {
+  return regexps.some((re) => {
+    if (re.global || re.sticky) re.lastIndex = 0;
+    return re.test(value);
+  });
+}
+
 /** 路径是否命中用户配置的 `exclude`。 */
 function isExcluded(path: string, options: ByteveilPluginOptions): boolean {
   const exclude = options.exclude ?? DEFAULT_EXCLUDE;
-  return exclude.some((re) => re.test(path));
+  return matchesAny(exclude, path);
 }
 
 /** 文件路径是否被显式配置的 `include` 选中（不依赖文件级指令）。 */
@@ -352,9 +370,7 @@ function isExplicitlySelected(
 ): boolean {
   if (!options.include) return false;
 
-  return (
-    !isExcluded(path, options) && options.include.some((re) => re.test(path))
-  );
+  return !isExcluded(path, options) && matchesAny(options.include, path);
 }
 
 /** 默认候选文件：未配置 include 时，文件级指令只在这些路径上生效。 */

@@ -554,6 +554,29 @@ describe("byteveil 插件：诊断与错误上下文", () => {
   });
 });
 
+describe("byteveil 插件：正则标志", () => {
+  it("带 g 标志的 include / exclude 重复匹配结果稳定", () => {
+    // 每次换源码避开内容缓存，同一路径重复匹配，验证 lastIndex 不会造成交替命中。
+    const plugin = byteveilPlugin({ include: [/\.vue$/g] });
+    for (let i = 0; i < 3; i++) {
+      const result = plugin.transform(
+        `export function f${i}(a) { return a + 1; }`,
+        "/src/global-flag.vue",
+      );
+      expect(result?.code).toContain("function __bv_module");
+    }
+
+    const excluding = byteveilPlugin({ exclude: [/vendor/g] });
+    for (let i = 0; i < 3; i++) {
+      const result = excluding.transform(
+        `/* @virtualize-file */\nexport const v${i} = 1;`,
+        `/src/vendor-${i}.js`,
+      );
+      expect(result).toBeNull();
+    }
+  });
+});
+
 describe("byteveil 插件：配置类型", () => {
   it("由插件接管的字段不属于插件配置", () => {
     // 运行时 import 与内联源码由插件处理，编程式字段也不适用于构建插件；
