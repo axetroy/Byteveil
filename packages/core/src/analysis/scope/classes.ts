@@ -51,13 +51,24 @@ function isPrivateLikeKey(node: Node | undefined): boolean {
  */
 function classCanSkipBrand(node: Node): boolean {
   let canSkip = true;
-  walk(node, (n) => {
+  walk(node, (n, parent) => {
     if (!canSkip) return;
     if (n.type === "PrivateIdentifier") {
       canSkip = false;
       return;
     }
     if (n.type === "Super") {
+      // 静态方法的 `super.x` / `super()` 之外，只有构造器调用 `super(...)`
+      // 直接以 Super 作为 callee：它只需要父类品牌（父类自己的类定义处理），
+      // 派生类品牌仅在派生类私有名 / 动态键存在时被读取。静态成员的 super
+      // 基对象依赖帧品牌在调用时动态刷新，因此保留品牌。
+      if (
+        parent !== null &&
+        parent.type === "CallExpression" &&
+        asNode(field(parent, "callee")) === n
+      ) {
+        return;
+      }
       canSkip = false;
       return;
     }

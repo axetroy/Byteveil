@@ -236,6 +236,8 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.SET_PROPERTY_LOCAL,
   OP.SET_PROPERTY_CONST_LOCAL,
   OP.SET_PROPERTY_CONST2_LOCAL,
+  OP.OPTIONAL_GET_PROPERTY_CONST,
+  OP.NULLISH_SELECT_LOCAL,
   OP.MAKE_OBJECT_KEYS,
   OP.PROP_ACCUM_ADD_LOCAL,
   OP.PROP_ACCUM_SUB_LOCAL,
@@ -832,6 +834,25 @@ export class BytecodeBuilder {
     this.emit(OP.GET_PROPERTY_LOCAL_CONST);
     this.emitOperand(slot);
     this.emitOperand(keyIndex);
+    return this;
+  }
+  /** 可选中属性读取：`target = source == null ? undefined : source[key]`。 */
+  optionalGetPropLocalConst(
+    target: number,
+    source: number,
+    keyIndex: number,
+  ): this {
+    this.emit(OP.OPTIONAL_GET_PROPERTY_CONST);
+    this.emitOperand(target);
+    this.emitOperand(source);
+    this.emitOperand(keyIndex);
+    return this;
+  }
+  /** 空值合并常量选择：`slot = slot == null ? constants[k] : slot`。 */
+  nullishSelectLocal(slot: number, constIndex: number): this {
+    this.emit(OP.NULLISH_SELECT_LOCAL);
+    this.emitOperand(slot);
+    this.emitOperand(constIndex);
     return this;
   }
   /** 动态键属性读取：`obj[key]`，无栈效应变化（压入属性值）。 */

@@ -474,5 +474,7 @@ exports[`逻辑指令集格式契约 > 编号 → 名称 / 操作数形状 / 归
 470 CALL_METHOD_CONST const
 471 SET_PROPERTY_CONST_LOCAL slot,slot,const
 472 MAKE_OBJECT_KEYS const
-473 SET_PROPERTY_CONST2_LOCAL slot,const,const"
+473 SET_PROPERTY_CONST2_LOCAL slot,const,const
+474 OPTIONAL_GET_PROPERTY_CONST slot,slot,const
+475 NULLISH_SELECT_LOCAL slot,const"
 `;

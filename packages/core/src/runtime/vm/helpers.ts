@@ -238,18 +238,11 @@ Object.defineProperty(argumentsCalleePlaceholder, "caller", {
  */
 export function forInKeys(value: Value): string[] {
   if (value === null || value === undefined) return [];
+  // 原生 for-in 的枚举顺序、原型链遮蔽（含自身不可枚举属性遮蔽原型同名
+  // 可枚举属性）与 Proxy 陷阱调用都与规范一致，且不需要逐键分配描述符对象
+  // 与去重 Set。这里只在进入循环前收集快照，循环体内不再有用户代码。
   const keys: string[] = [];
-  const seen = new Set<string>();
-  let current: object | null = Object(value);
-  while (current !== null) {
-    for (const key of Object.getOwnPropertyNames(current)) {
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const desc = Object.getOwnPropertyDescriptor(current, key);
-      if (desc && desc.enumerable === true) keys.push(key);
-    }
-    current = Object.getPrototypeOf(current);
-  }
+  for (const key in value as object) keys.push(key);
   return keys;
 }
 
@@ -1069,8 +1062,8 @@ export function addBrand(target: Value, brand: Value): void {
   // 上，不可扩展对象不能新增，必须在登记品牌之前拒绝。
   if (
     (typeof brand === "object" || typeof brand === "function") &&
-    brandHasPrivateElements(brand as object) &&
-    !Object.isExtensible(obj)
+    !Object.isExtensible(obj) &&
+    brandHasPrivateElements(brand as object)
   ) {
     throw new TypeError(
       "Byteveil VM: cannot add private method or accessor to a non-extensible object",

@@ -18,6 +18,7 @@ export const LOOP_PLAN_ACCUM_LOCAL_MUL_CONST = 4;
 export const LOOP_PLAN_ACCUM_INDEX = 5;
 export const LOOP_PLAN_ARRAY_FOR_OF = 6;
 export const LOOP_PLAN_PROGRAM = 7;
+export const LOOP_PLAN_ITERATOR_FOR_OF = 8;
 
 /** 算术运算符编号：`+ - * / %`。 */
 export const LOOP_OP_ADD = 0;
@@ -63,6 +64,12 @@ export const MINI_OP_ACCUM_NESTED = 16;
 export const MINI_OP_ACCUM_NESTED3 = 17;
 /** 带常量右叶的嵌套累加：`[18, dst, a, innerOp, const, outerOp]`。 */
 export const MINI_OP_ACCUM_NESTED_CONST = 18;
+/** 栈上动态键属性读取：`[19]`，弹出 `[base, key]` 压入 `base[key]`。 */
+export const MINI_OP_GET_PROPERTY = 19;
+/** 可选中属性读取：`[20, slot, keyConst]`。 */
+export const MINI_OP_OPTIONAL_GET = 20;
+/** 空值合并常量选择：`[21, slot, valueConst]`。 */
+export const MINI_OP_NULLISH_SELECT = 21;
 
 /** mini 二元 / 累加运算符编号（与原生 JS 运算符一一对应）。 */
 export const MINI_BIN_ADD = 0;
@@ -442,6 +449,18 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
         d[at] = item[3] as number;
         c[at] = addConst(item[4]);
         e[at] = item[5] as number;
+        break;
+      case MINI_OP_GET_PROPERTY:
+        depth -= 1;
+        break;
+      case MINI_OP_OPTIONAL_GET:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = addConst(item[3]);
+        break;
+      case MINI_OP_NULLISH_SELECT:
+        a[at] = item[1] as number;
+        b[at] = addConst(item[2]);
         break;
       default:
         throw new Error("loop plan: unknown mini op");

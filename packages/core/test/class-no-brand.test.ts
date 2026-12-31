@@ -77,6 +77,20 @@ describe("无品牌类判定与字节码", () => {
     expect(ops.has("SET_HANDLE_BRAND")).toBe(true);
   });
 
+  it("仅 super() 构造调用的派生类可跳过品牌且语义一致", () => {
+    const body = `
+      class A { constructor(x) { this.x = x; } area() { return this.x * this.x; } }
+      class B extends A { constructor(x) { super(x); this.y = x + 1; } m() { return this.x + this.y; } }
+      const b = new B(3);
+      return [b.x, b.y, b.m(), Object.getPrototypeOf(B) === A];
+    `;
+    const ops = collectOpcodes(body);
+    expect(ops.has("MAKE_DERIVED_CLASS_NO_BRAND")).toBe(true);
+    expect(ops.has("MAKE_DERIVED_CLASS")).toBe(false);
+    expect(ops.has("SET_HANDLE_BRAND")).toBe(false);
+    expectVMMatchesNative(`function f(){ ${body} }`, "f", []);
+  });
+
   it("动态计算属性访问 / 计算成员名 / __bvP 键保留品牌", () => {
     for (const body of [
       `class C { m(o, k) { return o[k]; } } return new C().m({ a: 1 }, "a");`,

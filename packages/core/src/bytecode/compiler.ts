@@ -40,6 +40,7 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_PROGRAM,
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_LOCAL,
@@ -55,6 +56,9 @@ import {
   MINI_OP_INC,
   MINI_OP_LOAD,
   MINI_OP_LOAD2,
+  MINI_OP_GET_PROPERTY,
+  MINI_OP_OPTIONAL_GET,
+  MINI_OP_NULLISH_SELECT,
   MINI_OP_PUSH,
   MINI_OP_RESOLVE_SPREAD,
   MINI_OP_STORE,
@@ -859,7 +863,11 @@ function prescanNeedsWideOperands(
           case "get-property-local-const-store":
           case "accum-index-loop-step":
           case "set-property-local-const":
+          case "optional-get-property-const":
             add(instruction.key);
+            break;
+          case "nullish-select-local":
+            add(instruction.value);
             break;
           case "set-property-const-local":
             add(instruction.key);
@@ -1068,6 +1076,15 @@ function encodeLoopPlanPayload(
         g: slot(instruction.binding),
         t: slot(instruction.target),
       });
+    case "iterator-for-of":
+      return JSON.stringify({
+        k: LOOP_PLAN_ITERATOR_FOR_OF,
+        p: 0,
+        a: slot(instruction.iterator),
+        f: slot(instruction.next),
+        g: slot(instruction.binding),
+        t: slot(instruction.target),
+      });
     case "program": {
       const binCode = (op: string): number => {
         const code = miniBinaryCode(op);
@@ -1204,6 +1221,21 @@ function encodeLoopPlanPayload(
               binCode(ins.p1),
               binCode(ins.p2),
               binCode(ins.outer),
+            ];
+          case "get-property":
+            return [MINI_OP_GET_PROPERTY];
+          case "optional-get":
+            return [
+              MINI_OP_OPTIONAL_GET,
+              slot(ins.target),
+              slot(ins.source),
+              encodeLoopPlanConstant(ins.key),
+            ];
+          case "nullish-select":
+            return [
+              MINI_OP_NULLISH_SELECT,
+              slot(ins.slot),
+              encodeLoopPlanConstant(ins.value),
             ];
         }
       });
@@ -1879,6 +1911,19 @@ function emitInstruction(
       builder.getPropLocalConst(
         requireSlot(slotOf, instruction.binding),
         builder.addConstant(instruction.key),
+      );
+      return;
+    case "optional-get-property-const":
+      builder.optionalGetPropLocalConst(
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.source),
+        builder.addConstant(instruction.key),
+      );
+      return;
+    case "nullish-select-local":
+      builder.nullishSelectLocal(
+        requireSlot(slotOf, instruction.binding),
+        builder.addConstant(instruction.value),
       );
       return;
     case "get-property-local-dynamic":

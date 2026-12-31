@@ -55,7 +55,7 @@ function hasUnchecked(ir: FunctionIR): boolean {
 
 describe("ITERATOR_NEXT_BRANCH 两槽 TDZ 检查消除", () => {
   it("for-of 的编译器临时槽发射免 TDZ 的快/慢专用指令", () => {
-    const source = `function f(arr) { let s = 0; for (const x of arr) s += x; return s; }`;
+    const source = `function f(arr) { let s = 0; for (const x of arr) s += x * 2; return s; }`;
     const { ir, module } = compile(source, {
       functionName: "f",
       sourceType: "script",

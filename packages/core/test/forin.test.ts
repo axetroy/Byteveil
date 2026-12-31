@@ -272,4 +272,70 @@ describe("for...in / for...of", () => {
     }`;
     expectVMMatchesNative(src, "f");
   });
+
+  it("for-in 自身不可枚举属性遮蔽原型同名可枚举属性", () => {
+    const src = `function f(proto, own) {
+      const o = Object.create(proto);
+      Object.defineProperty(o, "x", { value: own, enumerable: false, configurable: true });
+      const keys = [];
+      for (const k in o) keys.push(k);
+      return keys.join(",");
+    }`;
+    expectVMMatchesNative(src, "f", [{ x: 1, p: 2 }, 9]);
+    expectVMMatchesNative(src, "f", [{ p: 2 }, 9]);
+  });
+
+  it("for-in 枚举顺序 / 原型链去重 / Proxy 陷阱与原始值一致", () => {
+    expectVMMatchesNative(
+      `function f() {
+        const proto = { b: 1, x: 2 };
+        const o = Object.create(proto);
+        o.a = 1;
+        o.b = 3;
+        const keys = [];
+        for (const k in o) keys.push(k);
+        return keys.join(",");
+      }`,
+      "f",
+      [],
+    );
+    expectVMMatchesNative(
+      `function f() {
+        let ownKeys = 0;
+        let descs = 0;
+        const p = new Proxy({ a: 1, b: 2 }, {
+          ownKeys(t) { ownKeys++; return ["b", "a", "c"]; },
+          getOwnPropertyDescriptor(t, k) {
+            descs++;
+            return Object.prototype.hasOwnProperty.call(t, k)
+              ? { value: t[k], enumerable: true, configurable: true }
+              : undefined;
+          },
+        });
+        const keys = [];
+        for (const k in p) keys.push(k);
+        return [keys.join(","), ownKeys, descs];
+      }`,
+      "f",
+      [],
+    );
+    expectVMMatchesNative(
+      `function f(v) {
+        const keys = [];
+        for (const k in v) keys.push(k);
+        return keys.join(",");
+      }`,
+      "f",
+      ["abc"],
+    );
+    expectVMMatchesNative(
+      `function f(v) {
+        const keys = [];
+        for (const k in v) keys.push(k);
+        return keys.join(",");
+      }`,
+      "f",
+      [42],
+    );
+  });
 });

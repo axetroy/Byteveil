@@ -101,6 +101,10 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.first;
     case "accum-const-local":
       return instruction.binding;
+    case "optional-get-property-const":
+      return instruction.target;
+    case "nullish-select-local":
+      return instruction.binding;
     case "accum-local-index-local":
     case "accum-index-loop-step":
     case "accum-local-loop-step":
@@ -618,6 +622,12 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.first)) reads.add(instruction.first);
           break;
         case "accum-const-local":
+          if (isTemp(instruction.binding)) reads.add(instruction.binding);
+          break;
+        case "optional-get-property-const":
+          if (isTemp(instruction.source)) reads.add(instruction.source);
+          break;
+        case "nullish-select-local":
           if (isTemp(instruction.binding)) reads.add(instruction.binding);
           break;
         case "get-property-local-dynamic":

@@ -234,7 +234,9 @@ describe("槽位-常量比较 + 条件跳转融合", () => {
       sourceType: "script",
     });
     const dis = disassemble(module);
-    expect(dis).toContain("PLAIN_CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT");
+    // 判空菱形已融合为可选中属性读取 / 空值合并超级指令，并随循环编成程序计划。
+    expect(dis).toContain("LOOP_PLAN");
+    expect(dis).not.toContain("PLAIN_CMP_LOOSE_EQUAL_LOCAL_CONST_SHORT");
     expect(dis).not.toContain("PLAIN_COPY_LOCAL");
     expectVMMatchesNative(source, "f", [[null, undefined, { a: 1 }, { a: 2 }]]);
     // `?.` 短路值就是原值：null / undefined 走默认值，falsy 的 0 / "" 保留。

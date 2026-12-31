@@ -60,6 +60,7 @@ export {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_PROGRAM,
 } from "./bytecode/loop-plan.js";
 export { relocateFunctionGroups } from "./ir/relocate.js";

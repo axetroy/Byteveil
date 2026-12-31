@@ -30,6 +30,7 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_PROGRAM,
   MINI_BIN_ADD,
   MINI_BIN_BIT_AND,
@@ -61,9 +62,12 @@ import {
   MINI_OP_BINARY_CONST,
   MINI_OP_BINARY_CONST_LOCAL,
   MINI_OP_BINARY_LOCAL,
+  MINI_OP_GET_PROPERTY,
   MINI_OP_INC,
   MINI_OP_LOAD,
   MINI_OP_LOAD2,
+  MINI_OP_NULLISH_SELECT,
+  MINI_OP_OPTIONAL_GET,
   MINI_OP_PUSH,
   MINI_OP_RESOLVE_SPREAD,
   MINI_OP_STORE,
@@ -92,6 +96,36 @@ export type LoopPlanRunner = (
   env: EnvironmentRecord | readonly Value[],
   isCellEnv: boolean,
 ) => void;
+
+/** 迭代器协议零实参调用共享的空实参表。 */
+const EMPTY_ARGS: Value[] = [];
+
+/**
+ * 循环体抛错时的 IteratorClose(throw 完成)：调用 `return()` 并吞掉关闭过程
+ * 的任何错误（与 ITERATOR_CLOSE_THROW 的 throw 完成分支一致）。
+ */
+function closeIteratorForThrow(iterator: Value): void {
+  try {
+    const method = Reflect.get(Object(iterator), "return");
+    if (method === undefined || method === null) return;
+    if (typeof method !== "function") {
+      throw new TypeError(
+        "Byteveil VM: iterator return method is not callable",
+      );
+    }
+    const result = Reflect.apply(method, iterator, EMPTY_ARGS);
+    if (
+      result === null ||
+      (typeof result !== "object" && typeof result !== "function")
+    ) {
+      throw new TypeError(
+        "Byteveil VM: iterator return method did not return an object",
+      );
+    }
+  } catch {
+    // throw 完成优先，吞掉关闭错误。
+  }
+}
 
 /** 按编号执行原生算术运算，保留 JS 类型转换 / BigInt / valueOf 语义。 */
 function applyArith(op: number, left: Value, right: Value): Value {
@@ -160,6 +194,18 @@ function readProp(
   return !isPrivate && base != null
     ? (base as Record<PropertyKey, Value>)[key]
     : readIndexValue(frame, base, key, isPrivate);
+}
+
+/** 动态键属性读取：与 GET_PROPERTY 的 null 检查 / 私有键校验 / 原始值接收者一致。 */
+function readMiniProperty(frame: VMFrame, base: Value, key: Value): Value {
+  if (
+    base === null ||
+    base === undefined ||
+    (typeof key === "string" && isPrivateKeyString(key))
+  ) {
+    return readIndexValue(frame, base, key);
+  }
+  return (base as Record<PropertyKey, Value>)[key as PropertyKey];
 }
 
 /** 程序计划的二元 / 累加运算：直接使用原生 JS 运算符。 */
@@ -260,7 +306,11 @@ function execProgramExtraFlat(
   E: Int32Array,
   pcConst: Value[],
   slots: Value[],
-): void {
+  st: Value[],
+  sp: number,
+  frame: VMFrame,
+  pcKeyPrivate: Uint8Array,
+): number {
   switch (op) {
     case MINI_OP_ASSIGN:
       slots[A[pc]!] = slots[B[pc]!]!;
@@ -276,9 +326,34 @@ function execProgramExtraFlat(
       slots[A[pc]!] = applyMiniBinary(D[pc]!, l, pcConst[pc]!);
       break;
     }
+    case MINI_OP_GET_PROPERTY: {
+      const key = st[--sp]!;
+      const base = st[--sp]!;
+      st[sp++] = readMiniProperty(frame, base, key);
+      break;
+    }
+    case MINI_OP_OPTIONAL_GET: {
+      const cur = slots[B[pc]!]!;
+      slots[A[pc]!] =
+        cur == null
+          ? undefined
+          : readProp(
+              frame,
+              cur,
+              pcConst[pc] as PropertyKey,
+              pcKeyPrivate[pc] === 1,
+            );
+      break;
+    }
+    case MINI_OP_NULLISH_SELECT: {
+      const a = A[pc]!;
+      if (slots[a] == null) slots[a] = pcConst[pc]!;
+      break;
+    }
     default:
       throw new Error("loop plan: unknown mini op");
   }
+  return sp;
 }
 
 /** 程序计划新增的寄存器式 mini 指令（Cell 帧）。 */
@@ -293,7 +368,10 @@ function execProgramExtraCell(
   E: Int32Array,
   pcConst: Value[],
   cells: EnvironmentRecord,
-): void {
+  st: Value[],
+  sp: number,
+  pcKeyPrivate: Uint8Array,
+): number {
   switch (op) {
     case MINI_OP_ASSIGN: {
       const cs = cells[B[pc]!]!;
@@ -319,9 +397,38 @@ function execProgramExtraCell(
       storeCellValue(frame, cells[A[pc]!]!, next);
       break;
     }
+    case MINI_OP_GET_PROPERTY: {
+      const key = st[--sp]!;
+      const base = st[--sp]!;
+      st[sp++] = readMiniProperty(frame, base, key);
+      break;
+    }
+    case MINI_OP_OPTIONAL_GET: {
+      const sourceCell = cells[B[pc]!]!;
+      if (!sourceCell.initialized) throwTdzError();
+      const cur = sourceCell.value;
+      const next =
+        cur == null
+          ? undefined
+          : readProp(
+              frame,
+              cur,
+              pcConst[pc] as PropertyKey,
+              pcKeyPrivate[pc] === 1,
+            );
+      storeCellValue(frame, cells[A[pc]!]!, next);
+      break;
+    }
+    case MINI_OP_NULLISH_SELECT: {
+      const c = cells[A[pc]!]!;
+      if (!c.initialized) throwTdzError();
+      if (c.value == null) storeCellValue(frame, c, pcConst[pc]!);
+      break;
+    }
     default:
       throw new Error("loop plan: unknown mini op");
   }
+  return sp;
 }
 
 /** 构造某个计划对应的专用执行器。 */
@@ -363,6 +470,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
       boundKind === 2 && isPrivateKeyString(boundKey as Value);
     // 预取每条指令用到的常量，热循环里少一层数组索引。
     const pcConst: Value[] = new Array<Value>(opCount);
+    const pcKeyPrivate = new Uint8Array(opCount);
     for (let pc = 0; pc < opCount; pc++) {
       switch (ops[pc]!) {
         case MINI_OP_PUSH:
@@ -374,6 +482,18 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         case MINI_OP_BINARY_CONST_LOCAL:
         case MINI_OP_ACCUM_NESTED_CONST:
           pcConst[pc] = consts[C[pc]!]!;
+          break;
+        case MINI_OP_OPTIONAL_GET: {
+          const keyValue = consts[C[pc]!]!;
+          pcConst[pc] = keyValue;
+          pcKeyPrivate[pc] =
+            typeof keyValue === "string" && isPrivateKeyString(keyValue)
+              ? 1
+              : 0;
+          break;
+        }
+        case MINI_OP_NULLISH_SELECT:
+          pcConst[pc] = consts[B[pc]!]!;
           break;
         case MINI_OP_ACCUM_CONST:
         case MINI_OP_ACCUM_MUL_CONST:
@@ -631,7 +751,21 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               break;
             }
             default:
-              execProgramExtraFlat(ops[pc]!, pc, A, B, C, D, E, pcConst, slots);
+              sp = execProgramExtraFlat(
+                ops[pc]!,
+                pc,
+                A,
+                B,
+                C,
+                D,
+                E,
+                pcConst,
+                slots,
+                st,
+                sp,
+                frame,
+                pcKeyPrivate,
+              );
               break;
           }
         }
@@ -882,7 +1016,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               break;
             }
             default:
-              execProgramExtraCell(
+              sp = execProgramExtraCell(
                 ops[pc]!,
                 pc,
                 frame,
@@ -893,6 +1027,9 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                 E,
                 pcConst,
                 cells,
+                st,
+                sp,
+                pcKeyPrivate,
               );
               break;
           }
@@ -922,6 +1059,88 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     return (frame, env, isCellEnv) => {
       if (isCellEnv) runCell(frame, env, isCellEnv);
       else runFlat(frame, env, isCellEnv);
+    };
+  }
+
+  if (kind === LOOP_PLAN_ITERATOR_FOR_OF) {
+    return (frame, env, isCellEnv) => {
+      if (!isCellEnv) {
+        const slots = env as unknown as Value[];
+        const iterator = slots[baseSlot]!;
+        const next = slots[firstSlot]!;
+        for (;;) {
+          const result = Reflect.apply(
+            next as (...args: unknown[]) => unknown,
+            iterator,
+            EMPTY_ARGS,
+          );
+          if (
+            result === null ||
+            (typeof result !== "object" && typeof result !== "function")
+          ) {
+            throw new TypeError("Iterator result is not an object");
+          }
+          const record = result as Record<string, Value>;
+          if (record.done) {
+            stPush(frame, undefined);
+            return;
+          }
+          const value = record.value;
+          slots[bindingSlot] = value;
+          try {
+            slots[targetSlot] = (slots[targetSlot] as any) + (value as any);
+          } catch (err) {
+            closeIteratorForThrow(iterator);
+            throw err;
+          }
+        }
+      }
+      const cells = env as EnvironmentRecord;
+      for (;;) {
+        const iterator = cells[baseSlot]!.value;
+        const next = cells[firstSlot]!.value;
+        const result = Reflect.apply(
+          next as (...args: unknown[]) => unknown,
+          iterator,
+          EMPTY_ARGS,
+        );
+        if (
+          result === null ||
+          (typeof result !== "object" && typeof result !== "function")
+        ) {
+          throw new TypeError("Iterator result is not an object");
+        }
+        const record = result as Record<string, Value>;
+        if (record.done) {
+          stPush(frame, undefined);
+          return;
+        }
+        const value = record.value;
+        try {
+          const bindingCell = cells[bindingSlot]!;
+          bindingCell.value = value;
+          bindingCell.initialized = true;
+          const targetCell = cells[targetSlot]!;
+          if (!targetCell.initialized || !bindingCell.initialized) {
+            throwTdzError();
+          }
+          const nextValue =
+            (targetCell.value as any) + (bindingCell.value as any);
+          if (targetCell.constant === true) throwConstAssignError();
+          if (targetCell.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+          } else {
+            if (targetCell.tdz === true && !targetCell.initialized) {
+              throwTdzError();
+            }
+            targetCell.value = nextValue;
+            targetCell.initialized = true;
+          }
+        } catch (err) {
+          closeIteratorForThrow(iterator);
+          throw err;
+        }
+      }
     };
   }
 

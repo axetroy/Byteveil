@@ -166,6 +166,14 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "load-local-optional":
     case "get-property-local-const":
       return { defs: [], uses: [instruction.binding] };
+    case "optional-get-property-const":
+      return { defs: [instruction.target], uses: [instruction.source] };
+    case "nullish-select-local":
+      // 先读原槽再按条件写回同槽：既是定义也是使用。
+      return {
+        defs: [instruction.binding],
+        uses: [instruction.binding],
+      };
     case "cache-bigint-call":
       // 读参数槽与缓存旧值（判断是否已缓存），可能写入缓存槽。
       return {
@@ -433,6 +441,7 @@ function rewriteInstruction(
     case "get-property-const-local":
     case "inc-local":
     case "accum-const-local":
+    case "nullish-select-local":
     case "declare-global-lex":
     case "mark-const":
     case "refresh-binding":
@@ -453,6 +462,12 @@ function rewriteInstruction(
         ...instruction,
         target: remap(instruction.target),
         source: remap(instruction.source),
+      };
+    case "optional-get-property-const":
+      return {
+        ...instruction,
+        source: remap(instruction.source),
+        target: remap(instruction.target),
       };
     case "get-property-local-dynamic":
       return {

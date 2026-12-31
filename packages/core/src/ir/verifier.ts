@@ -176,6 +176,9 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0;
     case "get-property-local-const":
       return 1; // 从槽位读接收者，压入属性值
+    case "optional-get-property-const":
+    case "nullish-select-local":
+      return 0; // 读槽并按条件写回同槽，不经过操作数栈
     case "get-property-local-dynamic":
       return 1; // 从两槽读接收者与键，压入属性值
     case "copy-local":
@@ -271,7 +274,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1; // 落空路径压入 undefined 占位；回边路径不经过操作数栈
     case "loop-plan":
       // 数组 for-of 计划在落空路径压入 undefined 占位，其余计划不碰栈。
-      return instruction.kind === "array-for-of" ? 1 : 0;
+      return instruction.kind === "array-for-of" ||
+        instruction.kind === "iterator-for-of"
+        ? 1
+        : 0;
     case "for-in-step":
       return 0; // 只写局部槽位并分支，不经过操作数栈
     case "iterator-step-value":
@@ -367,6 +373,13 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       }
       if (instruction.op === "get-property-local-const") {
         assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "nullish-select-local") {
+        assertBinding(instruction.binding, `块 ${block.id}`);
+      }
+      if (instruction.op === "optional-get-property-const") {
+        assertBinding(instruction.source, `块 ${block.id}`);
+        assertBinding(instruction.target, `块 ${block.id}`);
       }
       if (instruction.op === "accum-local-index-local") {
         assertBinding(instruction.target, `块 ${block.id}`);
@@ -760,6 +773,18 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               issues.push({ block: b.id, binding: ins.binding });
             }
             break;
+          case "optional-get-property-const":
+            if (!current.has(ins.source)) {
+              issues.push({ block: b.id, binding: ins.source });
+            }
+            current.add(ins.target);
+            break;
+          case "nullish-select-local":
+            if (!current.has(ins.binding)) {
+              issues.push({ block: b.id, binding: ins.binding });
+            }
+            current.add(ins.binding);
+            break;
           case "cache-bigint-call":
             // 读取参数槽，并读取目标槽旧值判断是否已有缓存；两者都需已定义。
             for (const binding of [ins.binding, ins.target]) {
@@ -1035,6 +1060,16 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
                     requireDefined(op.slot);
                     defined.add(op.slot);
                     break;
+                  case "optional-get":
+                    requireDefined(op.source);
+                    defined.add(op.target);
+                    break;
+                  case "nullish-select":
+                    requireDefined(op.slot);
+                    defined.add(op.slot);
+                    break;
+                  case "get-property":
+                    break;
                   case "assign":
                     requireDefined(op.src);
                     defined.add(op.dst);
@@ -1081,6 +1116,13 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
                 issues.push({ block: b.id, binding: ins.target });
               }
               current.add(ins.index);
+              current.add(ins.target);
+            } else if (ins.kind === "iterator-for-of") {
+              for (const binding of [ins.iterator, ins.next, ins.target]) {
+                if (!current.has(binding))
+                  issues.push({ block: b.id, binding });
+              }
+              current.add(ins.binding);
               current.add(ins.target);
             } else {
               for (const binding of loopPlanReads(ins)) {

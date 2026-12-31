@@ -309,6 +309,32 @@ export type IRInstruction =
       readonly key: Constant;
     }
   /**
+   * 可选中属性读取：`target = source == null ? undefined : source[key]`。
+   *
+   * 由 `?.` 的判空菱形（`cmp-local-const == null` + 空值块 + 属性读取块）融合而来：
+   * 基值（source）为 null / undefined 时目标槽直接得 undefined（不读取属性），
+   * 否则按普通属性读取语义取值（getter / Proxy / 私有键品牌校验 / 原始值装箱均
+   * 不变）。source / target 必须是临时槽，读槽 TDZ 检查与属性读取 / 写槽顺序与
+   * 展开一致（两者可以是同一槽，也可以是链式访问的相邻临时槽）。
+   */
+  | {
+      readonly op: "optional-get-property-const";
+      readonly source: BindingId;
+      readonly target: BindingId;
+      readonly key: Constant;
+    }
+  /**
+   * 空值合并常量选择：`binding = binding == null ? value : binding`。
+   *
+   * 由 `??` 常量右操作数的判空菱形（`cmp-local-const == null` + store-const-local）融合
+   * 而来：非空值时保持原值不写槽，空值时写入常量（保留写保护检查顺序）。
+   */
+  | {
+      readonly op: "nullish-select-local";
+      readonly binding: BindingId;
+      readonly value: Constant;
+    }
+  /**
    * 动态键属性读取：`target[key]`，压入属性值。
    *
    * 由 `LOAD_LOCAL obj_slot; LOAD_LOCAL key_slot; GET_PROPERTY` 融合而来（`obj[key]` 的固定形状）。

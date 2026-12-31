@@ -2025,6 +2025,71 @@ OP_HANDLERS[471] = (ctx) => {
   }
 };
 
+// OPTIONAL_GET_PROPERTY_CONST：`target = source == null ? undefined : source[key]`。
+// 操作数 `[target][source][keyConst]`，无栈效应；与 `?.` 展开的判空菱形逐项等价：
+// 读源槽 TDZ 检查 → 空值短路（不读属性）→ 属性读取（私有键品牌校验）→ 写目标槽
+// constant / fnNameBinding / TDZ 检查顺序不变。
+OP_HANDLERS[474] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const targetSlot = reader.readOperand();
+  const sourceSlot = reader.readOperand();
+  const keyIndex = reader.readOperand();
+  const key = module.constants[keyIndex] as PropertyKey;
+  const isPrivate = getPrivateKeyFlags(module)[keyIndex] === 1;
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    const current = slots[sourceSlot]!;
+    slots[targetSlot] =
+      current == null
+        ? undefined
+        : readIndexValue(frame, current, key, isPrivate);
+    return;
+  }
+  const sourceCell = env[sourceSlot]!;
+  if (!sourceCell.initialized) throwTdzError();
+  const current = sourceCell.value;
+  const next =
+    current == null
+      ? undefined
+      : readIndexValue(frame, current, key, isPrivate);
+  const targetCell = env[targetSlot]!;
+  if (targetCell.constant === true) throwConstAssignError();
+  if (targetCell.fnNameBinding === true) {
+    if (frame.strict) throwConstAssignError();
+    return;
+  }
+  if (targetCell.tdz === true && !targetCell.initialized) throwTdzError();
+  targetCell.value = next;
+  targetCell.initialized = true;
+};
+
+// NULLISH_SELECT_LOCAL：`slot = slot == null ? constants[k] : slot`。
+// 操作数 `[slot][valueConst]`；非空值不写槽（保留写保护检查仅发生在空值写入路径）。
+OP_HANDLERS[475] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const slot = reader.readOperand();
+  const constIndex = reader.readOperand();
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    if (slots[slot] == null) slots[slot] = module.constants[constIndex]!;
+    return;
+  }
+  const cell = env[slot]!;
+  if (!cell.initialized) throwTdzError();
+  if (cell.value != null) return;
+  const value = module.constants[constIndex]!;
+  if (cell.constant === true) throwConstAssignError();
+  if (cell.fnNameBinding === true) {
+    if (frame.strict) throwConstAssignError();
+    return;
+  }
+  if (cell.tdz === true && !cell.initialized) throwTdzError();
+  cell.value = value;
+  cell.initialized = true;
+};
+
 // MAKE_OBJECT_KEYS：静态键对象字面量，栈 [v0..vN-1] → [obj]。
 OP_HANDLERS[472] = (ctx) => {
   const { frame, reader, module } = ctx;
@@ -6951,22 +7016,30 @@ function step(vm: ExecState): boolean {
         }
         case 469: {
           // DUP_GET_PROPERTY_CONST：栈 [obj] → [obj, obj[key]]（保留接收者）。
-          const key469 = constants[r.readOperand()] as PropertyKey;
+          const keyIdx469 = r.readOperand();
+          const key469 = constants[keyIdx469] as PropertyKey;
           const sp469 = frame.sp;
           if (sp469 < 1) throwStackUnderflowError();
           const obj469 = frame.stack[sp469 - 1];
-          frame.stack[sp469] = readIndexValue(frame, obj469, key469);
+          frame.stack[sp469] =
+            privateKeyFlags[keyIdx469] === 0 && obj469 != null
+              ? (obj469 as Record<PropertyKey, Value>)[key469]
+              : readIndexValue(frame, obj469, key469);
           frame.sp = sp469 + 1;
           break;
         }
         case 470: {
           // CALL_METHOD_CONST：零实参方法调用，栈 [receiver] → [result]。
-          const key470 = constants[r.readOperand()] as PropertyKey;
+          const keyIdx470 = r.readOperand();
+          const key470 = constants[keyIdx470] as PropertyKey;
           const sp470 = frame.sp;
           if (sp470 < 1) throwStackUnderflowError();
           const receiver470 = frame.stack[sp470 - 1];
           frame.sp = sp470 - 1;
-          const callee470 = readIndexValue(frame, receiver470, key470);
+          const callee470 =
+            privateKeyFlags[keyIdx470] === 0 && receiver470 != null
+              ? (receiver470 as Record<PropertyKey, Value>)[key470]
+              : readIndexValue(frame, receiver470, key470);
           if (isHandle(callee470)) {
             const fnMeta470 = module.functions[callee470.functionId];
             const flags470 = fnMeta470 !== undefined ? fnMeta470.flags : 0;

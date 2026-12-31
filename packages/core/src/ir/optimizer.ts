@@ -36,7 +36,11 @@ import {
   foldConstantUnary,
   isTruthyConstant,
 } from "./fold.js";
-import { blockSuccessors, controlSuccessors } from "./successors.js";
+import {
+  blockSuccessors,
+  controlSuccessors,
+  instructionTargets,
+} from "./successors.js";
 import { slotAccess } from "./slots.js";
 import {
   loopPlanWrites,
@@ -2127,6 +2131,108 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
     });
   }
 
+  // 迭代器 for-of 慢路径：`iterator-next-slow-branch` 非结束分支 → 写循环变量
+  // 临时槽 → `init-binding` + `accum-local(+)` 回边，整段循环编成迭代器累加计划。
+  for (const head of blocks) {
+    if (consumed.has(head.id) || replacements.has(head.id)) continue;
+    if (
+      head.instructions.length !== 1 ||
+      head.terminator.op !== "jump" ||
+      head.handler !== undefined ||
+      head.finallyHandler !== undefined
+    ) {
+      continue;
+    }
+    const step = head.instructions[0]!;
+    if (step.op !== "iterator-next-slow-branch") continue;
+    const entryId = step.target;
+    const entry = byId.get(entryId);
+    if (
+      !entry ||
+      entry.id === head.id ||
+      consumed.has(entryId) ||
+      replacements.has(entryId) ||
+      entry.handler !== undefined ||
+      entry.finallyHandler !== undefined ||
+      entry.instructions.length !== 1 ||
+      entry.instructions[0]!.op !== "store-local" ||
+      entry.terminator.op !== "jump"
+    ) {
+      continue;
+    }
+    const temp = entry.instructions[0]!.binding;
+    const bodyId = entry.terminator.target;
+    const body = byId.get(bodyId);
+    if (
+      !body ||
+      body.id === head.id ||
+      body.id === entryId ||
+      consumed.has(bodyId) ||
+      replacements.has(bodyId) ||
+      body.finallyHandler !== undefined ||
+      body.instructions.length !== 2 ||
+      body.terminator.op !== "jump" ||
+      body.terminator.target !== head.id
+    ) {
+      continue;
+    }
+    const init = body.instructions[0]!;
+    const accum = body.instructions[1]!;
+    if (
+      init.op !== "init-local-binding" ||
+      init.source !== temp ||
+      accum.op !== "accum-local" ||
+      accum.operator !== "+" ||
+      accum.second !== init.target
+    ) {
+      continue;
+    }
+    if (
+      !(preds.get(entryId) ?? []).every((id) => id === head.id) ||
+      !(preds.get(bodyId) ?? []).every((id) => id === entryId)
+    ) {
+      continue;
+    }
+    // 循环体处理器必须是 for-of 生成的 IteratorClose(throw) 清理块：
+    // `load-local iterator; iterator-close-throw; throw`。计划执行器在累加抛错时
+    // 复刻同样的关闭并吞错语义。
+    if (body.handler === undefined) continue;
+    const closeHandler = byId.get(body.handler);
+    if (
+      !closeHandler ||
+      closeHandler.instructions.length !== 2 ||
+      closeHandler.instructions[0]!.op !== "load-local" ||
+      closeHandler.instructions[0]!.binding !== step.iterator ||
+      closeHandler.instructions[1]!.op !== "iterator-close-throw" ||
+      closeHandler.terminator.op !== "throw"
+    ) {
+      continue;
+    }
+    const slotsUsed = new Set<BindingId>([
+      step.iterator,
+      step.next,
+      init.target,
+      accum.first,
+    ]);
+    if (slotsUsed.size !== 4) continue;
+    consumed.add(entryId);
+    consumed.add(bodyId);
+    replacements.set(head.id, {
+      instructions: [
+        {
+          op: "loop-plan",
+          kind: "iterator-for-of",
+          precheck: false,
+          iterator: step.iterator,
+          next: step.next,
+          binding: init.target,
+          target: accum.first,
+        },
+      ],
+      terminator: head.terminator,
+    });
+  }
+
   if (replacements.size === 0) return blocks;
   return blocks.map((block) => {
     const replacement = replacements.get(block.id);
@@ -2180,6 +2286,10 @@ function translateLoopProgram(
         break;
       case "store-local":
         program.push({ op: "store", slot: ins.binding });
+        break;
+      case "copy-local":
+        program.push({ op: "load", slot: ins.source });
+        program.push({ op: "store", slot: ins.target });
         break;
       case "binary":
         if (ins.operator === "in" || ins.operator === "instanceof") {
@@ -2238,6 +2348,31 @@ function translateLoopProgram(
         break;
       case "resolve-array-spread":
         program.push({ op: "resolve-array-spread", count: ins.count });
+        break;
+      case "get-property":
+        program.push({ op: "get-property" });
+        break;
+      case "optional-get-property-const":
+        if (
+          !isProgramConstant(ins.key) ||
+          (typeof ins.key !== "string" && typeof ins.key !== "number")
+        ) {
+          return undefined;
+        }
+        program.push({
+          op: "optional-get",
+          source: ins.source,
+          target: ins.target,
+          key: ins.key,
+        });
+        break;
+      case "nullish-select-local":
+        if (!isProgramConstant(ins.value)) return undefined;
+        program.push({
+          op: "nullish-select",
+          slot: ins.binding,
+          value: ins.value,
+        });
         break;
       default:
         return undefined;
@@ -2397,6 +2532,257 @@ function compactLoopProgram(program: LoopProgramOp[]): LoopProgramOp[] {
     i++;
   }
   return out;
+}
+
+/** 可选中属性读取的键必须是原始属性键（字符串 / 数字）。 */
+function isOptionalChainKey(value: Constant): boolean {
+  return typeof value === "string" || typeof value === "number";
+}
+
+function isOptionalChainOp(instruction: IRInstruction): boolean {
+  return (
+    instruction.op === "optional-get-property-const" ||
+    instruction.op === "nullish-select-local"
+  );
+}
+
+/**
+ * `?.` / `??` 判空菱形融合。
+ *
+ * 两个固定形状（均由 `cmp-local-const == null` 及其后继块组成）：
+ * - `?.`：空值块置 undefined、非空块读取属性 → `optional-get-property-const`
+ *   （`slot = slot == null ? undefined : slot[key]`）；
+ * - `??` 常量回退：空值块写常量、非空直接汇合 → `nullish-select-local`
+ *   （`slot = slot == null ? value : slot`）。
+ *
+ * 目标槽必须是临时槽；重写只改判空块本身，两个分支块保持原样（可能被其它
+ * 判空路径共享，如 `a?.b?.c` 的公共空值块），不可达块随后统一回收。属性读取
+ * 与分支块异常处理器不同则不融合，保证抛错上下文一致。
+ */
+function fuseOptionalChain(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const rewritten = new Map<BlockId, BasicBlock>();
+  const sameHandler = (a: BasicBlock, b: BasicBlock): boolean =>
+    a.handler === b.handler &&
+    a.handlerKind === b.handlerKind &&
+    a.finallyHandler === b.finallyHandler;
+  const blockOf = (id: BlockId): BasicBlock | undefined =>
+    rewritten.get(id) ?? byId.get(id);
+  let changed = false;
+  for (let pass = 0; pass < blocks.length; pass++) {
+    let passChanged = false;
+    for (const original of blocks) {
+      const cur = rewritten.get(original.id) ?? original;
+      const count = cur.instructions.length;
+      if (count === 0) continue;
+      const last = cur.instructions[count - 1]!;
+      if (
+        last.op !== "cmp-local-const" ||
+        last.operator !== "==" ||
+        last.value !== null
+      ) {
+        continue;
+      }
+      if (cur.terminator.op !== "jump") continue;
+      const binding = last.first;
+      if (binding < TEMP_BINDING_BASE) continue;
+      const trueId = cur.terminator.target;
+      const falseId = last.target;
+      if (trueId === cur.id || falseId === cur.id || trueId === falseId) {
+        continue;
+      }
+      const trueBlock = blockOf(trueId);
+      const falseBlock = blockOf(falseId);
+      if (!trueBlock || !falseBlock) continue;
+      if (!sameHandler(cur, trueBlock) || !sameHandler(cur, falseBlock)) {
+        continue;
+      }
+      const prefix = cur.instructions.slice(0, -1);
+      // 形状一：`?.` —— 空值块写 undefined 到目标临时槽，属性块读 `source[key]`
+      // 写回目标临时槽（链式访问时 source 是上一环结果槽、target 是下一环槽）。
+      const trueOps = trueBlock.instructions;
+      if (
+        trueOps.length === 2 &&
+        trueOps[0]!.op === "push-undefined" &&
+        trueOps[1]!.op === "store-local" &&
+        trueOps[1]!.binding >= TEMP_BINDING_BASE &&
+        trueBlock.terminator.op === "jump"
+      ) {
+        const trueTarget = trueOps[1]!.binding;
+        const joinId = trueBlock.terminator.target;
+        if (joinId === cur.id || joinId === trueId || joinId === falseId) {
+          continue;
+        }
+        if (
+          falseBlock.terminator.op !== "jump" ||
+          falseBlock.terminator.target !== joinId
+        ) {
+          continue;
+        }
+        const falseOps = falseBlock.instructions;
+        let key: Constant | undefined;
+        let consumed = 0;
+        let target: BindingId | undefined;
+        const first = falseOps[0];
+        if (
+          first !== undefined &&
+          first.op === "get-property-local-const-store" &&
+          first.target === trueTarget &&
+          first.source === binding &&
+          isOptionalChainKey(first.key)
+        ) {
+          key = first.key;
+          target = trueTarget;
+          consumed = 1;
+        } else if (
+          first !== undefined &&
+          first.op === "get-property-local-const" &&
+          first.binding === binding &&
+          isOptionalChainKey(first.key) &&
+          falseOps[1]?.op === "store-local" &&
+          (falseOps[1] as Extract<IRInstruction, { op: "store-local" }>)
+            .binding >= TEMP_BINDING_BASE
+        ) {
+          key = first.key;
+          target = (
+            falseOps[1] as Extract<IRInstruction, { op: "store-local" }>
+          ).binding;
+          consumed = 2;
+        }
+        if (key === undefined || target === undefined) continue;
+        // 后续只能是链上已融合出的可选读取：首环空值短路写入 target=undefined 后，
+        // 后续 optional-get 若以这些槽为基值也会短路得 undefined、不触发属性访问，
+        // 合入同块后链路语义与逐环跳过一致；最终还必须把 undefined 传播到真实
+        // 汇合槽（trueTarget），保证 join 处读到的结果与展开一致。
+        let trailingOk = true;
+        const chainSlots = new Set<BindingId>([target]);
+        for (let k = consumed; k < falseOps.length; k++) {
+          const ins = falseOps[k]!;
+          if (
+            ins.op !== "optional-get-property-const" ||
+            !chainSlots.has(ins.source) ||
+            ins.target < TEMP_BINDING_BASE
+          ) {
+            trailingOk = false;
+            break;
+          }
+          chainSlots.add(ins.target);
+        }
+        if (!trailingOk || !chainSlots.has(trueTarget)) continue;
+        rewritten.set(cur.id, {
+          ...cur,
+          instructions: [
+            ...prefix,
+            {
+              op: "optional-get-property-const",
+              source: binding,
+              target,
+              key,
+            },
+            ...falseOps.slice(consumed),
+          ],
+          terminator: { op: "jump", target: joinId },
+        });
+        changed = true;
+        passChanged = true;
+        continue;
+      }
+      // 形状二：`??` 常量回退 —— 空值块单条 `store-const-local b value`，非空直接汇合。
+      if (
+        trueBlock.instructions.length !== 1 ||
+        trueBlock.instructions[0]!.op !== "store-const-local" ||
+        trueBlock.instructions[0]!.binding !== binding ||
+        trueBlock.terminator.op !== "jump" ||
+        trueBlock.terminator.target !== falseId
+      ) {
+        continue;
+      }
+      const value = trueBlock.instructions[0]!.value;
+      rewritten.set(cur.id, {
+        ...cur,
+        instructions: [
+          ...prefix,
+          { op: "nullish-select-local", binding, value },
+        ],
+        terminator: { op: "jump", target: falseId },
+      });
+      changed = true;
+      passChanged = true;
+    }
+    if (!passChanged) break;
+  }
+  if (!changed) return blocks;
+  return blocks.map((b) => rewritten.get(b.id) ?? b);
+}
+
+/**
+ * 可选链 / 空值合并融合后的线性块合并：把只被前一块跳入的直线后继并入前一块，
+ * 让整段循环体重新成为单块（可供 `fuseLoopProgram` 编成程序计划）。
+ *
+ * 只在含新融合指令的块上触发；遇到回边块（`inc-cmp-*`）或异常处理器入口即停，
+ * 不改变循环头 / 步进块的既有形状。
+ */
+function mergeOptionalChainBlocks(blocks: BasicBlock[]): BasicBlock[] {
+  let current = blocks;
+  for (let guard = blocks.length + 1; guard > 0; guard--) {
+    const byId = new Map<BlockId, BasicBlock>();
+    for (const b of current) byId.set(b.id, b);
+    const preds = new Map<BlockId, BlockId[]>();
+    for (const b of current) {
+      for (const next of controlSuccessors(b)) {
+        const list = preds.get(next);
+        if (list) list.push(b.id);
+        else preds.set(next, [b.id]);
+      }
+    }
+    const handlerTargets = new Set<BlockId>();
+    for (const b of current) {
+      if (b.handler !== undefined) handlerTargets.add(b.handler);
+      if (b.finallyHandler !== undefined) handlerTargets.add(b.finallyHandler);
+    }
+    const sameHandler = (a: BasicBlock, b: BasicBlock): boolean =>
+      a.handler === b.handler &&
+      a.handlerKind === b.handlerKind &&
+      a.finallyHandler === b.finallyHandler;
+    let merged = false;
+    for (const a of current) {
+      if (a.terminator.op !== "jump") continue;
+      if (!a.instructions.some(isOptionalChainOp)) continue;
+      // 末条指令自带分支（比较跳转 / 循环步）的块不能作为线性前项或后项合并：
+      // 合并会把条件跳转夹进块中间，既破坏控制流也绕过后继分析。
+      if (instructionTargets(a).length > 0) continue;
+      const bId = a.terminator.target;
+      if (bId === a.id) continue;
+      const b = byId.get(bId);
+      if (!b || handlerTargets.has(bId) || !sameHandler(a, b)) continue;
+      if (instructionTargets(b).length > 0) continue;
+      if (
+        b.instructions.some(
+          (ins) =>
+            ins.op === "inc-local" ||
+            ins.op === "inc-cmp-local" ||
+            ins.op === "inc-cmp-local-prop-const",
+        )
+      ) {
+        continue;
+      }
+      const list = preds.get(bId) ?? [];
+      if (!(list.length === 1 && list[0] === a.id)) continue;
+      const mergedBlock: BasicBlock = {
+        ...a,
+        instructions: [...a.instructions, ...b.instructions],
+        terminator: b.terminator,
+      };
+      current = current
+        .filter((x) => x.id !== bId)
+        .map((x) => (x.id === a.id ? mergedBlock : x));
+      merged = true;
+      break;
+    }
+    if (!merged) break;
+  }
+  return current;
 }
 
 /**
@@ -3086,6 +3472,10 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
       return instruction.binding;
     case "get-property-local-const-store":
       return instruction.target;
+    case "optional-get-property-const":
+      return instruction.target;
+    case "nullish-select-local":
+      return instruction.binding;
     case "get-property-local-dynamic":
       return instruction.target;
     case "prop-accum-local":
@@ -3123,6 +3513,8 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
     switch (instruction.kind) {
       case "array-for-of":
         return [instruction.index, instruction.binding, instruction.target];
+      case "iterator-for-of":
+        return [instruction.binding, instruction.target];
       default:
         return [instruction.target, instruction.index];
     }
@@ -4504,6 +4896,11 @@ export function optimizeFunctionIR(
   blocks = fuseCompareBranch(blocks);
   blocks = fuseCompareConstBranch(blocks);
   blocks = fuseComparePropertyBranch(blocks);
+  const optionalFused = fuseOptionalChain(blocks);
+  if (optionalFused !== blocks) {
+    blocks = removeUnreachableBlocks(optionalFused, ir.entry);
+    blocks = mergeOptionalChainBlocks(blocks);
+  }
   blocks = fuseLoopBackEdge(blocks);
   blocks = fuseLoopBackEdgeLocal(blocks);
   blocks = fuseIndexLoopStep(blocks);

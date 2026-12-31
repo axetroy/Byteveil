@@ -22,7 +22,7 @@ function ops(source: string): string[] {
 
 describe("for-of 专用指令", () => {
   it("循环头融合成快/慢两条专用 iterator-next 路径，且不再有逐轮类型判断", () => {
-    const source = `function f(arr) { let s = 0; for (const x of arr) s += x; return s; }`;
+    const source = `function f(arr) { let s = 0; for (const x of arr) s += x * 2; return s; }`;
     const list = ops(source);
     expect(list).toContain("iterator-open");
     expect(list).toContain("iterator-is-fast");

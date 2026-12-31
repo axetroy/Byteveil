@@ -1420,6 +1420,22 @@ export const OP = {
    * 省去两次常量槽写入与分发；常量池布局与 GET_PROPERTY_LOCAL_CONST_CHAIN 相同。
    */
   SET_PROPERTY_CONST2_LOCAL: 473,
+  /**
+   * 可选中属性读取：`[op][slot][keyConst]`，`slot = slot == null ? undefined : slot[key]`。
+   *
+   * 由 `?.` 判空菱形（cmp-local-const == null + 空值块 + 属性块）融合而来：
+   * 省去每步一次条件跳转与两条块内指令分发；基值 nullish 时不读取属性，
+   * 否则属性读取语义（getter / Proxy / 私有键品牌校验 / 原始值装箱）与
+   * GET_PROPERTY_LOCAL_CONST 完全一致。
+   */
+  OPTIONAL_GET_PROPERTY_CONST: 474,
+  /**
+   * 空值合并常量选择：`[op][slot][valueConst]`，`slot = slot == null ? value : slot`。
+   *
+   * 由 `??` 常量右操作数的判空菱形融合而来：非空值不写槽，空值写入常量并保留
+   * constant / fnNameBinding / TDZ 写保护检查顺序。
+   */
+  NULLISH_SELECT_LOCAL: 475,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

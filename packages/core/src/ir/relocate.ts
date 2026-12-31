@@ -86,6 +86,7 @@ export function instructionBindings(
     case "get-property-const-local":
     case "load-local-optional":
     case "get-property-local-const":
+    case "nullish-select-local":
     case "load-up":
     case "store-up":
     case "declare-global-lex":
@@ -177,6 +178,8 @@ export function instructionBindings(
       return instruction.nameKey === undefined ? [] : [instruction.nameKey];
     case "get-property-local-const-store":
       return [instruction.target, instruction.source];
+    case "optional-get-property-const":
+      return [instruction.source, instruction.target];
     case "iterator-is-fast":
     case "iterator-next-fast-branch":
       return [instruction.iterator];
@@ -276,7 +279,15 @@ export function remapInstruction(
   switch (instruction.op) {
     case "load-local":
     case "get-property-local-const":
+    case "nullish-select-local":
       return { ...instruction, binding: mapBinding(instruction.binding) };
+    case "optional-get-property-const":
+      return {
+        op: "optional-get-property-const",
+        source: mapBinding(instruction.source),
+        target: mapBinding(instruction.target),
+        key: instruction.key,
+      };
     case "cache-bigint-call":
       return {
         ...instruction,

@@ -172,6 +172,25 @@ export type LoopProgramOp =
       readonly min: number;
       readonly values: readonly Constant[];
       readonly defaultValue: Constant;
+    }
+  /** 栈上动态键属性读取：弹出 `[base, key]` 压入 `base[key]`（属性访问语义同 GET_PROPERTY）。 */
+  | { readonly op: "get-property" }
+  /**
+   * 可选中属性读取：`target = source == null ? undefined : source[key]`（由 `?.` 判空菱形融合）。
+   */
+  | {
+      readonly op: "optional-get";
+      readonly source: BindingId;
+      readonly target: BindingId;
+      readonly key: Constant;
+    }
+  /**
+   * 空值合并常量选择：`slot = slot == null ? value : slot`（由 `??` 判空菱形融合）。
+   */
+  | {
+      readonly op: "nullish-select";
+      readonly slot: BindingId;
+      readonly value: Constant;
     };
 
 /** 程序计划的循环条件比较符。 */
@@ -265,6 +284,24 @@ export type LoopPlanInstruction =
       readonly index: BindingId;
       readonly binding: BindingId;
       readonly target: BindingId;
+    }
+  /**
+   * 迭代器协议 for-of 累加计划：`for (const x of iterable) target += x`。
+   *
+   * 覆盖慢路径 `iterator-next-slow-branch`（调用缓存的 next + done/value 读取）
+   * 与循环变量的 `init-binding` / `accum-local` 整段循环：每轮省去迭代步、
+   * 写循环变量、累加与回边四次分发。next() / 结果对象校验 / done / value 读取的
+   * 异常不触发 IteratorClose；循环体累加抛错时按 throw 完成调用 `return()` 并吞掉
+   * 关闭错误，再抛出原异常，与展开的处理器形态一致。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "iterator-for-of";
+      readonly precheck: false;
+      readonly iterator: BindingId;
+      readonly next: BindingId;
+      readonly binding: BindingId;
+      readonly target: BindingId;
     };
 
 /** 程序计划中按顺序读写到的绑定（含程序内部临时槽）。 */
@@ -302,6 +339,14 @@ export function loopProgramAccesses(program: readonly LoopProgramOp[]): {
         writes.push(ins.slot);
         break;
       case "switch-accum":
+        reads.push(ins.slot);
+        writes.push(ins.slot);
+        break;
+      case "optional-get":
+        reads.push(ins.source);
+        writes.push(ins.target);
+        break;
+      case "nullish-select":
         reads.push(ins.slot);
         writes.push(ins.slot);
         break;
@@ -361,6 +406,8 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
       return [plan.target, plan.base, plan.index];
     case "array-for-of":
       return [plan.arr, plan.index, plan.binding, plan.target];
+    case "iterator-for-of":
+      return [plan.iterator, plan.next, plan.binding, plan.target];
   }
 }
 
@@ -382,6 +429,8 @@ export function loopPlanWrites(plan: LoopPlanInstruction): BindingId[] {
       return [plan.target, plan.index];
     case "array-for-of":
       return [plan.index, plan.binding, plan.target];
+    case "iterator-for-of":
+      return [plan.binding, plan.target];
   }
 }
 
@@ -429,6 +478,14 @@ export function remapLoopPlan(
             case "inc":
               return { ...ins, slot: map(ins.slot) };
             case "switch-accum":
+              return { ...ins, slot: map(ins.slot) };
+            case "optional-get":
+              return {
+                ...ins,
+                source: map(ins.source),
+                target: map(ins.target),
+              };
+            case "nullish-select":
               return { ...ins, slot: map(ins.slot) };
             case "assign":
               return { ...ins, dst: map(ins.dst), src: map(ins.src) };
@@ -520,6 +577,14 @@ export function remapLoopPlan(
         ...plan,
         arr: map(plan.arr),
         index: map(plan.index),
+        binding: map(plan.binding),
+        target: map(plan.target),
+      };
+    case "iterator-for-of":
+      return {
+        ...plan,
+        iterator: map(plan.iterator),
+        next: map(plan.next),
         binding: map(plan.binding),
         target: map(plan.target),
       };

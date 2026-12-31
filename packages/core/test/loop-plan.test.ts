@@ -24,6 +24,7 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_ITERATOR_FOR_OF,
   collectUsedOpcodes,
   executeFunction,
   permuteConstantPool,
@@ -50,27 +51,27 @@ function holeyArray(): number[] {
 
 describe("循环计划生成", () => {
   it("for / do-while / 数组 for-of 都合并为单条 LOOP_PLAN", () => {
-    const cases: Array<[string, number]> = [
+    const cases: Array<[string, number[]]> = [
       [
         "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
-        LOOP_PLAN_ACCUM_LOCAL,
+        [LOOP_PLAN_ACCUM_LOCAL],
       ],
       [
         "function f(n) { let s = 0; let i = 0; do { s += i; i++; } while (i < n); return s; }",
-        LOOP_PLAN_ACCUM_LOCAL,
+        [LOOP_PLAN_ACCUM_LOCAL],
       ],
       [
         "function f(arr) { let s = 0; for (const x of arr) s += x; return s; }",
-        LOOP_PLAN_ARRAY_FOR_OF,
+        [LOOP_PLAN_ARRAY_FOR_OF, LOOP_PLAN_ITERATOR_FOR_OF],
       ],
     ];
-    for (const [source, kind] of cases) {
+    for (const [source, kinds] of cases) {
       const { module } = compile(source, {
         functionName: "f",
         sourceType: "script",
       });
       expect(irOps(source)).toContain("loop-plan");
-      expect(loopPlanKinds(module)).toEqual([kind]);
+      expect(loopPlanKinds(module)).toEqual(kinds);
       const used = collectUsedOpcodes(module);
       expect(used.has(OP.LOOP_PLAN)).toBe(true);
       expect(used.has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(false);
@@ -79,43 +80,43 @@ describe("循环计划生成", () => {
     }
   });
 
-  it("七种计划种类都能生成", () => {
-    const cases: Array<[string, number]> = [
+  it("八种计划种类都能生成", () => {
+    const cases: Array<[string, number[]]> = [
       [
         "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i; return s; }",
-        LOOP_PLAN_ACCUM_LOCAL,
+        [LOOP_PLAN_ACCUM_LOCAL],
       ],
       [
         "function f(a, b) { let s = 0; for (let i = 0; i < 100; i++) s += (a ?? b); return s; }",
-        LOOP_PLAN_ACCUM_LOCAL_CONST,
+        [LOOP_PLAN_ACCUM_LOCAL_CONST],
       ],
       [
         'function f(n) { let s = ""; for (let i = 0; i < n; i++) s += "x"; return s; }',
-        LOOP_PLAN_ACCUM_CONST,
+        [LOOP_PLAN_ACCUM_CONST],
       ],
       [
         "function f(n) { let s = 10; for (let i = 0; i < n; i++) s -= i; return s; }",
-        LOOP_PLAN_ACCUM_LOCAL_ARITH,
+        [LOOP_PLAN_ACCUM_LOCAL_ARITH],
       ],
       [
         "function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 2; return s; }",
-        LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
+        [LOOP_PLAN_ACCUM_LOCAL_MUL_CONST],
       ],
       [
         "function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) s += arr[i]; return s; }",
-        LOOP_PLAN_ACCUM_INDEX,
+        [LOOP_PLAN_ACCUM_INDEX],
       ],
       [
         "function f(arr) { let s = 0; for (const x of arr) s += x; return s; }",
-        LOOP_PLAN_ARRAY_FOR_OF,
+        [LOOP_PLAN_ARRAY_FOR_OF, LOOP_PLAN_ITERATOR_FOR_OF],
       ],
     ];
-    for (const [source, kind] of cases) {
+    for (const [source, kinds] of cases) {
       const { module } = compile(source, {
         functionName: "f",
         sourceType: "script",
       });
-      expect(loopPlanKinds(module)).toEqual([kind]);
+      expect(loopPlanKinds(module)).toEqual(kinds);
     }
   });
 
