@@ -196,6 +196,11 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [],
         uses: [instruction.obj, instruction.value],
       };
+    case "set-property-const-local":
+      return {
+        defs: [],
+        uses: [instruction.obj],
+      };
     case "loop-plan":
       return {
         defs: loopPlanWrites(instruction),
@@ -467,6 +472,11 @@ function rewriteInstruction(
         ...instruction,
         obj: remap(instruction.obj),
         value: remap(instruction.value),
+      };
+    case "set-property-const-local":
+      return {
+        ...instruction,
+        obj: remap(instruction.obj),
       };
     case "loop-plan":
       return remapLoopPlan(instruction, remap);

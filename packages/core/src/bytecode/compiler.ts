@@ -44,8 +44,14 @@ import {
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_LOCAL,
   MINI_OP_ACCUM_MUL_CONST,
+  MINI_OP_ACCUM_NESTED,
+  MINI_OP_ACCUM_NESTED3,
+  MINI_OP_ACCUM_NESTED_CONST,
+  MINI_OP_ASSIGN,
   MINI_OP_BINARY,
   MINI_OP_BINARY_CONST,
+  MINI_OP_BINARY_CONST_LOCAL,
+  MINI_OP_BINARY_LOCAL,
   MINI_OP_INC,
   MINI_OP_LOAD,
   MINI_OP_LOAD2,
@@ -855,6 +861,13 @@ function prescanNeedsWideOperands(
           case "set-property-local-const":
             add(instruction.key);
             break;
+          case "set-property-const-local":
+            add(instruction.key);
+            add(instruction.value);
+            break;
+          case "make-object-keys":
+            add(JSON.stringify(instruction.keys));
+            break;
           case "load-template-cache":
           case "store-template-cache":
             add(instruction.site);
@@ -1144,6 +1157,53 @@ function encodeLoopPlanPayload(
               ins.min,
               encodeLoopPlanConstant(ins.defaultValue),
               ins.values.map((value) => encodeLoopPlanConstant(value)),
+            ];
+          case "assign":
+            return [MINI_OP_ASSIGN, slot(ins.dst), slot(ins.src)];
+          case "binary-local":
+            return [
+              MINI_OP_BINARY_LOCAL,
+              slot(ins.dst),
+              slot(ins.left),
+              slot(ins.right),
+              binCode(ins.operator),
+            ];
+          case "binary-const-local":
+            return [
+              MINI_OP_BINARY_CONST_LOCAL,
+              slot(ins.dst),
+              slot(ins.src),
+              binCode(ins.operator),
+              encodeLoopPlanConstant(ins.value),
+            ];
+          case "accum-nested":
+            return [
+              MINI_OP_ACCUM_NESTED,
+              slot(ins.dst),
+              slot(ins.a),
+              slot(ins.b),
+              binCode(ins.inner),
+              binCode(ins.outer),
+            ];
+          case "accum-nested-const":
+            return [
+              MINI_OP_ACCUM_NESTED_CONST,
+              slot(ins.dst),
+              slot(ins.a),
+              binCode(ins.inner),
+              encodeLoopPlanConstant(ins.value),
+              binCode(ins.outer),
+            ];
+          case "accum-nested3":
+            return [
+              MINI_OP_ACCUM_NESTED3,
+              slot(ins.dst),
+              slot(ins.a),
+              slot(ins.b),
+              slot(ins.c),
+              binCode(ins.p1),
+              binCode(ins.p2),
+              binCode(ins.outer),
             ];
         }
       });
@@ -1839,6 +1899,18 @@ function emitInstruction(
         requireSlot(slotOf, instruction.obj),
         requireSlot(slotOf, instruction.value),
         builder.addConstant(instruction.key),
+      );
+      return;
+    case "set-property-const-local":
+      builder.setPropertyConst2Local(
+        requireSlot(slotOf, instruction.obj),
+        builder.addConstant(instruction.key),
+        builder.addConstant(instruction.value),
+      );
+      return;
+    case "make-object-keys":
+      builder.makeObjectKeys(
+        builder.addConstant(JSON.stringify(instruction.keys)),
       );
       return;
     case "prop-accum-local":

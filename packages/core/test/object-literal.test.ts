@@ -61,7 +61,7 @@ describe("对象与数组字面量", () => {
 });
 
 describe("静态键对象字面量的紧凑编码", () => {
-  it("静态属性成对压栈，不再分配键临时槽", () => {
+  it("静态属性只压入属性值，键随指令编码", () => {
     const src = `function f(a){ return {p0:a,p1:a,p2:a,p3:a,p4:a,p5:a,p6:a,p7:a,p8:a,p9:a}; }`;
     const { module } = compile(src, {
       functionName: "f",
@@ -69,7 +69,9 @@ describe("静态键对象字面量的紧凑编码", () => {
     });
     expect(module.code.length).toBeLessThan(80);
     expect(module.functions[0]!.localCount).toBeLessThan(6);
-    expect(disassemble(module)).toContain("MAKE_OBJECT 10");
+    const asm = disassemble(module);
+    expect(asm).toContain("MAKE_OBJECT_KEYS");
+    expect(asm).toContain("p0");
     for (let i = 0; i < 5; i++) expect(module.constants).not.toContain(i);
   });
 

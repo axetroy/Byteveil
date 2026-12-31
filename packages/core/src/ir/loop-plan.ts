@@ -89,6 +89,73 @@ export type LoopProgramOp =
       readonly value: Constant;
     }
   | { readonly op: "inc"; readonly slot: BindingId; readonly delta: 1 | -1 }
+  /** 槽位赋值：`slot(dst) = slot(src)`（由 `load src; store dst` 融合）。 */
+  | { readonly op: "assign"; readonly dst: BindingId; readonly src: BindingId }
+  /**
+   * 槽位二元运算：`slot(dst) = slot(left) op slot(right)`，按 left → right →
+   * 运算 → 写 dst 的原展开顺序执行（含 TDZ / 写保护检查）。
+   */
+  | {
+      readonly op: "binary-local";
+      readonly dst: BindingId;
+      readonly left: BindingId;
+      readonly right: BindingId;
+      readonly operator: LoopProgramBinaryOperator;
+    }
+  /** 槽位-常量二元运算：`slot(dst) = slot(src) op value`。 */
+  | {
+      readonly op: "binary-const-local";
+      readonly dst: BindingId;
+      readonly src: BindingId;
+      readonly operator: LoopProgramBinaryOperator;
+      readonly value: Constant;
+    }
+  /**
+   * 嵌套二元累加：`dst = dst outer (a inner b)`。
+   *
+   * 对应 `load2 dst a; load b; inner; outer; store dst` 的固定形状（如
+   * `s += obj.a + obj.b` 标量替换后的 s += a + b），读 dst/a/b 的顺序与运算
+   * 顺序与展开一致，一次指令完成整棵小表达式并写回 dst。
+   */
+  | {
+      readonly op: "accum-nested";
+      readonly dst: BindingId;
+      readonly a: BindingId;
+      readonly b: BindingId;
+      readonly inner: LoopProgramBinaryOperator;
+      readonly outer: LoopProgramBinaryOperator;
+    }
+  /**
+   * 带常量右叶的嵌套累加：`dst = dst outer (a inner value)`。
+   *
+   * 对应 `load2 dst a; binary-const inner value; binary outer; store dst`
+   * （如 `s = s + (i + 1)` / `r = r ^ (i & 3)`）。
+   */
+  | {
+      readonly op: "accum-nested-const";
+      readonly dst: BindingId;
+      readonly a: BindingId;
+      readonly inner: LoopProgramBinaryOperator;
+      readonly value: Constant;
+      readonly outer: LoopProgramBinaryOperator;
+    }
+  /**
+   * 三层嵌套二元累加：`dst = dst outer ((a p1 b) p2 c)`。
+   *
+   * 对应 `load2 dst a; load b; p1; load c; p2; outer; store dst`（如数组展开
+   * 标量替换后的 `s += arr[0] + arr[1] + arr[2]`）：在 p1 之后才读取 c，
+   * 与栈机展开语义保持一致。
+   */
+  | {
+      readonly op: "accum-nested3";
+      readonly dst: BindingId;
+      readonly a: BindingId;
+      readonly b: BindingId;
+      readonly c: BindingId;
+      readonly p1: LoopProgramBinaryOperator;
+      readonly p2: LoopProgramBinaryOperator;
+      readonly outer: LoopProgramBinaryOperator;
+    }
   | { readonly op: "resolve-array-spread"; readonly count: number }
   /**
    * 整数跳表累加分派：从 mini 栈顶弹出判别值，按连续整数表选择常量，
@@ -238,6 +305,30 @@ export function loopProgramAccesses(program: readonly LoopProgramOp[]): {
         reads.push(ins.slot);
         writes.push(ins.slot);
         break;
+      case "assign":
+        reads.push(ins.src);
+        writes.push(ins.dst);
+        break;
+      case "binary-local":
+        reads.push(ins.left, ins.right);
+        writes.push(ins.dst);
+        break;
+      case "binary-const-local":
+        reads.push(ins.src);
+        writes.push(ins.dst);
+        break;
+      case "accum-nested":
+        reads.push(ins.dst, ins.a, ins.b);
+        writes.push(ins.dst);
+        break;
+      case "accum-nested-const":
+        reads.push(ins.dst, ins.a);
+        writes.push(ins.dst);
+        break;
+      case "accum-nested3":
+        reads.push(ins.dst, ins.a, ins.b, ins.c);
+        writes.push(ins.dst);
+        break;
       default:
         break;
     }
@@ -339,6 +430,42 @@ export function remapLoopPlan(
               return { ...ins, slot: map(ins.slot) };
             case "switch-accum":
               return { ...ins, slot: map(ins.slot) };
+            case "assign":
+              return { ...ins, dst: map(ins.dst), src: map(ins.src) };
+            case "binary-local":
+              return {
+                ...ins,
+                dst: map(ins.dst),
+                left: map(ins.left),
+                right: map(ins.right),
+              };
+            case "binary-const-local":
+              return {
+                ...ins,
+                dst: map(ins.dst),
+                src: map(ins.src),
+              };
+            case "accum-nested":
+              return {
+                ...ins,
+                dst: map(ins.dst),
+                a: map(ins.a),
+                b: map(ins.b),
+              };
+            case "accum-nested-const":
+              return {
+                ...ins,
+                dst: map(ins.dst),
+                a: map(ins.a),
+              };
+            case "accum-nested3":
+              return {
+                ...ins,
+                dst: map(ins.dst),
+                a: map(ins.a),
+                b: map(ins.b),
+                c: map(ins.c),
+              };
             default:
               return ins;
           }

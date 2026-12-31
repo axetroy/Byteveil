@@ -1971,6 +1971,29 @@ OP_HANDLERS[425] = (ctx) => {
   writeLocalProperty(frame, obj, key, value);
 };
 
+/** 常量键对象字面量的键列表缓存：按模块 + 常量池下标解析一次 JSON 后复用。 */
+const MAKE_OBJECT_KEYS_CACHE = new WeakMap<
+  BytecodeModule,
+  Map<number, readonly PropertyKey[]>
+>();
+
+function makeObjectKeyList(
+  module: BytecodeModule,
+  constIndex: number,
+): readonly PropertyKey[] {
+  let cache = MAKE_OBJECT_KEYS_CACHE.get(module);
+  if (cache === undefined) {
+    cache = new Map();
+    MAKE_OBJECT_KEYS_CACHE.set(module, cache);
+  }
+  let keys = cache.get(constIndex);
+  if (keys === undefined) {
+    keys = JSON.parse(module.constants[constIndex] as string) as string[];
+    cache.set(constIndex, keys);
+  }
+  return keys;
+}
+
 // SET_PROPERTY_CONST_LOCAL：常量键属性写入 `obj[constants[k]] = value`。
 // 操作数 `[obj][value][constIndex]`，无栈效应；读槽顺序与展开一致。
 OP_HANDLERS[471] = (ctx) => {
@@ -1995,6 +2018,83 @@ OP_HANDLERS[471] = (ctx) => {
     value = valueCell.value;
   }
   const key = module.constants[keyIndex] as PropertyKey;
+  if (getPrivateKeyFlags(module)[keyIndex] === 1) {
+    writeLocalProperty(frame, obj, key, value);
+  } else {
+    writePlainPropertyValue(frame, obj, key, value);
+  }
+};
+
+// MAKE_OBJECT_KEYS：静态键对象字面量，栈 [v0..vN-1] → [obj]。
+OP_HANDLERS[472] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const keyListIndex = reader.readOperand();
+  const keys = makeObjectKeyList(module, keyListIndex);
+  const count = keys.length;
+  const sp = frame.sp;
+  const base = sp - count;
+  if (base < 0) throwStackUnderflowError();
+  const stack = frame.stack;
+  frame.sp = base;
+  switch (count) {
+    case 1:
+      stPush(frame, { [keys[0]!]: stack[base]! });
+      break;
+    case 2:
+      stPush(frame, {
+        [keys[0]!]: stack[base]!,
+        [keys[1]!]: stack[base + 1]!,
+      });
+      break;
+    case 3:
+      stPush(frame, {
+        [keys[0]!]: stack[base]!,
+        [keys[1]!]: stack[base + 1]!,
+        [keys[2]!]: stack[base + 2]!,
+      });
+      break;
+    case 4:
+      stPush(frame, {
+        [keys[0]!]: stack[base]!,
+        [keys[1]!]: stack[base + 1]!,
+        [keys[2]!]: stack[base + 2]!,
+        [keys[3]!]: stack[base + 3]!,
+      });
+      break;
+    default: {
+      // 属性定义走 CreateDataProperty 语义，避免命中 Object.prototype 上的
+      // setter；重复键按源顺序后写覆盖前写。
+      const obj: Record<PropertyKey, Value> = {};
+      for (let k = 0; k < count; k++) {
+        Object.defineProperty(obj, keys[k]!, {
+          value: stack[base + k],
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      }
+      stPush(frame, obj);
+    }
+  }
+};
+
+// SET_PROPERTY_CONST2_LOCAL：常量键值属性写入 obj[key] = value。
+OP_HANDLERS[473] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const objSlot = reader.readOperand();
+  const keyIndex = reader.readOperand();
+  const valueIndex = reader.readOperand();
+  const env = frame.environment;
+  let obj: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    obj = (env as unknown as Value[])[objSlot]!;
+  } else {
+    const objCell = env[objSlot]!;
+    if (!objCell.initialized) throwTdzError();
+    obj = objCell.value as Value;
+  }
+  const key = module.constants[keyIndex] as PropertyKey;
+  const value = module.constants[valueIndex]!;
   if (getPrivateKeyFlags(module)[keyIndex] === 1) {
     writeLocalProperty(frame, obj, key, value);
   } else {

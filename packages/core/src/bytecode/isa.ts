@@ -1404,6 +1404,22 @@ export const OP = {
    * 严格帧下走直接赋值快路径；读槽 TDZ / 空值检查顺序与展开一致。
    */
   SET_PROPERTY_CONST_LOCAL: 471,
+  /**
+   * 常量键对象字面量：`[constKeysJson]`，栈 `[v0..vN-1]` → `[obj]`。
+   *
+   * 静态键对象字面量由构建期直接编码键列表（JSON 字符串常量，运行时按常量池
+   * 下标缓存解析结果），省去每键一次 PUSH_CONST 与栈上的键值成对搬运；
+   * 属性按 CreateDataProperty 语义依序定义，重复键后写覆盖前写。
+   */
+  MAKE_OBJECT_KEYS: 472,
+  /**
+   * 常量键值属性写入：`[op][objSlot][keyConst][valueConst]`，栈 [] → []。
+   *
+   * 由 `store-const-local key; store-const-local value; set-property-local` 融合
+   * 而来（`this.label = "sq"` / `o.n = 0` 的固定形状）：键与值都取自常量池，
+   * 省去两次常量槽写入与分发；常量池布局与 GET_PROPERTY_LOCAL_CONST_CHAIN 相同。
+   */
+  SET_PROPERTY_CONST2_LOCAL: 473,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

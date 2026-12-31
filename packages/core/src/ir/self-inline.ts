@@ -72,6 +72,7 @@ const ALLOWED_OPS = new Set<IRInstruction["op"]>([
   "set-property",
   "set-property-local",
   "set-property-local-const",
+  "set-property-const-local",
   "prop-accum-local",
   "prop-accum-const-local",
   "load-global",

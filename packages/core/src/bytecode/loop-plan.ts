@@ -51,6 +51,18 @@ export const MINI_OP_RESOLVE_SPREAD = 10;
 export const MINI_OP_INC = 11;
 /** 整数跳表累加分派：`[12, slot, opCode, min, defaultOrNull, [values...]]`。 */
 export const MINI_OP_SWITCH_ACCUM = 12;
+/** 槽位赋值：`[13, dst, src]`。 */
+export const MINI_OP_ASSIGN = 13;
+/** 槽位二元运算：`[14, dst, left, right, opCode]`。 */
+export const MINI_OP_BINARY_LOCAL = 14;
+/** 槽位-常量二元运算：`[15, dst, src, opCode, const]`。 */
+export const MINI_OP_BINARY_CONST_LOCAL = 15;
+/** 嵌套累加：`[16, dst, a, b, innerOp, outerOp]`。 */
+export const MINI_OP_ACCUM_NESTED = 16;
+/** 三层嵌套累加：`[17, dst, a, b, c, op1, op2, outerOp]`。 */
+export const MINI_OP_ACCUM_NESTED3 = 17;
+/** 带常量右叶的嵌套累加：`[18, dst, a, innerOp, const, outerOp]`。 */
+export const MINI_OP_ACCUM_NESTED_CONST = 18;
 
 /** mini 二元 / 累加运算符编号（与原生 JS 运算符一一对应）。 */
 export const MINI_BIN_ADD = 0;
@@ -219,6 +231,8 @@ export interface DecodedLoopProgram {
   readonly a: Int32Array;
   readonly b: Int32Array;
   readonly c: Int32Array;
+  readonly d: Int32Array;
+  readonly e: Int32Array;
   readonly consts: readonly unknown[];
   readonly tables?: readonly DecodedSwitchAccum[];
   readonly maxStack: number;
@@ -295,6 +309,8 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
   const a: number[] = [];
   const b: number[] = [];
   const c: number[] = [];
+  const d: number[] = [];
+  const e: number[] = [];
   const consts: unknown[] = [];
   const tables: DecodedSwitchAccum[] = [];
   const addConst = (value: unknown): number => {
@@ -313,6 +329,8 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
     a.push(0);
     b.push(0);
     c.push(0);
+    d.push(0);
+    e.push(0);
     const at = ops.length - 1;
     switch (op) {
       case MINI_OP_LOAD:
@@ -385,6 +403,46 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
         depth -= 1;
         break;
       }
+      case MINI_OP_ASSIGN:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        break;
+      case MINI_OP_BINARY_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        break;
+      case MINI_OP_BINARY_CONST_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        d[at] = item[3] as number;
+        c[at] = addConst(item[4]);
+        break;
+      case MINI_OP_ACCUM_NESTED:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        e[at] = item[5] as number;
+        break;
+      case MINI_OP_ACCUM_NESTED3:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        e[at] =
+          ((item[5] as number) & 31) |
+          (((item[6] as number) & 31) << 5) |
+          (((item[7] as number) & 31) << 10);
+        break;
+      case MINI_OP_ACCUM_NESTED_CONST:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        d[at] = item[3] as number;
+        c[at] = addConst(item[4]);
+        e[at] = item[5] as number;
+        break;
       default:
         throw new Error("loop plan: unknown mini op");
     }
@@ -397,6 +455,8 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
     a: Int32Array.from(a),
     b: Int32Array.from(b),
     c: Int32Array.from(c),
+    d: Int32Array.from(d),
+    e: Int32Array.from(e),
     consts,
     tables: tables.length > 0 ? tables : undefined,
     maxStack: maxStack + 1,

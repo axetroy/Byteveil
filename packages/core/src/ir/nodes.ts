@@ -248,6 +248,14 @@ export type IRInstruction =
   | { readonly op: "resolve-array-spread"; readonly count: number }
   /** 弹出栈顶 count 对 key/value，构造对象并压回。 */
   | { readonly op: "make-object"; readonly count: number }
+  /**
+   * 常量键对象字面量：弹出栈顶 keys.length 个值，按 keys 顺序构造对象并压回。
+   *
+   * 由全部为静态键的纯数据对象字面量直接生成（构建期即知道键，无需把键
+   * 逐对压栈）；属性定义仍等价于 CreateDataProperty（可写 / 可枚举 / 可配置），
+   * 重复键后写覆盖前写，枚举顺序与对象字面量一致。
+   */
+  | { readonly op: "make-object-keys"; readonly keys: readonly string[] }
   /** 弹出 [obj, key, value]，写入可写 / 可枚举 / 可配置的数据属性。 */
   | { readonly op: "define-data-property" }
   /**
@@ -670,6 +678,20 @@ export type IRInstruction =
       readonly obj: BindingId;
       readonly value: BindingId;
       readonly key: Constant;
+    }
+  /**
+   * 常量键值槽位属性写入：`obj[key] = value`（key / value 均为编译期常量），无栈效应。
+   *
+   * 由 `store-const-local key; store-const-local value; set-property-local obj keySlot valueSlot`
+   * 融合而来（`this.label = "sq"` / `o.n = 0` 的固定形状）：键与值常量直接随
+   * 指令编码，省掉两次常量槽写入。运行时先读 obj 槽（TDZ），再做空值检查 /
+   * 常量键私有标志校验与 `Reflect.set` 语义写入。
+   */
+  | {
+      readonly op: "set-property-const-local";
+      readonly obj: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
     }
   /**
    * 属性复合赋值（局部右操作数）：`result = obj[key] op source; obj[key] = result`，无栈效应。

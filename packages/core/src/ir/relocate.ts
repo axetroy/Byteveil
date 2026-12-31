@@ -160,6 +160,8 @@ export function instructionBindings(
       return [instruction.obj, instruction.key, instruction.value];
     case "set-property-local-const":
       return [instruction.obj, instruction.value];
+    case "set-property-const-local":
+      return [instruction.obj];
     case "prop-accum-local":
       return [
         instruction.obj,
@@ -300,6 +302,13 @@ export function remapInstruction(
         obj: mapBinding(instruction.obj),
         value: mapBinding(instruction.value),
         key: instruction.key,
+      };
+    case "set-property-const-local":
+      return {
+        op: "set-property-const-local",
+        obj: mapBinding(instruction.obj),
+        key: instruction.key,
+        value: instruction.value,
       };
     case "prop-accum-local":
       return {

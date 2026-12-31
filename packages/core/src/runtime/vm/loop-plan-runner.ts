@@ -53,8 +53,14 @@ import {
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_LOCAL,
   MINI_OP_ACCUM_MUL_CONST,
+  MINI_OP_ACCUM_NESTED,
+  MINI_OP_ACCUM_NESTED3,
+  MINI_OP_ACCUM_NESTED_CONST,
+  MINI_OP_ASSIGN,
   MINI_OP_BINARY,
   MINI_OP_BINARY_CONST,
+  MINI_OP_BINARY_CONST_LOCAL,
+  MINI_OP_BINARY_LOCAL,
   MINI_OP_INC,
   MINI_OP_LOAD,
   MINI_OP_LOAD2,
@@ -113,6 +119,18 @@ function writeAccumCell(frame: VMFrame, cell: Cell, next: Value): void {
   if (cell.tdz === true && !cell.initialized) throwTdzError();
   cell.value = next;
   cell.initialized = true;
+}
+
+/** 写回槽位（与 MINI_OP_STORE 相同的 constant / NFE / TDZ 检查顺序）。 */
+function storeCellValue(frame: VMFrame, cell: Cell, value: Value): void {
+  if (cell.constant === true) throwConstAssignError();
+  if (cell.fnNameBinding === true) {
+    if (frame.strict) throwConstAssignError();
+  } else {
+    if (cell.tdz === true && !cell.initialized) throwTdzError();
+    cell.value = value;
+    cell.initialized = true;
+  }
 }
 
 /** 索引槽自增（与 INCREMENT_LOCAL 相同的 TDZ / 写保护检查）。 */
@@ -230,6 +248,82 @@ function compareLoopValues(op: number, left: Value, right: Value): boolean {
   }
 }
 
+/** 程序计划新增的寄存器式 mini 指令（平坦帧）：放在主 switch 之外，保持热循环的
+ * 既有 switch 形状与代码布局不被新分支撑大。 */
+function execProgramExtraFlat(
+  op: number,
+  pc: number,
+  A: Int32Array,
+  B: Int32Array,
+  C: Int32Array,
+  D: Int32Array,
+  E: Int32Array,
+  pcConst: Value[],
+  slots: Value[],
+): void {
+  switch (op) {
+    case MINI_OP_ASSIGN:
+      slots[A[pc]!] = slots[B[pc]!]!;
+      break;
+    case MINI_OP_BINARY_LOCAL: {
+      const l = slots[B[pc]!]!;
+      const r = slots[C[pc]!]!;
+      slots[A[pc]!] = applyMiniBinary(D[pc]!, l, r);
+      break;
+    }
+    case MINI_OP_BINARY_CONST_LOCAL: {
+      const l = slots[B[pc]!]!;
+      slots[A[pc]!] = applyMiniBinary(D[pc]!, l, pcConst[pc]!);
+      break;
+    }
+    default:
+      throw new Error("loop plan: unknown mini op");
+  }
+}
+
+/** 程序计划新增的寄存器式 mini 指令（Cell 帧）。 */
+function execProgramExtraCell(
+  op: number,
+  pc: number,
+  frame: VMFrame,
+  A: Int32Array,
+  B: Int32Array,
+  C: Int32Array,
+  D: Int32Array,
+  E: Int32Array,
+  pcConst: Value[],
+  cells: EnvironmentRecord,
+): void {
+  switch (op) {
+    case MINI_OP_ASSIGN: {
+      const cs = cells[B[pc]!]!;
+      if (!cs.initialized) throwTdzError();
+      const value = cs.value;
+      storeCellValue(frame, cells[A[pc]!]!, value);
+      break;
+    }
+    case MINI_OP_BINARY_LOCAL: {
+      const cl = cells[B[pc]!]!;
+      const cr = cells[C[pc]!]!;
+      if (!cl.initialized || !cr.initialized) throwTdzError();
+      const l = cl.value;
+      const r = cr.value;
+      const next = applyMiniBinary(D[pc]!, l, r);
+      storeCellValue(frame, cells[A[pc]!]!, next);
+      break;
+    }
+    case MINI_OP_BINARY_CONST_LOCAL: {
+      const cs = cells[B[pc]!]!;
+      if (!cs.initialized) throwTdzError();
+      const next = applyMiniBinary(D[pc]!, cs.value, pcConst[pc]!);
+      storeCellValue(frame, cells[A[pc]!]!, next);
+      break;
+    }
+    default:
+      throw new Error("loop plan: unknown mini op");
+  }
+}
+
 /** 构造某个计划对应的专用执行器。 */
 export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
   const kind = plan.kind;
@@ -253,6 +347,8 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     const A = program.a;
     const B = program.b;
     const C = program.c;
+    const D = program.d;
+    const E = program.e;
     const consts = program.consts;
     const tables = program.tables;
     const opCount = ops.length;
@@ -274,6 +370,10 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           break;
         case MINI_OP_BINARY_CONST:
           pcConst[pc] = consts[B[pc]!]!;
+          break;
+        case MINI_OP_BINARY_CONST_LOCAL:
+        case MINI_OP_ACCUM_NESTED_CONST:
+          pcConst[pc] = consts[C[pc]!]!;
           break;
         case MINI_OP_ACCUM_CONST:
         case MINI_OP_ACCUM_MUL_CONST:
@@ -504,6 +604,35 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               slots[a] = applyMiniBinary(B[pc]!, slots[a]!, delta);
               break;
             }
+            case MINI_OP_ACCUM_NESTED: {
+              const d = slots[A[pc]!]!;
+              const a = slots[B[pc]!]!;
+              const b = slots[C[pc]!]!;
+              const inner = applyMiniBinary(D[pc]!, a, b);
+              slots[A[pc]!] = applyMiniBinary(E[pc]!, d, inner);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED_CONST: {
+              const d = slots[A[pc]!]!;
+              const a = slots[B[pc]!]!;
+              const inner = applyMiniBinary(D[pc]!, a, pcConst[pc]!);
+              slots[A[pc]!] = applyMiniBinary(E[pc]!, d, inner);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED3: {
+              const d = slots[A[pc]!]!;
+              const a = slots[B[pc]!]!;
+              const b = slots[C[pc]!]!;
+              const packed = E[pc]!;
+              const inner = applyMiniBinary(packed & 31, a, b);
+              const c = slots[D[pc]!]!;
+              const mid = applyMiniBinary((packed >> 5) & 31, inner, c);
+              slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, mid);
+              break;
+            }
+            default:
+              execProgramExtraFlat(ops[pc]!, pc, A, B, C, D, E, pcConst, slots);
+              break;
           }
         }
         if (step !== 0) {
@@ -706,6 +835,66 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               writeAccumCell(frame, c, next);
               break;
             }
+            case MINI_OP_ACCUM_NESTED: {
+              const cd = cells[A[pc]!]!;
+              const ca = cells[B[pc]!]!;
+              const cb = cells[C[pc]!]!;
+              if (!cd.initialized || !ca.initialized || !cb.initialized) {
+                throwTdzError();
+              }
+              const d = cd.value;
+              const a = ca.value;
+              const b = cb.value;
+              const inner = applyMiniBinary(D[pc]!, a, b);
+              const next = applyMiniBinary(E[pc]!, d, inner);
+              storeCellValue(frame, cd, next);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED_CONST: {
+              const cd = cells[A[pc]!]!;
+              const ca = cells[B[pc]!]!;
+              if (!cd.initialized || !ca.initialized) throwTdzError();
+              const d = cd.value;
+              const a = ca.value;
+              const inner = applyMiniBinary(D[pc]!, a, pcConst[pc]!);
+              const next = applyMiniBinary(E[pc]!, d, inner);
+              storeCellValue(frame, cd, next);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED3: {
+              const cd = cells[A[pc]!]!;
+              const ca = cells[B[pc]!]!;
+              const cb = cells[C[pc]!]!;
+              if (!cd.initialized || !ca.initialized || !cb.initialized) {
+                throwTdzError();
+              }
+              const d = cd.value;
+              const a = ca.value;
+              const b = cb.value;
+              const packed = E[pc]!;
+              const inner = applyMiniBinary(packed & 31, a, b);
+              const cc = cells[D[pc]!]!;
+              if (!cc.initialized) throwTdzError();
+              const cVal = cc.value;
+              const mid = applyMiniBinary((packed >> 5) & 31, inner, cVal);
+              const next = applyMiniBinary((packed >> 10) & 31, d, mid);
+              storeCellValue(frame, cd, next);
+              break;
+            }
+            default:
+              execProgramExtraCell(
+                ops[pc]!,
+                pc,
+                frame,
+                A,
+                B,
+                C,
+                D,
+                E,
+                pcConst,
+                cells,
+              );
+              break;
           }
         }
         if (step !== 0) {

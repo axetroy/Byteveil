@@ -235,6 +235,8 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.ADD_ACCUMULATE_LOCAL_INDEX,
   OP.SET_PROPERTY_LOCAL,
   OP.SET_PROPERTY_CONST_LOCAL,
+  OP.SET_PROPERTY_CONST2_LOCAL,
+  OP.MAKE_OBJECT_KEYS,
   OP.PROP_ACCUM_ADD_LOCAL,
   OP.PROP_ACCUM_SUB_LOCAL,
   OP.PROP_ACCUM_MUL_LOCAL,
@@ -1369,6 +1371,24 @@ export class BytecodeBuilder {
     this.emit(OP.SET_PROPERTY_CONST_LOCAL);
     this.emitOperand(obj);
     this.emitOperand(value);
+    this.emitOperand(constIndex);
+    return this;
+  }
+  /** 常量键值属性写入：`obj[keyConst] = valueConst`（obj 槽 + 两个常量，无栈效应）。 */
+  setPropertyConst2Local(
+    obj: number,
+    keyConstIndex: number,
+    valueConstIndex: number,
+  ): this {
+    this.emit(OP.SET_PROPERTY_CONST2_LOCAL);
+    this.emitOperand(obj);
+    this.emitOperand(keyConstIndex);
+    this.emitOperand(valueConstIndex);
+    return this;
+  }
+  /** 常量键对象字面量：键列表以 JSON 字符串存在常量池，弹出 count 个值构造对象。 */
+  makeObjectKeys(constIndex: number): this {
+    this.emit(OP.MAKE_OBJECT_KEYS);
     this.emitOperand(constIndex);
     return this;
   }

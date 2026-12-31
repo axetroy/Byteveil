@@ -570,6 +570,39 @@ function simplifyBlock(
         continue;
       }
 
+      // `store-const-local key; store-const-local value; set-property-local obj keySlot valueSlot`
+      // → `set-property-const-local obj key value`
+      //
+      // `this.label = "sq"` / `o.n = 0` 的固定形状：键与值都是编译期常量，
+      // 直接随指令编码，省掉两次常量槽写入与一次分发。两个临时槽必须只被
+      // 这次写入读取，否则保留原指令序列。
+      if (
+        current.op === "store-const-local" &&
+        next?.op === "store-const-local" &&
+        third?.op === "set-property-local" &&
+        third.key === current.binding &&
+        third.value === next.binding &&
+        third.obj !== current.binding &&
+        third.obj !== next.binding &&
+        current.binding >= TEMP_BINDING_BASE &&
+        next.binding >= TEMP_BINDING_BASE &&
+        (typeof current.value === "string" ||
+          typeof current.value === "number") &&
+        isProgramConstant(next.value) &&
+        (tempUses.get(current.binding) ?? 0) === 1 &&
+        (tempUses.get(next.binding) ?? 0) === 1
+      ) {
+        output.push({
+          op: "set-property-const-local",
+          obj: third.obj,
+          key: current.value,
+          value: next.value,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+
       // `copy-local value -> valueSlot; set-property-local-const obj valueSlot key`
       // → `set-property-local-const obj value key`（valueSlot 只被这次写入读取）。
       if (
@@ -2210,7 +2243,160 @@ function translateLoopProgram(
         return undefined;
     }
   }
-  return program;
+  return compactLoopProgram(program);
+}
+
+/**
+ * 程序计划窥孔压缩：把栈机展开的连续小序列合成寄存器式 mini 指令。
+ *
+ * 只做逐指令精确形状匹配（每条规则自身栈净效应为 0），不重排任何读槽 /
+ * 运算 / 写槽顺序：TDZ 检查、valueOf 抛错时机与写保护语义与展开完全一致。
+ */
+function compactLoopProgram(program: LoopProgramOp[]): LoopProgramOp[] {
+  const out: LoopProgramOp[] = [];
+  let i = 0;
+  const n = program.length;
+  while (i < n) {
+    const first = program[i]!;
+    // 三层嵌套累加：load2 dst a; load b; p1; load c; p2; outer; store dst
+    if (first.op === "load2" && i + 6 < n) {
+      const second = program[i + 1]!;
+      const third = program[i + 2]!;
+      const fourth = program[i + 3]!;
+      const fifth = program[i + 4]!;
+      const sixth = program[i + 5]!;
+      const seventh = program[i + 6]!;
+      if (
+        second.op === "load" &&
+        third.op === "binary" &&
+        fourth.op === "load" &&
+        fifth.op === "binary" &&
+        sixth.op === "binary" &&
+        seventh.op === "store" &&
+        seventh.slot === first.first
+      ) {
+        out.push({
+          op: "accum-nested3",
+          dst: first.first,
+          a: first.second,
+          b: second.slot,
+          c: fourth.slot,
+          p1: third.operator,
+          p2: fifth.operator,
+          outer: sixth.operator,
+        });
+        i += 7;
+        continue;
+      }
+    }
+    // 带常量右叶的嵌套累加：load2 dst a; binary-const inner c; binary outer; store dst
+    if (first.op === "load2" && i + 3 < n) {
+      const second = program[i + 1]!;
+      const third = program[i + 2]!;
+      const fourth = program[i + 3]!;
+      if (
+        second.op === "binary-const" &&
+        third.op === "binary" &&
+        fourth.op === "store" &&
+        fourth.slot === first.first
+      ) {
+        out.push({
+          op: "accum-nested-const",
+          dst: first.first,
+          a: first.second,
+          inner: second.operator,
+          value: second.value,
+          outer: third.operator,
+        });
+        i += 4;
+        continue;
+      }
+    }
+    // 嵌套累加：load2 dst a; load b; inner; outer; store dst
+    if (first.op === "load2" && i + 4 < n) {
+      const second = program[i + 1]!;
+      const third = program[i + 2]!;
+      const fourth = program[i + 3]!;
+      const fifth = program[i + 4]!;
+      if (
+        second.op === "load" &&
+        third.op === "binary" &&
+        fourth.op === "binary" &&
+        fifth.op === "store" &&
+        fifth.slot === first.first
+      ) {
+        out.push({
+          op: "accum-nested",
+          dst: first.first,
+          a: first.second,
+          b: second.slot,
+          inner: third.operator,
+          outer: fourth.operator,
+        });
+        i += 5;
+        continue;
+      }
+    }
+    if (first.op === "load" && i + 1 < n) {
+      const second = program[i + 1]!;
+      // `load src; store dst` → `assign dst src`
+      if (second.op === "store") {
+        out.push({ op: "assign", dst: second.slot, src: first.slot });
+        i += 2;
+        continue;
+      }
+      // `load a; load b; binary op; store dst` → `binary-local dst a b op`
+      if (second.op === "load" && i + 3 < n) {
+        const third = program[i + 2]!;
+        const fourth = program[i + 3]!;
+        if (third.op === "binary" && fourth.op === "store") {
+          out.push({
+            op: "binary-local",
+            dst: fourth.slot,
+            left: first.slot,
+            right: second.slot,
+            operator: third.operator,
+          });
+          i += 4;
+          continue;
+        }
+      }
+      // `load a; binary-const op c; store dst` → `binary-const-local dst a op c`
+      if (second.op === "binary-const" && i + 2 < n) {
+        const third = program[i + 2]!;
+        if (third.op === "store") {
+          out.push({
+            op: "binary-const-local",
+            dst: third.slot,
+            src: first.slot,
+            operator: second.operator,
+            value: second.value,
+          });
+          i += 3;
+          continue;
+        }
+      }
+    }
+    // `load2 a b; binary op; store dst` → `binary-local dst a b op`
+    if (first.op === "load2" && i + 2 < n) {
+      const second = program[i + 1]!;
+      const third = program[i + 2]!;
+      if (second.op === "binary" && third.op === "store") {
+        out.push({
+          op: "binary-local",
+          dst: third.slot,
+          left: first.first,
+          right: first.second,
+          operator: second.operator,
+        });
+        i += 3;
+        continue;
+      }
+    }
+    out.push(first);
+    i++;
+  }
+  return out;
 }
 
 /**

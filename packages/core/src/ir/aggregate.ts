@@ -195,10 +195,22 @@ function simulateBlock(
       continue;
     }
     const effect = stackEffect(ins);
-    if (ins.op === "make-object" || ins.op === "make-array") {
+    if (
+      ins.op === "make-object" ||
+      ins.op === "make-object-keys" ||
+      ins.op === "make-array"
+    ) {
       const candidate = candidates.get(i);
       if (candidate) {
-        if (ins.op === "make-object") {
+        if (ins.op === "make-object-keys") {
+          const need = candidate.count;
+          if (stack.length < need) return undefined;
+          const keys = [...ins.keys];
+          const keySet = new Set(keys);
+          if (candidate.reads.every((read) => keySet.has(read.key))) {
+            pending.push({ candidate, keyIndices: [], keys });
+          }
+        } else if (ins.op === "make-object") {
           const need = candidate.count * 2;
           if (stack.length < need) return undefined;
           const keyIndices: number[] = [];
@@ -291,6 +303,10 @@ export function scalarizeLocalAggregates(
       if (ins.op === "make-object") {
         kind = "object";
         count = ins.count;
+        initIndex = i + 1;
+      } else if (ins.op === "make-object-keys") {
+        kind = "object";
+        count = ins.keys.length;
         initIndex = i + 1;
       } else if (ins.op === "make-array") {
         kind = "array";

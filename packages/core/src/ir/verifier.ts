@@ -44,6 +44,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 0; // 弹出 count 个值并按解析后的结果压回 count 个值
     case "make-object":
       return 1 - 2 * instruction.count; // 弹出 count 对 key/value，压入一个对象
+    case "make-object-keys":
+      return 1 - instruction.keys.length; // 只弹出 count 个值，键随指令编码
     case "define-data-property":
       return -3; // 弹出 obj + key + value
     case "define-class-member":
@@ -104,6 +106,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-up-up":
     case "set-property-local":
     case "set-property-local-const":
+    case "set-property-const-local":
     case "prop-accum-local":
     case "prop-accum-const-local":
       return 0; // 自增/自减/累加/属性读写整条指令不经过操作数栈
@@ -449,6 +452,9 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.obj, `块 ${block.id}`);
         assertBinding(instruction.value, `块 ${block.id}`);
       }
+      if (instruction.op === "set-property-const-local") {
+        assertBinding(instruction.obj, `块 ${block.id}`);
+      }
       if (instruction.op === "prop-accum-local") {
         assertBinding(instruction.obj, `块 ${block.id}`);
         assertBinding(instruction.key, `块 ${block.id}`);
@@ -778,6 +784,11 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
+          case "set-property-const-local":
+            if (!current.has(ins.obj)) {
+              issues.push({ block: b.id, binding: ins.obj });
+            }
+            break;
           case "prop-accum-local":
             // obj / key / source 只读；result 写入后再被重读（写回属性）。
             for (const binding of [ins.obj, ins.key, ins.source]) {
@@ -1023,6 +1034,37 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
                   case "switch-accum":
                     requireDefined(op.slot);
                     defined.add(op.slot);
+                    break;
+                  case "assign":
+                    requireDefined(op.src);
+                    defined.add(op.dst);
+                    break;
+                  case "binary-local":
+                    requireDefined(op.left);
+                    requireDefined(op.right);
+                    defined.add(op.dst);
+                    break;
+                  case "binary-const-local":
+                    requireDefined(op.src);
+                    defined.add(op.dst);
+                    break;
+                  case "accum-nested":
+                    requireDefined(op.dst);
+                    requireDefined(op.a);
+                    requireDefined(op.b);
+                    defined.add(op.dst);
+                    break;
+                  case "accum-nested-const":
+                    requireDefined(op.dst);
+                    requireDefined(op.a);
+                    defined.add(op.dst);
+                    break;
+                  case "accum-nested3":
+                    requireDefined(op.dst);
+                    requireDefined(op.a);
+                    requireDefined(op.b);
+                    requireDefined(op.c);
+                    defined.add(op.dst);
                     break;
                   default:
                     break;

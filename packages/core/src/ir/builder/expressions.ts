@@ -1940,19 +1940,26 @@ export abstract class ExpressionBuilder extends PatternBuilder {
       return !(valueNode && isAnonymousFunctionLike(valueNode));
     });
     if (compact) {
+      // 静态键对象字面量：键在构建期已知并按 ToPropertyKey 归一化为字符串，
+      // 直接随 MAKE_OBJECT_KEYS 指令编码；只需按原顺序求值并压入各属性值。
+      const keys: string[] = [];
       for (const property of props) {
         const p = asNode(property)!;
         const keyNode = asNode(field(p, "key"))!;
-        const key =
+        keys.push(
           keyNode.type === "Identifier"
             ? String(field(keyNode, "name"))
-            : (field(keyNode, "value") as never);
-        this.emit({ op: "push-const", value: key });
+            : String(field(keyNode, "value")),
+        );
         const valueNode = asNode(field(p, "value"));
         if (valueNode) this.compileExpression(valueNode);
         else this.emit({ op: "push-undefined" });
       }
-      this.emit({ op: "make-object", count: props.length });
+      if (keys.length === 0) {
+        this.emit({ op: "make-object", count: 0 });
+      } else {
+        this.emit({ op: "make-object-keys", keys });
+      }
       return;
     }
     // 单属性计算键方法字面量 `{ [key]() {} }`：折叠为一条超指令，一次完成键转换、

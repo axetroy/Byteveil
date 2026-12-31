@@ -505,8 +505,11 @@ describe("属性写入 / 复合赋值融合", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("set-property-local");
+    expect(irOps(source)).toContain("set-property-const-local");
     expect(irOps(source)).toContain("prop-accum-local");
+    expect(collectUsedOpcodes(module).has(OP.SET_PROPERTY_CONST2_LOCAL)).toBe(
+      true,
+    );
     expect(module.operandWidth).toBe(2);
     const decoded = decode(serialize(module));
     validateModule(decoded);
