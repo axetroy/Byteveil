@@ -21,7 +21,7 @@ function assembly(source: string): string {
 }
 
 describe("位运算链融合（BITWISE_CHAIN）", () => {
-  it("循环里的连续位运算语句合并为一条 BITWISE_CHAIN", () => {
+  it("循环里的连续位运算语句整体进入 LOOP_PLAN 程序计划", () => {
     const source = `function f(n) {
       let r = 0;
       for (let i = 0; i < n; i++) {
@@ -30,7 +30,8 @@ describe("位运算链融合（BITWISE_CHAIN）", () => {
       }
       return r;
     }`;
-    expect(assembly(source)).toContain("BITWISE_CHAIN");
+    const asm = assembly(source);
+    expect(asm).toContain("LOOP_PLAN");
     expectVMMatchesNative(source, "f", [500]);
   });
 

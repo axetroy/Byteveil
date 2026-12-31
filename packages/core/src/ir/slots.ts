@@ -651,6 +651,29 @@ export function shareLocalSlots(ir: FunctionIR): FunctionIR {
 
   const liveIn = blockLiveness(ir.blocks, temps);
   const graph = buildInterference(ir.blocks, liveIn, temps);
+  // 带绑定状态标志（mark-tdz / mark-const 等）的临时槽不与其他临时槽共槽：
+  // Cell 的 constant / tdz 标志在槽位生命周期结束后不会自动清除，共槽会让
+  // 后续写入被误判为给 const 绑定赋值。
+  const stateTouched = new Set<BindingId>();
+  for (const block of ir.blocks) {
+    for (const instruction of block.instructions) {
+      const touched = stateTouchedBinding(instruction);
+      if (touched !== undefined && temps.has(touched)) {
+        stateTouched.add(touched);
+      }
+    }
+  }
+  for (const temp of stateTouched) {
+    let set = graph.get(temp);
+    if (!set) graph.set(temp, (set = new Set()));
+    for (const other of temps) {
+      if (other === temp) continue;
+      set.add(other);
+      let otherSet = graph.get(other);
+      if (!otherSet) graph.set(other, (otherSet = new Set()));
+      otherSet.add(temp);
+    }
+  }
   const colors = colorTemps([...temps], graph);
 
   let slotCount = 0;

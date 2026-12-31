@@ -40,7 +40,23 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_PROGRAM,
+  MINI_OP_ACCUM_CONST,
+  MINI_OP_ACCUM_LOCAL,
+  MINI_OP_ACCUM_MUL_CONST,
+  MINI_OP_BINARY,
+  MINI_OP_BINARY_CONST,
+  MINI_OP_INC,
+  MINI_OP_LOAD,
+  MINI_OP_LOAD2,
+  MINI_OP_PUSH,
+  MINI_OP_RESOLVE_SPREAD,
+  MINI_OP_STORE,
+  MINI_OP_UNARY,
   encodeLoopPlanConstant,
+  loopCompareCode,
+  miniBinaryCode,
+  miniUnaryCode,
 } from "./loop-plan.js";
 import { lexicalGuardsRemovable } from "./lexical-guards.js";
 import { instructionFunction } from "../ir/relocate.js";
@@ -579,6 +595,26 @@ export function compileFunctionIRs(
             break;
           }
           const instruction = instructions[ii]!;
+          // `dup; get-property-const key`（方法调用 / 复制接收者后读属性）融合：
+          // 一条指令完成「保留接收者 + 读常量键属性」。
+          if (instruction.op === "dup") {
+            const nextIns = instructions[ii + 1];
+            if (nextIns?.op === "get-property-const") {
+              const callIns = instructions[ii + 2];
+              if (
+                callIns?.op === "call" &&
+                callIns.argc === 0 &&
+                callIns.undefThis !== true
+              ) {
+                builder.callMethodConst(nextIns.key);
+                ii += 3;
+                continue;
+              }
+              builder.dupGetPropConst(nextIns.key);
+              ii += 2;
+              continue;
+            }
+          }
           // 属性链两级读取融合：把相邻的两次常量键属性读取合并成一条超级指令，
           // 中间属性值不落栈、少一次分发。仅当两次读取都在同一基本块内且未被
           // 其它融合消费时生效。
@@ -1017,6 +1053,91 @@ function encodeLoopPlanPayload(
         g: slot(instruction.binding),
         t: slot(instruction.target),
       });
+    case "program": {
+      const binCode = (op: string): number => {
+        const code = miniBinaryCode(op);
+        if (code === undefined) {
+          throw new Error(`loop plan: unsupported binary operator ${op}`);
+        }
+        return code;
+      };
+      const unaryCode = (op: string): number => {
+        const code = miniUnaryCode(op);
+        if (code === undefined) {
+          throw new Error(`loop plan: unsupported unary operator ${op}`);
+        }
+        return code;
+      };
+      const compareCode = loopCompareCode(instruction.compare);
+      if (compareCode === undefined) {
+        throw new Error(
+          `loop plan: unsupported compare operator ${instruction.compare}`,
+        );
+      }
+      const payload: Record<string, unknown> = {
+        k: LOOP_PLAN_PROGRAM,
+        p: precheck,
+        i: slot(instruction.index),
+        s: instruction.step,
+        q: compareCode,
+      };
+      if (instruction.bound.kind === "local") {
+        payload.b = slot(instruction.bound.slot);
+      } else if (instruction.bound.kind === "const") {
+        payload.c = encodeLoopPlanConstant(instruction.bound.value);
+      } else {
+        payload.a = slot(instruction.bound.base);
+        payload.v = encodeLoopPlanConstant(instruction.bound.key);
+      }
+      payload.w = instruction.program.map((ins) => {
+        switch (ins.op) {
+          case "load":
+            return [MINI_OP_LOAD, slot(ins.slot)];
+          case "load2":
+            return [MINI_OP_LOAD2, slot(ins.first), slot(ins.second)];
+          case "push":
+            return [MINI_OP_PUSH, encodeLoopPlanConstant(ins.value)];
+          case "store":
+            return [MINI_OP_STORE, slot(ins.slot)];
+          case "binary":
+            return [MINI_OP_BINARY, binCode(ins.operator)];
+          case "binary-const":
+            return [
+              MINI_OP_BINARY_CONST,
+              binCode(ins.operator),
+              encodeLoopPlanConstant(ins.value),
+            ];
+          case "unary":
+            return [MINI_OP_UNARY, unaryCode(ins.operator)];
+          case "accum-local":
+            return [
+              MINI_OP_ACCUM_LOCAL,
+              slot(ins.first),
+              slot(ins.second),
+              binCode(ins.operator),
+            ];
+          case "accum-const":
+            return [
+              MINI_OP_ACCUM_CONST,
+              slot(ins.slot),
+              binCode(ins.operator),
+              encodeLoopPlanConstant(ins.value),
+            ];
+          case "accum-mul-const":
+            return [
+              MINI_OP_ACCUM_MUL_CONST,
+              slot(ins.target),
+              slot(ins.first),
+              encodeLoopPlanConstant(ins.value),
+            ];
+          case "inc":
+            return [MINI_OP_INC, slot(ins.slot), ins.delta];
+          case "resolve-array-spread":
+            return [MINI_OP_RESOLVE_SPREAD, ins.count];
+        }
+      });
+      return JSON.stringify(payload);
+    }
   }
 }
 

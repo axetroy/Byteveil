@@ -22,8 +22,9 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
   });
 
   it("超范围回边升格为绝对长跳转，仍正确", () => {
-    // 循环体足够大，使回边跳转越过 i8 范围。
-    const body = "s+=i;".repeat(60);
+    // 循环体超过程序计划上限（64 条指令），保留独立回边；体足够大，
+    // 使回边跳转越过 i8 范围。
+    const body = "s+=i;".repeat(70);
     const source = `function f(a){ let s=0; for(let i=0;i<a;i++){ ${body} } return s; }`;
     const { module } = compile(source, {
       functionName: "f",
@@ -33,8 +34,8 @@ describe("P0：短跳转（i8 相对）与松弛", () => {
     // 回边已融合进 INC_CMP：越过 i8 范围时升格的是 INC_CMP 的长跳转形态，
     // 不再存在独立 JUMP。
     expect(used.has(OP.INC_CMP_LESS_THAN_LOCALS)).toBe(true);
-    // sum_{i=0}^{3} 60*i = 60*6 = 360
-    expect(createRuntime(serialize(module)).call(0, [4], undefined)).toBe(360);
+    // sum_{i=0}^{3} 70*i = 70*6 = 420
+    expect(createRuntime(serialize(module)).call(0, [4], undefined)).toBe(420);
   });
 
   it("先升格的短跳转不会破坏后续融合短跳转的 opcode 位置", () => {

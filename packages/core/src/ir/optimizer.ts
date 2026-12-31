@@ -36,7 +36,15 @@ import {
   foldConstantUnary,
   isTruthyConstant,
 } from "./fold.js";
-import { blockSuccessors } from "./successors.js";
+import { blockSuccessors, controlSuccessors } from "./successors.js";
+import {
+  loopPlanWrites,
+  type LoopPlanBound,
+  type LoopPlanCompare,
+  type LoopProgramBinaryOperator,
+  type LoopProgramOp,
+  type LoopProgramUnaryOperator,
+} from "./loop-plan.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
 
@@ -2016,6 +2024,411 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
+/** 程序计划允许的最大循环体指令数。 */
+const PROGRAM_MAX_INSTRUCTIONS = 64;
+
+/** 程序计划可内联编码的常量：仅原始值（对象 / 正则可能带 getter / 状态）。 */
+function isProgramConstant(value: Constant): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    typeof value === "boolean" ||
+    typeof value === "number" ||
+    typeof value === "bigint" ||
+    typeof value === "string"
+  );
+}
+
+/**
+ * 把直线型循环体翻译成程序计划指令；遇到分支、调用、属性访问、异常处理器等
+ * 任何非纯运算形态返回 undefined。
+ */
+function translateLoopProgram(
+  instructions: readonly IRInstruction[],
+): LoopProgramOp[] | undefined {
+  if (instructions.length > PROGRAM_MAX_INSTRUCTIONS) return undefined;
+  const program: LoopProgramOp[] = [];
+  for (const ins of instructions) {
+    switch (ins.op) {
+      case "load-local":
+        program.push({ op: "load", slot: ins.binding });
+        break;
+      case "load-local2":
+        program.push({ op: "load2", first: ins.first, second: ins.second });
+        break;
+      case "push-const":
+        if (!isProgramConstant(ins.value)) return undefined;
+        program.push({ op: "push", value: ins.value });
+        break;
+      case "push-undefined":
+        program.push({ op: "push", value: undefined });
+        break;
+      case "store-local":
+        program.push({ op: "store", slot: ins.binding });
+        break;
+      case "binary":
+        if (ins.operator === "in" || ins.operator === "instanceof") {
+          return undefined;
+        }
+        program.push({
+          op: "binary",
+          operator: ins.operator as LoopProgramBinaryOperator,
+        });
+        break;
+      case "binary-const":
+        if (ins.operator === "in" || ins.operator === "instanceof") {
+          return undefined;
+        }
+        if (!isProgramConstant(ins.value)) return undefined;
+        program.push({
+          op: "binary-const",
+          operator: ins.operator as LoopProgramBinaryOperator,
+          value: ins.value,
+        });
+        break;
+      case "unary":
+        program.push({
+          op: "unary",
+          operator: ins.operator as LoopProgramUnaryOperator,
+        });
+        break;
+      case "accum-local":
+        program.push({
+          op: "accum-local",
+          first: ins.first,
+          second: ins.second,
+          operator: ins.operator,
+        });
+        break;
+      case "accum-const-local":
+        if (!isProgramConstant(ins.value)) return undefined;
+        program.push({
+          op: "accum-const",
+          slot: ins.binding,
+          operator: ins.operator,
+          value: ins.value,
+        });
+        break;
+      case "accum-local-mul-const":
+        if (!isProgramConstant(ins.value)) return undefined;
+        program.push({
+          op: "accum-mul-const",
+          target: ins.target,
+          first: ins.first,
+          value: ins.value,
+        });
+        break;
+      case "inc-local":
+        program.push({ op: "inc", slot: ins.binding, delta: ins.delta });
+        break;
+      case "resolve-array-spread":
+        program.push({ op: "resolve-array-spread", count: ins.count });
+        break;
+      default:
+        return undefined;
+    }
+  }
+  return program;
+}
+
+/**
+ * 循环体程序计划融合：把任意直线型循环体 + 计数循环头/步进合并为一条
+ * `loop-plan(program)`。
+ *
+ * 覆盖四类形状：
+ * - 头块条件 + 体块 + 独立回边块（`inc-cmp-*` 递增并比较，或纯程序步进块跳回头块）；
+ * - 头块条件 + 体块直接跳回头块（循环变量更新在体块内，如 `while` 内 `i++`）；
+ * - `do…while`：体块 + 独立 `inc-cmp-*` 回边块，或 `inc-cmp-*` 融合在体块末尾。
+ *
+ * 只处理体块与步进块都是纯运算序列（无分支 / 调用 / 属性访问 / 异常处理器）、
+ * 且无异常处理器跳入被消费块的形态；语义由运行时按原顺序逐条执行 mini 程序
+ * 保证（运算仍是原生 JS 运算符）。
+ */
+function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const controlPreds = new Map<BlockId, BlockId[]>();
+  for (const b of blocks) {
+    for (const next of controlSuccessors(b)) {
+      const list = controlPreds.get(next);
+      if (list) list.push(b.id);
+      else controlPreds.set(next, [b.id]);
+    }
+  }
+  const handlerTargets = new Set<BlockId>();
+  for (const b of blocks) {
+    if (b.handler !== undefined) handlerTargets.add(b.handler);
+    if (b.finallyHandler !== undefined) handlerTargets.add(b.finallyHandler);
+  }
+  const sameHandler = (a: BasicBlock, b: BasicBlock): boolean =>
+    a.handler === b.handler &&
+    a.handlerKind === b.handlerKind &&
+    a.finallyHandler === b.finallyHandler;
+  const consumed = new Set<BlockId>();
+  const replacements = new Map<
+    BlockId,
+    { instructions: IRInstruction[]; terminator: Terminator }
+  >();
+  const boundFromIncCmp = (
+    s: Extract<
+      IRInstruction,
+      { op: "inc-cmp-local" | "inc-cmp-local-prop-const" }
+    >,
+  ): LoopPlanBound | undefined => {
+    if (s.op === "inc-cmp-local") {
+      return { kind: "local", slot: s.second };
+    }
+    if (!isProgramConstant(s.key)) return undefined;
+    return { kind: "prop", base: s.second, key: s.key };
+  };
+
+  // 形状一：头块条件 + 体块（+ 回边块）。
+  for (const head of blocks) {
+    if (consumed.has(head.id) || replacements.has(head.id)) continue;
+    if (head.instructions.length !== 1 || head.terminator.op !== "jump") {
+      continue;
+    }
+    const cond = head.instructions[0]!;
+    let compare: LoopPlanCompare;
+    let index: BindingId;
+    let bound: LoopPlanBound;
+    if (cond.op === "cmp-branch") {
+      compare = cond.operator;
+      index = cond.first;
+      bound = { kind: "local", slot: cond.second };
+    } else if (cond.op === "cmp-local-const") {
+      if (!isProgramConstant(cond.value)) continue;
+      compare = cond.operator;
+      index = cond.first;
+      bound = { kind: "const", value: cond.value };
+    } else if (cond.op === "cmp-local-prop-const") {
+      if (!isProgramConstant(cond.key)) continue;
+      compare = cond.operator;
+      index = cond.first;
+      bound = { kind: "prop", base: cond.second, key: cond.key };
+    } else {
+      continue;
+    }
+    const bodyId = head.terminator.target;
+    const exitId = cond.target;
+    if (bodyId === head.id || bodyId === exitId) continue;
+    const body = byId.get(bodyId);
+    if (
+      !body ||
+      consumed.has(bodyId) ||
+      replacements.has(bodyId) ||
+      handlerTargets.has(bodyId)
+    ) {
+      continue;
+    }
+    if (!sameHandler(head, body)) continue;
+    if (body.terminator.op !== "jump") continue;
+    const bodyProgram = translateLoopProgram(body.instructions);
+    if (!bodyProgram) continue;
+    const bodyPreds = controlPreds.get(bodyId) ?? [];
+    const nextId = body.terminator.target;
+
+    // 体块直接跳回头块：循环变量更新在体块内。
+    if (nextId === head.id) {
+      if (!bodyPreds.every((p) => p === head.id)) continue;
+      const plan: LoopPlanInstruction = {
+        op: "loop-plan",
+        kind: "program",
+        precheck: true,
+        index,
+        step: 0,
+        compare,
+        bound,
+        program: bodyProgram,
+      };
+      consumed.add(bodyId);
+      replacements.set(head.id, {
+        instructions: [plan],
+        terminator: { op: "jump", target: exitId },
+      });
+      continue;
+    }
+
+    const step = byId.get(nextId);
+    if (
+      !step ||
+      nextId === head.id ||
+      nextId === bodyId ||
+      nextId === exitId ||
+      consumed.has(nextId) ||
+      replacements.has(nextId) ||
+      handlerTargets.has(nextId)
+    ) {
+      continue;
+    }
+    if (!sameHandler(head, step)) continue;
+    if (step.terminator.op !== "jump") continue;
+    const stepPreds = controlPreds.get(nextId) ?? [];
+    if (!(stepPreds.length === 1 && stepPreds[0] === bodyId)) continue;
+
+    // 回边块是单条 inc-cmp-*：隐式索引步进 +1。
+    if (step.instructions.length === 1) {
+      const s = step.instructions[0]!;
+      if (
+        (s.op === "inc-cmp-local" || s.op === "inc-cmp-local-prop-const") &&
+        s.operator === compare &&
+        s.first === index &&
+        s.target === bodyId &&
+        step.terminator.target === exitId
+      ) {
+        const stepBound = boundFromIncCmp(s);
+        const boundMatches =
+          stepBound !== undefined &&
+          bound.kind === stepBound.kind &&
+          (bound.kind === "local" && stepBound.kind === "local"
+            ? bound.slot === stepBound.slot
+            : bound.kind === "prop" && stepBound.kind === "prop"
+              ? bound.base === stepBound.base &&
+                sameLoopPlanConstant(bound.key, stepBound.key)
+              : false);
+        if (!boundMatches) continue;
+        if (!bodyPreds.every((p) => p === head.id || p === nextId)) continue;
+        const plan: LoopPlanInstruction = {
+          op: "loop-plan",
+          kind: "program",
+          precheck: true,
+          index,
+          step: 1,
+          compare,
+          bound,
+          program: bodyProgram,
+        };
+        consumed.add(bodyId);
+        consumed.add(nextId);
+        replacements.set(head.id, {
+          instructions: [plan],
+          terminator: { op: "jump", target: exitId },
+        });
+        continue;
+      }
+    }
+
+    // 回边块是纯程序步进并跳回头块（如 `i += 2`）：并入程序，条件每轮重查。
+    if (
+      step.terminator.target === head.id &&
+      bodyPreds.every((p) => p === head.id)
+    ) {
+      const stepProgram = translateLoopProgram(step.instructions);
+      if (!stepProgram) continue;
+      const plan: LoopPlanInstruction = {
+        op: "loop-plan",
+        kind: "program",
+        precheck: true,
+        index,
+        step: 0,
+        compare,
+        bound,
+        program: [...bodyProgram, ...stepProgram],
+      };
+      consumed.add(bodyId);
+      consumed.add(nextId);
+      replacements.set(head.id, {
+        instructions: [plan],
+        terminator: { op: "jump", target: exitId },
+      });
+    }
+  }
+
+  // 形状二：do…while。
+  for (const block of blocks) {
+    if (consumed.has(block.id) || replacements.has(block.id)) continue;
+    if (block.instructions.length === 0) continue;
+    // 回边 inc-cmp-* 已融合在体块末尾。
+    const last = block.instructions[block.instructions.length - 1]!;
+    if (
+      (last.op === "inc-cmp-local" || last.op === "inc-cmp-local-prop-const") &&
+      last.target === block.id &&
+      block.terminator.op === "jump"
+    ) {
+      const exitId = block.terminator.target;
+      if (exitId === block.id) continue;
+      const bound = boundFromIncCmp(last);
+      if (!bound) continue;
+      const program = translateLoopProgram(block.instructions.slice(0, -1));
+      if (!program) continue;
+      const plan: LoopPlanInstruction = {
+        op: "loop-plan",
+        kind: "program",
+        precheck: false,
+        index: last.first,
+        step: 1,
+        compare: last.operator,
+        bound,
+        program,
+      };
+      replacements.set(block.id, {
+        instructions: [plan],
+        terminator: { op: "jump", target: exitId },
+      });
+      continue;
+    }
+    // 体块 + 独立 inc-cmp-* 回边块。
+    if (block.terminator.op !== "jump") continue;
+    const stepId = block.terminator.target;
+    if (stepId === block.id) continue;
+    const step = byId.get(stepId);
+    if (
+      !step ||
+      consumed.has(stepId) ||
+      replacements.has(stepId) ||
+      handlerTargets.has(stepId) ||
+      handlerTargets.has(block.id)
+    ) {
+      continue;
+    }
+    if (!sameHandler(block, step)) continue;
+    if (step.instructions.length !== 1 || step.terminator.op !== "jump") {
+      continue;
+    }
+    const s = step.instructions[0]!;
+    if (
+      (s.op !== "inc-cmp-local" && s.op !== "inc-cmp-local-prop-const") ||
+      s.target !== block.id
+    ) {
+      continue;
+    }
+    const exitId = step.terminator.target;
+    if (exitId === block.id || exitId === stepId) continue;
+    const stepPreds = controlPreds.get(stepId) ?? [];
+    if (!(stepPreds.length === 1 && stepPreds[0] === block.id)) continue;
+    const bound = boundFromIncCmp(s);
+    if (!bound) continue;
+    const program = translateLoopProgram(block.instructions);
+    if (!program) continue;
+    const plan: LoopPlanInstruction = {
+      op: "loop-plan",
+      kind: "program",
+      precheck: false,
+      index: s.first,
+      step: 1,
+      compare: s.operator,
+      bound,
+      program,
+    };
+    consumed.add(stepId);
+    replacements.set(block.id, {
+      instructions: [plan],
+      terminator: { op: "jump", target: exitId },
+    });
+  }
+
+  if (replacements.size === 0) return blocks;
+  return blocks.map((block) => {
+    const replacement = replacements.get(block.id);
+    if (!replacement) return block;
+    return {
+      ...block,
+      instructions: replacement.instructions,
+      terminator: replacement.terminator,
+    };
+  });
+}
+
 /**
  * 回边融合（本地比较版）：`inc-local` + 紧接块内单条 `cmp-branch`。
  *
@@ -2191,6 +2604,7 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
     return [instruction.index, instruction.binding, instruction.target];
   }
   if (instruction.op === "loop-plan") {
+    if (instruction.kind === "program") return loopPlanWrites(instruction);
     switch (instruction.kind) {
       case "array-for-of":
         return [instruction.index, instruction.binding, instruction.target];
@@ -3567,6 +3981,15 @@ export function optimizeFunctionIR(
   const planned = fuseLoopPlan(optimized.blocks);
   if (planned !== optimized.blocks) {
     optimized = { ...optimized, blocks: planned };
+    reachable = removeUnreachable(optimized);
+    if (reachable.length !== optimized.blocks.length) {
+      optimized = { ...optimized, blocks: reachable };
+    }
+  }
+  // 循环体程序计划：把直线型循环体与计数循环头/回边合并成一条计划指令。
+  const programmed = fuseLoopProgram(optimized.blocks);
+  if (programmed !== optimized.blocks) {
+    optimized = { ...optimized, blocks: programmed };
     reachable = removeUnreachable(optimized);
     if (reachable.length !== optimized.blocks.length) {
       optimized = { ...optimized, blocks: reachable };

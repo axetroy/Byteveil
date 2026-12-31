@@ -17,6 +17,7 @@ export const LOOP_PLAN_ACCUM_LOCAL_ARITH = 3;
 export const LOOP_PLAN_ACCUM_LOCAL_MUL_CONST = 4;
 export const LOOP_PLAN_ACCUM_INDEX = 5;
 export const LOOP_PLAN_ARRAY_FOR_OF = 6;
+export const LOOP_PLAN_PROGRAM = 7;
 
 /** 算术运算符编号：`+ - * / %`。 */
 export const LOOP_OP_ADD = 0;
@@ -24,6 +25,152 @@ export const LOOP_OP_SUB = 1;
 export const LOOP_OP_MUL = 2;
 export const LOOP_OP_DIV = 3;
 export const LOOP_OP_MOD = 4;
+
+/** 程序计划循环条件比较符编号。 */
+export const LOOP_CMP_LT = 0;
+export const LOOP_CMP_LE = 1;
+export const LOOP_CMP_GT = 2;
+export const LOOP_CMP_GE = 3;
+export const LOOP_CMP_SEQ = 4;
+export const LOOP_CMP_SNE = 5;
+export const LOOP_CMP_EQ = 6;
+export const LOOP_CMP_NE = 7;
+
+/** 程序计划 mini 指令编号。 */
+export const MINI_OP_LOAD = 0;
+export const MINI_OP_LOAD2 = 1;
+export const MINI_OP_PUSH = 2;
+export const MINI_OP_STORE = 3;
+export const MINI_OP_BINARY = 4;
+export const MINI_OP_BINARY_CONST = 5;
+export const MINI_OP_UNARY = 6;
+export const MINI_OP_ACCUM_LOCAL = 7;
+export const MINI_OP_ACCUM_CONST = 8;
+export const MINI_OP_ACCUM_MUL_CONST = 9;
+export const MINI_OP_RESOLVE_SPREAD = 10;
+export const MINI_OP_INC = 11;
+
+/** mini 二元 / 累加运算符编号（与原生 JS 运算符一一对应）。 */
+export const MINI_BIN_ADD = 0;
+export const MINI_BIN_SUB = 1;
+export const MINI_BIN_MUL = 2;
+export const MINI_BIN_DIV = 3;
+export const MINI_BIN_MOD = 4;
+export const MINI_BIN_POW = 5;
+export const MINI_BIN_BIT_AND = 6;
+export const MINI_BIN_BIT_OR = 7;
+export const MINI_BIN_BIT_XOR = 8;
+export const MINI_BIN_SHL = 9;
+export const MINI_BIN_SHR = 10;
+export const MINI_BIN_USHR = 11;
+export const MINI_BIN_SEQ = 12;
+export const MINI_BIN_SNE = 13;
+export const MINI_BIN_EQ = 14;
+export const MINI_BIN_NE = 15;
+export const MINI_BIN_LT = 16;
+export const MINI_BIN_LE = 17;
+export const MINI_BIN_GT = 18;
+export const MINI_BIN_GE = 19;
+
+/** mini 一元运算符编号。 */
+export const MINI_UNARY_NEG = 0;
+export const MINI_UNARY_POS = 1;
+export const MINI_UNARY_NOT = 2;
+export const MINI_UNARY_TYPEOF = 3;
+export const MINI_UNARY_VOID = 4;
+export const MINI_UNARY_BIT_NOT = 5;
+
+/** 比较运算符 → 计划比较编号。 */
+export function loopCompareCode(operator: string): number | undefined {
+  switch (operator) {
+    case "<":
+      return LOOP_CMP_LT;
+    case "<=":
+      return LOOP_CMP_LE;
+    case ">":
+      return LOOP_CMP_GT;
+    case ">=":
+      return LOOP_CMP_GE;
+    case "===":
+      return LOOP_CMP_SEQ;
+    case "!==":
+      return LOOP_CMP_SNE;
+    case "==":
+      return LOOP_CMP_EQ;
+    case "!=":
+      return LOOP_CMP_NE;
+    default:
+      return undefined;
+  }
+}
+
+/** 二元 / 累加运算符 → mini 运算符编号。 */
+export function miniBinaryCode(operator: string): number | undefined {
+  switch (operator) {
+    case "+":
+      return MINI_BIN_ADD;
+    case "-":
+      return MINI_BIN_SUB;
+    case "*":
+      return MINI_BIN_MUL;
+    case "/":
+      return MINI_BIN_DIV;
+    case "%":
+      return MINI_BIN_MOD;
+    case "**":
+      return MINI_BIN_POW;
+    case "&":
+      return MINI_BIN_BIT_AND;
+    case "|":
+      return MINI_BIN_BIT_OR;
+    case "^":
+      return MINI_BIN_BIT_XOR;
+    case "<<":
+      return MINI_BIN_SHL;
+    case ">>":
+      return MINI_BIN_SHR;
+    case ">>>":
+      return MINI_BIN_USHR;
+    case "===":
+      return MINI_BIN_SEQ;
+    case "!==":
+      return MINI_BIN_SNE;
+    case "==":
+      return MINI_BIN_EQ;
+    case "!=":
+      return MINI_BIN_NE;
+    case "<":
+      return MINI_BIN_LT;
+    case "<=":
+      return MINI_BIN_LE;
+    case ">":
+      return MINI_BIN_GT;
+    case ">=":
+      return MINI_BIN_GE;
+    default:
+      return undefined;
+  }
+}
+
+/** 一元运算符 → mini 运算符编号。 */
+export function miniUnaryCode(operator: string): number | undefined {
+  switch (operator) {
+    case "-":
+      return MINI_UNARY_NEG;
+    case "+":
+      return MINI_UNARY_POS;
+    case "!":
+      return MINI_UNARY_NOT;
+    case "typeof":
+      return MINI_UNARY_TYPEOF;
+    case "void":
+      return MINI_UNARY_VOID;
+    case "~":
+      return MINI_UNARY_BIT_NOT;
+    default:
+      return undefined;
+  }
+}
 
 /** 计划编码的原始载荷（字段名压缩以缩短常量池字符串）。 */
 export interface LoopPlanPayload {
@@ -47,6 +194,24 @@ export interface LoopPlanPayload {
   o?: number;
   /** 内联常量（编码后的值）。 */
   v?: unknown;
+  /** 程序计划：循环条件比较符编号。 */
+  q?: number;
+  /** 程序计划：隐式索引步进（1 / -1；缺省 0）。 */
+  s?: number;
+  /** 程序计划：常量上界（编码后的值）。 */
+  c?: unknown;
+  /** 程序计划：mini 指令序列。 */
+  w?: unknown;
+}
+
+/** 解码后的 mini 程序：并行数组便于运行时按 pc 直接取值。 */
+export interface DecodedLoopProgram {
+  readonly ops: Uint8Array;
+  readonly a: Int32Array;
+  readonly b: Int32Array;
+  readonly c: Int32Array;
+  readonly consts: readonly unknown[];
+  readonly maxStack: number;
 }
 
 /** 解码后的计划：字段全部展开为数值，供执行器直接读取。 */
@@ -62,6 +227,15 @@ export interface DecodedLoopPlan {
   readonly binding: number;
   readonly operator: number;
   readonly value: Constant;
+  readonly step: number;
+  readonly compare: number;
+  /** 上界来源：0 = 局部槽，1 = 常量，2 = 属性读取。 */
+  readonly boundKind: number;
+  readonly boundSlot: number;
+  readonly boundValue: Constant;
+  readonly boundBase: number;
+  readonly boundKey: Constant;
+  readonly program: DecodedLoopProgram | undefined;
 }
 
 /** 把常量值编码为可 JSON 化的带标签数组。 */
@@ -102,6 +276,101 @@ function decodeLoopPlanConstant(raw: unknown): Constant {
   }
 }
 
+/** 解码 mini 指令序列：常量收集到独立表，栈深度在解码期算好。 */
+function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
+  if (!Array.isArray(raw)) {
+    throw new Error("loop plan: invalid program");
+  }
+  const ops: number[] = [];
+  const a: number[] = [];
+  const b: number[] = [];
+  const c: number[] = [];
+  const consts: unknown[] = [];
+  const addConst = (value: unknown): number => {
+    const index = consts.length;
+    consts.push(decodeLoopPlanConstant(value));
+    return index;
+  };
+  let depth = 0;
+  let maxStack = 1;
+  for (const item of raw) {
+    if (!Array.isArray(item) || typeof item[0] !== "number") {
+      throw new Error("loop plan: invalid mini op");
+    }
+    const op = item[0] as number;
+    ops.push(op);
+    a.push(0);
+    b.push(0);
+    c.push(0);
+    const at = ops.length - 1;
+    switch (op) {
+      case MINI_OP_LOAD:
+        a[at] = item[1] as number;
+        depth += 1;
+        break;
+      case MINI_OP_LOAD2:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        depth += 2;
+        break;
+      case MINI_OP_PUSH:
+        a[at] = addConst(item[1]);
+        depth += 1;
+        break;
+      case MINI_OP_STORE:
+        a[at] = item[1] as number;
+        depth -= 1;
+        break;
+      case MINI_OP_BINARY:
+        a[at] = item[1] as number;
+        depth -= 1;
+        break;
+      case MINI_OP_BINARY_CONST:
+        a[at] = item[1] as number;
+        b[at] = addConst(item[2]);
+        break;
+      case MINI_OP_UNARY:
+        a[at] = item[1] as number;
+        break;
+      case MINI_OP_ACCUM_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        break;
+      case MINI_OP_ACCUM_CONST:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = addConst(item[3]);
+        break;
+      case MINI_OP_ACCUM_MUL_CONST:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = addConst(item[3]);
+        break;
+      case MINI_OP_RESOLVE_SPREAD:
+        a[at] = item[1] as number;
+        break;
+      case MINI_OP_INC:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        break;
+      default:
+        throw new Error("loop plan: unknown mini op");
+    }
+    if (depth < 0) throw new Error("loop plan: program stack underflow");
+    if (depth > maxStack) maxStack = depth;
+  }
+  if (depth !== 0) throw new Error("loop plan: program stack imbalance");
+  return {
+    ops: Uint8Array.from(ops),
+    a: Int32Array.from(a),
+    b: Int32Array.from(b),
+    c: Int32Array.from(c),
+    consts,
+    maxStack: maxStack + 1,
+  };
+}
+
 /** 解码常量池里的计划字符串。 */
 export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
   const payload = JSON.parse(encoded) as LoopPlanPayload;
@@ -112,6 +381,14 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
   ) {
     throw new Error("loop plan: invalid payload");
   }
+  const isProgram = payload.k === LOOP_PLAN_PROGRAM;
+  const boundKind = isProgram
+    ? payload.b !== undefined
+      ? 0
+      : payload.c !== undefined
+        ? 1
+        : 2
+    : 0;
   return {
     kind: payload.k,
     precheck: payload.p === 1,
@@ -125,5 +402,15 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     operator: payload.o ?? 0,
     value:
       payload.v === undefined ? undefined : decodeLoopPlanConstant(payload.v),
+    step: payload.s ?? 0,
+    compare: payload.q ?? 0,
+    boundKind,
+    boundSlot: payload.b ?? 0,
+    boundValue:
+      payload.c === undefined ? undefined : decodeLoopPlanConstant(payload.c),
+    boundBase: payload.a ?? 0,
+    boundKey:
+      payload.v === undefined ? undefined : decodeLoopPlanConstant(payload.v),
+    program: isProgram ? decodeLoopProgram(payload.w) : undefined,
   };
 }

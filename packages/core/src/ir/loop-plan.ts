@@ -18,7 +18,105 @@ export type LoopPlanArithOperator = "+" | "-" | "*" | "/" | "%";
 /** `accum-local-loop-step` 的 `*` 是「累加 first * index」，不是自乘。 */
 export type LoopPlanLocalAccumOperator = "+" | "*";
 
+/** 循环体小计划支持的二元运算符（排除会抛错 / 触发用户代码的 in / instanceof）。 */
+export type LoopProgramBinaryOperator =
+  | "+"
+  | "-"
+  | "*"
+  | "/"
+  | "%"
+  | "**"
+  | "==="
+  | "!=="
+  | "=="
+  | "!="
+  | "<"
+  | ">"
+  | "<="
+  | ">="
+  | "&"
+  | "|"
+  | "^"
+  | "<<"
+  | ">>"
+  | ">>>";
+
+export type LoopProgramUnaryOperator =
+  "-" | "+" | "!" | "typeof" | "void" | "~";
+
+export type LoopProgramAccumOperator =
+  "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | ">>>";
+
+/**
+ * 循环体小计划指令：直线型（无分支、无调用、无属性访问）的纯运算序列。
+ *
+ * 运行时在专用闭包里用小型栈机一次跑完整段循环，省去每轮多条字节码指令的
+ * 分发与操作数解码；运算符本身仍是原生 JS 运算，语义（ToPrimitive / BigInt /
+ * 抛错时机）与展开一致。
+ */
+export type LoopProgramOp =
+  | { readonly op: "load"; readonly slot: BindingId }
+  | {
+      readonly op: "load2";
+      readonly first: BindingId;
+      readonly second: BindingId;
+    }
+  | { readonly op: "push"; readonly value: Constant }
+  | { readonly op: "store"; readonly slot: BindingId }
+  | { readonly op: "binary"; readonly operator: LoopProgramBinaryOperator }
+  | {
+      readonly op: "binary-const";
+      readonly operator: LoopProgramBinaryOperator;
+      readonly value: Constant;
+    }
+  | { readonly op: "unary"; readonly operator: LoopProgramUnaryOperator }
+  | {
+      readonly op: "accum-local";
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly operator: LoopProgramAccumOperator;
+    }
+  | {
+      readonly op: "accum-const";
+      readonly slot: BindingId;
+      readonly operator: LoopProgramAccumOperator;
+      readonly value: Constant;
+    }
+  | {
+      readonly op: "accum-mul-const";
+      readonly target: BindingId;
+      readonly first: BindingId;
+      readonly value: Constant;
+    }
+  | { readonly op: "inc"; readonly slot: BindingId; readonly delta: 1 | -1 }
+  | { readonly op: "resolve-array-spread"; readonly count: number };
+
+/** 程序计划的循环条件比较符。 */
+export type LoopPlanCompare =
+  "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
+
+/** 程序计划的循环上界来源。 */
+export type LoopPlanBound =
+  | { readonly kind: "local"; readonly slot: BindingId }
+  | { readonly kind: "const"; readonly value: Constant }
+  | {
+      readonly kind: "prop";
+      readonly base: BindingId;
+      readonly key: Constant;
+    };
+
 export type LoopPlanInstruction =
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "program";
+      readonly precheck: boolean;
+      readonly index: BindingId;
+      /** 隐式索引步进：1 / -1；0 表示索引由程序自身改写。 */
+      readonly step: 1 | -1 | 0;
+      readonly compare: LoopPlanCompare;
+      readonly bound: LoopPlanBound;
+      readonly program: readonly LoopProgramOp[];
+    }
   | {
       readonly op: "loop-plan";
       readonly kind: "accum-local";
@@ -86,9 +184,58 @@ export type LoopPlanInstruction =
       readonly target: BindingId;
     };
 
+/** 程序计划中按顺序读写到的绑定（含程序内部临时槽）。 */
+export function loopProgramAccesses(program: readonly LoopProgramOp[]): {
+  reads: BindingId[];
+  writes: BindingId[];
+} {
+  const reads: BindingId[] = [];
+  const writes: BindingId[] = [];
+  for (const ins of program) {
+    switch (ins.op) {
+      case "load":
+        reads.push(ins.slot);
+        break;
+      case "load2":
+        reads.push(ins.first, ins.second);
+        break;
+      case "store":
+        writes.push(ins.slot);
+        break;
+      case "accum-local":
+        reads.push(ins.first, ins.second);
+        writes.push(ins.first);
+        break;
+      case "accum-const":
+        reads.push(ins.slot);
+        writes.push(ins.slot);
+        break;
+      case "accum-mul-const":
+        reads.push(ins.target, ins.first);
+        writes.push(ins.target);
+        break;
+      case "inc":
+        reads.push(ins.slot);
+        writes.push(ins.slot);
+        break;
+      default:
+        break;
+    }
+  }
+  return { reads, writes };
+}
+
 /** 计划内读取（含读改写）的绑定。 */
 export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
   switch (plan.kind) {
+    case "program": {
+      const reads = new Set<BindingId>();
+      reads.add(plan.index);
+      if (plan.bound.kind === "local") reads.add(plan.bound.slot);
+      if (plan.bound.kind === "prop") reads.add(plan.bound.base);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
     case "accum-local":
       return [plan.target, plan.first, plan.index, plan.bound];
     case "accum-local-const":
@@ -109,6 +256,12 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
 /** 计划内写入的绑定（累加目标与索引槽等）。 */
 export function loopPlanWrites(plan: LoopPlanInstruction): BindingId[] {
   switch (plan.kind) {
+    case "program": {
+      const writes = new Set<BindingId>();
+      if (plan.step !== 0) writes.add(plan.index);
+      for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
+      return [...writes];
+    }
     case "accum-local":
     case "accum-local-const":
     case "accum-const":
@@ -127,6 +280,48 @@ export function remapLoopPlan(
   map: (binding: BindingId) => BindingId,
 ): LoopPlanInstruction {
   switch (plan.kind) {
+    case "program":
+      return {
+        ...plan,
+        index: map(plan.index),
+        bound:
+          plan.bound.kind === "local"
+            ? { kind: "local", slot: map(plan.bound.slot) }
+            : plan.bound.kind === "prop"
+              ? { ...plan.bound, base: map(plan.bound.base) }
+              : plan.bound,
+        program: plan.program.map((ins) => {
+          switch (ins.op) {
+            case "load":
+            case "store":
+              return { ...ins, slot: map(ins.slot) };
+            case "load2":
+              return {
+                ...ins,
+                first: map(ins.first),
+                second: map(ins.second),
+              };
+            case "accum-local":
+              return {
+                ...ins,
+                first: map(ins.first),
+                second: map(ins.second),
+              };
+            case "accum-const":
+              return { ...ins, slot: map(ins.slot) };
+            case "accum-mul-const":
+              return {
+                ...ins,
+                target: map(ins.target),
+                first: map(ins.first),
+              };
+            case "inc":
+              return { ...ins, slot: map(ins.slot) };
+            default:
+              return ins;
+          }
+        }),
+      };
     case "accum-local":
       return {
         ...plan,

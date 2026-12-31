@@ -12,6 +12,13 @@
  */
 
 import {
+  LOOP_CMP_EQ,
+  LOOP_CMP_GE,
+  LOOP_CMP_GT,
+  LOOP_CMP_LE,
+  LOOP_CMP_LT,
+  LOOP_CMP_SEQ,
+  LOOP_CMP_SNE,
   LOOP_OP_ADD,
   LOOP_OP_DIV,
   LOOP_OP_MUL,
@@ -23,11 +30,49 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_PROGRAM,
+  MINI_BIN_ADD,
+  MINI_BIN_BIT_AND,
+  MINI_BIN_BIT_OR,
+  MINI_BIN_BIT_XOR,
+  MINI_BIN_DIV,
+  MINI_BIN_EQ,
+  MINI_BIN_GT,
+  MINI_BIN_LE,
+  MINI_BIN_LT,
+  MINI_BIN_MOD,
+  MINI_BIN_MUL,
+  MINI_BIN_NE,
+  MINI_BIN_POW,
+  MINI_BIN_SEQ,
+  MINI_BIN_SHL,
+  MINI_BIN_SHR,
+  MINI_BIN_SNE,
+  MINI_BIN_SUB,
+  MINI_BIN_USHR,
+  MINI_OP_ACCUM_CONST,
+  MINI_OP_ACCUM_LOCAL,
+  MINI_OP_ACCUM_MUL_CONST,
+  MINI_OP_BINARY,
+  MINI_OP_BINARY_CONST,
+  MINI_OP_INC,
+  MINI_OP_LOAD,
+  MINI_OP_LOAD2,
+  MINI_OP_PUSH,
+  MINI_OP_RESOLVE_SPREAD,
+  MINI_OP_STORE,
+  MINI_OP_UNARY,
+  MINI_UNARY_NEG,
+  MINI_UNARY_NOT,
+  MINI_UNARY_POS,
+  MINI_UNARY_TYPEOF,
+  MINI_UNARY_VOID,
   type DecodedLoopPlan,
 } from "../../bytecode/loop-plan.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import { throwConstAssignError, throwTdzError } from "./errors.js";
 import {
+  hasDefaultArrayIterator,
   isPrivateKeyString,
   readIndexValue,
   stPush,
@@ -98,6 +143,92 @@ function readProp(
     : readIndexValue(frame, base, key, isPrivate);
 }
 
+/** 程序计划的二元 / 累加运算：直接使用原生 JS 运算符。 */
+function applyMiniBinary(op: number, left: Value, right: Value): Value {
+  switch (op) {
+    case MINI_BIN_ADD:
+      return (left as any) + (right as any);
+    case MINI_BIN_SUB:
+      return (left as any) - (right as any);
+    case MINI_BIN_MUL:
+      return (left as any) * (right as any);
+    case MINI_BIN_DIV:
+      return (left as any) / (right as any);
+    case MINI_BIN_MOD:
+      return (left as any) % (right as any);
+    case MINI_BIN_POW:
+      return (left as any) ** (right as any);
+    case MINI_BIN_BIT_AND:
+      return (left as any) & (right as any);
+    case MINI_BIN_BIT_OR:
+      return (left as any) | (right as any);
+    case MINI_BIN_BIT_XOR:
+      return (left as any) ^ (right as any);
+    case MINI_BIN_SHL:
+      return (left as any) << (right as any);
+    case MINI_BIN_SHR:
+      return (left as any) >> (right as any);
+    case MINI_BIN_USHR:
+      return (left as any) >>> (right as any);
+    case MINI_BIN_SEQ:
+      return left === right;
+    case MINI_BIN_SNE:
+      return left !== right;
+    case MINI_BIN_EQ:
+      return (left as any) == (right as any);
+    case MINI_BIN_NE:
+      return (left as any) != (right as any);
+    case MINI_BIN_LT:
+      return (left as any) < (right as any);
+    case MINI_BIN_LE:
+      return (left as any) <= (right as any);
+    case MINI_BIN_GT:
+      return (left as any) > (right as any);
+    default:
+      return (left as any) >= (right as any);
+  }
+}
+
+/** 程序计划的一元运算。 */
+function applyMiniUnary(op: number, value: Value): Value {
+  switch (op) {
+    case MINI_UNARY_NEG:
+      return -(value as any);
+    case MINI_UNARY_POS:
+      return +(value as any);
+    case MINI_UNARY_NOT:
+      return !(value as any);
+    case MINI_UNARY_TYPEOF:
+      return typeof (value as any);
+    case MINI_UNARY_VOID:
+      return undefined;
+    default:
+      return ~(value as any);
+  }
+}
+
+/** 程序计划的循环条件比较。 */
+function compareLoopValues(op: number, left: Value, right: Value): boolean {
+  switch (op) {
+    case LOOP_CMP_LT:
+      return (left as any) < (right as any);
+    case LOOP_CMP_LE:
+      return (left as any) <= (right as any);
+    case LOOP_CMP_GT:
+      return (left as any) > (right as any);
+    case LOOP_CMP_GE:
+      return (left as any) >= (right as any);
+    case LOOP_CMP_SEQ:
+      return left === right;
+    case LOOP_CMP_SNE:
+      return left !== right;
+    case LOOP_CMP_EQ:
+      return (left as any) == (right as any);
+    default:
+      return (left as any) != (right as any);
+  }
+}
+
 /** 构造某个计划对应的专用执行器。 */
 export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
   const kind = plan.kind;
@@ -114,6 +245,452 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
   const key = constant as PropertyKey;
   const isPrivate =
     kind === LOOP_PLAN_ACCUM_INDEX ? isPrivateKeyString(key) : false;
+
+  if (kind === LOOP_PLAN_PROGRAM) {
+    const program = plan.program!;
+    const ops = program.ops;
+    const A = program.a;
+    const B = program.b;
+    const C = program.c;
+    const consts = program.consts;
+    const opCount = ops.length;
+    const step = plan.step;
+    const compare = plan.compare;
+    const boundKind = plan.boundKind;
+    const boundSlot = plan.boundSlot;
+    const boundConst = plan.boundValue;
+    const boundBase = plan.boundBase;
+    const boundKey = plan.boundKey as PropertyKey;
+    const boundPrivate =
+      boundKind === 2 && isPrivateKeyString(boundKey as Value);
+    // 预取每条指令用到的常量，热循环里少一层数组索引。
+    const pcConst: Value[] = new Array<Value>(opCount);
+    for (let pc = 0; pc < opCount; pc++) {
+      switch (ops[pc]!) {
+        case MINI_OP_PUSH:
+          pcConst[pc] = consts[A[pc]!]!;
+          break;
+        case MINI_OP_BINARY_CONST:
+          pcConst[pc] = consts[B[pc]!]!;
+          break;
+        case MINI_OP_ACCUM_CONST:
+        case MINI_OP_ACCUM_MUL_CONST:
+          pcConst[pc] = consts[C[pc]!]!;
+          break;
+        default:
+          break;
+      }
+    }
+
+    const runFlat = (
+      frame: VMFrame,
+      env: readonly Value[],
+      isCellEnv: boolean,
+    ): void => {
+      void isCellEnv;
+      const slots = env as unknown as Value[];
+      const st: Value[] = new Array<Value>(program.maxStack);
+      if (precheck) {
+        let boundNow: Value;
+        if (boundKind === 0) boundNow = slots[boundSlot]!;
+        else if (boundKind === 1) boundNow = boundConst;
+        else {
+          boundNow = readProp(frame, slots[boundBase]!, boundKey, boundPrivate);
+        }
+        const idxNow = slots[indexSlot]!;
+        let ok: boolean;
+        switch (compare) {
+          case LOOP_CMP_LT:
+            ok = (idxNow as any) < (boundNow as any);
+            break;
+          case LOOP_CMP_LE:
+            ok = (idxNow as any) <= (boundNow as any);
+            break;
+          case LOOP_CMP_GT:
+            ok = (idxNow as any) > (boundNow as any);
+            break;
+          case LOOP_CMP_GE:
+            ok = (idxNow as any) >= (boundNow as any);
+            break;
+          case LOOP_CMP_SEQ:
+            ok = idxNow === boundNow;
+            break;
+          case LOOP_CMP_SNE:
+            ok = idxNow !== boundNow;
+            break;
+          case LOOP_CMP_EQ:
+            ok = (idxNow as any) == (boundNow as any);
+            break;
+          default:
+            ok = (idxNow as any) != (boundNow as any);
+            break;
+        }
+        if (!ok) return;
+      }
+      for (;;) {
+        let sp = 0;
+        for (let pc = 0; pc < opCount; pc++) {
+          switch (ops[pc]!) {
+            case MINI_OP_LOAD:
+              st[sp++] = slots[A[pc]!]!;
+              break;
+            case MINI_OP_LOAD2:
+              st[sp++] = slots[A[pc]!]!;
+              st[sp++] = slots[B[pc]!]!;
+              break;
+            case MINI_OP_PUSH:
+              st[sp++] = pcConst[pc]!;
+              break;
+            case MINI_OP_STORE:
+              slots[A[pc]!] = st[--sp]!;
+              break;
+            case MINI_OP_BINARY: {
+              const r = st[--sp]!;
+              const l = st[--sp]!;
+              switch (A[pc]!) {
+                case MINI_BIN_ADD:
+                  st[sp++] = (l as any) + (r as any);
+                  break;
+                case MINI_BIN_SUB:
+                  st[sp++] = (l as any) - (r as any);
+                  break;
+                case MINI_BIN_MUL:
+                  st[sp++] = (l as any) * (r as any);
+                  break;
+                case MINI_BIN_DIV:
+                  st[sp++] = (l as any) / (r as any);
+                  break;
+                case MINI_BIN_MOD:
+                  st[sp++] = (l as any) % (r as any);
+                  break;
+                case MINI_BIN_POW:
+                  st[sp++] = (l as any) ** (r as any);
+                  break;
+                case MINI_BIN_BIT_AND:
+                  st[sp++] = (l as any) & (r as any);
+                  break;
+                case MINI_BIN_BIT_OR:
+                  st[sp++] = (l as any) | (r as any);
+                  break;
+                case MINI_BIN_BIT_XOR:
+                  st[sp++] = (l as any) ^ (r as any);
+                  break;
+                case MINI_BIN_SHL:
+                  st[sp++] = (l as any) << (r as any);
+                  break;
+                case MINI_BIN_SHR:
+                  st[sp++] = (l as any) >> (r as any);
+                  break;
+                case MINI_BIN_USHR:
+                  st[sp++] = (l as any) >>> (r as any);
+                  break;
+                default:
+                  st[sp++] = applyMiniBinary(A[pc]!, l, r);
+                  break;
+              }
+              break;
+            }
+            case MINI_OP_BINARY_CONST: {
+              const l = st[--sp]!;
+              const r = pcConst[pc]!;
+              switch (A[pc]!) {
+                case MINI_BIN_ADD:
+                  st[sp++] = (l as any) + (r as any);
+                  break;
+                case MINI_BIN_SUB:
+                  st[sp++] = (l as any) - (r as any);
+                  break;
+                case MINI_BIN_MUL:
+                  st[sp++] = (l as any) * (r as any);
+                  break;
+                case MINI_BIN_DIV:
+                  st[sp++] = (l as any) / (r as any);
+                  break;
+                case MINI_BIN_MOD:
+                  st[sp++] = (l as any) % (r as any);
+                  break;
+                case MINI_BIN_POW:
+                  st[sp++] = (l as any) ** (r as any);
+                  break;
+                case MINI_BIN_BIT_AND:
+                  st[sp++] = (l as any) & (r as any);
+                  break;
+                case MINI_BIN_BIT_OR:
+                  st[sp++] = (l as any) | (r as any);
+                  break;
+                case MINI_BIN_BIT_XOR:
+                  st[sp++] = (l as any) ^ (r as any);
+                  break;
+                case MINI_BIN_SHL:
+                  st[sp++] = (l as any) << (r as any);
+                  break;
+                case MINI_BIN_SHR:
+                  st[sp++] = (l as any) >> (r as any);
+                  break;
+                case MINI_BIN_USHR:
+                  st[sp++] = (l as any) >>> (r as any);
+                  break;
+                default:
+                  st[sp++] = applyMiniBinary(A[pc]!, l, r);
+                  break;
+              }
+              break;
+            }
+            case MINI_OP_UNARY:
+              st[sp - 1] = applyMiniUnary(A[pc]!, st[sp - 1]!);
+              break;
+            case MINI_OP_ACCUM_LOCAL: {
+              const a = A[pc]!;
+              const b = B[pc]!;
+              slots[a] = applyMiniBinary(C[pc]!, slots[a]!, slots[b]!);
+              break;
+            }
+            case MINI_OP_ACCUM_CONST: {
+              const a = A[pc]!;
+              slots[a] = applyMiniBinary(B[pc]!, slots[a]!, pcConst[pc]!);
+              break;
+            }
+            case MINI_OP_ACCUM_MUL_CONST: {
+              const a = A[pc]!;
+              const b = B[pc]!;
+              slots[a] =
+                (slots[a] as any) + (slots[b] as any) * (pcConst[pc] as any);
+              break;
+            }
+            case MINI_OP_INC: {
+              const a = A[pc]!;
+              const delta = B[pc]!;
+              const cur = slots[a]!;
+              if (typeof cur === "number") {
+                slots[a] = cur + delta;
+              } else {
+                const num = toNumeric(cur);
+                slots[a] =
+                  typeof num === "bigint"
+                    ? num + (delta === 1 ? 1n : -1n)
+                    : num + delta;
+              }
+              break;
+            }
+            case MINI_OP_RESOLVE_SPREAD: {
+              const count = A[pc]!;
+              if (!hasDefaultArrayIterator()) {
+                const start = sp - count;
+                const values = st.slice(start, sp);
+                const spread = [...values];
+                for (let k = 0; k < count; k++) st[start + k] = spread[k]!;
+              }
+              break;
+            }
+          }
+        }
+        if (step !== 0) {
+          const cur = slots[indexSlot]!;
+          if (typeof cur === "number") {
+            slots[indexSlot] = cur + step;
+          } else {
+            const num = toNumeric(cur);
+            slots[indexSlot] =
+              typeof num === "bigint"
+                ? num + (step === 1 ? 1n : -1n)
+                : num + step;
+          }
+        }
+        let boundNow: Value;
+        if (boundKind === 0) boundNow = slots[boundSlot]!;
+        else if (boundKind === 1) boundNow = boundConst;
+        else {
+          boundNow = readProp(frame, slots[boundBase]!, boundKey, boundPrivate);
+        }
+        const idxNow = slots[indexSlot]!;
+        let ok: boolean;
+        switch (compare) {
+          case LOOP_CMP_LT:
+            ok = (idxNow as any) < (boundNow as any);
+            break;
+          case LOOP_CMP_LE:
+            ok = (idxNow as any) <= (boundNow as any);
+            break;
+          case LOOP_CMP_GT:
+            ok = (idxNow as any) > (boundNow as any);
+            break;
+          case LOOP_CMP_GE:
+            ok = (idxNow as any) >= (boundNow as any);
+            break;
+          case LOOP_CMP_SEQ:
+            ok = idxNow === boundNow;
+            break;
+          case LOOP_CMP_SNE:
+            ok = idxNow !== boundNow;
+            break;
+          case LOOP_CMP_EQ:
+            ok = (idxNow as any) == (boundNow as any);
+            break;
+          default:
+            ok = (idxNow as any) != (boundNow as any);
+            break;
+        }
+        if (!ok) break;
+      }
+    };
+
+    const runCell = (
+      frame: VMFrame,
+      env: readonly Value[],
+      isCellEnv: boolean,
+    ): void => {
+      void isCellEnv;
+      const cells = env as unknown as EnvironmentRecord;
+      const st: Value[] = new Array<Value>(program.maxStack);
+      const boundValue = (): Value => {
+        if (boundKind === 0) {
+          const c = cells[boundSlot]!;
+          if (!c.initialized) throwTdzError();
+          return c.value;
+        }
+        if (boundKind === 1) return boundConst;
+        const baseCell = cells[boundBase]!;
+        if (!baseCell.initialized) throwTdzError();
+        return readProp(frame, baseCell.value, boundKey, boundPrivate);
+      };
+      const indexValue = (): Value => {
+        const c = cells[indexSlot]!;
+        if (!c.initialized) throwTdzError();
+        return c.value;
+      };
+      if (precheck && !compareLoopValues(compare, indexValue(), boundValue())) {
+        return;
+      }
+      for (;;) {
+        let sp = 0;
+        for (let pc = 0; pc < opCount; pc++) {
+          switch (ops[pc]!) {
+            case MINI_OP_LOAD: {
+              const c = cells[A[pc]!]!;
+              if (!c.initialized) throwTdzError();
+              st[sp++] = c.value;
+              break;
+            }
+            case MINI_OP_LOAD2: {
+              const c1 = cells[A[pc]!]!;
+              const c2 = cells[B[pc]!]!;
+              if (!c1.initialized || !c2.initialized) throwTdzError();
+              st[sp++] = c1.value;
+              st[sp++] = c2.value;
+              break;
+            }
+            case MINI_OP_PUSH:
+              st[sp++] = pcConst[pc]!;
+              break;
+            case MINI_OP_STORE: {
+              const value = st[--sp]!;
+              const c = cells[A[pc]!]!;
+              if (c.constant === true) throwConstAssignError();
+              if (c.fnNameBinding === true) {
+                if (frame.strict) throwConstAssignError();
+              } else {
+                if (c.tdz === true && !c.initialized) throwTdzError();
+                c.value = value;
+                c.initialized = true;
+              }
+              break;
+            }
+            case MINI_OP_BINARY: {
+              const r = st[--sp]!;
+              const l = st[--sp]!;
+              st[sp++] = applyMiniBinary(A[pc]!, l, r);
+              break;
+            }
+            case MINI_OP_BINARY_CONST: {
+              const l = st[--sp]!;
+              st[sp++] = applyMiniBinary(A[pc]!, l, pcConst[pc]!);
+              break;
+            }
+            case MINI_OP_UNARY:
+              st[sp - 1] = applyMiniUnary(A[pc]!, st[sp - 1]!);
+              break;
+            case MINI_OP_ACCUM_LOCAL: {
+              const ca = cells[A[pc]!]!;
+              const cb = cells[B[pc]!]!;
+              if (!ca.initialized || !cb.initialized) throwTdzError();
+              const next = applyMiniBinary(C[pc]!, ca.value, cb.value);
+              writeAccumCell(frame, ca, next);
+              break;
+            }
+            case MINI_OP_ACCUM_CONST: {
+              const c = cells[A[pc]!]!;
+              if (!c.initialized) throwTdzError();
+              const next = applyMiniBinary(B[pc]!, c.value, pcConst[pc]!);
+              writeAccumCell(frame, c, next);
+              break;
+            }
+            case MINI_OP_ACCUM_MUL_CONST: {
+              const ct = cells[A[pc]!]!;
+              const cf = cells[B[pc]!]!;
+              if (!ct.initialized || !cf.initialized) throwTdzError();
+              const next =
+                (ct.value as any) + (cf.value as any) * (pcConst[pc] as any);
+              writeAccumCell(frame, ct, next);
+              break;
+            }
+            case MINI_OP_INC: {
+              const c = cells[A[pc]!]!;
+              if (!c.initialized) throwTdzError();
+              const num = toNumeric(c.value);
+              if (c.constant === true) throwConstAssignError();
+              if (c.fnNameBinding === true) {
+                if (frame.strict) throwConstAssignError();
+              } else if (c.tdz === true && !c.initialized) {
+                throwTdzError();
+              } else {
+                const delta = B[pc]!;
+                c.value =
+                  typeof num === "bigint"
+                    ? num + (delta === 1 ? 1n : -1n)
+                    : num + delta;
+                c.initialized = true;
+              }
+              break;
+            }
+            case MINI_OP_RESOLVE_SPREAD: {
+              const count = A[pc]!;
+              if (!hasDefaultArrayIterator()) {
+                const start = sp - count;
+                const values = st.slice(start, sp);
+                const spread = [...values];
+                for (let k = 0; k < count; k++) st[start + k] = spread[k]!;
+              }
+              break;
+            }
+          }
+        }
+        if (step !== 0) {
+          const c = cells[indexSlot]!;
+          if (!c.initialized) throwTdzError();
+          const num = toNumeric(c.value);
+          if (c.constant === true) throwConstAssignError();
+          if (c.fnNameBinding === true) {
+            if (frame.strict) throwConstAssignError();
+          } else {
+            if (c.tdz === true && !c.initialized) throwTdzError();
+            c.value =
+              typeof num === "bigint"
+                ? num + (step === 1 ? 1n : -1n)
+                : num + step;
+            c.initialized = true;
+          }
+        }
+        if (!compareLoopValues(compare, indexValue(), boundValue())) {
+          break;
+        }
+      }
+    };
+
+    return (frame, env, isCellEnv) => {
+      if (isCellEnv) runCell(frame, env, isCellEnv);
+      else runFlat(frame, env, isCellEnv);
+    };
+  }
 
   if (kind === LOOP_PLAN_ARRAY_FOR_OF) {
     return (frame, env, isCellEnv) => {
@@ -340,6 +917,37 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         slots[targetSlot] = t;
         slots[indexSlot] = i;
         return;
+      }
+      // 字符串常量累加特化：`s += "x"` 且 s 是字符串、索引/上界为安全整数时，
+      // 等价于 `s + "x".repeat(count)`；长度超阈值时回退通用路径，保持逐轮
+      // 写入与抛错时机完全一致。
+      if (
+        kind === LOOP_PLAN_ACCUM_CONST &&
+        operator === LOOP_OP_ADD &&
+        typeof constant === "string"
+      ) {
+        const target = slots[targetSlot] as Value;
+        const idx = slots[indexSlot] as Value;
+        const bound = slots[boundSlot] as Value;
+        if (
+          typeof target === "string" &&
+          typeof idx === "number" &&
+          typeof bound === "number" &&
+          Number.isSafeInteger(idx) &&
+          Number.isSafeInteger(bound)
+        ) {
+          if (precheck && !(idx < bound)) return;
+          const count = idx < bound ? bound - idx : 1;
+          if (
+            count > 0 &&
+            (constant.length === 0 ||
+              target.length + constant.length * count <= 0x08000000)
+          ) {
+            slots[targetSlot] = target + constant.repeat(count);
+            slots[indexSlot] = idx + count;
+            return;
+          }
+        }
       }
       // 通用平坦帧路径：保留 JS 原生语义与逐轮写回。
       let i = slots[indexSlot] as Value;

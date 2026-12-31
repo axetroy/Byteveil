@@ -962,7 +962,60 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             current.add(ins.index);
             break;
           case "loop-plan":
-            if (ins.kind === "array-for-of") {
+            if (ins.kind === "program") {
+              // 进入计划前必须已定义：索引槽、上界槽（局部 / 基对象）。
+              if (!current.has(ins.index)) {
+                issues.push({ block: b.id, binding: ins.index });
+              }
+              if (ins.bound.kind === "local" && !current.has(ins.bound.slot)) {
+                issues.push({ block: b.id, binding: ins.bound.slot });
+              }
+              if (ins.bound.kind === "prop" && !current.has(ins.bound.base)) {
+                issues.push({ block: b.id, binding: ins.bound.base });
+              }
+              // 程序内按顺序模拟：先写后读的临时槽不算未定义。
+              const defined = new Set<BindingId>(current);
+              const requireDefined = (binding: BindingId): void => {
+                if (!defined.has(binding)) {
+                  issues.push({ block: b.id, binding });
+                }
+              };
+              for (const op of ins.program) {
+                switch (op.op) {
+                  case "load":
+                    requireDefined(op.slot);
+                    break;
+                  case "load2":
+                    requireDefined(op.first);
+                    requireDefined(op.second);
+                    break;
+                  case "store":
+                    defined.add(op.slot);
+                    break;
+                  case "accum-local":
+                    requireDefined(op.first);
+                    requireDefined(op.second);
+                    defined.add(op.first);
+                    break;
+                  case "accum-const":
+                    requireDefined(op.slot);
+                    defined.add(op.slot);
+                    break;
+                  case "accum-mul-const":
+                    requireDefined(op.target);
+                    requireDefined(op.first);
+                    defined.add(op.target);
+                    break;
+                  case "inc":
+                    requireDefined(op.slot);
+                    defined.add(op.slot);
+                    break;
+                  default:
+                    break;
+                }
+              }
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "array-for-of") {
               for (const binding of [ins.arr, ins.index]) {
                 if (!current.has(binding))
                   issues.push({ block: b.id, binding });

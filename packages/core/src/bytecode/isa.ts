@@ -1381,6 +1381,20 @@ export const OP = {
    * 压入 true，否则压入 false。供自递归内联的调用点守卫使用。
    */
   GUARD_SELF_CALLEE: 468,
+  /**
+   * 栈顶常量键属性读取并保留接收者：栈 `[obj]` → `[obj, obj[key]]`。
+   *
+   * 由 `DUP; GET_PROPERTY_CONST key` 融合而来（方法调用 `obj.m(...)` 与
+   * `dup` 后读属性的固定形状），省去一次栈复制分发。
+   */
+  DUP_GET_PROPERTY_CONST: 469,
+  /**
+   * 零实参方法调用：栈 `[receiver]` → `[result]`。
+   *
+   * 由 `DUP; GET_PROPERTY_CONST key; CALL 0` 融合而来（`obj.m()` 的固定形状）：
+   * 读取方法（保留 getter / 抛错顺序）后以 receiver 为 this 调用，省去两次分发。
+   */
+  CALL_METHOD_CONST: 470,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

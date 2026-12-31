@@ -47,31 +47,31 @@ describe("回边融合的形状", () => {
     expect(
       has(
         "function f(n) { let s = 0; for (let i = 0; i <= n; i++) s += i; return s; }",
-        "inc-cmp-local",
+        "loop-plan",
       ),
     ).toBe(true);
     expect(
       has(
         "function f(a) { let s = 0; for (let i = 0; i <= a.length; i++) s += i; return s; }",
-        "inc-cmp-local-prop-const",
+        "loop-plan",
       ),
     ).toBe(true);
   });
 
-  it("倒序循环（i--）不融合，保留 inc-local", () => {
+  it("倒序循环（i--）融合为程序计划", () => {
     const ops = opLists(
       "function f(n) { let s = 0; for (let i = n; i > 0; i--) s += i; return s; }",
     ).flat();
-    expect(ops).toContain("inc-local");
+    expect(ops).toContain("loop-plan");
     expect(ops).not.toContain("inc-cmp-local");
   });
 
-  it("自增不在块末时不融合", () => {
-    // while 体里先自增再累加：inc 之后还有指令，回边不是「inc 紧接条件」。
+  it("自增不在块末时融合为程序计划", () => {
+    // while 体里先自增再累加：循环变量更新在体块内，由程序计划统一执行。
     const ops = opLists(
       "function f(n) { let i = 0; let s = 0; while (i < n) { i++; s += i; } return s; }",
     ).flat();
-    expect(ops).toContain("inc-local");
+    expect(ops).toContain("loop-plan");
     expect(ops).not.toContain("inc-cmp-local");
   });
 
@@ -92,7 +92,7 @@ describe("回边融合的形状", () => {
       { functionName: "f", sourceType: "script" },
     );
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
     expect(used.has(OP.JUMP_SHORT)).toBe(false);
     expect(used.has(OP.JUMP)).toBe(false);
   });

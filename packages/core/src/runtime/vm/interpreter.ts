@@ -6777,6 +6777,83 @@ function step(vm: ExecState): boolean {
           }
           break;
         }
+        case 469: {
+          // DUP_GET_PROPERTY_CONST：栈 [obj] → [obj, obj[key]]（保留接收者）。
+          const key469 = constants[r.readOperand()] as PropertyKey;
+          const sp469 = frame.sp;
+          if (sp469 < 1) throwStackUnderflowError();
+          const obj469 = frame.stack[sp469 - 1];
+          frame.stack[sp469] = readIndexValue(frame, obj469, key469);
+          frame.sp = sp469 + 1;
+          break;
+        }
+        case 470: {
+          // CALL_METHOD_CONST：零实参方法调用，栈 [receiver] → [result]。
+          const key470 = constants[r.readOperand()] as PropertyKey;
+          const sp470 = frame.sp;
+          if (sp470 < 1) throwStackUnderflowError();
+          const receiver470 = frame.stack[sp470 - 1];
+          frame.sp = sp470 - 1;
+          const callee470 = readIndexValue(frame, receiver470, key470);
+          if (isHandle(callee470)) {
+            const fnMeta470 = module.functions[callee470.functionId];
+            const flags470 = fnMeta470 !== undefined ? fnMeta470.flags : 0;
+            if ((flags470 & 4) !== 0) {
+              const sp470g = frame.sp;
+              frame.stack[sp470g] = makeGeneratorObject(
+                vm.rt,
+                callee470.functionId,
+                callee470.environment,
+                receiver470,
+                [],
+                callee470.brand,
+                callee470,
+                callee470.home,
+              );
+              frame.sp = sp470g + 1;
+            } else if ((flags470 & 1) !== 0) {
+              const sp470a = frame.sp;
+              frame.stack[sp470a] = vm.rt.spawn(
+                callee470.functionId,
+                [],
+                bindThis(flags470, receiver470, vm.rt.globalReceiver),
+                callee470.environment,
+                callee470.home,
+                undefined,
+                callee470.brand,
+                callee470,
+              );
+              frame.sp = sp470a + 1;
+            } else {
+              const t470 = bindThis(
+                flags470,
+                receiver470,
+                vm.rt.globalReceiver,
+              );
+              frame.acc = acc;
+              pushFrame(
+                frames,
+                module,
+                callee470.functionId,
+                t470,
+                [],
+                callee470.environment,
+                callee470.home,
+                undefined,
+                undefined,
+                undefined,
+                callee470.brand,
+                callee470,
+              );
+            }
+          } else {
+            assertNoDynamicCode(callee470);
+            const sp470h = frame.sp;
+            frame.stack[sp470h] = callHost(callee470, receiver470, []);
+            frame.sp = sp470h + 1;
+          }
+          break;
+        }
         case 76: {
           // CALL：调用句柄 / 宿主函数。原先走 OP_HANDLERS 表，而那张表的调用点
           // 是极端多态的（一百来个处理器共用一个 `handler(vm)` 调用点），V8 无

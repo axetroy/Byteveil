@@ -277,6 +277,8 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.GET_PROPERTY_CONST_CHAIN,
   OP.LOOP_PLAN,
   OP.GUARD_SELF_CALLEE,
+  OP.DUP_GET_PROPERTY_CONST,
+  OP.CALL_METHOD_CONST,
   OP.MUL_CONST_TO_ACC_AND_STORE,
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
@@ -634,6 +636,20 @@ export class BytecodeBuilder {
   /** 自递归内联守卫：栈顶被调用者是否仍是入口函数句柄，压入布尔值。 */
   guardSelfCallee(): this {
     this.emit(OP.GUARD_SELF_CALLEE);
+    return this;
+  }
+
+  /** 栈顶常量键读取并保留接收者：`[obj]` → `[obj, obj[key]]`。 */
+  dupGetPropConst(key: Constant): this {
+    this.emit(OP.DUP_GET_PROPERTY_CONST);
+    this.emitOperand(this.addConstant(key));
+    return this;
+  }
+
+  /** 零实参方法调用：`[receiver]` → `[receiver[key]()]`。 */
+  callMethodConst(key: Constant): this {
+    this.emit(OP.CALL_METHOD_CONST);
+    this.emitOperand(this.addConstant(key));
     return this;
   }
 

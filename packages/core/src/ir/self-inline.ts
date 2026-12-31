@@ -140,6 +140,10 @@ function remapInstructionBlocks(
 const MAX_BLOCKS = 12;
 const MAX_INSTRUCTIONS = 64;
 const MAX_INLINE_SITES = 3;
+/** 单调用点（线性递归）允许沿克隆体继续展开的层数。 */
+const MAX_CHAIN_INLINE_SITES = 4;
+/** 内联后块数上限：允许在克隆体内继续展开，但避免指数级代码膨胀。 */
+const MAX_TOTAL_BLOCKS = 40;
 
 /** 在块内寻找第一个可直接内联的自调用点（被调用者与调用在同一块内）。 */
 function findSelfCallSite(
@@ -226,6 +230,16 @@ export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
   ) {
     return ir;
   }
+  // 单调用点（线性递归）可以沿克隆体继续展开多层，分支递归只展开一层，
+  // 避免代码体积与指令缓存开销盖过省下的帧创建成本。
+  let selfCallSites = 0;
+  for (const block of originalBlocks) {
+    for (const ins of block.instructions) {
+      if (ins.op === "load-global" && ins.name === ir.name) selfCallSites++;
+    }
+  }
+  const chainInline = selfCallSites === 1;
+  const maxSites = chainInline ? MAX_CHAIN_INLINE_SITES : MAX_INLINE_SITES;
 
   const prefix = TEMP_BINDING_BASE + ir.id * 0x10000;
   let nextTempIndex = 0;
@@ -246,7 +260,8 @@ export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
   const skip = new Set<BlockId>();
   let inlined = 0;
 
-  for (let iteration = 0; iteration < MAX_INLINE_SITES; iteration++) {
+  for (let iteration = 0; iteration < maxSites; iteration++) {
+    if (blocks.length >= MAX_TOTAL_BLOCKS) break;
     const site = findSelfCallSite(blocks, ir.name, argc, skip);
     if (!site) break;
     const block = blocks[site.blockIndex]!;
@@ -378,13 +393,15 @@ export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
       },
       ...cloneBlocks,
     ];
-    for (const cloned of cloneBlocks) skip.add(cloned.id);
     blocks = [
       ...blocks.slice(0, site.blockIndex),
       guardedBlock,
       ...blocks.slice(site.blockIndex + 1),
       ...newBlocks,
     ];
+    if (!chainInline) {
+      for (const cloned of cloneBlocks) skip.add(cloned.id);
+    }
     inlined++;
   }
 

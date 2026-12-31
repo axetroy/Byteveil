@@ -46,7 +46,7 @@ describe("差分：数组字面量展开折叠", () => {
     const src = `function f(n) { let s = 0; for (let i = 0; i < n; i++) { const a = [...[i, i + 1, i + 2]]; s += a[0] + a[1] + a[2]; } return s; }`;
     const { module } = compile(src, { functionName: "f" });
     const asm = disassemble(module);
-    expect(asm).toContain("RESOLVE_ARRAY_SPREAD 3");
+    expect(asm).toContain("LOOP_PLAN");
     expect(asm).not.toContain("SPREAD_ARRAY_LITERAL");
     expect(asm).not.toContain("SPREAD_TO_ARRAY");
     expect(module.functions[0]!.flags & 1024).not.toBe(0);
