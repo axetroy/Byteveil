@@ -50,16 +50,6 @@ const SLOT_INSTRUCTIONS: IRInstruction[] = [
     operator: "+",
   },
   { op: "accum-local-mul", target: T1, first: T2, second: T3 },
-  { op: "accum-prop-const-local", target: T1, key: "p", value: 1 },
-  { op: "accum-prop-const-local-sub", target: T1, key: "p", value: 1 },
-  { op: "accum-prop-const-local-mul", target: T1, key: "p", value: 2 },
-  { op: "accum-prop-const-local-div", target: T1, key: "p", value: 2 },
-  { op: "accum-prop-const-local-mod", target: T1, key: "p", value: 2 },
-  { op: "accum-prop-local-local", target: T1, key: "p", source: T2 },
-  { op: "accum-prop-local-local-sub", target: T1, key: "p", source: T2 },
-  { op: "accum-prop-local-local-mul", target: T1, key: "p", source: T2 },
-  { op: "accum-prop-local-local-div", target: T1, key: "p", source: T2 },
-  { op: "accum-prop-local-local-mod", target: T1, key: "p", source: T2 },
   { op: "accum-up-local", depth: 1, binding: U1, source: T1, operator: "+" },
   { op: "accum-up-up", depth: 1, binding: U1, source: U1, operator: "+" },
   { op: "load-local2", first: T1, second: T2 },
@@ -147,11 +137,11 @@ describe("IR 槽位读写分类", () => {
           typeof value === "number" && value >= TEMP_BINDING_BASE,
       );
     for (const [index, instruction] of rewritten.entries()) {
-      if (index === 26) {
+      if (instruction.op === "accum-up-local") {
         // accum-up-local：binding 属于父帧，不应改写；只有 source 是本帧槽位。
         expect(instruction).toMatchObject({ binding: U1 });
       }
-      if (index === 27) {
+      if (instruction.op === "accum-up-up") {
         // accum-up-up：两操作数都在父帧，原样保留。
         expect(instruction).toEqual(original[index]);
         continue;

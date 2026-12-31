@@ -8,7 +8,7 @@
 import { throwConstAssignError, throwTdzError } from "../../errors.js";
 import { EnvironmentRecord } from "../../../frame.js";
 import { isFastIterator, stPush, toNumeric } from "../../helpers.js";
-import { readIndexValue } from "../../interpreter.js";
+import { readIndexValue } from "../../helpers.js";
 import type { OpcodeContext, OpcodeHandler, Value } from "../../types.js";
 
 function forInStep(ctx: OpcodeContext, op: number): void {

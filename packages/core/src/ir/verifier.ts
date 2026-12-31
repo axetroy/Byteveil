@@ -8,6 +8,7 @@
 
 import type { BindingId } from "../analysis/binding.js";
 import type { FunctionIR, IRInstruction } from "./nodes.js";
+import { loopPlanReads, loopPlanWrites } from "./loop-plan.js";
 import { controlSuccessors } from "./successors.js";
 
 /**
@@ -26,6 +27,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "load-well-known-symbol":
     case "is-intrinsic-symbol-dispose":
     case "cache-bigint-call":
+    case "guard-self-callee":
     case "load-this":
     case "new-object":
     case "new-array":
@@ -100,16 +102,6 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-local-mul-const":
     case "accum-up-local":
     case "accum-up-up":
-    case "accum-prop-const-local":
-    case "accum-prop-local-local":
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
     case "set-property-local":
     case "prop-accum-local":
     case "prop-accum-const-local":
@@ -273,6 +265,9 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1; // 读槽位并压入 value（结束时为 undefined 占位）
     case "array-index-accum-loop-step":
       return 1; // 落空路径压入 undefined 占位；回边路径不经过操作数栈
+    case "loop-plan":
+      // 数组 for-of 计划在落空路径压入 undefined 占位，其余计划不碰栈。
+      return instruction.kind === "array-for-of" ? 1 : 0;
     case "for-in-step":
       return 0; // 只写局部槽位并分支，不经过操作数栈
     case "iterator-step-value":
@@ -379,6 +374,14 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.base, `块 ${block.id}`);
         assertBinding(instruction.index, `块 ${block.id}`);
         requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
+      if (instruction.op === "loop-plan") {
+        for (const binding of loopPlanReads(instruction)) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
+        for (const binding of loopPlanWrites(instruction)) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
       }
       if (instruction.op === "accum-local-loop-step") {
         for (const binding of [
@@ -958,6 +961,26 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             current.add(ins.target);
             current.add(ins.index);
             break;
+          case "loop-plan":
+            if (ins.kind === "array-for-of") {
+              for (const binding of [ins.arr, ins.index]) {
+                if (!current.has(binding))
+                  issues.push({ block: b.id, binding });
+              }
+              current.add(ins.binding);
+              if (!current.has(ins.target)) {
+                issues.push({ block: b.id, binding: ins.target });
+              }
+              current.add(ins.index);
+              current.add(ins.target);
+            } else {
+              for (const binding of loopPlanReads(ins)) {
+                if (!current.has(binding))
+                  issues.push({ block: b.id, binding });
+              }
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            }
+            break;
           case "accum-local-arith-loop-step":
             // target 累加写、index 先读后自增写、first / bound 只读。
             for (const binding of [
@@ -973,40 +996,6 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             break;
           case "accum-local-mul-const":
             for (const binding of [ins.target, ins.first]) {
-              if (!current.has(binding)) issues.push({ block: b.id, binding });
-            }
-            current.add(ins.target);
-            break;
-          case "accum-prop-const-local":
-            // target 是对象槽（读写），key 和 value 是常量不需检查
-            if (!current.has(ins.target)) {
-              issues.push({ block: b.id, binding: ins.target });
-            }
-            current.add(ins.target);
-            break;
-          case "accum-prop-local-local":
-            // target 是对象槽（读写），source 是局部槽（只读），key 是常量不需检查
-            for (const binding of [ins.target, ins.source]) {
-              if (!current.has(binding)) issues.push({ block: b.id, binding });
-            }
-            current.add(ins.target);
-            break;
-          case "accum-prop-const-local-sub":
-          case "accum-prop-const-local-mul":
-          case "accum-prop-const-local-div":
-          case "accum-prop-const-local-mod":
-            // target 是对象槽（读写），key 和 value 是常量不需检查
-            if (!current.has(ins.target)) {
-              issues.push({ block: b.id, binding: ins.target });
-            }
-            current.add(ins.target);
-            break;
-          case "accum-prop-local-local-sub":
-          case "accum-prop-local-local-mul":
-          case "accum-prop-local-local-div":
-          case "accum-prop-local-local-mod":
-            // target 是对象槽（读写），source 是局部槽（只读），key 是常量不需检查
-            for (const binding of [ins.target, ins.source]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.target);

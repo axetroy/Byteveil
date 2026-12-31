@@ -34,6 +34,7 @@ import {
 } from "./fold.js";
 import { removeUnreachableBlocks, threadJumps } from "./optimizer.js";
 import { blockSuccessors } from "./successors.js";
+import { loopPlanReads, loopPlanWrites } from "./loop-plan.js";
 import {
   TEMP_BINDING_BASE,
   type BasicBlock,
@@ -114,16 +115,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.first;
     case "accum-local-mul":
     case "accum-local-mul-const":
-    case "accum-prop-const-local":
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-    case "accum-prop-local-local":
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
+      return instruction.target;
+    case "loop-plan":
       return instruction.target;
     case "array-index-step-branch":
       return instruction.index;
@@ -484,6 +477,9 @@ function transferBlock(
           facts.delete(current.index);
           facts.delete(current.binding);
         }
+        if (current.op === "loop-plan") {
+          for (const binding of loopPlanWrites(current)) facts.delete(binding);
+        }
         // for-in 步进除索引外还会写入命中键槽。
         if (current.op === "for-in-step") {
           facts.delete(current.key);
@@ -670,21 +666,6 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             if (isTemp(binding)) reads.add(binding);
           }
           break;
-        case "accum-prop-const-local":
-        case "accum-prop-const-local-sub":
-        case "accum-prop-const-local-mul":
-        case "accum-prop-const-local-div":
-        case "accum-prop-const-local-mod":
-          if (isTemp(instruction.target)) reads.add(instruction.target);
-          break;
-        case "accum-prop-local-local":
-        case "accum-prop-local-local-sub":
-        case "accum-prop-local-local-mul":
-        case "accum-prop-local-local-div":
-        case "accum-prop-local-local-mod":
-          if (isTemp(instruction.target)) reads.add(instruction.target);
-          if (isTemp(instruction.source)) reads.add(instruction.source);
-          break;
         case "accum-up-local":
           if (isTemp(instruction.source)) reads.add(instruction.source);
           break;
@@ -784,6 +765,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             instruction.binding,
             instruction.target,
           ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "loop-plan":
+          for (const binding of loopPlanReads(instruction)) {
             if (isTemp(binding)) reads.add(binding);
           }
           break;
@@ -1024,6 +1010,58 @@ function foldBranchTerminator(
 }
 
 /**
+ * 用块末的常量状态折叠比较分支指令（`cmp-branch` / `cmp-local-const`）。
+ *
+ * 两个操作数都是已知原始常量时，比较结果在编译期即可确定：删掉比较分支指令，
+ * 把终结符改成直达真 / 假目标块的 `jump`（比较指令净栈效应为 0）。这让内联
+ * 后的常量实参能把 `if (x <= 1)` 之类的分支直接折叠掉。
+ */
+function foldCompareTerminator(
+  terminator: Terminator,
+  instructions: IRInstruction[],
+  endFacts: Facts,
+): { instructions: IRInstruction[]; terminator: Terminator; changed: boolean } {
+  if (terminator.op !== "jump") {
+    return { instructions, terminator, changed: false };
+  }
+  const length = instructions.length;
+  if (length === 0) {
+    return { instructions, terminator, changed: false };
+  }
+  const last = instructions[length - 1]!;
+  if (last.op !== "cmp-branch" && last.op !== "cmp-local-const") {
+    return { instructions, terminator, changed: false };
+  }
+  let left: Constant;
+  let right: Constant;
+  if (last.op === "cmp-local-const") {
+    if (!endFacts.has(last.first)) {
+      return { instructions, terminator, changed: false };
+    }
+    left = endFacts.get(last.first)!;
+    right = last.value;
+  } else {
+    if (!endFacts.has(last.first) || !endFacts.has(last.second)) {
+      return { instructions, terminator, changed: false };
+    }
+    left = endFacts.get(last.first)!;
+    right = endFacts.get(last.second)!;
+  }
+  const folded = foldConstantBinary(last.operator, left, right);
+  if (typeof folded !== "boolean") {
+    return { instructions, terminator, changed: false };
+  }
+  return {
+    instructions: instructions.slice(0, length - 1),
+    terminator: {
+      op: "jump",
+      target: folded ? terminator.target : last.target,
+    },
+    changed: true,
+  };
+}
+
+/**
  * 用常量判别值折叠 `switch-int-table`。
  *
  * 跳转表只在判别值为范围内的整数 Number 时命中（见解释器 SWITCH_INT_TABLE
@@ -1117,9 +1155,15 @@ export function propagateConstants(
         transferred.out,
       );
       if (folded.changed) changed = true;
-      const switched = foldSwitchTerminator(
+      const compared = foldCompareTerminator(
         folded.terminator,
         folded.instructions,
+        transferred.out,
+      );
+      if (compared.changed) changed = true;
+      const switched = foldSwitchTerminator(
+        compared.terminator,
+        compared.instructions,
         transferred.out,
       );
       if (switched.changed) changed = true;

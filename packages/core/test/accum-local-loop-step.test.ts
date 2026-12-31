@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { OP, compile, decode, serialize, validateModule } from "@byteveil/core";
 import {
+  LOOP_PLAN_ACCUM_LOCAL_ARITH,
   collectUsedOpcodes,
   executeFunction,
   permuteConstantPool,
 } from "@byteveil/core/advanced";
 import { predecodeModule } from "../src/runtime/predecode.js";
 
-import { expectVMMatchesNative } from "./helpers.js";
+import { expectVMMatchesNative, loopPlanKinds } from "./helpers.js";
 
 /**
  * 本地循环步超级指令：块末 `accum-local`（+）或 `accum-local-mul`（*）与
@@ -33,10 +34,10 @@ describe("本地循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(irOps(source)).not.toContain("inc-cmp-local");
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
     expect(used.has(OP.ADD_LOCAL_TO_ACC_AND_STORE)).toBe(false);
     expect(used.has(OP.INC_CMP_LESS_THAN_LOCALS_SHORT)).toBe(false);
     expectVMMatchesNative(source, "f", [10]);
@@ -50,10 +51,10 @@ describe("本地循环步超级指令", () => {
     });
     const fused = irOps(source)
       .map((op, index) => ({ op, index }))
-      .filter((x) => x.op === "accum-local-loop-step");
+      .filter((x) => x.op === "loop-plan");
     expect(fused).toHaveLength(1);
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ACCUM_MUL_LOCAL_LOOP_STEP_SHORT)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [12]);
   });
 
@@ -63,20 +64,22 @@ describe("本地循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-loop-step");
-    expect(collectUsedOpcodes(module).has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(
-      true,
-    );
+    expect(irOps(source)).toContain("loop-plan");
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [20]);
   });
 
   it("不满足固定形状时保留原有指令", () => {
-    for (const source of [
+    const arith = compile(
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) s -= i; return s; }`,
+      { functionName: "f", sourceType: "script" },
+    ).module;
+    expect(loopPlanKinds(arith)).toEqual([LOOP_PLAN_ACCUM_LOCAL_ARITH]);
+    for (const source of [
       `function f(n) { let s = 0; for (let i = 0; i <= n; i++) s += i; return s; }`,
       `function f(n) { let s = 0; for (let i = n; i > 0; i--) s += i; return s; }`,
     ]) {
-      expect(irOps(source)).not.toContain("accum-local-loop-step");
+      expect(irOps(source)).not.toContain("loop-plan");
     }
   });
 
@@ -92,25 +95,19 @@ describe("本地循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(module.operandWidth).toBe(2);
-    expect(collectUsedOpcodes(module).has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(
-      true,
-    );
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     validateModule(module);
 
     const permuted = permuteConstantPool(module, 13);
     const decoded = decode(serialize(permuted));
     expect(decoded.operandWidth).toBe(2);
-    expect(
-      collectUsedOpcodes(decoded).has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT),
-    ).toBe(true);
+    expect(collectUsedOpcodes(decoded).has(OP.LOOP_PLAN)).toBe(true);
     validateModule(decoded);
     const predecoded = predecodeModule(decoded);
     expect(predecoded.operandWidth).toBe(2);
-    expect(
-      collectUsedOpcodes(predecoded).has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT),
-    ).toBe(true);
+    expect(collectUsedOpcodes(predecoded).has(OP.LOOP_PLAN)).toBe(true);
     validateModule(predecoded);
     expect(executeFunction(predecoded, 0, { args: [4] })).toBe(
       (new Function(`${source}; return f;`)() as (n: number) => number)(4),
@@ -124,11 +121,9 @@ describe("本地循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(module.functions[0]!.flags & 1024).toBe(1024);
-    expect(collectUsedOpcodes(module).has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(
-      true,
-    );
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [20, 7]);
   });
 

@@ -986,6 +986,43 @@ export function isPrivateKeyString(key: unknown): boolean {
  * `isPrivateKeyString`。
  */
 const privateKeyFlagsCache = new WeakMap<BytecodeModule, Uint8Array>();
+
+/**
+ * `GET_PROPERTY` 的属性读取语义，供索引累加融合与循环计划执行器复用。
+ * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
+ * [[Get]]（receiver 保留原始值）。
+ */
+export function readIndexValue(
+  frame: VMFrame,
+  base: Value,
+  key: Value,
+  isPrivateKey?: boolean,
+): Value {
+  if (base === null || base === undefined) {
+    throw new TypeError("cannot read property of " + base);
+  }
+  if (isPrivateKey ?? isPrivateKeyString(key)) {
+    const obj = Object(base);
+    let owns = Object.prototype.hasOwnProperty.call(obj, key);
+    let proto = Object.getPrototypeOf(obj);
+    while (!owns && proto !== null) {
+      owns = Object.prototype.hasOwnProperty.call(proto, key);
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (!owns) {
+      const viaBrand = readPrivateElementFromBrand(frame.brand, base, key);
+      if (!viaBrand.found) {
+        throw new TypeError(
+          "Byteveil VM: cannot access private member on non-instance",
+        );
+      }
+      return viaBrand.value;
+    }
+    return getPrivateMember(base, key);
+  }
+  return base[key];
+}
+
 export function getPrivateKeyFlags(module: BytecodeModule): Uint8Array {
   let flags = privateKeyFlagsCache.get(module);
   if (flags === undefined) {

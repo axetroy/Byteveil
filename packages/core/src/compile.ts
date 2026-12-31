@@ -14,6 +14,7 @@ import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
+import { inlineSelfCalls } from "./ir/self-inline.js";
 import { scalarizeLocalAggregates } from "./ir/aggregate.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
 import { pruneUnreachableFunctions } from "./ir/prune.js";
@@ -155,6 +156,7 @@ function lowerFunction(
   strictContext: boolean,
   globalCode: boolean,
   hostBindings?: ReadonlySet<string>,
+  allowSelfInline = false,
 ): { irs: FunctionIR[]; name: string; unresolved: Set<string> } {
   // 先在解析器边界确认整棵子树（含嵌套闭包）都是编译器认识的节点类型：
   // 不支持的语法在这里就以 BYV105 报出准确区间，而不是等 IR builder 走到
@@ -194,9 +196,17 @@ function lowerFunction(
   // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
   // 传播与融合互为输入：折叠会暴露新的常量邻接，融合又会暴露新的可折形状。
   // 迭代到 IR 指纹不再变化为止（上限防止异常形态下无限循环）。
-  const optimized = rawIrs
+  let optimized = rawIrs
     .map((ir) => scalarizeLocalAggregates(ir, captured))
-    .map((ir) => optimizeToFixedPoint(ir, captured))
+    .map((ir) => optimizeToFixedPoint(ir, captured));
+  if (allowSelfInline) {
+    // 自递归小函数一层内联后再跑一轮中端优化：常量实参可折叠被调函数内的
+    // 常量分支，内联体里的循环等形状也会继续参与融合。
+    optimized = optimized.map((ir) =>
+      ir.id === 0 ? optimizeToFixedPoint(inlineSelfCalls(ir), captured) : ir,
+    );
+  }
+  optimized = optimized
     .map((ir) => proveIteratorNextSlots(ir, captured))
     .map(shareLocalSlots);
   // 只保留从根函数沿闭包 / 类引用可达的函数；不可达函数不进入函数表与常量池。
@@ -220,8 +230,11 @@ export function compileFunctionNodes(
   hostBindings?: ReadonlySet<string>,
   directFunctions?: ReadonlySet<string>,
 ): CompileGroupResult {
+  // 仅单目标编译时入口函数（模块函数 #0）才是 LOAD_ENTRY_FUNC / 自调用守卫的
+  // 目标；多目标合并时各目标编号会被重定位，跳过自递归内联。
+  const allowSelfInline = fns.length === 1;
   const lowered = fns.map((fn) =>
-    lowerFunction(fn, strictContext, globalCode, hostBindings),
+    lowerFunction(fn, strictContext, globalCode, hostBindings, allowSelfInline),
   );
   const { irs, rootIds } = relocateFunctionGroups(lowered.map((l) => l.irs));
 

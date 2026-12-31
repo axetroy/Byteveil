@@ -11,6 +11,7 @@ import { instructionSize } from "../../bytecode/opcodes.js";
 import { predecodeModule } from "../predecode.js";
 import { createBareArray } from "../bare-array.js";
 import type { BitwisePlanRunner } from "./bitwise-plan-runner.js";
+import type { LoopPlanRunner } from "./loop-plan-runner.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import type {
   CreateRuntimeOptions,
@@ -272,6 +273,8 @@ export class Runtime {
    * 直线 JS 函数并缓存在这里（按常量索引下标存取，热路径只需一次数组读取）。
    */
   bitwisePlans: (BitwisePlanRunner | undefined)[] = [];
+  /** 循环计划执行器缓存：常量索引 → 专用执行函数（LOOP_PLAN 使用）。 */
+  loopPlans: (LoopPlanRunner | undefined)[] = [];
   /** 连续整数 switch 跳转表解码缓存：常量索引 → { min, targets }。 */
   switchTables: (
     { readonly min: number; readonly targets: readonly number[] } | undefined

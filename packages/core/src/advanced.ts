@@ -52,6 +52,15 @@ export type {
   UnaryOperator,
 } from "./ir/nodes.js";
 export { compileIR, compileFunctionIRs } from "./bytecode/compiler.js";
+export {
+  LOOP_PLAN_ACCUM_CONST,
+  LOOP_PLAN_ACCUM_INDEX,
+  LOOP_PLAN_ACCUM_LOCAL,
+  LOOP_PLAN_ACCUM_LOCAL_ARITH,
+  LOOP_PLAN_ACCUM_LOCAL_CONST,
+  LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
+  LOOP_PLAN_ARRAY_FOR_OF,
+} from "./bytecode/loop-plan.js";
 export { relocateFunctionGroups } from "./ir/relocate.js";
 export type { RelocationResult } from "./ir/relocate.js";
 

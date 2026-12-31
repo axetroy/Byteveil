@@ -45,12 +45,13 @@ describe("算术赋值累加融合", () => {
     const fused = ir.blocks.find(
       (b) =>
         b.instructions.length === 1 &&
-        b.instructions[0]?.op === "accum-local-loop-step" &&
+        b.instructions[0]?.op === "loop-plan" &&
         b.terminator.op === "jump",
     );
     expect(fused).toBeDefined();
     expect(fused!.instructions[0]).toMatchObject({
-      op: "accum-local-loop-step",
+      op: "loop-plan",
+      kind: "accum-local",
       operator: "+",
     });
     expect(accumOps(source)).toEqual([]);

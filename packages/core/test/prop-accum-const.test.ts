@@ -1,14 +1,8 @@
 /**
- * 属性累加融合（accum-prop-const-local）的差分回归测试。
+ * 属性累加融合（prop-accum-const-local → PROP_ACCUM_ADD_CONST_LOCAL）的差分回归测试。
  *
- * `obj.prop += const` 原展开为：
- *   GET_PROPERTY_LOCAL_CONST obj_slot key_index
-   BINARY_CONST op const_index
-   STORE_LOCAL tmp_slot
-   LOAD_LOCAL_PAIR obj_slot key_index
-   LOAD_LOCAL tmp_slot
-   STORE_PROPERTY
- * 七条指令，融合为一条 ACCUM_PROP_CONST_LOCAL obj_slot key_index const_index。
+ * `obj.prop += const` 原展开为属性读取、常量加法与属性写回，融合为一条
+ * PROP_ACCUM_ADD_CONST_LOCAL obj_slot key_slot result_slot const_index。
  */
 import { describe, it } from "vitest";
 

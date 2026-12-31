@@ -6,10 +6,12 @@
 import { BytecodeReader } from "../../bytecode/reader.js";
 import type { BytecodeModule } from "../../bytecode/container.js";
 import { decodeBitwisePlan } from "../../bytecode/bitwise-plan.js";
+import { decodeLoopPlan } from "../../bytecode/loop-plan.js";
 import { instructionSize } from "../../bytecode/opcodes.js";
 import { BARE_ARRAY_PROTO, createBareArray } from "../bare-array.js";
 import { EnvironmentRecord } from "../frame.js";
 import { compileBitwisePlan } from "./bitwise-plan-runner.js";
+import { compileLoopPlan } from "./loop-plan-runner.js";
 import type { Cell } from "../frame.js";
 import {
   throwConstAssignError,
@@ -42,6 +44,7 @@ import {
   isPrivateKeyString,
   getPrivateMember,
   readPrivateElementFromBrand,
+  readIndexValue,
   makeArgumentsObject,
   createOperandStack,
   hasDefaultArrayIterator,
@@ -249,46 +252,6 @@ function copyDataPropertiesTo(target: Value, source: Value): void {
       configurable: true,
     });
   }
-}
-
-/**
- * `GET_PROPERTY` 的属性读取语义，供索引累加融合指令复用。
- * 顺序与 OP_HANDLERS[24] 一致：null/undefined 检查 → 私有 mangled 成员校验 →
- * [[Get]]（receiver 保留原始值）。
- */
-export function readIndexValue(
-  frame: VMFrame,
-  base: Value,
-  key: Value,
-  isPrivateKey?: boolean,
-): Value {
-  if (base === null || base === undefined) {
-    throw new TypeError("cannot read property of " + base);
-  }
-  if (isPrivateKey ?? isPrivateKeyString(key)) {
-    const obj = Object(base);
-    let owns = Object.prototype.hasOwnProperty.call(obj, key);
-    let proto = Object.getPrototypeOf(obj);
-    while (!owns && proto !== null) {
-      owns = Object.prototype.hasOwnProperty.call(proto, key);
-      proto = Object.getPrototypeOf(proto);
-    }
-    if (!owns) {
-      const viaBrand = readPrivateElementFromBrand(frame.brand, base, key);
-      if (!viaBrand.found) {
-        throw new TypeError(
-          "Byteveil VM: cannot access private member on non-instance",
-        );
-      }
-      return viaBrand.value;
-    }
-    return getPrivateMember(base, key);
-  }
-  // 直接用键控读取：规范里非对象基对象先 ToObject，再以**原始值**为 receiver
-  // 取属性 —— 这正是 `base[key]` 的语义，与 `Reflect.get(Object(base), key, base)`
-  // 逐位等价。但 `Reflect.get` 是通用内建调用，V8 优化不到单态键控读取；
-  // `s += arr[i]` 这种每轮一次的访问实测 array-sum 241 → 141 ms（−40%）。
-  return base[key];
 }
 
 /** 属性比较的操作符编号：用数值分派取代字符串逐项比较。 */
@@ -1514,6 +1477,41 @@ OP_HANDLERS[334] = (ctx) => {
   );
 };
 
+/**
+ * LOOP_PLAN：执行编译期编排好的整段简单计数循环。
+ *
+ * 计划字符串首次使用时解码并编译为专用执行器，按常量索引缓存在 Runtime 上；
+ * 一次 opcode 分发后在紧凑的 JS 循环里跑完全部迭代。语义与逐轮执行原循环步
+ * 完全等价（平坦帧走裸值快速分支，Cell 帧逐项复刻保护检查）。
+ */
+OP_HANDLERS[467] = (ctx) => {
+  const rt = ctx.rt;
+  const planIndex = ctx.reader.readOperand();
+  let runner = rt.loopPlans[planIndex];
+  if (runner === undefined) {
+    runner = compileLoopPlan(
+      decodeLoopPlan(ctx.module.constants[planIndex] as string),
+    );
+    rt.loopPlans[planIndex] = runner;
+  }
+  const env = ctx.frame.environment;
+  runner(ctx.frame, env, env.constructor === EnvironmentRecord);
+};
+
+// GUARD_SELF_CALLEE：自递归内联的调用点守卫。窥视栈顶被调用者，若仍是模块
+// 入口函数句柄则压入 true，否则压入 false（内联路径与普通调用路径各走一条）。
+OP_HANDLERS[468] = (ctx) => {
+  const rt = ctx.rt;
+  let handle = rt.entryFuncHandle;
+  if (handle === undefined) {
+    handle = rt.getGlobalFunction(0);
+    rt.entryFuncHandle = handle;
+  }
+  const frame = ctx.frame;
+  if (frame.sp < 1) throwStackUnderflowError();
+  stPush(frame, frame.stack[frame.sp - 1] === handle);
+};
+
 // 平坦帧无保护自增/自减：只由 PLAIN_OPCODE_ALIAS 在编译期改写发射，
 // 因此槽位环境必定是裸值数组，无 TDZ / const / fnNameBinding 检查。
 // 走表驱动分发，不扩大主循环 switch 的指令面积。
@@ -2406,13 +2404,14 @@ export function precomputeConstantTables(rt: Runtime): void {
   // 只使用数值编号，避免把 isa.ts 的字符串表打进运行时包。
   const BITWISE_CHAIN = 334;
   const SWITCH_INT_TABLE = 348;
+  const LOOP_PLAN = 467;
   const { code, constants, targetWidth } = rt.module;
   const operandWidth = rt.module.operandWidth === 1 ? 1 : 2;
   for (let pos = 0; pos + 2 <= code.length;) {
     const op = code[pos]! | (code[pos + 1]! << 8);
     const size = instructionSize(op, targetWidth, operandWidth);
     if (size <= 0) break;
-    if (op === BITWISE_CHAIN || op === SWITCH_INT_TABLE) {
+    if (op === BITWISE_CHAIN || op === SWITCH_INT_TABLE || op === LOOP_PLAN) {
       if (size >= (operandWidth === 1 ? 3 : 4)) {
         const idx =
           operandWidth === 1
@@ -2428,6 +2427,8 @@ export function precomputeConstantTables(rt: Runtime): void {
               rt.switchTables[idx] === undefined
             ) {
               rt.switchTables[idx] = parseSwitchTable(raw);
+            } else if (op === LOOP_PLAN && rt.loopPlans[idx] === undefined) {
+              rt.loopPlans[idx] = compileLoopPlan(decodeLoopPlan(raw));
             }
           } catch {
             // 非法常量留空，执行期仍按原路径报错。
@@ -3523,59 +3524,6 @@ function bitAccumConst(
   }
   cell.value = next;
   cell.initialized = true;
-}
-
-/**
- * 对象属性复合赋值的公共实现（SUB/MUL/DIV/MOD × CONST/LOCAL）。
- *
- * 顺序：读 obj 槽 → 读 key 常量 → 读 const 值或 local 槽 → 属性读取 → 二元运算 →
- * target 检查（constant / fnNameBinding / tdz）→ 写回 obj[key]。
- * isConst 为 true 时第三个操作数是常量池索引，为 false 时是局部槽位。
- */
-function propAccumulate(
-  frame: VMFrame,
-  r: BytecodeReader,
-  module: BytecodeModule,
-  op: (a: number, b: number) => number,
-  isConst: boolean,
-): void {
-  const slot = r.readOperand();
-  const keyIdx = r.readOperand();
-  const thirdIdx = r.readOperand();
-  const obj = frame.environment[slot]!;
-  if (!obj.initialized) {
-    throwTdzError();
-  }
-  const key = module.constants[keyIdx] as PropertyKey;
-  let val: number;
-  if (isConst) {
-    val = module.constants[thirdIdx] as number;
-  } else {
-    const localCell = frame.environment[thirdIdx]!;
-    if (!localCell.initialized) {
-      throwTdzError();
-    }
-    val = localCell.value as number;
-  }
-  const curVal = (obj.value as Record<string | number, unknown>)[
-    key as string | number
-  ] as number;
-  const next = op(curVal, val);
-  if (obj.constant === true) {
-    throwConstAssignError();
-  }
-  if (obj.fnNameBinding === true) {
-    if (frame.strict) {
-      throwConstAssignError();
-    }
-    return;
-  }
-  if (obj.tdz === true && !obj.initialized) {
-    throwTdzError();
-  }
-  (obj.value as Record<string | number, unknown>)[key as string | number] =
-    next;
-  obj.initialized = true;
 }
 
 /**
@@ -5784,118 +5732,6 @@ function step(vm: ExecState): boolean {
         case 212: {
           // BIT_*_CONST_ACCUMULATE_LOCAL：位运算 + 常量，公共实现见 bitAccumConst。
           bitAccumConst(frame, r, module, op - 207);
-          break;
-        }
-        case 213: {
-          // GET_PROP_ACCUMULATE_CONST：obj[key] += constant。
-          const slot213 = r.readOperand();
-          const keyIdx213 = r.readOperand();
-          const constIdx213 = r.readOperand();
-          const obj213 = frame.environment[slot213]!;
-          if (!obj213.initialized) {
-            throwTdzError();
-          }
-          const key213 = constants[keyIdx213] as PropertyKey;
-          const constVal213 = constants[constIdx213] as number;
-          const curVal213 = (obj213.value as Record<string | number, unknown>)[
-            key213 as string | number
-          ] as number;
-          const next213 = curVal213 + constVal213;
-          if (obj213.constant === true) {
-            throwConstAssignError();
-          }
-          if (obj213.fnNameBinding === true) {
-            if (frame.strict) {
-              throwConstAssignError();
-            }
-            break;
-          }
-          if (obj213.tdz === true && !obj213.initialized) {
-            throwTdzError();
-          }
-          (obj213.value as Record<string | number, unknown>)[
-            key213 as string | number
-          ] = next213;
-          obj213.initialized = true;
-          break;
-        }
-        case 214: {
-          // GET_PROP_ACCUMULATE_LOCAL：obj[key] += local。
-          // 顺序：读 obj 槽 → 读 key 常量 → 读 local 槽 → 属性读取 → 加法 →
-          // target 检查 → 写回 obj[key]。third 操作数是局部槽位（非常量）。
-          const slot214 = r.readOperand();
-          const keyIdx214 = r.readOperand();
-          const localIdx214 = r.readOperand();
-          const obj214 = frame.environment[slot214]!;
-          if (!obj214.initialized) {
-            throwTdzError();
-          }
-          const key214 = constants[keyIdx214] as PropertyKey;
-          const localCell214 = frame.environment[localIdx214]!;
-          if (!localCell214.initialized) {
-            throwTdzError();
-          }
-          const localVal214 = localCell214.value as number;
-          const curVal214 = (obj214.value as Record<string | number, unknown>)[
-            key214 as string | number
-          ] as number;
-          const next214 = curVal214 + localVal214;
-          if (obj214.constant === true) {
-            throwConstAssignError();
-          }
-          if (obj214.fnNameBinding === true) {
-            if (frame.strict) {
-              throwConstAssignError();
-            }
-            break;
-          }
-          if (obj214.tdz === true && !obj214.initialized) {
-            throwTdzError();
-          }
-          (obj214.value as Record<string | number, unknown>)[
-            key214 as string | number
-          ] = next214;
-          obj214.initialized = true;
-          break;
-        }
-        case 215: {
-          // SUB_PROP_ACCUMULATE_CONST：obj[key] -= constant。
-          propAccumulate(frame, r, module, (a, b) => a - b, true);
-          break;
-        }
-        case 216: {
-          // SUB_PROP_ACCUMULATE_LOCAL：obj[key] -= local。
-          propAccumulate(frame, r, module, (a, b) => a - b, false);
-          break;
-        }
-        case 217: {
-          // MUL_PROP_ACCUMULATE_CONST：obj[key] *= constant。
-          propAccumulate(frame, r, module, (a, b) => a * b, true);
-          break;
-        }
-        case 218: {
-          // MUL_PROP_ACCUMULATE_LOCAL：obj[key] *= local。
-          propAccumulate(frame, r, module, (a, b) => a * b, false);
-          break;
-        }
-        case 219: {
-          // DIV_PROP_ACCUMULATE_CONST：obj[key] /= constant。
-          propAccumulate(frame, r, module, (a, b) => a / b, true);
-          break;
-        }
-        case 220: {
-          // DIV_PROP_ACCUMULATE_LOCAL：obj[key] /= local。
-          propAccumulate(frame, r, module, (a, b) => a / b, false);
-          break;
-        }
-        case 221: {
-          // MOD_PROP_ACCUMULATE_CONST：obj[key] %= constant。
-          propAccumulate(frame, r, module, (a, b) => a % b, true);
-          break;
-        }
-        case 222: {
-          // MOD_PROP_ACCUMULATE_LOCAL：obj[key] %= local。
-          propAccumulate(frame, r, module, (a, b) => a % b, false);
           break;
         }
         case 167: {

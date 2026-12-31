@@ -1,0 +1,397 @@
+/**
+ * 自递归小函数内联（一层展开 + 常量实参特化）。
+ *
+ * 对模块入口函数（id 0，名字即入口名）体内的直接自调用：
+ * - 调用点保留「解析被调用者 → 参数求值」的求值顺序，仅插入一条
+ *   `guard-self-callee`：被调用者仍是模块入口函数句柄时走内联路径，否则
+ *   走原始普通调用路径（全局词法遮蔽 / 重新赋值时语义不变）；
+ * - 内联路径把当前函数体复制一份（绑定重映射到新的临时槽），返回值写入
+ *   结果临时槽后跳到调用点之后继续执行；
+ * - 实参全是字面量常量时用 `store-const-local` 初始化形参槽，后续常量传播
+ *   与比较分支折叠可把被调函数内的常量分支直接折叠掉。
+ *
+ * 只处理无闭包 / 无 this / 无 arguments / 无 try / 无 TDZ 与 const 标记的小
+ * 函数，避免跨作用域绑定与异常处理器重映射的语义风险。
+ */
+
+import type { BindingId } from "../analysis/binding.js";
+import {
+  TEMP_BINDING_BASE,
+  type BasicBlock,
+  type BlockId,
+  type FunctionIR,
+  type IRInstruction,
+} from "./nodes.js";
+import { instructionBindings, remapInstruction } from "./relocate.js";
+import { stackEffect } from "./verifier.js";
+
+/** 可内联函数体允许出现的 IR 指令（保守白名单）。 */
+const ALLOWED_OPS = new Set<IRInstruction["op"]>([
+  "push-const",
+  "push-undefined",
+  "load-local",
+  "load-local2",
+  "store-local",
+  "store-const-local",
+  "init-binding",
+  "init-const-binding",
+  "init-undefined-binding",
+  "init-local-binding",
+  "mark-tdz",
+  "mark-const",
+  "copy-local",
+  "dup",
+  "pop",
+  "inc-local",
+  "accum-local",
+  "accum-const-local",
+  "accum-local-mul",
+  "accum-local-mul-const",
+  "accum-local-index-local",
+  "binary",
+  "binary-const",
+  "add-locals",
+  "sub-locals",
+  "mul-locals",
+  "div-locals",
+  "mod-locals",
+  "unary",
+  "nullish-select",
+  "to-numeric",
+  "cmp-branch",
+  "cmp-local-const",
+  "cmp-local-prop-const",
+  "inc-cmp-local",
+  "inc-cmp-local-prop-const",
+  "get-property",
+  "get-property-const",
+  "get-property-local-const",
+  "get-property-const-local",
+  "get-property-local-const-store",
+  "get-property-local-dynamic",
+  "set-property",
+  "set-property-local",
+  "prop-accum-local",
+  "prop-accum-const-local",
+  "load-global",
+  "call",
+  "loop-plan",
+  "guard-self-callee",
+]);
+
+/** 条件跳转类指令：`target` 字段是块编号而非绑定。 */
+const TARGET_OPS = new Set<string>([
+  "cmp-branch",
+  "cmp-local-prop-const",
+  "cmp-local-const",
+  "inc-cmp-local",
+  "inc-cmp-local-prop-const",
+  "for-in-step",
+  "iterator-next-fast-branch",
+  "iterator-next-slow-branch",
+  "iterator-next-branch",
+  "array-index-step-branch",
+]);
+
+/** 循环步指令：`loop` 字段是回边块编号。 */
+const LOOP_OPS = new Set<string>([
+  "accum-index-loop-step",
+  "accum-local-loop-step",
+  "accum-local-const-loop-step",
+  "accum-const-loop-step",
+  "accum-local-arith-loop-step",
+  "accum-local-mul-const-loop-step",
+  "array-index-accum-loop-step",
+]);
+
+/**
+ * 重写指令内的块跳转目标到克隆后的块。
+ *
+ * `remapInstruction` 只搬绑定 / 函数 / 私有名，块编号是函数内的，克隆函数体时
+ * 必须另行映射，否则克隆体会跳回原函数体的块，造成栈深失衡。
+ */
+function remapInstructionBlocks(
+  instruction: IRInstruction,
+  map: (id: BlockId) => BlockId,
+): IRInstruction {
+  const raw = instruction as unknown as Record<string, unknown>;
+  if (TARGET_OPS.has(instruction.op) && typeof raw.target === "number") {
+    return {
+      ...raw,
+      target: map(raw.target as BlockId),
+    } as unknown as IRInstruction;
+  }
+  if (LOOP_OPS.has(instruction.op) && typeof raw.loop === "number") {
+    return {
+      ...raw,
+      loop: map(raw.loop as BlockId),
+    } as unknown as IRInstruction;
+  }
+  if (instruction.op === "switch-int-table") {
+    return {
+      ...instruction,
+      targets: instruction.targets.map(map),
+      defaultTarget: map(instruction.defaultTarget),
+    };
+  }
+  return instruction;
+}
+
+const MAX_BLOCKS = 12;
+const MAX_INSTRUCTIONS = 64;
+const MAX_INLINE_SITES = 3;
+
+/** 在块内寻找第一个可直接内联的自调用点（被调用者与调用在同一块内）。 */
+function findSelfCallSite(
+  blocks: readonly BasicBlock[],
+  name: string,
+  argc: number,
+  skip: ReadonlySet<BlockId>,
+): { blockIndex: number; loadIndex: number; callIndex: number } | undefined {
+  for (let bi = 0; bi < blocks.length; bi++) {
+    const block = blocks[bi]!;
+    if (skip.has(block.id)) continue;
+    const list = block.instructions;
+    for (let i = 0; i < list.length; i++) {
+      const callee = list[i]!;
+      if (callee.op !== "load-global" || callee.name !== name) continue;
+      let depth = 1;
+      for (let j = i + 1; j < list.length; j++) {
+        const cur = list[j]!;
+        if (cur.op === "call") {
+          if (
+            cur.undefThis === true &&
+            cur.argc === argc &&
+            depth === argc + 1
+          ) {
+            return { blockIndex: bi, loadIndex: i, callIndex: j };
+          }
+          break;
+        }
+        depth += stackEffect(cur);
+        if (depth < 0 || depth > 64) break;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 对入口函数体内的小函数直接自调用做一层内联。不满足条件时原样返回。
+ */
+export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
+  if (ir.id !== 0 || ir.name === undefined || ir.nfe) return ir;
+  if (
+    ir.async ||
+    ir.generator ||
+    ir.arrow ||
+    ir.derived ||
+    ir.isClassConstructor ||
+    ir.hasNestedFunction ||
+    ir.capturesOuter
+  ) {
+    return ir;
+  }
+  if (ir.params.length === 0 || ir.blocks.length > MAX_BLOCKS) return ir;
+  let totalInstructions = 0;
+  for (const block of ir.blocks) {
+    if (block.handler !== undefined || block.finallyHandler !== undefined) {
+      return ir;
+    }
+    for (const ins of block.instructions) {
+      if (!ALLOWED_OPS.has(ins.op)) return ir;
+      totalInstructions++;
+      if (totalInstructions > MAX_INSTRUCTIONS) return ir;
+    }
+  }
+  const paramSet = new Set(ir.params);
+  const localSet = new Set(ir.locals);
+  for (const block of ir.blocks) {
+    for (const ins of block.instructions) {
+      for (const binding of instructionBindings(ins)) {
+        if (
+          !paramSet.has(binding) &&
+          !localSet.has(binding) &&
+          binding < TEMP_BINDING_BASE
+        ) {
+          return ir;
+        }
+      }
+    }
+  }
+  const argc = ir.params.length;
+  const originalBlocks = ir.blocks;
+  if (
+    findSelfCallSite(originalBlocks, ir.name, argc, new Set()) === undefined
+  ) {
+    return ir;
+  }
+
+  const prefix = TEMP_BINDING_BASE + ir.id * 0x10000;
+  let nextTempIndex = 0;
+  for (const id of ir.locals) {
+    if (id >= prefix && id < prefix + 0x10000) {
+      nextTempIndex = Math.max(nextTempIndex, id - prefix + 1);
+    }
+  }
+  const allocated: BindingId[] = [];
+  const allocateTemp = (): BindingId => {
+    const id = prefix + nextTempIndex++;
+    allocated.push(id);
+    return id;
+  };
+  let nextBlockId =
+    ir.blocks.reduce((max, b) => (b.id > max ? b.id : max), -1) + 1;
+  let blocks = [...ir.blocks];
+  const skip = new Set<BlockId>();
+  let inlined = 0;
+
+  for (let iteration = 0; iteration < MAX_INLINE_SITES; iteration++) {
+    const site = findSelfCallSite(blocks, ir.name, argc, skip);
+    if (!site) break;
+    const block = blocks[site.blockIndex]!;
+    const list = block.instructions;
+    const callee = list[site.loadIndex]!;
+    const prefixIns = list.slice(0, site.loadIndex);
+    const argIns = list.slice(site.loadIndex + 1, site.callIndex);
+    const suffix = list.slice(site.callIndex + 1);
+
+    // 为被内联函数体的每个绑定分配新的临时槽位。
+    const paramTemps: BindingId[] = [];
+    const bindingMap = new Map<BindingId, BindingId>();
+    for (const param of ir.params) {
+      const temp = allocateTemp();
+      paramTemps.push(temp);
+      bindingMap.set(param, temp);
+    }
+    for (const local of ir.locals) {
+      if (!bindingMap.has(local)) bindingMap.set(local, allocateTemp());
+    }
+    for (const original of originalBlocks) {
+      for (const ins of original.instructions) {
+        for (const binding of instructionBindings(ins)) {
+          if (!bindingMap.has(binding) && binding >= TEMP_BINDING_BASE) {
+            bindingMap.set(binding, allocateTemp());
+          }
+        }
+      }
+    }
+    const mapBinding = (id: BindingId): BindingId => bindingMap.get(id) ?? id;
+    const resultTemp = allocateTemp();
+    const continuationId = nextBlockId++;
+    const inlineArgsId = nextBlockId++;
+    const slowArgsId = nextBlockId++;
+    const cloneMap = new Map<BlockId, BlockId>();
+    for (const original of originalBlocks) {
+      cloneMap.set(original.id, nextBlockId++);
+    }
+    const cloneBlocks: BasicBlock[] = [];
+    for (const original of originalBlocks) {
+      const instructions = original.instructions.map((ins) =>
+        remapInstructionBlocks(
+          remapInstruction(
+            ins,
+            mapBinding,
+            (fn) => fn,
+            (priv) => priv,
+          ),
+          (id) => cloneMap.get(id) ?? id,
+        ),
+      );
+      let terminator = original.terminator;
+      if (terminator.op === "jump") {
+        terminator = {
+          op: "jump",
+          target: cloneMap.get(terminator.target) ?? terminator.target,
+        };
+      } else if (terminator.op === "branch") {
+        terminator = {
+          op: "branch",
+          then: cloneMap.get(terminator.then) ?? terminator.then,
+          else: cloneMap.get(terminator.else) ?? terminator.else,
+        };
+      } else if (terminator.op === "return") {
+        // 被内联体的 return：栈顶返回值写入结果槽后跳到调用点续块。
+        instructions.push({ op: "store-local", binding: resultTemp });
+        terminator = { op: "jump", target: continuationId };
+      }
+      cloneBlocks.push({
+        id: cloneMap.get(original.id)!,
+        instructions,
+        terminator,
+      });
+    }
+    const cloneEntry = cloneMap.get(ir.entry)!;
+    // 内联路径：常量实参直接写常量槽，其余实参按原顺序求值后逆序出栈。
+    const allConstantArgs =
+      argIns.length === argc && argIns.every((ins) => ins.op === "push-const");
+    const inlineArgs: IRInstruction[] = [];
+    if (allConstantArgs) {
+      for (let k = argc - 1; k >= 0; k--) {
+        const ins = argIns[k]!;
+        if (ins.op !== "push-const") throw new Error("unreachable");
+        inlineArgs.push({
+          op: "store-const-local",
+          binding: paramTemps[k]!,
+          value: ins.value,
+        });
+      }
+    } else {
+      inlineArgs.push(...argIns);
+      for (let k = argc - 1; k >= 0; k--) {
+        inlineArgs.push({ op: "store-local", binding: paramTemps[k]! });
+      }
+    }
+    inlineArgs.push({ op: "pop" });
+
+    const slowArgs: IRInstruction[] = [
+      ...argIns,
+      { op: "call", argc, undefThis: true },
+      { op: "store-local", binding: resultTemp },
+    ];
+    const continuation: IRInstruction[] = [
+      { op: "load-local", binding: resultTemp },
+      ...suffix,
+    ];
+
+    // 原块改为：前缀 + 被调用者 + 守卫，条件分支走内联 / 普通调用两条路径。
+    const guardedBlock: BasicBlock = {
+      ...block,
+      instructions: [...prefixIns, callee, { op: "guard-self-callee" }],
+      terminator: { op: "branch", then: inlineArgsId, else: slowArgsId },
+    };
+    const newBlocks: BasicBlock[] = [
+      {
+        id: inlineArgsId,
+        instructions: inlineArgs,
+        terminator: { op: "jump", target: cloneEntry },
+      },
+      {
+        id: slowArgsId,
+        instructions: slowArgs,
+        terminator: { op: "jump", target: continuationId },
+      },
+      {
+        id: continuationId,
+        instructions: continuation,
+        terminator: block.terminator,
+      },
+      ...cloneBlocks,
+    ];
+    for (const cloned of cloneBlocks) skip.add(cloned.id);
+    blocks = [
+      ...blocks.slice(0, site.blockIndex),
+      guardedBlock,
+      ...blocks.slice(site.blockIndex + 1),
+      ...newBlocks,
+    ];
+    inlined++;
+  }
+
+  if (inlined === 0) return ir;
+  return {
+    ...ir,
+    locals: [...ir.locals, ...allocated],
+    blocks,
+  };
+}

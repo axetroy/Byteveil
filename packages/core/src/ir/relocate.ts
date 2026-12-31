@@ -12,6 +12,7 @@
 
 import type { BindingId } from "../analysis/binding.js";
 import { NO_NAME } from "../bytecode/container.js";
+import { loopPlanReads, loopPlanWrites, remapLoopPlan } from "./loop-plan.js";
 import {
   TEMP_BINDING_BASE,
   type FunctionIR,
@@ -73,8 +74,12 @@ function groupExtents(group: readonly FunctionIR[]): {
 }
 
 /** 指令读写的绑定 id（含跨帧与全局词法）。 */
-function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
+export function instructionBindings(
+  instruction: IRInstruction,
+): readonly BindingId[] {
   switch (instruction.op) {
+    case "loop-plan":
+      return [...loopPlanReads(instruction), ...loopPlanWrites(instruction)];
     case "load-local":
     case "store-local":
     case "store-const-local":
@@ -149,20 +154,6 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
     case "accum-up-local":
     case "accum-up-up":
       return [instruction.binding, instruction.source];
-    case "accum-prop-const-local":
-      return [instruction.target];
-    case "accum-prop-local-local":
-      return [instruction.target, instruction.source];
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-      return [instruction.target];
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
-      return [instruction.target, instruction.source];
     case "get-property-local-dynamic":
       return [instruction.target, instruction.key];
     case "set-property-local":
@@ -460,40 +451,6 @@ export function remapInstruction(
         first: mapBinding(instruction.first),
         value: instruction.value,
       };
-    case "accum-prop-const-local":
-      return {
-        op: "accum-prop-const-local",
-        target: mapBinding(instruction.target),
-        key: instruction.key,
-        value: instruction.value,
-      };
-    case "accum-prop-local-local":
-      return {
-        op: "accum-prop-local-local",
-        target: mapBinding(instruction.target),
-        key: instruction.key,
-        source: mapBinding(instruction.source),
-      };
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-      return {
-        op: instruction.op,
-        target: mapBinding(instruction.target),
-        key: instruction.key,
-        value: instruction.value,
-      };
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
-      return {
-        op: instruction.op,
-        target: mapBinding(instruction.target),
-        key: instruction.key,
-        source: mapBinding(instruction.source),
-      };
     case "accum-up-local":
       return {
         op: "accum-up-local",
@@ -576,6 +533,8 @@ export function remapInstruction(
         iterator: mapBinding(instruction.iterator),
         done: mapBinding(instruction.done),
       };
+    case "loop-plan":
+      return remapLoopPlan(instruction, mapBinding);
     default:
       return instruction;
   }

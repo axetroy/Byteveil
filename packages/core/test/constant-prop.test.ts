@@ -51,7 +51,12 @@ describe("常量传播", () => {
     });
     // 循环头的事实由预头块与回边合并而来；回边首轮尚未算出时若直接参与
     // 合并，这里的 `K * K` 就永远折不掉。
-    expect(module.constants).toContain(9);
+    // 折叠结果内联在循环计划的常量里（循环已合并为 LOOP_PLAN）。
+    const plan = module.constants.find(
+      (value) => typeof value === "string" && value.startsWith('{"k":'),
+    );
+    expect(plan).toBeDefined();
+    expect(JSON.parse(String(plan)).v).toEqual([3, "9"]);
     for (const n of [0, 1, 5]) {
       expect(runVM(source, "f", [n])).toBe(native(source, "f", [n]));
     }

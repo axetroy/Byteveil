@@ -275,6 +275,8 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.GET_PROPERTY_LOCAL_CONST_CHAIN,
   OP.GET_PROPERTY_LOCAL_DYNAMIC_CONST,
   OP.GET_PROPERTY_CONST_CHAIN,
+  OP.LOOP_PLAN,
+  OP.GUARD_SELF_CALLEE,
   OP.MUL_CONST_TO_ACC_AND_STORE,
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
@@ -344,24 +346,6 @@ export interface BeginFunctionOptions {
   /** 见 FunctionState.suppressReturnFusion。 */
   suppressReturnFusion?: boolean;
 }
-
-/** 属性复合赋值（常量操作数）：操作符 → 对应 opcode 的映射。 */
-const PROP_ACCUM_CONST_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
-  "+": OP.GET_PROP_ACCUMULATE_CONST,
-  "-": OP.SUB_PROP_ACCUMULATE_CONST,
-  "*": OP.MUL_PROP_ACCUMULATE_CONST,
-  "/": OP.DIV_PROP_ACCUMULATE_CONST,
-  "%": OP.MOD_PROP_ACCUMULATE_CONST,
-};
-
-/** 属性复合赋值（局部操作数）：操作符 → 对应 opcode 的映射。 */
-const PROP_ACCUM_LOCAL_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
-  "+": OP.GET_PROP_ACCUMULATE_LOCAL,
-  "-": OP.SUB_PROP_ACCUMULATE_LOCAL,
-  "*": OP.MUL_PROP_ACCUMULATE_LOCAL,
-  "/": OP.DIV_PROP_ACCUMULATE_LOCAL,
-  "%": OP.MOD_PROP_ACCUMULATE_LOCAL,
-};
 
 /** 上值复合赋值（局部操作数）：操作符 → 对应 opcode 的映射。 */
 const UPVALUE_LOCAL_OPCODE: Record<"+" | "-" | "*" | "/" | "%", Opcode> = {
@@ -632,6 +616,24 @@ export class BytecodeBuilder {
   bitwiseChain(planIndex: number): this {
     this.emit(OP.BITWISE_CHAIN);
     this.emitOperand(planIndex);
+    return this;
+  }
+
+  /**
+   * 循环计划：执行常量池中编译期编排好的整段循环。
+   *
+   * `planIndex` 指向计划字符串常量；计划内容由 IR 的 `loop-plan` 指令生成，
+   * 语义等价于被替代的循环头条件 + 循环步指令序列。
+   */
+  loopPlan(planIndex: number): this {
+    this.emit(OP.LOOP_PLAN);
+    this.emitOperand(planIndex);
+    return this;
+  }
+
+  /** 自递归内联守卫：栈顶被调用者是否仍是入口函数句柄，压入布尔值。 */
+  guardSelfCallee(): this {
+    this.emit(OP.GUARD_SELF_CALLEE);
     return this;
   }
 
@@ -1335,34 +1337,6 @@ export class BytecodeBuilder {
     this.emitOperand(depth);
     this.emitOperand(binding);
     this.emitOperand(source);
-    return this;
-  }
-  /** 属性复合赋值：`obj[key] op= constant`，无栈效应。 */
-  accumPropConstLocal(
-    target: number,
-    keyIndex: number,
-    constIndex: number,
-    op: "+" | "-" | "*" | "/" | "%" = "+",
-  ): this {
-    const opcode = PROP_ACCUM_CONST_OPCODE[op];
-    this.emit(opcode);
-    this.emitOperand(target);
-    this.emitOperand(keyIndex);
-    this.emitOperand(constIndex);
-    return this;
-  }
-  /** 属性复合赋值（局部操作数）：`obj[key] op= local`，无栈效应。 */
-  accumPropLocalLocal(
-    target: number,
-    keyIndex: number,
-    localIndex: number,
-    op: "+" | "-" | "*" | "/" | "%" = "+",
-  ): this {
-    const opcode = PROP_ACCUM_LOCAL_OPCODE[op];
-    this.emit(opcode);
-    this.emitOperand(target);
-    this.emitOperand(keyIndex);
-    this.emitOperand(localIndex);
     return this;
   }
   /** 槽位属性写入：`obj[key] = value`（三槽操作数，无栈效应）。 */

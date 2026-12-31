@@ -649,58 +649,18 @@ export const OP = {
   SHIFT_LEFT_CONST_ACCUMULATE_LOCAL: 210,
   SHIFT_RIGHT_CONST_ACCUMULATE_LOCAL: 211,
   SHIFT_RIGHT_UNSIGNED_CONST_ACCUMULATE_LOCAL: 212,
-  /**
-   * 对象属性累加：`[op][obj_slot][key_index][const_index]`，把
-   * `LOAD_LOCAL obj; GET_PROPERTY_CONST key; BINARY_CONST const;
-   * STORE_LOCAL obj_slot` 合成一条，即 `obj[key] += constant`。
-   *
-   * 运行时顺序照搬展开：读两槽（obj, key）（TDZ 检查）→ 属性读取
-   * → 读常量 → 加法 → 对象写保护检查（constant / fnNameBinding / tdz）→
-   * obj[key] = 结果。
-   */
-  GET_PROP_ACCUMULATE_CONST: 213,
-  /**
-   * 对象属性累加（局部操作数）：`[op][obj_slot][key_index][local_slot]`，
-   * 把 `LOAD_LOCAL obj; GET_PROPERTY_CONST key; LOAD_LOCAL local; BINARY +;
-   * STORE_LOCAL obj_slot` 合成一条，即 `obj[key] += local`。
-   *
-   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读局部槽
-   * → 加法（可能触发用户 valueOf）→ 对象写保护检查（constant /
-   * fnNameBinding / tdz）→ obj[key] = 结果。
-   */
-  GET_PROP_ACCUMULATE_LOCAL: 214,
-  /**
-   * 对象属性减累加（常量）：`obj[key] -= constant`。
-   */
-  SUB_PROP_ACCUMULATE_CONST: 215,
-  /**
-   * 对象属性减累加（局部）：`obj[key] -= local`。
-   */
-  SUB_PROP_ACCUMULATE_LOCAL: 216,
-  /**
-   * 对象属性乘累加（常量）：`obj[key] *= constant`。
-   */
-  MUL_PROP_ACCUMULATE_CONST: 217,
-  /**
-   * 对象属性乘累加（局部）：`obj[key] *= local`。
-   */
-  MUL_PROP_ACCUMULATE_LOCAL: 218,
-  /**
-   * 对象属性除累加（常量）：`obj[key] /= constant`。
-   */
-  DIV_PROP_ACCUMULATE_CONST: 219,
-  /**
-   * 对象属性除累加（局部）：`obj[key] /= local`。
-   */
-  DIV_PROP_ACCUMULATE_LOCAL: 220,
-  /**
-   * 对象属性模累加（常量）：`obj[key] %= constant`。
-   */
-  MOD_PROP_ACCUMULATE_CONST: 221,
-  /**
-   * 对象属性模累加（局部）：`obj[key] %= local`。
-   */
-  MOD_PROP_ACCUMULATE_LOCAL: 222,
+  // 旧版对象属性复合赋值（213–222）已移除 —— 由 PROP_ACCUM_* (426–435) 取代，
+  // 后者使用完整 SET_PROPERTY 写回语义并覆盖任意键形态。保留编号空洞不重排。
+  // GET_PROP_ACCUMULATE_CONST: 213 (removed)
+  // GET_PROP_ACCUMULATE_LOCAL: 214 (removed)
+  // SUB_PROP_ACCUMULATE_CONST: 215 (removed)
+  // SUB_PROP_ACCUMULATE_LOCAL: 216 (removed)
+  // MUL_PROP_ACCUMULATE_CONST: 217 (removed)
+  // MUL_PROP_ACCUMULATE_LOCAL: 218 (removed)
+  // DIV_PROP_ACCUMULATE_CONST: 219 (removed)
+  // DIV_PROP_ACCUMULATE_LOCAL: 220 (removed)
+  // MOD_PROP_ACCUMULATE_CONST: 221 (removed)
+  // MOD_PROP_ACCUMULATE_LOCAL: 222 (removed)
   /**
    * 动态键属性读取：`obj[key]`，无栈效应变化（压入属性值）。
    *
@@ -1408,6 +1368,19 @@ export const OP = {
    * （`foo().a.b` 的固定形状）：弹出栈顶值 → 读取 `[key1]` → 读取 `[key2]`。
    */
   GET_PROPERTY_CONST_CHAIN: 466,
+  /**
+   * 循环计划：执行常量池中编译期编排好的整段简单计数循环。
+   *
+   * 操作数是计划字符串的常量索引（计划内联槽位号与常量值，不引用其它常量
+   * 下标，常量池扰动只移动计划字符串本身）。运行时一次分发后在紧凑的 JS
+   * 循环里跑完所有迭代，语义与逐轮执行原循环步完全等价。
+   */
+  LOOP_PLAN: 467,
+  /**
+   * 窥视操作数栈顶（自调用点已解析的被调用者）：等于模块入口函数句柄时
+   * 压入 true，否则压入 false。供自递归内联的调用点守卫使用。
+   */
+  GUARD_SELF_CALLEE: 468,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

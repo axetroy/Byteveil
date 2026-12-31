@@ -1,18 +1,11 @@
 /**
- * 对象属性复合赋值融合（SUB/MUL/DIV/MOD × CONST/LOCAL）的差分回归测试。
+ * 对象属性复合赋值融合（PROP_ACCUM_* × CONST/LOCAL）的差分回归测试。
  *
- * 覆盖 8 个新 opcode（215–222）：
- *   SUB_PROP_ACCUMULATE_CONST (215)  obj.prop -= const
- *   SUB_PROP_ACCUMULATE_LOCAL (216)  obj.prop -= local
- *   MUL_PROP_ACCUMULATE_CONST (217)  obj.prop *= const
- *   MUL_PROP_ACCUMULATE_LOCAL (218)  obj.prop *= local
- *   DIV_PROP_ACCUMULATE_CONST (219)  obj.prop /= const
- *   DIV_PROP_ACCUMULATE_LOCAL (220)  obj.prop /= local
- *   MOD_PROP_ACCUMULATE_CONST (221)  obj.prop %= const
- *   MOD_PROP_ACCUMULATE_LOCAL (222)  obj.prop %= local
+ * 覆盖 10 个 opcode（426–435）：
+ *   PROP_ACCUM_{ADD,SUB,MUL,DIV,MOD}_LOCAL         obj.prop op= local
+ *   PROP_ACCUM_{ADD,SUB,MUL,DIV,MOD}_CONST_LOCAL   obj.prop op= const
  *
- * 原展开形态：LOAD_LOCAL obj; GET_PROPERTY_CONST key; BINARY_CONST op k / LOAD_LOCAL src; BINARY op; STORE_LOCAL obj
- * 5 条指令，融合为 1 条。
+ * 原展开形态：属性读取 + 运算 + 写回，融合为 1 条。
  */
 import { describe, it } from "vitest";
 

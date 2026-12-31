@@ -21,7 +21,7 @@ describe("常量乘法累加融合", () => {
     expect(
       hasOp(
         `function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 2; return s; }`,
-        "ACCUM_LOCAL_MUL_CONST_LOOP_STEP_SHORT",
+        "LOOP_PLAN",
       ),
     ).toBe(true);
     expect(

@@ -39,7 +39,7 @@ describe("for-of 专用指令", () => {
     // 两条超级指令把守卫与每轮迭代步各压成一次分发；
     // 累加型循环体进一步融合为数组迭代累加循环步。
     expect(list).toContain("check-array-iterable");
-    expect(list).toContain("array-index-accum-loop-step");
+    expect(list).toContain("loop-plan");
     // 守卫只做一次，快路径不再逐轮调用 next
     expect(list.filter((op) => op === "check-array-iterable")).toHaveLength(1);
     expectVMMatchesNative(source, "f", [[1, 2, 3, 4]]);

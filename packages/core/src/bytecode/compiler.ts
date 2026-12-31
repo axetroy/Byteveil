@@ -16,6 +16,7 @@ import {
   type CompareOperator,
   type FunctionIR,
   type IRInstruction,
+  type LoopPlanInstruction,
   type Terminator,
   type UnaryOperator,
 } from "../ir/nodes.js";
@@ -26,6 +27,21 @@ import {
   constantKey,
 } from "./builder.js";
 import { matchBitwiseChain } from "./bitwise-chain.js";
+import {
+  LOOP_OP_ADD,
+  LOOP_OP_DIV,
+  LOOP_OP_MOD,
+  LOOP_OP_MUL,
+  LOOP_OP_SUB,
+  LOOP_PLAN_ACCUM_CONST,
+  LOOP_PLAN_ACCUM_INDEX,
+  LOOP_PLAN_ACCUM_LOCAL,
+  LOOP_PLAN_ACCUM_LOCAL_ARITH,
+  LOOP_PLAN_ACCUM_LOCAL_CONST,
+  LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
+  LOOP_PLAN_ARRAY_FOR_OF,
+  encodeLoopPlanConstant,
+} from "./loop-plan.js";
 import { lexicalGuardsRemovable } from "./lexical-guards.js";
 import { instructionFunction } from "../ir/relocate.js";
 import { OP, type Opcode } from "./isa.js";
@@ -805,21 +821,6 @@ function prescanNeedsWideOperands(
           case "store-template-cache":
             add(instruction.site);
             break;
-          case "accum-prop-const-local":
-          case "accum-prop-const-local-sub":
-          case "accum-prop-const-local-mul":
-          case "accum-prop-const-local-div":
-          case "accum-prop-const-local-mod":
-            add(instruction.key);
-            add(instruction.value);
-            break;
-          case "accum-prop-local-local":
-          case "accum-prop-local-local-sub":
-          case "accum-prop-local-local-mul":
-          case "accum-prop-local-local-div":
-          case "accum-prop-local-local-mod":
-            add(instruction.key);
-            break;
           case "prop-accum-const-local":
             add(instruction.rhs);
             break;
@@ -933,6 +934,92 @@ function matchSelfCallSubConst(
   return { slot: load.binding, value: sub.value };
 }
 
+/** 循环计划运算符 → 计划编码中的运算符编号。 */
+const LOOP_PLAN_OP_CODE: Record<"+" | "-" | "*" | "/" | "%", number> = {
+  "+": LOOP_OP_ADD,
+  "-": LOOP_OP_SUB,
+  "*": LOOP_OP_MUL,
+  "/": LOOP_OP_DIV,
+  "%": LOOP_OP_MOD,
+};
+
+/** 把 `loop-plan` IR 指令编成常量池里的计划 JSON 字符串。 */
+function encodeLoopPlanPayload(
+  instruction: LoopPlanInstruction,
+  slotOf: Map<BindingId, number>,
+): string {
+  const slot = (binding: BindingId): number => requireSlot(slotOf, binding);
+  const precheck = instruction.precheck ? 1 : 0;
+  switch (instruction.kind) {
+    case "accum-local":
+      return JSON.stringify({
+        k: LOOP_PLAN_ACCUM_LOCAL,
+        p: precheck,
+        t: slot(instruction.target),
+        f: slot(instruction.first),
+        i: slot(instruction.index),
+        b: slot(instruction.bound),
+        o: instruction.operator === "+" ? LOOP_OP_ADD : LOOP_OP_MUL,
+      });
+    case "accum-local-const":
+      return JSON.stringify({
+        k: LOOP_PLAN_ACCUM_LOCAL_CONST,
+        p: precheck,
+        t: slot(instruction.target),
+        f: slot(instruction.first),
+        i: slot(instruction.index),
+        v: encodeLoopPlanConstant(instruction.value),
+      });
+    case "accum-const":
+      return JSON.stringify({
+        k: LOOP_PLAN_ACCUM_CONST,
+        p: precheck,
+        t: slot(instruction.target),
+        i: slot(instruction.index),
+        b: slot(instruction.bound),
+        o: LOOP_PLAN_OP_CODE[instruction.operator],
+        v: encodeLoopPlanConstant(instruction.value),
+      });
+    case "accum-local-arith":
+      return JSON.stringify({
+        k: LOOP_PLAN_ACCUM_LOCAL_ARITH,
+        p: precheck,
+        t: slot(instruction.target),
+        f: slot(instruction.first),
+        i: slot(instruction.index),
+        b: slot(instruction.bound),
+        o: LOOP_PLAN_OP_CODE[instruction.operator],
+      });
+    case "accum-local-mul-const":
+      return JSON.stringify({
+        k: LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
+        p: precheck,
+        t: slot(instruction.target),
+        i: slot(instruction.index),
+        b: slot(instruction.bound),
+        v: encodeLoopPlanConstant(instruction.value),
+      });
+    case "accum-index":
+      return JSON.stringify({
+        k: LOOP_PLAN_ACCUM_INDEX,
+        p: precheck,
+        t: slot(instruction.target),
+        a: slot(instruction.base),
+        i: slot(instruction.index),
+        v: encodeLoopPlanConstant(instruction.key),
+      });
+    case "array-for-of":
+      return JSON.stringify({
+        k: LOOP_PLAN_ARRAY_FOR_OF,
+        p: 0,
+        a: slot(instruction.arr),
+        i: slot(instruction.index),
+        g: slot(instruction.binding),
+        t: slot(instruction.target),
+      });
+  }
+}
+
 function emitInstruction(
   builder: BytecodeBuilder,
   instruction: IRInstruction,
@@ -942,6 +1029,14 @@ function emitInstruction(
   skipGuardMarks: boolean,
 ): void {
   switch (instruction.op) {
+    case "guard-self-callee":
+      builder.guardSelfCallee();
+      return;
+    case "loop-plan":
+      builder.loopPlan(
+        builder.addConstant(encodeLoopPlanPayload(instruction, slotOf)),
+      );
+      return;
     case "push-const":
       builder.pushConst(instruction.value);
       return;
@@ -1306,58 +1401,6 @@ function emitInstruction(
         builder.addConstant(instruction.value),
       );
       return;
-    case "accum-prop-const-local":
-      builder.accumPropConstLocal(
-        requireSlot(slotOf, instruction.target),
-        builder.addConstant(instruction.key),
-        builder.addConstant(instruction.value),
-      );
-      return;
-    case "accum-prop-local-local":
-      builder.accumPropLocalLocal(
-        requireSlot(slotOf, instruction.target),
-        builder.addConstant(instruction.key),
-        requireSlot(slotOf, instruction.source),
-      );
-      return;
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod": {
-      const opMap: Record<string, "+" | "-" | "*" | "/" | "%"> = {
-        "accum-prop-const-local-sub": "-",
-        "accum-prop-const-local-mul": "*",
-        "accum-prop-const-local-div": "/",
-        "accum-prop-const-local-mod": "%",
-      };
-      const op = opMap[instruction.op]!;
-      builder.accumPropConstLocal(
-        requireSlot(slotOf, instruction.target),
-        builder.addConstant(instruction.key),
-        builder.addConstant(instruction.value),
-        op,
-      );
-      return;
-    }
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod": {
-      const opMap: Record<string, "+" | "-" | "*" | "/" | "%"> = {
-        "accum-prop-local-local-sub": "-",
-        "accum-prop-local-local-mul": "*",
-        "accum-prop-local-local-div": "/",
-        "accum-prop-local-local-mod": "%",
-      };
-      const op = opMap[instruction.op]!;
-      builder.accumPropLocalLocal(
-        requireSlot(slotOf, instruction.target),
-        builder.addConstant(instruction.key),
-        requireSlot(slotOf, instruction.source),
-        op,
-      );
-      return;
-    }
     case "accum-up-local":
       builder.accumUpvalueLocal(
         instruction.depth,

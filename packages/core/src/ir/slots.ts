@@ -16,6 +16,7 @@
  */
 
 import type { BindingId } from "../analysis/binding.js";
+import { loopPlanReads, loopPlanWrites, remapLoopPlan } from "./loop-plan.js";
 import {
   TEMP_BINDING_BASE,
   type BasicBlock,
@@ -153,23 +154,6 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target],
         uses: [instruction.target, instruction.first],
       };
-    case "accum-prop-const-local":
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-      // target 是对象槽，读取属性后写回同一槽。
-      return { defs: [instruction.target], uses: [instruction.target] };
-    case "accum-prop-local-local":
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
-      // target 是对象槽（读写），source 是右操作数槽（只读）。
-      return {
-        defs: [instruction.target],
-        uses: [instruction.target, instruction.source],
-      };
     case "accum-up-local":
       // binding 是父函数上值，不参与本帧槽位；只有 source 是本帧局部槽。
       return { defs: [], uses: [instruction.source] };
@@ -206,6 +190,11 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return {
         defs: [],
         uses: [instruction.obj, instruction.key, instruction.value],
+      };
+    case "loop-plan":
+      return {
+        defs: loopPlanWrites(instruction),
+        uses: loopPlanReads(instruction),
       };
     case "prop-accum-local":
       // result 既被写入又被重读（写回属性前按展开语义再读槽），同时列为
@@ -271,6 +260,29 @@ function successors(block: BasicBlock): BlockId[] {
   return blockSuccessors(block);
 }
 
+/**
+ * 绑定状态类指令：写的是 cell 的 initialized / constant / fnName 标志，
+ * 不读写值本身，但标志位在初始化之前一直有效。
+ *
+ * 槽位复用必须把目标绑定视为「从该指令起持续活跃」：否则它可能与另一个
+ * 同时活跃的临时槽共槽，`mark-tdz` 把标志位抹掉后紧接着读另一个值就会
+ * 误抛 TDZ（内联克隆把用户 let/const 绑定映射到临时槽后即会出现）。
+ */
+function stateTouchedBinding(
+  instruction: IRInstruction,
+): BindingId | undefined {
+  switch (instruction.op) {
+    case "mark-tdz":
+    case "mark-const":
+    case "refresh-binding":
+    case "init-fn-name":
+    case "declare-global-lex":
+      return instruction.binding;
+    default:
+      return undefined;
+  }
+}
+
 /** 块级活跃性数据流（只跟踪临时绑定）。 */
 function blockLiveness(
   blocks: readonly BasicBlock[],
@@ -295,6 +307,11 @@ function blockLiveness(
       // 块内反向扫描：读到的临时绑定若尚未被后面的指令定义，则属于 live-in。
       const live = new Set(out);
       for (let i = block.instructions.length - 1; i >= 0; i--) {
+        const state = stateTouchedBinding(block.instructions[i]!);
+        if (state !== undefined) {
+          if (temps.has(state)) live.add(state);
+          continue;
+        }
         const access = slotAccess(block.instructions[i]!);
         if (!access) continue;
         for (const def of access.defs) if (temps.has(def)) live.delete(def);
@@ -334,6 +351,14 @@ function buildInterference(
       for (const id of liveIn.get(next) ?? []) live.add(id);
     }
     for (let i = block.instructions.length - 1; i >= 0; i--) {
+      const state = stateTouchedBinding(block.instructions[i]!);
+      if (state !== undefined) {
+        if (temps.has(state)) {
+          for (const other of live) if (temps.has(other)) link(state, other);
+          live.add(state);
+        }
+        continue;
+      }
       const access = slotAccess(block.instructions[i]!);
       if (!access) continue;
       // 定值与被定值遮蔽后仍活跃的值互相冲突（后者可能在别的路径上被读到）。
@@ -432,6 +457,8 @@ function rewriteInstruction(
         key: remap(instruction.key),
         value: remap(instruction.value),
       };
+    case "loop-plan":
+      return remapLoopPlan(instruction, remap);
     case "prop-accum-local":
       return {
         ...instruction,
@@ -554,22 +581,6 @@ function rewriteInstruction(
         target: remap(instruction.target),
         first: remap(instruction.first),
       };
-    case "accum-prop-const-local":
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-      return { ...instruction, target: remap(instruction.target) };
-    case "accum-prop-local-local":
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
-      return {
-        ...instruction,
-        target: remap(instruction.target),
-        source: remap(instruction.source),
-      };
     case "accum-up-local":
       // binding 是父函数上值，不参与本帧槽位折叠；source 是本帧局部槽。
       return { ...instruction, source: remap(instruction.source) };
@@ -659,9 +670,16 @@ export function shareLocalSlots(ir: FunctionIR): FunctionIR {
   const userLocals = ir.locals.filter((id) => !isTempBinding(id));
   const blocks = ir.blocks.map((block) => ({
     ...block,
-    instructions: block.instructions.map((instruction) =>
-      rewriteInstruction(instruction, remap),
-    ),
+    instructions: block.instructions
+      .map((instruction) => rewriteInstruction(instruction, remap))
+      // 槽位合并后源与目标可能落在同一槽，退化为自我拷贝：直接删掉。
+      .filter(
+        (instruction) =>
+          !(
+            instruction.op === "copy-local" &&
+            instruction.source === instruction.target
+          ),
+      ),
   }));
 
   return { ...ir, locals: [...userLocals, ...slotBinding], blocks };

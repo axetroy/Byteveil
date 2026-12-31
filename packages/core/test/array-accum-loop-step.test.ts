@@ -26,21 +26,21 @@ describe("数组 for-of 快路径循环步融合", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("array-index-accum-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(irOps(source)).not.toContain("array-index-step-branch");
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ARRAY_INDEX_ACCUM_LOOP_STEP)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
     expect(used.has(OP.ARRAY_INDEX_STEP_BRANCH)).toBe(false);
     expectVMMatchesNative(source, "f", [[1, 2, 3, 4]]);
   });
 
   it("let 绑定与参数累加也走融合且结果一致", () => {
     const letSource = `function f(a) { let s = 0; for (let x of a) s += x; return s; }`;
-    expect(irOps(letSource)).toContain("array-index-accum-loop-step");
+    expect(irOps(letSource)).toContain("loop-plan");
     expectVMMatchesNative(letSource, "f", [[10, 20]]);
 
     const paramSource = `function f(a, s) { for (const x of a) s += x; return s; }`;
-    expect(irOps(paramSource)).toContain("array-index-accum-loop-step");
+    expect(irOps(paramSource)).toContain("loop-plan");
     expectVMMatchesNative(paramSource, "f", [[10, 20], 5]);
   });
 
@@ -52,7 +52,7 @@ describe("数组 for-of 快路径循环步融合", () => {
       `function f(a) { let s = 0; for (const x of a) s -= x; return s; }`,
     ];
     for (const source of sources) {
-      expect(irOps(source)).not.toContain("array-index-accum-loop-step");
+      expect(irOps(source)).not.toContain("loop-plan");
       expect(irOps(source)).toContain("array-index-step-branch");
     }
   });
@@ -151,11 +151,9 @@ describe("数组 for-of 快路径循环步融合", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("array-index-accum-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(module.operandWidth).toBe(2);
-    expect(collectUsedOpcodes(module).has(OP.ARRAY_INDEX_ACCUM_LOOP_STEP)).toBe(
-      true,
-    );
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     validateModule(decode(serialize(module)));
     expectVMMatchesNative(source, "f", [[1, 2, 3]]);
   });

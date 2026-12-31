@@ -26,9 +26,9 @@ describe("常量上界本地循环步与平坦帧累加变体", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-const-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ACCUM_LOCAL_CONST_LOOP_STEP_SHORT)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
     expect(used.has(OP.PLAIN_INCREMENT_LOCAL)).toBe(false);
     expectVMMatchesNative(source, "f", [null, 42]);
   });
@@ -44,7 +44,7 @@ describe("常量上界本地循环步与平坦帧累加变体", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-const-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(module.operandWidth).toBe(2);
     const decoded = decode(serialize(module));
     validateModule(decoded);

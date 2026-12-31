@@ -28,7 +28,7 @@ describe("比较 + 条件跳转融合", () => {
     const loop = ops(
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }`,
     );
-    expect(loop).toContain("cmp-branch");
+    expect(loop).toContain("loop-plan");
     expect(loop).not.toContain("load-local2");
     expect(loop).not.toContain("binary");
     // 比较结果不再经过栈，`branch` 终结符也就不再需要。

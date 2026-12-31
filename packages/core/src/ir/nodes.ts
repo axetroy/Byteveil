@@ -8,6 +8,9 @@
 
 import type { BindingId } from "../analysis/binding.js";
 import type { Constant } from "../bytecode/container.js";
+import type { LoopPlanInstruction } from "./loop-plan.js";
+
+export type { LoopPlanInstruction } from "./loop-plan.js";
 
 export type BlockId = number;
 
@@ -614,94 +617,6 @@ export type IRInstruction =
       readonly value: Constant;
     }
   /**
-   * 属性累加：`target = target + constant`，无栈效应。
-   *
-   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; BINARY_CONST const_index; STORE_LOCAL obj_slot` 融合而来
-   * （`obj.prop += const` 的固定形状）。运行时顺序与展开一致：读槽与常量键（TDZ）→ 属性读取 → 常量累加
-   * → target 的 constant / fnNameBinding / tdz 检查 → 写回。
-   */
-  | {
-      readonly op: "accum-prop-const-local";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly value: Constant;
-    }
-  /**
-   * 属性累加（局部操作数）：`target[key] += source`，无栈效应。
-   *
-   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; LOAD_LOCAL source_slot;
-   * BINARY +; STORE_LOCAL obj_slot` 融合而来（`obj.prop += local` 的固定形状）。
-   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读局部槽
-   * → 加法（可能触发 valueOf）→ 对象写保护检查（constant / fnNameBinding /
-   * tdz）→ 写回属性。
-   */
-  | {
-      readonly op: "accum-prop-local-local";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly source: BindingId;
-    }
-  /**
-   * 对象属性复合赋值（常量）：`target[key] op= constant`，无栈效应。
-   *
-   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; BINARY_CONST op const_index; STORE_LOCAL obj_slot` 融合而来。
-   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读常量 → 二元运算 → 对象写保护检查 → 写回属性。
-   */
-  | {
-      readonly op: "accum-prop-const-local-sub";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly value: Constant;
-    }
-  | {
-      readonly op: "accum-prop-const-local-mul";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly value: Constant;
-    }
-  | {
-      readonly op: "accum-prop-const-local-div";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly value: Constant;
-    }
-  | {
-      readonly op: "accum-prop-const-local-mod";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly value: Constant;
-    }
-  /**
-   * 对象属性复合赋值（局部操作数）：`target[key] op= source`，无栈效应。
-   *
-   * 由 `LOAD_LOCAL obj_slot; GET_PROPERTY_CONST key_index; LOAD_LOCAL source_slot; BINARY op; STORE_LOCAL obj_slot` 融合而来。
-   * 运行时顺序照搬展开：读对象槽与常量键（TDZ）→ 属性读取 → 读局部槽 → 二元运算 → 对象写保护检查 → 写回属性。
-   */
-  | {
-      readonly op: "accum-prop-local-local-sub";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly source: BindingId;
-    }
-  | {
-      readonly op: "accum-prop-local-local-mul";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly source: BindingId;
-    }
-  | {
-      readonly op: "accum-prop-local-local-div";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly source: BindingId;
-    }
-  | {
-      readonly op: "accum-prop-local-local-mod";
-      readonly target: BindingId;
-      readonly key: Constant;
-      readonly source: BindingId;
-    }
-  /**
    * 上值累加 `+=`：`target = target + source`，无栈效应。
    *
    * 由 `load-up depth binding; load-local source; binary +; store-up depth
@@ -734,7 +649,6 @@ export type IRInstruction =
    * 由 `load-local2 obj key; load-local value; set-property` 融合而来（成员赋值
    * 回填阶段的固定形状）。运行时顺序与展开一致：读三槽（TDZ）→ 空值检查 /
    * 私有键校验 → `Reflect.set(Object(obj), key, value, obj)`，严格模式写入失败抛错。
-   * 注意与 `accum-prop-*` 不同：写回使用完整 `SET_PROPERTY` 语义，而不是裸属性赋值。
    */
   | {
       readonly op: "set-property-local";
@@ -960,7 +874,10 @@ export type IRInstruction =
   | { readonly op: "async-from-sync" }
   | { readonly op: "prologue-end" }
   | { readonly op: "using"; readonly isAsync: boolean }
-  | { readonly op: "dispose"; readonly isAsync: boolean };
+  | { readonly op: "dispose"; readonly isAsync: boolean }
+  /** 窥视栈顶被调用者：是否仍是模块入口函数句柄，压入布尔值。 */
+  | { readonly op: "guard-self-callee" }
+  | LoopPlanInstruction;
 
 export type Terminator =
   | { readonly op: "jump"; readonly target: BlockId }

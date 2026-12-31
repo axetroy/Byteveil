@@ -35,6 +35,7 @@ describe("槽位自增融合", () => {
         (op) =>
           op.startsWith("inc-cmp-local") ||
           op === "accum-local-loop-step" ||
+          op === "loop-plan" ||
           op === "inc-local",
       ),
     ).toBe(true);

@@ -24,6 +24,7 @@ import {
   type CompareOperator,
   type FunctionIR,
   type IRInstruction,
+  type LoopPlanInstruction,
   type Terminator,
   type UnaryOperator,
 } from "./nodes.js";
@@ -694,95 +695,6 @@ function simplifyBlock(
           index: next.binding,
           operator: fourth.operator as ArithAccumOperator,
         });
-        i += 4;
-        changed = true;
-        continue;
-      }
-
-      // `load-local obj; get-property-const key; load-local source; binary +;
-      // store-local obj` → `accum-prop-local-local obj key source`
-      //
-      // `obj.prop += local` 的固定形状：属性读取 + 局部值加法 + 回写，原本
-      // 5 条指令（LOAD_LOCAL 3B + GET_PROPERTY_CONST 3B + LOAD_LOCAL 3B +
-      // BINARY 1B + STORE_LOCAL 3B = 13B，五次分发）合成一条 7B 指令，少
-      // 四次分发且中间值不入栈。运行时顺序照搬展开：读对象槽与常量键
-      // （TDZ）→ 属性读取 → 读局部槽 → 加法 → 对象写保护检查 → 写回。
-      if (
-        current.op === "load-local" &&
-        next?.op === "get-property-const" &&
-        third?.op === "load-local" &&
-        fourth?.op === "binary" &&
-        fourth.operator === "+" &&
-        fifth?.op === "store-local" &&
-        fifth.binding === current.binding
-      ) {
-        output.push({
-          op: "accum-prop-local-local",
-          target: current.binding,
-          key: next.key,
-          source: third.binding,
-        });
-        i += 4;
-        changed = true;
-        continue;
-      }
-
-      // 对象属性复合赋值（常量）：`load-local obj; get-property-const key;
-      // binary-const op k; store-local obj` → `accum-prop-const-local-<op>`
-      // 覆盖 `-=`, `*=`, `/=`, `%=` 四种运算符。
-      if (
-        current.op === "load-local" &&
-        next?.op === "get-property-const" &&
-        third?.op === "binary-const" &&
-        FUSABLE.has(third.operator) &&
-        fourth?.op === "store-local" &&
-        fourth.binding === current.binding
-      ) {
-        const opMap: Record<"-" | "*" | "/" | "%", string> = {
-          "-": "accum-prop-const-local-sub",
-          "*": "accum-prop-const-local-mul",
-          "/": "accum-prop-const-local-div",
-          "%": "accum-prop-const-local-mod",
-        };
-        output.push({
-          op: opMap[
-            third.operator as "-" | "*" | "/" | "%"
-          ]! as IRInstruction["op"],
-          target: current.binding,
-          key: next.key,
-          value: third.value,
-        } as IRInstruction);
-        i += 3;
-        changed = true;
-        continue;
-      }
-
-      // 对象属性复合赋值（局部操作数）：`load-local obj;
-      // get-property-const key; load-local source; binary op; store-local obj`
-      // → `accum-prop-local-local-<op>`。覆盖 `-=`, `*=`, `/=`, `%=`。
-      if (
-        current.op === "load-local" &&
-        next?.op === "get-property-const" &&
-        third?.op === "load-local" &&
-        fourth?.op === "binary" &&
-        FUSABLE.has(fourth.operator) &&
-        fifth?.op === "store-local" &&
-        fifth.binding === current.binding
-      ) {
-        const opMap: Record<"-" | "*" | "/" | "%", string> = {
-          "-": "accum-prop-local-local-sub",
-          "*": "accum-prop-local-local-mul",
-          "/": "accum-prop-local-local-div",
-          "%": "accum-prop-local-local-mod",
-        };
-        output.push({
-          op: opMap[
-            fourth.operator as "-" | "*" | "/" | "%"
-          ]! as IRInstruction["op"],
-          target: current.binding,
-          key: next.key,
-          source: third.binding,
-        } as IRInstruction);
         i += 4;
         changed = true;
         continue;
@@ -1811,6 +1723,299 @@ function fuseArrayIterLoopStep(blocks: BasicBlock[]): BasicBlock[] {
   });
 }
 
+/** 两个循环计划常量是否等价（仅原始字面量；对象常量不参与计划融合）。 */
+function sameLoopPlanConstant(a: Constant, b: Constant): boolean {
+  if (typeof a === "object" || typeof b === "object") return false;
+  return Object.is(a, b);
+}
+
+/** 把单条循环步指令转成循环计划（precheck 表示是否带循环头前置条件检查）。 */
+function loopStepToPlan(
+  step: IRInstruction,
+  precheck: boolean,
+): LoopPlanInstruction | undefined {
+  switch (step.op) {
+    case "accum-local-loop-step":
+      if (
+        step.target === step.index ||
+        step.target === step.bound ||
+        step.index === step.bound
+      ) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "accum-local",
+        precheck,
+        target: step.target,
+        first: step.first,
+        index: step.index,
+        bound: step.bound,
+        operator: step.operator,
+      };
+    case "accum-local-const-loop-step":
+      if (step.target === step.index) return undefined;
+      if (typeof step.value === "object" && step.value !== null) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "accum-local-const",
+        precheck,
+        target: step.target,
+        first: step.first,
+        index: step.index,
+        value: step.value,
+      };
+    case "accum-const-loop-step":
+      if (
+        step.target === step.index ||
+        step.target === step.bound ||
+        step.index === step.bound
+      ) {
+        return undefined;
+      }
+      if (typeof step.value === "object" && step.value !== null) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "accum-const",
+        precheck,
+        target: step.target,
+        index: step.index,
+        bound: step.bound,
+        value: step.value,
+        operator: step.operator,
+      };
+    case "accum-local-arith-loop-step":
+      if (
+        step.target === step.index ||
+        step.target === step.bound ||
+        step.index === step.bound
+      ) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "accum-local-arith",
+        precheck,
+        target: step.target,
+        first: step.first,
+        index: step.index,
+        bound: step.bound,
+        operator: step.operator,
+      };
+    case "accum-local-mul-const-loop-step":
+      if (
+        step.target === step.index ||
+        step.target === step.bound ||
+        step.index === step.bound
+      ) {
+        return undefined;
+      }
+      if (typeof step.value === "object" && step.value !== null) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "accum-local-mul-const",
+        precheck,
+        target: step.target,
+        index: step.index,
+        bound: step.bound,
+        value: step.value,
+      };
+    case "accum-index-loop-step":
+      if (
+        step.target === step.index ||
+        step.target === step.base ||
+        step.index === step.base
+      ) {
+        return undefined;
+      }
+      if (typeof step.key === "object" && step.key !== null) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "accum-index",
+        precheck,
+        target: step.target,
+        base: step.base,
+        index: step.index,
+        key: step.key,
+      };
+    case "array-index-accum-loop-step":
+      if (
+        step.arr === step.index ||
+        step.arr === step.binding ||
+        step.arr === step.target ||
+        step.index === step.binding ||
+        step.index === step.target ||
+        step.binding === step.target
+      ) {
+        return undefined;
+      }
+      return {
+        op: "loop-plan",
+        kind: "array-for-of",
+        precheck: false,
+        arr: step.arr,
+        index: step.index,
+        binding: step.binding,
+        target: step.target,
+      };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * 循环计划融合：把整段简单计数循环压成一条 `loop-plan`。
+ *
+ * 两种固定形状：
+ * - 「循环头条件块 + 单指令循环步块」：头块只有一条 `<` 比较分支、体块只有
+ *   一条自环循环步且以头块的目标为出口，合并成带前置检查的计划；
+ * - 单个自环循环步块（`do…while` / 数组 for-of 快路径）：直接替换为无前置
+ *   检查的计划。
+ *
+ * 计划执行器一次分发内跑完全部迭代，语义与逐轮执行原循环步完全等价；只
+ * 对槽位互不重叠、常量非对象的形态生效（别名由原指令逐轮重读槽位处理，
+ * 计划用局部变量承接会改变语义）。
+ */
+function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const preds = new Map<BlockId, BlockId[]>();
+  for (const b of blocks) {
+    for (const next of blockSuccessors(b)) {
+      const list = preds.get(next);
+      if (list) list.push(b.id);
+      else preds.set(next, [b.id]);
+    }
+  }
+  const sameHandler = (a: BasicBlock, b: BasicBlock): boolean =>
+    a.handler === b.handler &&
+    a.handlerKind === b.handlerKind &&
+    a.finallyHandler === b.finallyHandler;
+  const consumed = new Set<BlockId>();
+  const replacements = new Map<
+    BlockId,
+    { instructions: IRInstruction[]; terminator: Terminator }
+  >();
+
+  for (const block of blocks) {
+    if (block.instructions.length !== 1 || block.terminator.op !== "jump") {
+      continue;
+    }
+    const cond = block.instructions[0]!;
+    if (
+      (cond.op !== "cmp-branch" &&
+        cond.op !== "cmp-local-const" &&
+        cond.op !== "cmp-local-prop-const") ||
+      cond.operator !== "<"
+    ) {
+      continue;
+    }
+    const bodyId = block.terminator.target;
+    if (bodyId === block.id || consumed.has(bodyId)) continue;
+    const body = byId.get(bodyId);
+    if (
+      !body ||
+      body.instructions.length !== 1 ||
+      body.terminator.op !== "jump" ||
+      !(preds.get(bodyId) ?? []).every(
+        (id) => id === block.id || id === body.id,
+      ) ||
+      !sameHandler(block, body)
+    ) {
+      continue;
+    }
+    const step = body.instructions[0]!;
+    if (
+      (step.op !== "accum-local-loop-step" &&
+        step.op !== "accum-local-const-loop-step" &&
+        step.op !== "accum-const-loop-step" &&
+        step.op !== "accum-local-arith-loop-step" &&
+        step.op !== "accum-local-mul-const-loop-step" &&
+        step.op !== "accum-index-loop-step") ||
+      step.loop !== body.id ||
+      body.terminator.target !== cond.target
+    ) {
+      continue;
+    }
+    let matches = false;
+    if (cond.op === "cmp-branch") {
+      matches =
+        step.op !== "accum-local-const-loop-step" &&
+        step.op !== "accum-index-loop-step" &&
+        cond.first === step.index &&
+        cond.second === step.bound;
+    } else if (cond.op === "cmp-local-const") {
+      matches =
+        step.op === "accum-local-const-loop-step" &&
+        cond.first === step.index &&
+        sameLoopPlanConstant(cond.value, step.value);
+    } else {
+      matches =
+        step.op === "accum-index-loop-step" &&
+        cond.first === step.index &&
+        cond.second === step.base &&
+        sameLoopPlanConstant(cond.key, step.key);
+    }
+    if (!matches) continue;
+    const plan = loopStepToPlan(step, true);
+    if (!plan) continue;
+    consumed.add(bodyId);
+    replacements.set(block.id, {
+      instructions: [plan],
+      terminator: { op: "jump", target: cond.target },
+    });
+  }
+
+  for (const block of blocks) {
+    if (
+      consumed.has(block.id) ||
+      replacements.has(block.id) ||
+      block.instructions.length !== 1 ||
+      block.terminator.op !== "jump"
+    ) {
+      continue;
+    }
+    const step = block.instructions[0]!;
+    if (
+      (step.op !== "accum-local-loop-step" &&
+        step.op !== "accum-local-const-loop-step" &&
+        step.op !== "accum-const-loop-step" &&
+        step.op !== "accum-local-arith-loop-step" &&
+        step.op !== "accum-local-mul-const-loop-step" &&
+        step.op !== "accum-index-loop-step" &&
+        step.op !== "array-index-accum-loop-step") ||
+      step.loop !== block.id
+    ) {
+      continue;
+    }
+    const plan = loopStepToPlan(step, false);
+    if (!plan) continue;
+    replacements.set(block.id, {
+      instructions: [plan],
+      terminator: block.terminator,
+    });
+  }
+
+  if (replacements.size === 0) return blocks;
+  return blocks.map((block) => {
+    const replacement = replacements.get(block.id);
+    if (!replacement) return block;
+    return {
+      ...block,
+      instructions: replacement.instructions,
+      terminator: replacement.terminator,
+    };
+  });
+}
+
 /**
  * 回边融合（本地比较版）：`inc-local` + 紧接块内单条 `cmp-branch`。
  *
@@ -1941,23 +2146,9 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
     case "accum-const-local":
     case "accum-local-mul":
     case "accum-local-mul-const":
-    case "accum-prop-const-local":
-    case "accum-prop-const-local-sub":
-    case "accum-prop-const-local-mul":
-    case "accum-prop-const-local-div":
-    case "accum-prop-const-local-mod":
-    case "accum-prop-local-local":
-    case "accum-prop-local-local-sub":
-    case "accum-prop-local-local-mul":
-    case "accum-prop-local-local-div":
-    case "accum-prop-local-local-mod":
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
-      return "binding" in instruction
-        ? instruction.binding
-        : "first" in instruction
-          ? instruction.first
-          : instruction.target;
+      return "binding" in instruction ? instruction.binding : instruction.first;
     case "copy-local":
       return instruction.target;
     case "init-local-binding":
@@ -1998,6 +2189,14 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
   }
   if (instruction.op === "array-index-accum-loop-step") {
     return [instruction.index, instruction.binding, instruction.target];
+  }
+  if (instruction.op === "loop-plan") {
+    switch (instruction.kind) {
+      case "array-for-of":
+        return [instruction.index, instruction.binding, instruction.target];
+      default:
+        return [instruction.target, instruction.index];
+    }
   }
   if (instruction.op === "for-in-step") {
     return [instruction.index, instruction.key];
@@ -2604,6 +2803,411 @@ function remapTerminator(
 }
 
 /**
+ * 通用循环不变量外提（版本化循环）：数值算术表达式。
+ *
+ * 对单入口自然循环中的纯数值算术表达式（如 `i < n - 1` 里的 `n - 1`）：
+ * - 前置块后插入守卫链，逐个检查操作数 `typeof === "number"`；守卫只做
+ *   类型判断与数值运算，不触发用户代码、不会抛错；
+ * - 守卫通过则把表达式计算一次写入临时槽，快路径循环内改为读该槽位；
+ * - 守卫失败（对象 / 字符串 / BigInt 等）走原始慢循环，逐轮求值的
+ *   valueOf / 类型转换 / 抛错时机完全保留。
+ *
+ * 循环变量与上界等被改写槽位、闭包捕获绑定、循环内 mark-tdz 的绑定都不参与
+ * 外提；属性读取可能触发 getter / Proxy，刻意不在本 pass 范围内。
+ */
+function hoistInvariantNumeric(
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId>,
+): FunctionIR {
+  let hasArithmetic = false;
+  for (const b of ir.blocks) {
+    for (const ins of b.instructions) {
+      if (
+        (ins.op === "binary" || ins.op === "binary-const") &&
+        FUSABLE.has(ins.operator)
+      ) {
+        hasArithmetic = true;
+        break;
+      }
+    }
+    if (hasArithmetic) break;
+  }
+  if (!hasArithmetic) return ir;
+  let usesArguments = false;
+  for (const b of ir.blocks) {
+    for (const ins of b.instructions) {
+      if (ins.op === "load-arguments") {
+        usesArguments = true;
+        break;
+      }
+    }
+    if (usesArguments) break;
+  }
+  if (ir.mappedArguments && usesArguments) return ir;
+
+  const prefix = TEMP_BINDING_BASE + ir.id * 0x10000;
+  let nextTempIndex = 0;
+  for (const id of ir.locals) {
+    if (id >= prefix && id < prefix + 0x10000) {
+      nextTempIndex = Math.max(nextTempIndex, id - prefix + 1);
+    }
+  }
+  const addedLocals: BindingId[] = [];
+  const allocateTemp = (): BindingId => {
+    const probeCache = prefix + nextTempIndex;
+    nextTempIndex++;
+    addedLocals.push(probeCache);
+    return probeCache;
+  };
+  const isArith = (op: string): op is "+" | "-" | "*" | "/" | "%" =>
+    op === "+" || op === "-" || op === "*" || op === "/" || op === "%";
+  let blocks = ir.blocks;
+  let changed = false;
+
+  for (let guard = 0; guard <= blocks.length; guard++) {
+    const byId = new Map<BlockId, BasicBlock>();
+    for (const b of blocks) byId.set(b.id, b);
+    const preds = new Map<BlockId, BlockId[]>();
+    for (const b of blocks) {
+      for (const next of blockSuccessors(b)) {
+        const list = preds.get(next);
+        if (list) list.push(b.id);
+        else preds.set(next, [b.id]);
+      }
+    }
+    let transformed = false;
+    for (const header of blocks) {
+      const term = header.terminator;
+      if (term.op !== "branch") continue;
+      const bodyId = term.then;
+      if (bodyId === header.id) continue;
+      const reachable = new Set<BlockId>();
+      const stack = [bodyId];
+      while (stack.length > 0) {
+        const id = stack.pop()!;
+        if (id === header.id || reachable.has(id)) continue;
+        const b = byId.get(id);
+        if (!b) continue;
+        reachable.add(id);
+        for (const s of blockSuccessors(b)) stack.push(s);
+      }
+      if (reachable.size === 0) continue;
+      const loop = new Set<BlockId>();
+      const work: BlockId[] = [];
+      for (const id of reachable) {
+        const b = byId.get(id);
+        if (b && blockSuccessors(b).includes(header.id)) work.push(id);
+      }
+      while (work.length > 0) {
+        const id = work.pop()!;
+        if (loop.has(id)) continue;
+        loop.add(id);
+        for (const pid of preds.get(id) ?? []) {
+          if (pid !== header.id && reachable.has(pid) && !loop.has(pid)) {
+            work.push(pid);
+          }
+        }
+      }
+      if (loop.size === 0) continue;
+      const headerPreds = preds.get(header.id) ?? [];
+      const external = headerPreds.filter(
+        (pid) => pid !== header.id && !loop.has(pid),
+      );
+      if (external.length !== 1) continue;
+      const preId = external[0]!;
+      const preBlock = byId.get(preId);
+      if (
+        !preBlock ||
+        preBlock.terminator.op !== "jump" ||
+        preBlock.terminator.target !== header.id
+      ) {
+        continue;
+      }
+      let singleEntry = true;
+      for (const id of loop) {
+        for (const pid of preds.get(id) ?? []) {
+          if (pid !== header.id && !loop.has(pid)) {
+            singleEntry = false;
+            break;
+          }
+        }
+        if (!singleEntry) break;
+      }
+      if (!singleEntry) continue;
+
+      const initialized = new Set<BindingId>(ir.params);
+      for (const ins of preBlock.instructions) {
+        const writes = writtenBindings(ins);
+        if (writes.length === 0) continue;
+        if (ins.op === "mark-tdz") {
+          for (const w of writes) initialized.delete(w);
+        } else if (ins.op !== "mark-const") {
+          for (const w of writes) initialized.add(w);
+        }
+      }
+      const written = new Set<BindingId>();
+      const markTdzInLoop = new Set<BindingId>();
+      const loopIds = [header.id, ...loop];
+      for (const id of loopIds) {
+        const b = byId.get(id);
+        if (!b) continue;
+        for (const ins of b.instructions) {
+          if (ins.op === "mark-tdz") markTdzInLoop.add(ins.binding);
+          for (const w of writtenBindings(ins)) written.add(w);
+        }
+      }
+      const canInvariant = (binding: BindingId): boolean =>
+        initialized.has(binding) &&
+        !captured.has(binding) &&
+        !written.has(binding) &&
+        !markTdzInLoop.has(binding);
+
+      type Candidate =
+        | {
+            readonly blockId: BlockId;
+            readonly index: number;
+            readonly consumed: number;
+            readonly operands: BindingId[];
+            readonly kind: "local-const" | "pair-const";
+            readonly first: BindingId;
+            readonly second: BindingId;
+            readonly operator: "+" | "-" | "*" | "/" | "%";
+            readonly value: Constant;
+          }
+        | {
+            readonly blockId: BlockId;
+            readonly index: number;
+            readonly consumed: number;
+            readonly operands: BindingId[];
+            readonly kind: "pair" | "pair-local";
+            readonly first: BindingId;
+            readonly second: BindingId;
+            readonly operator: "+" | "-" | "*" | "/" | "%";
+          };
+      let candidate: Candidate | undefined;
+      for (const id of loopIds) {
+        if (candidate) break;
+        const b = byId.get(id);
+        if (!b) continue;
+        const list = b.instructions;
+        for (let i = 0; i < list.length; i++) {
+          const cur = list[i]!;
+          const next = list[i + 1];
+          const third = list[i + 2];
+          if (
+            cur.op === "load-local" &&
+            next?.op === "binary-const" &&
+            isArith(next.operator) &&
+            typeof next.value === "number" &&
+            canInvariant(cur.binding)
+          ) {
+            candidate = {
+              blockId: id,
+              index: i,
+              consumed: 2,
+              operands: [cur.binding],
+              kind: "local-const",
+              first: cur.binding,
+              second: cur.binding,
+              operator: next.operator,
+              value: next.value,
+            };
+            break;
+          }
+          if (
+            cur.op === "load-local2" &&
+            next?.op === "binary-const" &&
+            isArith(next.operator) &&
+            typeof next.value === "number" &&
+            canInvariant(cur.second)
+          ) {
+            candidate = {
+              blockId: id,
+              index: i,
+              consumed: 2,
+              operands: [cur.second],
+              kind: "pair-const",
+              first: cur.first,
+              second: cur.second,
+              operator: next.operator,
+              value: next.value,
+            };
+            break;
+          }
+          if (
+            cur.op === "load-local2" &&
+            next?.op === "binary" &&
+            isArith(next.operator) &&
+            canInvariant(cur.first) &&
+            canInvariant(cur.second)
+          ) {
+            candidate = {
+              blockId: id,
+              index: i,
+              consumed: 2,
+              operands: [cur.first, cur.second],
+              kind: "pair",
+              first: cur.first,
+              second: cur.second,
+              operator: next.operator,
+            };
+            break;
+          }
+          if (
+            cur.op === "load-local" &&
+            next?.op === "load-local" &&
+            third?.op === "binary" &&
+            isArith(third.operator) &&
+            canInvariant(cur.binding) &&
+            canInvariant(next.binding)
+          ) {
+            candidate = {
+              blockId: id,
+              index: i,
+              consumed: 3,
+              operands: [cur.binding, next.binding],
+              kind: "pair-local",
+              first: cur.binding,
+              second: next.binding,
+              operator: third.operator,
+            };
+            break;
+          }
+        }
+      }
+      if (!candidate) continue;
+
+      const cache = allocateTemp();
+      let nextBlockId =
+        blocks.reduce((max, b) => (b.id > max ? b.id : max), -1) + 1;
+      const copyMap = new Map<BlockId, BlockId>();
+      for (const id of loopIds) copyMap.set(id, nextBlockId++);
+      const fastHeaderId = copyMap.get(header.id)!;
+      const checkBlocks: BlockId[] = [];
+      for (let i = 0; i < candidate.operands.length; i++) {
+        checkBlocks.push(nextBlockId++);
+      }
+      const computeId = nextBlockId++;
+      const copyHandlerFields = (b: BasicBlock) => ({
+        handler:
+          b.handler !== undefined
+            ? (copyMap.get(b.handler) ?? b.handler)
+            : undefined,
+        handlerKind: b.handlerKind,
+        finallyHandler:
+          b.finallyHandler !== undefined
+            ? (copyMap.get(b.finallyHandler) ?? b.finallyHandler)
+            : undefined,
+      });
+      const guardHandlerFields = {
+        handler: header.handler,
+        handlerKind: header.handlerKind,
+        finallyHandler: header.finallyHandler,
+      };
+      const newBlocks: BasicBlock[] = [];
+      for (const id of loopIds) {
+        const original = byId.get(id)!;
+        let instructions = original.instructions.map((ins) =>
+          remapInstructionTargets(ins, copyMap),
+        );
+        if (id === candidate.blockId) {
+          const idx = candidate.index;
+          const replaced: IRInstruction =
+            candidate.kind === "pair-const"
+              ? { op: "load-local2", first: candidate.first, second: cache }
+              : { op: "load-local", binding: cache };
+          instructions = [
+            ...instructions.slice(0, idx),
+            replaced,
+            ...instructions.slice(idx + candidate.consumed),
+          ];
+        }
+        newBlocks.push({
+          id: copyMap.get(id)!,
+          instructions,
+          terminator: remapTerminator(original.terminator, copyMap),
+          ...copyHandlerFields(original),
+        });
+      }
+      const computeInstructions: IRInstruction[] = [];
+      if (candidate.kind === "local-const") {
+        computeInstructions.push(
+          { op: "load-local", binding: candidate.first },
+          {
+            op: "binary-const",
+            operator: candidate.operator,
+            value: candidate.value,
+          },
+        );
+      } else if (candidate.kind === "pair-const") {
+        computeInstructions.push(
+          { op: "load-local", binding: candidate.second },
+          {
+            op: "binary-const",
+            operator: candidate.operator,
+            value: candidate.value,
+          },
+        );
+      } else if (candidate.kind === "pair") {
+        computeInstructions.push(
+          {
+            op: "load-local2",
+            first: candidate.first,
+            second: candidate.second,
+          },
+          { op: "binary", operator: candidate.operator },
+        );
+      } else {
+        computeInstructions.push(
+          { op: "load-local", binding: candidate.first },
+          { op: "load-local", binding: candidate.second },
+          { op: "binary", operator: candidate.operator },
+        );
+      }
+      computeInstructions.push({ op: "store-local", binding: cache });
+      newBlocks.push({
+        id: computeId,
+        instructions: computeInstructions,
+        terminator: { op: "jump", target: fastHeaderId },
+        ...guardHandlerFields,
+      });
+      for (let i = 0; i < candidate.operands.length; i++) {
+        const checkId = checkBlocks[i]!;
+        const nextTarget =
+          i + 1 < candidate.operands.length ? checkBlocks[i + 1]! : computeId;
+        const checkInstructions: IRInstruction[] = [];
+        if (i === 0) {
+          checkInstructions.push(
+            { op: "push-undefined" },
+            { op: "store-local", binding: cache },
+          );
+        }
+        checkInstructions.push(
+          { op: "load-local", binding: candidate.operands[i]! },
+          { op: "unary", operator: "typeof" },
+          { op: "push-const", value: "number" },
+          { op: "binary", operator: "===" },
+        );
+        newBlocks.push({
+          id: checkId,
+          instructions: checkInstructions,
+          terminator: { op: "branch", then: nextTarget, else: header.id },
+          ...guardHandlerFields,
+        });
+      }
+      preBlock.terminator = { op: "jump", target: checkBlocks[0]! };
+      blocks = [...blocks, ...newBlocks];
+      changed = true;
+      transformed = true;
+      break;
+    }
+    if (!transformed) break;
+  }
+  if (!changed) return ir;
+  return { ...ir, locals: [...ir.locals, ...addedLocals], blocks };
+}
+
+/**
  * 循环不变量纯内建调用外提（循环版本化）。
  *
  * 当循环头条件含 `BigInt(x)`、参数绑定在循环内不变且已初始化，且循环体可以
@@ -2924,6 +3528,7 @@ export function optimizeFunctionIR(
 ): FunctionIR {
   ir = hoistInvariantNullish(ir, captured);
   ir = hoistInvariantBigintCalls(ir, captured);
+  ir = hoistInvariantNumeric(ir, captured);
   // 收集不可变/受保护绑定：mark-const（const / using / 类名）与 mark-tdz
   // （let / const / using 的暂时性死区）。这些绑定作为 store-local 目标时
   // 不能折叠为 copy-local，否则会绕过运行时的写保护检查。
@@ -2953,9 +3558,19 @@ export function optimizeFunctionIR(
   blocks = fuseArrayIterLoopStep(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
-  const reachable = removeUnreachable(optimized);
+  let reachable = removeUnreachable(optimized);
   if (reachable.length !== blocks.length) {
     optimized = { ...optimized, blocks: reachable };
+  }
+  // 循环计划在不可达块清理之后融合：融合前的旧回边块已不在可达图里，
+  // 头块 / 体块的前驱关系才是真实控制流；融合后再清一次被替代的体块。
+  const planned = fuseLoopPlan(optimized.blocks);
+  if (planned !== optimized.blocks) {
+    optimized = { ...optimized, blocks: planned };
+    reachable = removeUnreachable(optimized);
+    if (reachable.length !== optimized.blocks.length) {
+      optimized = { ...optimized, blocks: reachable };
+    }
   }
   return optimized;
 }

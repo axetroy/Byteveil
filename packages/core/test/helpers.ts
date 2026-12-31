@@ -144,3 +144,20 @@ export function expectVMThrows(
     thrownName(() => runVM(source, name, args, thisValue, globalObject)),
   ).toBe(errorName);
 }
+
+/** 收集模块常量池中 LOOP_PLAN 计划的 kind 列表（按常量池顺序）。 */
+export function loopPlanKinds(module: {
+  readonly constants: readonly unknown[];
+}): number[] {
+  const kinds: number[] = [];
+  for (const value of module.constants) {
+    if (typeof value !== "string" || !value.startsWith('{"k":')) continue;
+    try {
+      const parsed = JSON.parse(value) as { k?: unknown };
+      if (typeof parsed.k === "number") kinds.push(parsed.k);
+    } catch {
+      // 非计划字符串，忽略
+    }
+  }
+  return kinds;
+}

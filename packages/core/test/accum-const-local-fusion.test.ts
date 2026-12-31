@@ -47,7 +47,7 @@ describe("常量累加融合", () => {
     ).toBe(true);
     // 循环内的常量累加则继续融合为单条循环步指令。
     const loopSource = `function f(n) { let s = ""; for (let i = 0; i < n; i++) s += "x"; return s; }`;
-    expect(ops(loopSource)).toContain("accum-const-loop-step");
+    expect(ops(loopSource)).toContain("loop-plan");
   });
 
   it("五种算术赋值各自带上原运算符", () => {

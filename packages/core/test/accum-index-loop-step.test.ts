@@ -37,9 +37,9 @@ describe("循环步超级指令", () => {
       ops(
         `function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) s += arr[i]; return s; }`,
       ),
-    ).toContain("accum-index-loop-step");
+    ).toContain("loop-plan");
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ACCUM_INDEX_LOOP_STEP_SHORT)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
     expect(used.has(OP.ADD_ACCUMULATE_LOCAL_INDEX)).toBe(false);
     expect(used.has(OP.INC_CMP_LESS_THAN_LOCAL_PROP_SHORT)).toBe(false);
   });
@@ -50,9 +50,9 @@ describe("循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(ops(source)).toContain("accum-index-loop-step");
+    expect(ops(source)).toContain("loop-plan");
     const used = collectUsedOpcodes(module);
-    expect(used.has(OP.ACCUM_INDEX_LOOP_STEP_SHORT)).toBe(true);
+    expect(used.has(OP.LOOP_PLAN)).toBe(true);
   });
 
   it("不满足固定形状时保留旧指令", () => {
@@ -61,7 +61,7 @@ describe("循环步超级指令", () => {
       `function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) s -= arr[i]; return s; }`,
     ]) {
       const list = ops(source);
-      expect(list).not.toContain("accum-index-loop-step");
+      expect(list).not.toContain("loop-plan");
       expect(
         list.includes("accum-local-index-local") ||
           list.includes("inc-cmp-local-prop-const"),
@@ -110,15 +110,11 @@ describe("循环步超级指令", () => {
     const permuted = permuteConstantPool(module, 11);
     const decoded = decode(serialize(permuted));
     expect(decoded.operandWidth).toBe(1);
-    expect(
-      collectUsedOpcodes(decoded).has(OP.ACCUM_INDEX_LOOP_STEP_SHORT),
-    ).toBe(true);
+    expect(collectUsedOpcodes(decoded).has(OP.LOOP_PLAN)).toBe(true);
     validateModule(decoded);
     const predecoded = predecodeModule(decoded);
     expect(predecoded.operandWidth).toBe(2);
-    expect(
-      collectUsedOpcodes(predecoded).has(OP.ACCUM_INDEX_LOOP_STEP_SHORT),
-    ).toBe(true);
+    expect(collectUsedOpcodes(predecoded).has(OP.LOOP_PLAN)).toBe(true);
     validateModule(predecoded);
     expect(execute(decoded, { args: [[1, 2, 3, 4]] })).toBe(10);
     expect(executeFunction(predecoded, 0, { args: [[1, 2, 3, 4]] })).toBe(10);
@@ -147,14 +143,10 @@ describe("循环步超级指令", () => {
       sourceType: "script",
     });
     expect(
-      ir.blocks.some((b) =>
-        b.instructions.some((i) => i.op === "accum-index-loop-step"),
-      ),
+      ir.blocks.some((b) => b.instructions.some((i) => i.op === "loop-plan")),
     ).toBe(true);
     expect(module.functions[0]!.flags & 1024).toBe(1024);
-    expect(collectUsedOpcodes(module).has(OP.ACCUM_INDEX_LOOP_STEP_SHORT)).toBe(
-      true,
-    );
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [[1, 2, 3, 4], 10]);
   });
 

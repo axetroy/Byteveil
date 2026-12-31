@@ -26,28 +26,28 @@ describe("常量 / 本地算术循环步超级指令", () => {
     const cases: Array<[string, string, number]> = [
       [
         `function f(n) { let s = ""; for (let i = 0; i < n; i++) s += "x"; return s; }`,
-        "accum-const-loop-step",
-        OP.ACCUM_ADD_CONST_LOOP_STEP_SHORT,
+        "loop-plan",
+        OP.LOOP_PLAN,
       ],
       [
         `function f(n) { let s = 1; for (let i = 0; i < n; i++) s *= 2; return s; }`,
-        "accum-const-loop-step",
-        OP.ACCUM_MUL_CONST_LOOP_STEP_SHORT,
+        "loop-plan",
+        OP.LOOP_PLAN,
       ],
       [
         `function f(n) { let s = 1000; for (let i = 0; i < n; i++) s -= 3; return s; }`,
-        "accum-const-loop-step",
-        OP.ACCUM_SUB_CONST_LOOP_STEP_SHORT,
+        "loop-plan",
+        OP.LOOP_PLAN,
       ],
       [
         `function f(n) { let s = 1000; for (let i = 1; i < n; i++) s /= 2; return s; }`,
-        "accum-const-loop-step",
-        OP.ACCUM_DIV_CONST_LOOP_STEP_SHORT,
+        "loop-plan",
+        OP.LOOP_PLAN,
       ],
       [
         `function f(n) { let s = 1000; for (let i = 1; i < n; i++) s %= 7; return s; }`,
-        "accum-const-loop-step",
-        OP.ACCUM_MOD_CONST_LOOP_STEP_SHORT,
+        "loop-plan",
+        OP.LOOP_PLAN,
       ],
     ];
     for (const [source, irOp, opcode] of cases) {
@@ -66,22 +66,22 @@ describe("常量 / 本地算术循环步超级指令", () => {
     const cases: Array<[string, number, unknown[]]> = [
       [
         `function f(n) { let s = 0; for (let i = 0; i < n; i++) s -= i; return s; }`,
-        OP.ACCUM_SUB_LOCAL_LOOP_STEP_SHORT,
+        OP.LOOP_PLAN,
         [10],
       ],
       [
         `function f(n) { let s = 1; for (let i = 1; i < n; i++) s *= i; return s; }`,
-        OP.ACCUM_MULTIPLY_LOCAL_LOOP_STEP_SHORT,
+        OP.LOOP_PLAN,
         [6],
       ],
       [
         `function f(n) { let s = 1000; for (let i = 1; i < n; i++) s /= i; return s; }`,
-        OP.ACCUM_DIV_LOCAL_LOOP_STEP_SHORT,
+        OP.LOOP_PLAN,
         [6],
       ],
       [
         `function f(n) { let s = 1000; for (let i = 1; i < n; i++) s %= i; return s; }`,
-        OP.ACCUM_MOD_LOCAL_LOOP_STEP_SHORT,
+        OP.LOOP_PLAN,
         [6],
       ],
     ];
@@ -90,7 +90,7 @@ describe("常量 / 本地算术循环步超级指令", () => {
         functionName: "f",
         sourceType: "script",
       });
-      expect(irOps(source)).toContain("accum-local-arith-loop-step");
+      expect(irOps(source)).toContain("loop-plan");
       expect(collectUsedOpcodes(module).has(opcode)).toBe(true);
       expectVMMatchesNative(source, "f", args);
     }
@@ -102,10 +102,8 @@ describe("常量 / 本地算术循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-mul-const-loop-step");
-    expect(
-      collectUsedOpcodes(module).has(OP.ACCUM_LOCAL_MUL_CONST_LOOP_STEP_SHORT),
-    ).toBe(true);
+    expect(irOps(source)).toContain("loop-plan");
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [10]);
   });
 
@@ -115,10 +113,8 @@ describe("常量 / 本地算术循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-local-loop-step");
-    expect(collectUsedOpcodes(module).has(OP.ACCUM_LOCAL_LOOP_STEP_SHORT)).toBe(
-      true,
-    );
+    expect(irOps(source)).toContain("loop-plan");
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [7, 3]);
   });
 
@@ -129,9 +125,7 @@ describe("常量 / 本地算术循环步超级指令", () => {
       sourceType: "script",
     });
     expect(module.functions[0]!.flags & 1024).toBe(1024);
-    expect(
-      collectUsedOpcodes(module).has(OP.ACCUM_ADD_CONST_LOOP_STEP_SHORT),
-    ).toBe(true);
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
     expectVMMatchesNative(source, "f", [5, ""]);
   });
 
@@ -146,7 +140,7 @@ describe("常量 / 本地算术循环步超级指令", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(irOps(source)).toContain("accum-const-loop-step");
+    expect(irOps(source)).toContain("loop-plan");
     expect(module.operandWidth).toBe(2);
     const decoded = decode(serialize(module));
     validateModule(decoded);
