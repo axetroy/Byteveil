@@ -8,6 +8,8 @@
  * 退出码：0 无回退，1 检测到回退（任意场景变慢 >10%）。
  */
 
+import { validateBaseline } from "./validation.mjs";
+
 const oldPath = process.argv[2];
 const newPath = process.argv[3];
 
@@ -23,6 +25,19 @@ async function load(path) {
 
 async function main() {
   const [oldData, newData] = await Promise.all([load(oldPath), load(newPath)]);
+  if (!oldData.protocol || !Array.isArray(newData.results)) {
+    throw new Error("基线缺少测量口径或场景");
+  }
+  validateBaseline(
+    oldData,
+    oldData.protocol,
+    newData.results.map((r) => r.name),
+  );
+  validateBaseline(
+    newData,
+    oldData.protocol,
+    oldData.results.map((r) => r.name),
+  );
 
   const oldByName = new Map(oldData.results.map((r) => [r.name, r]));
   const newByName = new Map(newData.results.map((r) => [r.name, r]));

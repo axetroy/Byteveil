@@ -1,5 +1,17 @@
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  ADAPTIVE_SUBPROCESS_PROTOCOL,
   BENCH_PROTOCOL_VERSION,
   LEGACY_FIXED_PROTOCOL,
   LEGACY_PROTOCOL_BOUNDARY,
@@ -36,7 +48,7 @@ describe("bench-history 口径回填", () => {
     expect(history.map((e) => e.protocol)).toEqual([
       LEGACY_FIXED_PROTOCOL,
       LEGACY_FIXED_PROTOCOL,
-      BENCH_PROTOCOL_VERSION,
+      ADAPTIVE_SUBPROCESS_PROTOCOL,
       "custom-v9",
     ]);
   });
@@ -45,6 +57,60 @@ describe("bench-history 口径回填", () => {
     const history = [{ commit: "x", results: {} }];
     backfillProtocols(history);
     expect(history[0].protocol).toBe(UNVERSIONED_PROTOCOL);
+  });
+});
+
+describe("bench-history 结果持久化", () => {
+  it("保存采样和环境，并拒绝覆盖损坏的历史文件", () => {
+    const dir = mkdtempSync(join(tmpdir(), "byteveil-bench-history-"));
+    const historyPath = join(dir, "benchmarks", "history.json");
+    const baselinePath = join(dir, "baseline.json");
+    const script = fileURLToPath(
+      new URL("../scripts/bench-history.mjs", import.meta.url),
+    );
+    try {
+      mkdirSync(join(dir, "benchmarks"));
+      writeFileSync(
+        baselinePath,
+        JSON.stringify({
+          protocol: BENCH_PROTOCOL_VERSION,
+          environment: { node: "v26" },
+          results: [
+            {
+              name: "sum",
+              vmMs: 2,
+              nativeMs: 1,
+              slowdown: 2,
+              outputBytes: 100,
+              nativeIters: 5000,
+              nativeSamples: [1, 1.1, 1.2],
+              vmIters: 1200,
+              vmSamples: [2, 2.1, 2.2],
+              vmMad: 0.1,
+            },
+          ],
+        }),
+      );
+      const options = {
+        cwd: dir,
+        env: { ...process.env, BENCH_RESULT_PATH: baselinePath },
+        stdio: "pipe",
+      };
+      execFileSync(process.execPath, [script], options);
+      const history = JSON.parse(readFileSync(historyPath, "utf8"));
+      expect(history[0].environment).toEqual({ node: "v26" });
+      expect(history[0].results.sum).toMatchObject({
+        nativeSamples: [1, 1.1, 1.2],
+        vmSamples: [2, 2.1, 2.2],
+        vmIters: 1200,
+      });
+
+      writeFileSync(historyPath, "{invalid");
+      expect(() => execFileSync(process.execPath, [script], options)).toThrow();
+      expect(readFileSync(historyPath, "utf8")).toBe("{invalid");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -108,7 +174,7 @@ describe("bench-history 孤立尖峰判定", () => {
     expect(history[3].results["array-sum"].outlier).toBeUndefined();
   });
 
-  it("口径切换后的首个点也能与相邻口径做孤立性检查", () => {
+  it("不使用其他口径判定孤立尖峰", () => {
     const history = [
       entry("a", 24, {}),
       entry("b", 23, {}),
@@ -122,7 +188,7 @@ describe("bench-history 孤立尖峰判定", () => {
     ];
     history[3].protocol = "new-protocol";
     markIsolatedSpikes(history);
-    expect(history[3].results["array-sum"].outlier).toBe(true);
+    expect(history[3].results["array-sum"].outlier).toBeUndefined();
   });
 
   it("端点缺少邻域时不做判定且 outlierCount 为 0", () => {

@@ -4,7 +4,10 @@
  * 预热、采样、进程隔离等测量逻辑改变时，递增 BENCH_PROTOCOL_VERSION；
  * 历史曲线据此在不同口径之间断线，避免把不可比的数值连成一条趋势线。
  */
-export const BENCH_PROTOCOL_VERSION = "adaptive-subprocess-v1";
+export const BENCH_PROTOCOL_VERSION = "emitted-wrapper-v2";
+
+/** 固定输入、直接调用内部执行器的自适应采样口径。 */
+export const ADAPTIVE_SUBPROCESS_PROTOCOL = "adaptive-subprocess-v1";
 
 /** 固定 5000 次迭代 + 3 轮中位数的旧口径（4d07206 之前）。 */
 export const LEGACY_FIXED_PROTOCOL = "fixed-5000-v0";

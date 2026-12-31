@@ -15,15 +15,17 @@ Select any scenarios to overlay them, with Featured / All / Clear shortcuts. Hov
 
 ## Metrics
 
-- **Slowdown** (default): VM / Native slowdown multiplier, closer to 1 is better. Shared CI runners affect both VM and native timings equally; the ratio cancels machine variance and better reflects real performance trends.
+- **Slowdown** (default): Generated wrapper and warm VM execution time / Native time, closer to 1 is better. The ratio may reduce some machine variance, but does not eliminate it.
 - **VM Time**: Time (ms) for the VM to execute a nominal 5000 iterations, lower is better. Absolute values are sensitive to runner speed.
 - **Native Time**: Native JS execution time for the same logic (ms), as reference baseline.
-- **Output Size**: Virtualized product output size (bytes).
+- **Output Size**: UTF-8 size of the generated wrapper and bytecode (bytes), excluding the runtime.
 
 ## Data reliability
 
 - Each CI record carries a measurement protocol (`protocol`). Lines break with a "Protocol change" marker wherever the protocol changes, never connecting incomparable measurements.
-- Single-point spikes several times higher than both neighboring measurements are flagged as `outlier` and excluded from lines and Y-axis bounds; raw values remain visible on hover. Sustained regressions are not hidden.
+- Single-point spikes several times higher than neighboring measurements of the same protocol are flagged as `outlier` and excluded from lines and Y-axis bounds; raw values remain visible on hover.
+- These fixed-input microbenchmarks include result-consumption overhead and do not represent overall application performance. `ir-stack-flow` simulates stack-depth propagation, not the complete IR verifier.
+- CI records environment details and individual samples, and uploads the complete result as the `benchmark-samples` artifact for 30 days. Benchmarks currently run only on main and are not an automatic regression gate.
 
 ## Data Updates
 

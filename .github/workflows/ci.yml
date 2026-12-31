@@ -71,6 +71,14 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: node benchmarks/bench-suite.mjs --save-baseline benchmarks/latest.json
 
+      - name: Upload benchmark samples
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-samples
+          path: benchmarks/latest.json
+          retention-days: 30
+
       # 将基准历史追加到独立的 bench-data 分支（只含 history.json），
       # 避免每次 main 提交都产生一条 bot commit 污染提交历史。
       - name: Publish benchmark history

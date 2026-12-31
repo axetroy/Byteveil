@@ -8,9 +8,8 @@
  * - VM 热执行与原生执行耗时对比（ms / iter）
  * - VM 减速倍数（VM / Native）
  *
- * VM 计时复用同一个执行器：executeFunction 每次都新建 Runtime，短场景里
- * 构造时间会占 70% 以上，混入 vmMs 后测不到解释器的真实变化。冷启动单列
- * 为 coldUs，仅供观察，不参与回退门禁。
+ * VM 计时运行实际生成的函数包装，并复用其 Runtime。冷启动单列为 coldUs，
+ * 仅供观察，不参与回退门禁。
  *
  * 运行：`node benchmarks/bench-suite.mjs`
  * 前置：`pnpm run build`
@@ -20,11 +19,14 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { compile, obfuscate } from "../packages/core/dist/index.js";
 import { createExecutor } from "../packages/core/dist/advanced.js";
+import { createRuntime } from "../packages/core/dist/runtime-entry.js";
 import { BENCH_PROTOCOL_VERSION } from "../scripts/bench-protocol.mjs";
+import { validateBaseline, validateScenario } from "./validation.mjs";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const RESULT_PREFIX = "__BENCH_RESULT__";
@@ -446,7 +448,8 @@ const scenarios = [
   return s;
 }`,
     fn: "restParams",
-    args: [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    args: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    expected: 55,
   },
   // 解构参数（对象 + 数组解构）
   {
@@ -548,6 +551,44 @@ const scenarios = [
     fn: "nullishCoalescing",
     args: [null, 42],
   },
+  {
+    name: "ir-stack-flow",
+    src: `function validateStackFlow(blocks) {
+  const depths = new Array(blocks.length);
+  const queue = [0];
+  depths[0] = 0;
+  let max = 0;
+  let visited = 0;
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const block = blocks[queue[cursor]];
+    let depth = depths[queue[cursor]];
+    for (let i = 0; i < block.effects.length; i++) {
+      depth += block.effects[i];
+      if (depth < 0) throw new Error("stack underflow");
+      if (depth > max) max = depth;
+    }
+    visited++;
+    for (let i = 0; i < block.next.length; i++) {
+      const target = block.next[i];
+      if (depths[target] === undefined) {
+        depths[target] = depth;
+        queue.push(target);
+      } else if (depths[target] !== depth) {
+        throw new Error("inconsistent stack");
+      }
+    }
+  }
+  return visited * 100 + max;
+}`,
+    fn: "validateStackFlow",
+    args: [
+      Array.from({ length: 128 }, (_, i) => ({
+        effects: [1, 1, -1, -1],
+        next: [i + 1, i + 2].filter((target) => target < 128),
+      })),
+    ],
+    expected: 12802,
+  },
 ];
 
 /** 采样轮数，取中位数以降低噪声。 */
@@ -593,6 +634,7 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
   let batch = MIN_RUN_ITERS;
   let warmupElapsed = 0;
   let lastElapsed = 0;
+  let lastBatch = batch;
   let prevPerCall = Infinity;
   let stableBatches = 0;
   const maxWarmupMs = warmupMs * 3;
@@ -601,6 +643,7 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
     (warmupElapsed < maxWarmupMs && stableBatches < 2)
   ) {
     const start = performance.now();
+    lastBatch = batch;
     runBatch(batch);
     lastElapsed = performance.now() - start;
     warmupElapsed += lastElapsed;
@@ -620,7 +663,7 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
     batch = clamp(next, MIN_RUN_ITERS, Math.min(MAX_RUN_ITERS, batch * 4));
   }
   const convergedInWarmup = stableBatches >= 2;
-  const perCall = lastElapsed / batch;
+  const perCall = lastElapsed / lastBatch;
   let iters = scaleIters(perCall, sampleMs, 1);
   // 预热估算可能包含 JIT 优化切换期；先跑校准轮丢弃并修正迭代数，
   // 未收敛或迭代数变化明显时再确认一轮，避免正式采样窗口过短。
@@ -648,7 +691,8 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
     const start = performance.now();
     runBatch(iters);
     const elapsed = performance.now() - start;
-    if (elapsed > 0 && elapsed < sampleMs * 0.5 && iters < MAX_RUN_ITERS) {
+    if (!(elapsed > 0)) continue;
+    if (elapsed < sampleMs * 0.5 && iters < MAX_RUN_ITERS) {
       const next = scaleIters(elapsed, sampleMs, iters);
       if (next > iters) {
         // JIT 升档后速度变了，按旧档位采到的样本作废，避免不同档位混入最小值。
@@ -664,11 +708,10 @@ function measureAdaptive(runBatch, warmupMs, sampleMs) {
     }
     samples.push((elapsed / iters) * RUN_ITERS);
   }
-  // 保底：极端情况下仍放入最后一轮，避免返回空数组。
-  if (samples.length === 0) {
-    const start = performance.now();
-    runBatch(iters);
-    samples.push(((performance.now() - start) / iters) * RUN_ITERS);
+  if (samples.length !== ROUNDS) {
+    throw new Error(
+      `采样不稳定：只取得 ${samples.length}/${ROUNDS} 轮有效样本`,
+    );
   }
   // 取最小值：外部调度 / GC 只会让样本变慢，min 更接近稳态性能且噪声更小。
   return { ms: Math.min(...samples), samples, iters };
@@ -715,14 +758,29 @@ function benchScenario(scenario) {
 
   // 输出体积
   const { code } = obfuscate(src, { functionName: fn });
-  const outputBytes = code.length;
+  const outputBytes = Buffer.byteLength(code, "utf8");
 
   // 原生执行（按时间预热 + 自适应采样，结果折算回名义 RUN_ITERS 次调用）
-  const nativeFn = new Function(`${src}\nreturn ${fn};`)();
+  const nativeFn = new Function(`"use strict";\n${src}\nreturn ${fn};`)();
+  const vmFn = new Function(
+    "createRuntime",
+    `"use strict";\n${code}\nreturn ${fn};`,
+  )(createRuntime);
+  validateScenario(scenario, nativeFn, vmFn);
   const runNative = (n) => {
+    let sink = 0;
     for (let i = 0; i < n; i++) {
-      nativeFn(...args);
+      const value = nativeFn(...args);
+      sink +=
+        typeof value === "number"
+          ? value
+          : typeof value === "string"
+            ? value.length
+            : value
+              ? 1
+              : 0;
     }
+    globalThis.__byteveilBenchmarkSink = sink;
   };
   const nativeMeasure = measureAdaptive(
     runNative,
@@ -745,13 +803,21 @@ function benchScenario(scenario) {
   }
   const coldUs = median(coldSamples);
 
-  // VM 热执行：复用同一个执行器，测的是解释器分派 + 运行时语义的成本。
-  // 之前用 executeFunction 每次新建运行时，测出来的主要是冷启动。
-  const executor = createExecutor(module);
+  // 产物在加载时构造一次 Runtime，计时包含生成的函数包装与参数转换。
   const runVM = (n) => {
+    let sink = 0;
     for (let i = 0; i < n; i++) {
-      executor.call(0, args);
+      const value = vmFn(...args);
+      sink +=
+        typeof value === "number"
+          ? value
+          : typeof value === "string"
+            ? value.length
+            : value
+              ? 1
+              : 0;
     }
+    globalThis.__byteveilBenchmarkSink = sink;
   };
   const vmMeasure = measureAdaptive(runVM, VM_WARMUP_MS, VM_SAMPLE_MS);
   const vmMs = vmMeasure.ms;
@@ -795,6 +861,9 @@ async function main() {
   const baselineIdx = args.indexOf("--baseline");
   const saveBaseline = saveIdx >= 0;
   const checkBaseline = checkIdx >= 0;
+  if (saveBaseline && checkBaseline) {
+    throw new Error("--save-baseline 与 --check-baseline 不能同时使用");
+  }
   // 支持 --save-baseline <path> / --check-baseline <path> / --baseline <path>
   const pathIdx =
     saveIdx >= 0 ? saveIdx : checkIdx >= 0 ? checkIdx : baselineIdx;
@@ -803,6 +872,16 @@ async function main() {
     inlinePath && !inlinePath.startsWith("--")
       ? inlinePath
       : "benchmarks/baseline.json";
+  let base;
+  if (checkBaseline) {
+    const fs = await import("node:fs/promises");
+    base = JSON.parse(await fs.readFile(baselinePath, "utf8"));
+    validateBaseline(
+      base,
+      BENCH_PROTOCOL_VERSION,
+      scenarios.map((s) => s.name),
+    );
+  }
 
   // 单场景子进程模式：隔离每个场景的 V8 JIT / IC 状态，避免大套件连续运行时
   // 多态调用点被污染，导致快场景在不同轮次出现成倍波动。
@@ -854,20 +933,16 @@ async function main() {
     printResult(r);
   }
 
-  const totalNative = results.reduce((a, b) => a + b.nativeMs, 0);
-  const totalVM = results.reduce((a, b) => a + b.vmMs, 0);
-  console.log(
-    `\n  总计: native=${Number(totalNative.toFixed(3)).toString().padStart(8)}ms ` +
-      `vm=${Number(totalVM.toFixed(3)).toString().padStart(8)}ms ` +
-      `slowdown=${Number((totalVM / totalNative).toFixed(2))
-        .toString()
-        .padStart(6)}x`,
-  );
-
   if (saveBaseline) {
     const baseline = {
       generatedAt: new Date().toISOString(),
       protocol: BENCH_PROTOCOL_VERSION,
+      environment: {
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        cpu: cpus()[0]?.model ?? "unknown",
+      },
       compileIters: COMPILE_ITERS,
       runIters: RUN_ITERS,
       // 统一收敛精度，避免基线文件出现长尾小数。
@@ -876,14 +951,14 @@ async function main() {
         compileMs: Number(r.compileMs.toFixed(4)),
         outputBytes: r.outputBytes,
         coldUs: Number(r.coldUs.toFixed(2)),
-        nativeMs: Number(r.nativeMs.toFixed(3)),
+        nativeMs: r.nativeMs,
         nativeIters: r.nativeIters,
-        nativeSamples: r.nativeSamples.map((v) => Number(v.toFixed(3))),
-        vmMs: Number(r.vmMs.toFixed(3)),
+        nativeSamples: r.nativeSamples,
+        vmMs: r.vmMs,
         vmIters: r.vmIters,
-        vmMad: Number(r.vmMad.toFixed(3)),
-        vmSamples: r.vmSamples.map((v) => Number(v.toFixed(3))),
-        slowdown: Number(r.slowdown.toFixed(2)),
+        vmMad: r.vmMad,
+        vmSamples: r.vmSamples,
+        slowdown: r.slowdown,
       })),
     };
     const fs = await import("node:fs/promises");
@@ -892,62 +967,55 @@ async function main() {
   }
 
   if (checkBaseline) {
-    try {
-      const fs = await import("node:fs/promises");
-      const raw = await fs.readFile(baselinePath, "utf8");
-      const base = JSON.parse(raw);
-      console.log(`\n基线比对（${base.generatedAt}）：`);
-      let regressed = false;
-      let suspicious = 0;
-      for (const r of results) {
-        const b = base.results.find((x) => x.name === r.name);
-        if (!b) continue;
-        const compileRatio = r.compileMs / b.compileMs;
-        const vmRatio = r.vmMs / b.vmMs;
-        const delta = r.vmMs - b.vmMs;
+    console.log(`\n基线比对（${base.generatedAt}）：`);
+    let regressed = false;
+    let suspicious = 0;
+    for (const r of results) {
+      const b = base.results.find((x) => x.name === r.name);
+      if (!b) continue;
+      const compileRatio = r.compileMs / b.compileMs;
+      const vmRatio = r.vmMs / b.vmMs;
+      const delta = r.vmMs - b.vmMs;
 
-        // 噪声带：本轮 MAD 与基线 MAD 取较大者，避免某一轮偶然的低噪声
-        // 把正常抖动误判为回退。旧基线无 vmMad 时用当前 MAD。
-        const noise = REGRESSION_MAD_MULT * Math.max(r.vmMad, b.vmMad ?? 0);
-        const rel =
-          b.vmMs < SHORT_SCENARIO_MS ? REGRESSION_REL_SHORT : REGRESSION_REL;
-        const tolerance = Math.max(
-          REGRESSION_ABS_FLOOR_MS, // 极短场景的绝对抖动下限
-          b.vmMs * rel, // 按场景时长分段的相对阈值
-          noise, // 采样噪声带
-        );
-        // 只增不减：VM 执行时间变慢才算回退（compileMs 微秒级噪声大，不参与）。
-        let flag = "";
-        if (delta > tolerance) {
-          flag = "  [REGRESSION]";
-          regressed = true;
-        } else if (
-          delta > Math.max(REGRESSION_ABS_FLOOR_MS, b.vmMs * SUSPICIOUS_REL)
-        ) {
-          flag = "  [suspicious]";
-          suspicious++;
-        }
-        const bCold =
-          b.coldUs !== undefined
-            ? ` cold x${(r.coldUs / b.coldUs).toFixed(2)}`
-            : "";
-        console.log(
-          `  ${r.name.padEnd(24)} compile x${compileRatio.toFixed(2)} ` +
-            `vm x${vmRatio.toFixed(2)} (tol ${tolerance.toFixed(1)}ms)` +
-            `${bCold}${flag}`,
-        );
+      // 噪声带：本轮 MAD 与基线 MAD 取较大者，避免某一轮偶然的低噪声
+      // 把正常抖动误判为回退。旧基线无 vmMad 时用当前 MAD。
+      const noise = REGRESSION_MAD_MULT * Math.max(r.vmMad, b.vmMad ?? 0);
+      const rel =
+        b.vmMs < SHORT_SCENARIO_MS ? REGRESSION_REL_SHORT : REGRESSION_REL;
+      const tolerance = Math.max(
+        REGRESSION_ABS_FLOOR_MS, // 极短场景的绝对抖动下限
+        b.vmMs * rel, // 按场景时长分段的相对阈值
+        noise, // 采样噪声带
+      );
+      // 只增不减：VM 执行时间变慢才算回退（compileMs 微秒级噪声大，不参与）。
+      let flag = "";
+      if (delta > tolerance) {
+        flag = "  [REGRESSION]";
+        regressed = true;
+      } else if (
+        delta > Math.max(REGRESSION_ABS_FLOOR_MS, b.vmMs * SUSPICIOUS_REL)
+      ) {
+        flag = "  [suspicious]";
+        suspicious++;
       }
-      if (suspicious > 0) {
-        console.log(
-          `\n${suspicious} 个场景落在噪声带内（suspicious），未判为回退。`,
-        );
-      }
-      if (regressed) {
-        console.error("\n检测到性能回退（超出噪声带）。");
-        process.exit(1);
-      }
-    } catch {
-      console.warn(`\n基线文件不存在：${baselinePath}，跳过比对。`);
+      const bCold =
+        b.coldUs !== undefined
+          ? ` cold x${(r.coldUs / b.coldUs).toFixed(2)}`
+          : "";
+      console.log(
+        `  ${r.name.padEnd(24)} compile x${compileRatio.toFixed(2)} ` +
+          `vm x${vmRatio.toFixed(2)} (tol ${tolerance.toFixed(1)}ms)` +
+          `${bCold}${flag}`,
+      );
+    }
+    if (suspicious > 0) {
+      console.log(
+        `\n${suspicious} 个场景落在噪声带内（suspicious），未判为回退。`,
+      );
+    }
+    if (regressed) {
+      console.error("\n检测到性能回退（超出噪声带）。");
+      process.exit(1);
     }
   }
 }

@@ -40,7 +40,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  BENCH_PROTOCOL_VERSION,
+  ADAPTIVE_SUBPROCESS_PROTOCOL,
   LEGACY_FIXED_PROTOCOL,
   LEGACY_PROTOCOL_BOUNDARY,
   SPIKE_FACTOR,
@@ -84,8 +84,8 @@ export function backfillProtocols(history) {
       entry.protocol = LEGACY_FIXED_PROTOCOL;
     } else {
       // 4d07206 / 3f5e1da 引入自适应采样与子进程隔离时未写版本字段，
-      // 测量逻辑至今未变，与当前版本可比。
-      entry.protocol = BENCH_PROTOCOL_VERSION;
+      // 这些未标注的旧记录只能归入当时的自适应口径。
+      entry.protocol = ADAPTIVE_SUBPROCESS_PROTOCOL;
     }
   }
   return history;
@@ -105,17 +105,14 @@ export function markIsolatedSpikes(history) {
 
   for (let i = 0; i < history.length; i++) {
     const cur = history[i];
-    // 优先取同口径邻域；口径切换的首个点允许借用相邻口径做 sanity check
-    // （两种口径都折算回名义 5000 次调用，量级可比）。
+    // 不跨口径判定异常，避免新口径的正常阶跃被旧数据掩盖。
     const neighbors = (step) => {
       const same = [];
-      const other = [];
       for (let j = i + step; j >= 0 && j < history.length; j += step) {
-        const bucket = history[j].protocol === cur.protocol ? same : other;
-        if (bucket.length < SPIKE_NEIGHBORS) bucket.push(history[j]);
+        if (history[j].protocol === cur.protocol) same.push(history[j]);
         if (same.length === SPIKE_NEIGHBORS) break;
       }
-      return [...same, ...other].slice(0, SPIKE_NEIGHBORS);
+      return same;
     };
     const before = neighbors(-1);
     const after = neighbors(1);
@@ -189,8 +186,9 @@ async function loadHistory() {
   try {
     const data = await readFile(HISTORY_PATH, "utf8");
     return JSON.parse(data);
-  } catch {
-    return [];
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw err;
   }
 }
 
@@ -221,6 +219,7 @@ export async function main() {
     date,
     message,
     protocol: baseline.protocol ?? UNVERSIONED_PROTOCOL,
+    environment: baseline.environment,
     results: {},
   };
 
@@ -230,6 +229,11 @@ export async function main() {
       nativeMs: r.nativeMs,
       slowdown: r.slowdown,
       bytes: r.outputBytes,
+      nativeIters: r.nativeIters,
+      nativeSamples: r.nativeSamples,
+      vmIters: r.vmIters,
+      vmSamples: r.vmSamples,
+      vmMad: r.vmMad,
     };
   }
 
