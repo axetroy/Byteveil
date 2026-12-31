@@ -15,6 +15,7 @@ import { IRBuilder } from "./ir/builder.js";
 import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
 import { inlineSelfCalls } from "./ir/self-inline.js";
+import { inlineTrivialFunctions } from "./ir/trivial-inline.js";
 import { scalarizeLocalAggregates } from "./ir/aggregate.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
 import { pruneUnreachableFunctions } from "./ir/prune.js";
@@ -196,15 +197,30 @@ function lowerFunction(
   // 中端数据流（常量传播 / 死存储）→ 指令融合与精简 → 临时槽位复用。
   // 传播与融合互为输入：折叠会暴露新的常量邻接，融合又会暴露新的可折形状。
   // 迭代到 IR 指纹不再变化为止（上限防止异常形态下无限循环）。
-  let optimized = rawIrs
-    .map((ir) => scalarizeLocalAggregates(ir, captured))
-    .map((ir) => optimizeToFixedPoint(ir, captured));
+  let optimized = rawIrs.map((ir) => scalarizeLocalAggregates(ir, captured));
+  // 在循环计划融合之前先展开一次小函数调用：调用点若位于简单计数循环体内，
+  // 融合会把整个循环压成 `loop-plan`，之后内联就看不到这些调用。
+  optimized = optimized.map((ir) =>
+    inlineTrivialFunctions(ir, optimized, captured),
+  );
+  optimized = optimized.map((ir) => optimizeToFixedPoint(ir, captured));
   if (allowSelfInline) {
     // 自递归小函数一层内联后再跑一轮中端优化：常量实参可折叠被调函数内的
     // 常量分支，内联体里的循环等形状也会继续参与融合。
     optimized = optimized.map((ir) =>
       ir.id === 0 ? optimizeToFixedPoint(inlineSelfCalls(ir), captured) : ir,
     );
+  }
+  // 通用小函数内联：把单块单 return 的 const 绑定函数在调用点展开，
+  // 再跑一轮中端优化把暴露的常量邻接折叠掉。迭代到 IR 不再变化。
+  for (let round = 0; round < 3; round++) {
+    const before = optimized;
+    const inlined = optimized.map((ir) =>
+      inlineTrivialFunctions(ir, optimized, captured),
+    );
+    const refolded = inlined.map((ir) => optimizeToFixedPoint(ir, captured));
+    if (refolded.every((ir, i) => irEqual(ir, before[i]))) break;
+    optimized = refolded;
   }
   optimized = optimized
     .map((ir) => proveIteratorNextSlots(ir, captured))

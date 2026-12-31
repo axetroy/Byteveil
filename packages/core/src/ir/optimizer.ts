@@ -4145,7 +4145,7 @@ function hoistInvariantNumeric(
     for (const ins of b.instructions) {
       if (
         (ins.op === "binary" || ins.op === "binary-const") &&
-        FUSABLE.has(ins.operator)
+        (FUSABLE.has(ins.operator) || BIT_ACCUM.has(ins.operator))
       ) {
         hasArithmetic = true;
         break;
@@ -4180,8 +4180,21 @@ function hoistInvariantNumeric(
     addedLocals.push(probeCache);
     return probeCache;
   };
-  const isArith = (op: string): op is "+" | "-" | "*" | "/" | "%" =>
-    op === "+" || op === "-" || op === "*" || op === "/" || op === "%";
+  const isArith = (
+    op: string,
+  ): op is
+    "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | ">>>" =>
+    op === "+" ||
+    op === "-" ||
+    op === "*" ||
+    op === "/" ||
+    op === "%" ||
+    op === "&" ||
+    op === "|" ||
+    op === "^" ||
+    op === "<<" ||
+    op === ">>" ||
+    op === ">>>";
   let blocks = ir.blocks;
   let changed = false;
 
@@ -4292,7 +4305,18 @@ function hoistInvariantNumeric(
             readonly kind: "local-const" | "pair-const";
             readonly first: BindingId;
             readonly second: BindingId;
-            readonly operator: "+" | "-" | "*" | "/" | "%";
+            readonly operator:
+              | "+"
+              | "-"
+              | "*"
+              | "/"
+              | "%"
+              | "&"
+              | "|"
+              | "^"
+              | "<<"
+              | ">>"
+              | ">>>";
             readonly value: Constant;
           }
         | {
@@ -4303,7 +4327,27 @@ function hoistInvariantNumeric(
             readonly kind: "pair" | "pair-local";
             readonly first: BindingId;
             readonly second: BindingId;
-            readonly operator: "+" | "-" | "*" | "/" | "%";
+            readonly operator:
+              | "+"
+              | "-"
+              | "*"
+              | "/"
+              | "%"
+              | "&"
+              | "|"
+              | "^"
+              | "<<"
+              | ">>"
+              | ">>>";
+          }
+        | {
+            readonly blockId: BlockId;
+            readonly index: number;
+            readonly consumed: number;
+            readonly operands: BindingId[];
+            readonly kind: "unary";
+            readonly first: BindingId;
+            readonly operator: "-" | "+" | "~";
           };
       let candidate: Candidate | undefined;
       for (const id of loopIds) {
@@ -4394,6 +4438,25 @@ function hoistInvariantNumeric(
             };
             break;
           }
+          if (
+            cur.op === "load-local" &&
+            next?.op === "unary" &&
+            (next.operator === "-" ||
+              next.operator === "+" ||
+              next.operator === "~") &&
+            canInvariant(cur.binding)
+          ) {
+            candidate = {
+              blockId: id,
+              index: i,
+              consumed: 2,
+              operands: [cur.binding],
+              kind: "unary",
+              first: cur.binding,
+              operator: next.operator,
+            };
+            break;
+          }
         }
       }
       if (!candidate) continue;
@@ -4451,7 +4514,12 @@ function hoistInvariantNumeric(
         });
       }
       const computeInstructions: IRInstruction[] = [];
-      if (candidate.kind === "local-const") {
+      if (candidate.kind === "unary") {
+        computeInstructions.push(
+          { op: "load-local", binding: candidate.first },
+          { op: "unary", operator: candidate.operator },
+        );
+      } else if (candidate.kind === "local-const") {
         computeInstructions.push(
           { op: "load-local", binding: candidate.first },
           {
@@ -4478,7 +4546,7 @@ function hoistInvariantNumeric(
           },
           { op: "binary", operator: candidate.operator },
         );
-      } else {
+      } else if (candidate.kind === "pair-local") {
         computeInstructions.push(
           { op: "load-local", binding: candidate.first },
           { op: "load-local", binding: candidate.second },
