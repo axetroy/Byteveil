@@ -37,16 +37,33 @@ import {
   isTruthyConstant,
 } from "./fold.js";
 import { blockSuccessors, controlSuccessors } from "./successors.js";
+import { slotAccess } from "./slots.js";
 import {
   loopPlanWrites,
   type LoopPlanBound,
   type LoopPlanCompare,
+  type LoopProgramAccumOperator,
   type LoopProgramBinaryOperator,
   type LoopProgramOp,
   type LoopProgramUnaryOperator,
 } from "./loop-plan.js";
 
 const FUSABLE = new Set<BinaryOperator>(["+", "-", "*", "/", "%"]);
+
+/** 程序计划 switch 累加分派允许的运算符（与 applyMiniBinary 支持的编号一致）。 */
+const PROGRAM_ACCUM_OPERATORS: ReadonlySet<string> = new Set([
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "<<",
+  ">>",
+  ">>>",
+]);
 
 /** 内建 Symbol 上规范固定的 well-known 符号名称。 */
 const WELL_KNOWN_SYMBOL_NAMES = new Set([
@@ -105,6 +122,7 @@ function isCompareOperator(
 function simplifyBlock(
   block: BasicBlock,
   protectedBindings: ReadonlySet<number>,
+  tempUses: ReadonlyMap<BindingId, number>,
 ): BasicBlock {
   let input = block.instructions;
   let output: IRInstruction[] = [];
@@ -504,6 +522,70 @@ function simplifyBlock(
           value: next.binding,
         });
         i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `store-const-local key; copy-local value; set-property-local obj keySlot valueSlot`
+      // → `set-property-local-const obj value key`（值槽只用这一次时同时吃掉 copy）
+      //
+      // `this.x = x` / `o.a = v` 的固定形状：键常量直接随指令编码，省掉键槽
+      // 写入；值临时槽若除了这次写入外没有任何读取，copy-local 也一并融合，
+      // 分发从三次降为一次。若值槽还有别的读取（如赋值表达式的结果继续参与
+      // 运算），保留 copy-local 并把新指令指向值槽，避免破坏后续读取。
+      if (
+        current.op === "store-const-local" &&
+        next?.op === "copy-local" &&
+        third?.op === "set-property-local" &&
+        third.key === current.binding &&
+        third.value === next.target &&
+        third.obj !== current.binding &&
+        third.obj !== next.target &&
+        next.source !== current.binding &&
+        current.binding >= TEMP_BINDING_BASE &&
+        next.target >= TEMP_BINDING_BASE &&
+        (typeof current.value === "string" ||
+          typeof current.value === "number") &&
+        (tempUses.get(current.binding) ?? 0) === 1
+      ) {
+        if ((tempUses.get(next.target) ?? 0) === 1) {
+          output.push({
+            op: "set-property-local-const",
+            obj: third.obj,
+            value: next.source,
+            key: current.value,
+          });
+          i += 2;
+        } else {
+          output.push(next);
+          output.push({
+            op: "set-property-local-const",
+            obj: third.obj,
+            value: next.target,
+            key: current.value,
+          });
+          i += 2;
+        }
+        changed = true;
+        continue;
+      }
+
+      // `copy-local value -> valueSlot; set-property-local-const obj valueSlot key`
+      // → `set-property-local-const obj value key`（valueSlot 只被这次写入读取）。
+      if (
+        current.op === "copy-local" &&
+        next?.op === "set-property-local-const" &&
+        next.value === current.target &&
+        current.target >= TEMP_BINDING_BASE &&
+        (tempUses.get(current.target) ?? 0) === 1
+      ) {
+        output.push({
+          op: "set-property-local-const",
+          obj: next.obj,
+          value: current.source,
+          key: next.key,
+        });
+        i += 1;
         changed = true;
         continue;
       }
@@ -2334,6 +2416,253 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     }
   }
 
+  const resolvePlainJump = (id: BlockId): BlockId => {
+    let curId = id;
+    for (let hops = 0; hops < 32; hops++) {
+      const cur = byId.get(curId);
+      if (
+        cur === undefined ||
+        cur.instructions.length !== 0 ||
+        cur.terminator.op !== "jump" ||
+        cur.terminator.target === curId
+      ) {
+        return curId;
+      }
+      curId = cur.terminator.target;
+    }
+    return curId;
+  };
+
+  // 形状三：switch 累加分派循环。
+  //
+  // `for (...) { switch (e) { case 0: s += a; ... default: s += z } }` 的固定
+  // 形状：头块条件 → 体块（纯表达式前缀 + switch-int-table）→ 步进块
+  // inc-cmp-*，每个 case / default 目标块都是「accum-const-local 同一槽 op= 常量」
+  // 并跳到步进块。整段编成程序计划：前缀表达式 + switch-accum mini 指令在
+  // 一次分发里完成求值、整数表匹配与累加，省去每轮 switch 跳转与分发。
+  for (const head of blocks) {
+    if (consumed.has(head.id) || replacements.has(head.id)) continue;
+    if (head.instructions.length !== 1 || head.terminator.op !== "jump") {
+      continue;
+    }
+    const cond = head.instructions[0]!;
+    let compare: LoopPlanCompare;
+    let index: BindingId;
+    let bound: LoopPlanBound;
+    if (cond.op === "cmp-branch") {
+      compare = cond.operator;
+      index = cond.first;
+      bound = { kind: "local", slot: cond.second };
+    } else if (cond.op === "cmp-local-const") {
+      if (!isProgramConstant(cond.value)) continue;
+      compare = cond.operator;
+      index = cond.first;
+      bound = { kind: "const", value: cond.value };
+    } else if (cond.op === "cmp-local-prop-const") {
+      if (!isProgramConstant(cond.key)) continue;
+      compare = cond.operator;
+      index = cond.first;
+      bound = { kind: "prop", base: cond.second, key: cond.key };
+    } else {
+      continue;
+    }
+    const bodyId = head.terminator.target;
+    const exitId = cond.target;
+    if (bodyId === head.id || bodyId === exitId) continue;
+    const body = byId.get(bodyId);
+    if (
+      !body ||
+      consumed.has(bodyId) ||
+      replacements.has(bodyId) ||
+      handlerTargets.has(bodyId)
+    ) {
+      continue;
+    }
+    if (!sameHandler(head, body)) continue;
+    if (body.terminator.op !== "jump" || body.instructions.length === 0) {
+      continue;
+    }
+    const switchInstr = body.instructions[body.instructions.length - 1]!;
+    if (switchInstr.op !== "switch-int-table") continue;
+    if (!Number.isSafeInteger(switchInstr.min)) continue;
+    const prefixInstrs = body.instructions.slice(0, -1);
+    const prefixProgram = translateLoopProgram(prefixInstrs);
+    if (!prefixProgram) continue;
+    if (prefixProgram.length + 1 > PROGRAM_MAX_INSTRUCTIONS) continue;
+    let prefixDepth = 0;
+    for (const ins of prefixInstrs) prefixDepth += stackEffect(ins);
+    if (prefixDepth !== 1) continue;
+
+    const rawTargets = [...switchInstr.targets, switchInstr.defaultTarget];
+    const pendingConsumed = new Set<BlockId>();
+    const accumBlocks: BasicBlock[] = [];
+    let accumSlot: BindingId | undefined;
+    let accumOperator: LoopProgramAccumOperator | undefined;
+    let stepId: BlockId | undefined;
+    let rawOk = true;
+    for (let ti = 0; ti < rawTargets.length; ti++) {
+      let targetId = rawTargets[ti]!;
+      const seen = new Set<BlockId>();
+      for (let hops = 0; hops < 32; hops++) {
+        if (seen.has(targetId)) {
+          rawOk = false;
+          break;
+        }
+        seen.add(targetId);
+        const maybe = byId.get(targetId);
+        if (
+          maybe !== undefined &&
+          maybe.instructions.length === 0 &&
+          maybe.terminator.op === "jump" &&
+          maybe.terminator.target !== targetId
+        ) {
+          pendingConsumed.add(targetId);
+          targetId = maybe.terminator.target;
+          continue;
+        }
+        break;
+      }
+      if (!rawOk) break;
+      const caseBlock = byId.get(targetId);
+      if (
+        !caseBlock ||
+        consumed.has(targetId) ||
+        replacements.has(targetId) ||
+        handlerTargets.has(targetId) ||
+        !sameHandler(head, caseBlock) ||
+        caseBlock.instructions.length !== 1 ||
+        caseBlock.terminator.op !== "jump"
+      ) {
+        rawOk = false;
+        break;
+      }
+      const accum = caseBlock.instructions[0]!;
+      if (accum.op !== "accum-const-local") {
+        rawOk = false;
+        break;
+      }
+      if (!isProgramConstant(accum.value)) {
+        rawOk = false;
+        break;
+      }
+      if (!PROGRAM_ACCUM_OPERATORS.has(accum.operator)) {
+        rawOk = false;
+        break;
+      }
+      if (accumSlot === undefined) {
+        accumSlot = accum.binding;
+        accumOperator = accum.operator as LoopProgramAccumOperator;
+      } else if (
+        accum.binding !== accumSlot ||
+        accum.operator !== accumOperator
+      ) {
+        rawOk = false;
+        break;
+      }
+      const caseStep = resolvePlainJump(caseBlock.terminator.target);
+      if (stepId === undefined) stepId = caseStep;
+      else if (stepId !== caseStep) {
+        rawOk = false;
+        break;
+      }
+      pendingConsumed.add(targetId);
+      accumBlocks.push(caseBlock);
+    }
+    if (
+      !rawOk ||
+      accumSlot === undefined ||
+      accumOperator === undefined ||
+      stepId === undefined
+    ) {
+      continue;
+    }
+    if (stepId === head.id || stepId === bodyId || stepId === exitId) continue;
+    const step = byId.get(stepId);
+    if (
+      !step ||
+      consumed.has(stepId) ||
+      replacements.has(stepId) ||
+      handlerTargets.has(stepId) ||
+      !sameHandler(head, step)
+    ) {
+      continue;
+    }
+    if (step.instructions.length !== 1 || step.terminator.op !== "jump") {
+      continue;
+    }
+    const s = step.instructions[0]!;
+    if (
+      (s.op !== "inc-cmp-local" && s.op !== "inc-cmp-local-prop-const") ||
+      s.operator !== compare ||
+      s.first !== index ||
+      s.target !== bodyId ||
+      step.terminator.target !== exitId
+    ) {
+      continue;
+    }
+    const stepBound = boundFromIncCmp(s);
+    const boundMatches =
+      stepBound !== undefined &&
+      bound.kind === stepBound.kind &&
+      (bound.kind === "local" && stepBound.kind === "local"
+        ? bound.slot === stepBound.slot
+        : bound.kind === "prop" && stepBound.kind === "prop"
+          ? bound.base === stepBound.base &&
+            sameLoopPlanConstant(bound.key, stepBound.key)
+          : false);
+    if (!boundMatches) continue;
+    const bodyPreds = controlPreds.get(bodyId) ?? [];
+    if (!bodyPreds.every((p) => p === head.id || p === stepId)) continue;
+    const stepPreds = controlPreds.get(stepId) ?? [];
+    if (!stepPreds.every((p) => pendingConsumed.has(p))) continue;
+    let predsOk = true;
+    for (const id of pendingConsumed) {
+      const preds = controlPreds.get(id) ?? [];
+      if (!preds.every((p) => p === bodyId || pendingConsumed.has(p))) {
+        predsOk = false;
+        break;
+      }
+    }
+    if (!predsOk) continue;
+    const values: Constant[] = [];
+    for (let i = 0; i < accumBlocks.length - 1; i++) {
+      const ins = accumBlocks[i]!.instructions[0]!;
+      if (ins.op !== "accum-const-local") continue;
+      values.push(ins.value);
+    }
+    if (values.length !== switchInstr.targets.length) continue;
+    const defaultIns = accumBlocks[accumBlocks.length - 1]!.instructions[0]!;
+    if (defaultIns.op !== "accum-const-local") continue;
+    const program: LoopProgramOp[] = [
+      ...prefixProgram,
+      {
+        op: "switch-accum",
+        slot: accumSlot,
+        operator: accumOperator,
+        min: switchInstr.min,
+        values,
+        defaultValue: defaultIns.value,
+      },
+    ];
+    const plan: LoopPlanInstruction = {
+      op: "loop-plan",
+      kind: "program",
+      precheck: true,
+      index,
+      step: 1,
+      compare,
+      bound,
+      program,
+    };
+    consumed.add(bodyId);
+    consumed.add(stepId);
+    for (const id of pendingConsumed) consumed.add(id);
+    replacements.set(head.id, {
+      instructions: [plan],
+      terminator: { op: "jump", target: exitId },
+    });
+  }
+
   // 形状二：do…while。
   for (const block of blocks) {
     if (consumed.has(block.id) || replacements.has(block.id)) continue;
@@ -3957,8 +4286,33 @@ export function optimizeFunctionIR(
       }
     }
   }
+  // 临时槽读取次数（忽略会被 simplifyBlock 剔除的 `load-local temp; pop`）：
+  // 属性写入融合据此判断值 / 键临时槽是否只服务于这次写入，决定能否连带
+  // 吃掉搬运指令而不破坏后续对同一临时槽的读取。
+  const tempUses = new Map<BindingId, number>();
+  for (const block of ir.blocks) {
+    const instrs = block.instructions;
+    for (let i = 0; i < instrs.length; i++) {
+      const ins = instrs[i]!;
+      if (
+        ins.op === "load-local" &&
+        ins.binding >= TEMP_BINDING_BASE &&
+        instrs[i + 1]?.op === "pop"
+      ) {
+        i++;
+        continue;
+      }
+      const access = slotAccess(ins);
+      if (access === undefined) continue;
+      for (const use of access.uses) {
+        if (use >= TEMP_BINDING_BASE) {
+          tempUses.set(use, (tempUses.get(use) ?? 0) + 1);
+        }
+      }
+    }
+  }
   let blocks = ir.blocks.map((block) =>
-    simplifyBlock(block, protectedBindings),
+    simplifyBlock(block, protectedBindings, tempUses),
   );
   blocks = simplifyTerminators(blocks);
   blocks = fuseCompareBranch(blocks);

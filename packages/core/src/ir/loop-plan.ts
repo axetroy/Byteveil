@@ -89,7 +89,23 @@ export type LoopProgramOp =
       readonly value: Constant;
     }
   | { readonly op: "inc"; readonly slot: BindingId; readonly delta: 1 | -1 }
-  | { readonly op: "resolve-array-spread"; readonly count: number };
+  | { readonly op: "resolve-array-spread"; readonly count: number }
+  /**
+   * 整数跳表累加分派：从 mini 栈顶弹出判别值，按连续整数表选择常量，
+   * 对 `slot` 做 `slot = slot op delta`（对应 `switch (x) { case 0: s += a; ... }`）。
+   *
+   * 匹配规则与 SWITCH_INT_TABLE 完全一致：仅 `typeof 判别值 === "number"`、
+   * `值 >= min`、`idx = 值 - min` 为整数且 `< values.length` 时命中，否则取默认
+   * 常量。运算本身仍是原生 JS 运算符，TDZ / const / NFE 写保护按 Cell 路径检查。
+   */
+  | {
+      readonly op: "switch-accum";
+      readonly slot: BindingId;
+      readonly operator: LoopProgramAccumOperator;
+      readonly min: number;
+      readonly values: readonly Constant[];
+      readonly defaultValue: Constant;
+    };
 
 /** 程序计划的循环条件比较符。 */
 export type LoopPlanCompare =
@@ -218,6 +234,10 @@ export function loopProgramAccesses(program: readonly LoopProgramOp[]): {
         reads.push(ins.slot);
         writes.push(ins.slot);
         break;
+      case "switch-accum":
+        reads.push(ins.slot);
+        writes.push(ins.slot);
+        break;
       default:
         break;
     }
@@ -316,6 +336,8 @@ export function remapLoopPlan(
                 first: map(ins.first),
               };
             case "inc":
+              return { ...ins, slot: map(ins.slot) };
+            case "switch-accum":
               return { ...ins, slot: map(ins.slot) };
             default:
               return ins;

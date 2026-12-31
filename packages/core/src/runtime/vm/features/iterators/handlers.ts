@@ -23,6 +23,9 @@ import { makeAsyncFromSyncIterator } from "./async-from-sync.js";
 /** 模块加载时定型的内建数组迭代器：用户篡改 Array.prototype 后不再相等。 */
 const ARRAY_ITERATOR = Array.prototype[Symbol.iterator];
 
+/** 零实参迭代协议调用的共享空实参表：Reflect.apply 不会修改实参表本身。 */
+const EMPTY_ARGS: Value[] = [];
+
 /**
  * 读一个局部槽位（当前帧，depth 0），语义与 `LOAD_LOCAL` 一致。
  *
@@ -44,7 +47,7 @@ function getIteratorFrom(value: Value): Value {
     ? value[Symbol.iterator]
     : Reflect.get(Object(value), Symbol.iterator);
   if (isArray && method === ARRAY_ITERATOR) return makeFastIterator(value);
-  return Reflect.apply(method, value, []);
+  return Reflect.apply(method, value, EMPTY_ARGS);
 }
 
 /** 与 ITERATOR_CLOSE 相同：调用迭代器 return()，缺失时无操作。 */
@@ -54,7 +57,7 @@ function closeIterator(value: Value): void {
   if (typeof method !== "function") {
     throw new TypeError("Byteveil VM: iterator return method is not callable");
   }
-  const result = Reflect.apply(method, value, []);
+  const result = Reflect.apply(method, value, EMPTY_ARGS);
   if (
     result === null ||
     (typeof result !== "object" && typeof result !== "function")
@@ -89,7 +92,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       stPush(frame, makeFastIterator(v120));
       return;
     }
-    stPush(frame, Reflect.apply(m120, v120, []));
+    stPush(frame, Reflect.apply(m120, v120, EMPTY_ARGS));
   },
   // ITERATOR_STEP：调用迭代器的 next()。
   // 快速路径直接按下标取值，语义与内建数组迭代器一致（稀疏数组的空洞为
@@ -112,7 +115,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     }
     const nm121 = Reflect.get(Object(it121), "next");
     frame.skipIteratorClose = true;
-    const result121 = Reflect.apply(nm121, it121, []);
+    const result121 = Reflect.apply(nm121, it121, EMPTY_ARGS);
     frame.skipIteratorClose = false;
     stPush(frame, result121);
   },
@@ -129,7 +132,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
         "Byteveil VM: iterator return method is not callable",
       );
     }
-    const rr122 = Reflect.apply(rm122, it122, []);
+    const rr122 = Reflect.apply(rm122, it122, EMPTY_ARGS);
     if (
       rr122 === null ||
       (typeof rr122 !== "object" && typeof rr122 !== "function")
@@ -159,7 +162,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
           "Byteveil VM: iterator return method is not callable",
         );
       }
-      const inner123 = Reflect.apply(rm123, it123, []);
+      const inner123 = Reflect.apply(rm123, it123, EMPTY_ARGS);
       if (
         inner123 === null ||
         (typeof inner123 !== "object" && typeof inner123 !== "function")
@@ -225,7 +228,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     } else {
       const next = Reflect.get(Object(iterator), "next");
       frame.skipIteratorClose = true;
-      const result = Reflect.apply(next, iterator, []);
+      const result = Reflect.apply(next, iterator, EMPTY_ARGS);
       frame.skipIteratorClose = false;
       done = readResultProperty(result, "done");
       value = done ? undefined : readResultProperty(result, "value");
@@ -256,7 +259,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     if (typeof method !== "function") {
       throw new TypeError("Byteveil VM: iterator method is not callable");
     }
-    const iterator = Reflect.apply(method, iterable, []);
+    const iterator = Reflect.apply(method, iterable, EMPTY_ARGS);
     if (
       iterator === null ||
       (typeof iterator !== "object" && typeof iterator !== "function")
@@ -286,7 +289,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       }
       return;
     }
-    const result = Reflect.apply(next, iterator, []);
+    const result = Reflect.apply(next, iterator, EMPTY_ARGS);
     if (
       result === null ||
       (typeof result !== "object" && typeof result !== "function")
@@ -320,7 +323,7 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
       return;
     }
     const next: Value = frame.environment[nextSlot]!.value;
-    const result = Reflect.apply(next, iterator, []);
+    const result = Reflect.apply(next, iterator, EMPTY_ARGS);
     if (
       result === null ||
       (typeof result !== "object" && typeof result !== "function")
@@ -363,18 +366,20 @@ export const iteratorFeatureHandlers: Record<number, OpcodeHandler> = {
     const next: Value = frame.environment[reader.readOperand()]!.value;
     const target =
       module.targetWidth === 2 ? reader.readU16() : reader.readU32();
-    const result = Reflect.apply(next, iterator, []);
+    const result = Reflect.apply(next, iterator, EMPTY_ARGS);
     if (
       result === null ||
       (typeof result !== "object" && typeof result !== "function")
     ) {
       throw new TypeError("Iterator result is not an object");
     }
-    if (Reflect.get(result, "done")) {
+    // 结果必为对象/函数，`Reflect.get(result, "done")` 与普通属性访问等价。
+    const resultRecord = result as Record<string, Value>;
+    if (resultRecord.done) {
       stPush(frame, undefined);
       return;
     }
-    stPush(frame, Reflect.get(result, "value"));
+    stPush(frame, resultRecord.value);
     reader.pos = target;
   },
   // CHECK_ARRAY_ITERABLE：数组 for-of 下标访问守卫，一条取代 11 条基础指令。

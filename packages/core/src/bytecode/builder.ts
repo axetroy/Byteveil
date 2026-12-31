@@ -234,6 +234,7 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST,
   OP.ADD_ACCUMULATE_LOCAL_INDEX,
   OP.SET_PROPERTY_LOCAL,
+  OP.SET_PROPERTY_CONST_LOCAL,
   OP.PROP_ACCUM_ADD_LOCAL,
   OP.PROP_ACCUM_SUB_LOCAL,
   OP.PROP_ACCUM_MUL_LOCAL,
@@ -1361,6 +1362,14 @@ export class BytecodeBuilder {
     this.emitOperand(obj);
     this.emitOperand(key);
     this.emitOperand(value);
+    return this;
+  }
+  /** 常量键属性写入：`obj[constants[k]] = value`（obj / value 槽 + 常量指向，无栈效应）。 */
+  setPropertyLocalConst(obj: number, value: number, constIndex: number): this {
+    this.emit(OP.SET_PROPERTY_CONST_LOCAL);
+    this.emitOperand(obj);
+    this.emitOperand(value);
+    this.emitOperand(constIndex);
     return this;
   }
   /** 槽位属性复合赋值：`result = obj[key] op source; obj[key] = result`（四槽操作数）。 */

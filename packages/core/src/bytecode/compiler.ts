@@ -52,6 +52,7 @@ import {
   MINI_OP_PUSH,
   MINI_OP_RESOLVE_SPREAD,
   MINI_OP_STORE,
+  MINI_OP_SWITCH_ACCUM,
   MINI_OP_UNARY,
   encodeLoopPlanConstant,
   loopCompareCode,
@@ -851,6 +852,7 @@ function prescanNeedsWideOperands(
           case "get-property-const-local":
           case "get-property-local-const-store":
           case "accum-index-loop-step":
+          case "set-property-local-const":
             add(instruction.key);
             break;
           case "load-template-cache":
@@ -1134,6 +1136,15 @@ function encodeLoopPlanPayload(
             return [MINI_OP_INC, slot(ins.slot), ins.delta];
           case "resolve-array-spread":
             return [MINI_OP_RESOLVE_SPREAD, ins.count];
+          case "switch-accum":
+            return [
+              MINI_OP_SWITCH_ACCUM,
+              slot(ins.slot),
+              binCode(ins.operator),
+              ins.min,
+              encodeLoopPlanConstant(ins.defaultValue),
+              ins.values.map((value) => encodeLoopPlanConstant(value)),
+            ];
         }
       });
       return JSON.stringify(payload);
@@ -1821,6 +1832,13 @@ function emitInstruction(
         requireSlot(slotOf, instruction.obj),
         requireSlot(slotOf, instruction.key),
         requireSlot(slotOf, instruction.value),
+      );
+      return;
+    case "set-property-local-const":
+      builder.setPropertyLocalConst(
+        requireSlot(slotOf, instruction.obj),
+        requireSlot(slotOf, instruction.value),
+        builder.addConstant(instruction.key),
       );
       return;
     case "prop-accum-local":

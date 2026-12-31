@@ -582,6 +582,7 @@ export const OPCODE_LAYOUT: readonly number[] = [
   /* 468 GUARD_SELF_CALLEE */ LAYOUT_NONE,
   /* 469 DUP_GET_PROPERTY_CONST */ LAYOUT_CONST,
   /* 470 CALL_METHOD_CONST */ LAYOUT_CONST,
+  /* 471 SET_PROPERTY_CONST_LOCAL */ LAYOUT_SLOT2_CONST,
 ];
 
 /** 逻辑编号空间大小（最大编号 + 1，含空闲编号）。 */

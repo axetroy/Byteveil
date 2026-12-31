@@ -1893,6 +1893,40 @@ function writeLocalProperty(
       );
     }
   }
+  if (frame.strict && (typeof obj === "object" || typeof obj === "function")) {
+    (obj as Record<PropertyKey, Value>)[key] = value;
+    return;
+  }
+  if (!Reflect.set(Object(obj), key, value, obj) && frame.strict) {
+    throw new TypeError(
+      "Cannot create property '" +
+        String(key) +
+        "' on " +
+        typeof obj +
+        " '" +
+        String(obj) +
+        "'",
+    );
+  }
+}
+
+/**
+ * 已确认键不是私有 mangled 键（常量池私有键标志表为 0）时的写入快路径。
+ * 与 writeLocalProperty 相同，只是省掉键的字符串前缀检查。
+ */
+function writePlainPropertyValue(
+  frame: VMFrame,
+  obj: Value,
+  key: PropertyKey,
+  value: Value,
+): void {
+  if (obj === null || obj === undefined) {
+    throw new TypeError("cannot set property of " + obj);
+  }
+  if (frame.strict && (typeof obj === "object" || typeof obj === "function")) {
+    (obj as Record<PropertyKey, Value>)[key] = value;
+    return;
+  }
   if (!Reflect.set(Object(obj), key, value, obj) && frame.strict) {
     throw new TypeError(
       "Cannot create property '" +
@@ -1935,6 +1969,37 @@ OP_HANDLERS[425] = (ctx) => {
     value = valueCell.value;
   }
   writeLocalProperty(frame, obj, key, value);
+};
+
+// SET_PROPERTY_CONST_LOCAL：常量键属性写入 `obj[constants[k]] = value`。
+// 操作数 `[obj][value][constIndex]`，无栈效应；读槽顺序与展开一致。
+OP_HANDLERS[471] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const objSlot = reader.readOperand();
+  const valueSlot = reader.readOperand();
+  const keyIndex = reader.readOperand();
+  const env = frame.environment;
+  let obj: Value;
+  let value: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    // 平坦帧：槽位直接存裸值，无 Cell / TDZ 检查。
+    const slots = env as unknown as Value[];
+    obj = slots[objSlot]!;
+    value = slots[valueSlot]!;
+  } else {
+    const objCell = env[objSlot]!;
+    if (!objCell.initialized) throwTdzError();
+    obj = objCell.value as Value;
+    const valueCell = env[valueSlot]!;
+    if (!valueCell.initialized) throwTdzError();
+    value = valueCell.value;
+  }
+  const key = module.constants[keyIndex] as PropertyKey;
+  if (getPrivateKeyFlags(module)[keyIndex] === 1) {
+    writeLocalProperty(frame, obj, key, value);
+  } else {
+    writePlainPropertyValue(frame, obj, key, value);
+  }
 };
 
 /**
@@ -4140,7 +4205,14 @@ function step(vm: ExecState): boolean {
             }
           }
           // PutValue：原始值基对象先 ToObject 作目标，但 receiver 仍是原始值本身。
-          if (!Reflect.set(Object(o25), k25, v25, o25) && frame.strict) {
+          // 严格帧 + 非空对象直接赋值：与 Reflect.set 的 [[Set]] 语义一致，
+          // 失败抛 TypeError，避免 Reflect.set 的固定开销。
+          if (
+            frame.strict &&
+            (typeof o25 === "object" || typeof o25 === "function")
+          ) {
+            (o25 as Record<PropertyKey, Value>)[k25 as PropertyKey] = v25!;
+          } else if (!Reflect.set(Object(o25), k25, v25, o25) && frame.strict) {
             throw new TypeError(
               "Cannot create property '" +
                 String(k25) +
@@ -7765,8 +7837,48 @@ function step(vm: ExecState): boolean {
         }
         case 89: {
           const pairs89 = r.readOperand();
-          const items89 = stTakeTop(frame, pairs89 * 2);
-          stPush(frame, makeObjectFromPairs(items89));
+          const sp89 = frame.sp;
+          const base89 = sp89 - pairs89 * 2;
+          if (base89 < 0) throwStackUnderflowError();
+          frame.sp = base89;
+          const stack89 = frame.stack;
+          switch (pairs89) {
+            case 0:
+              stPush(frame, {});
+              break;
+            case 1:
+              stPush(frame, {
+                [stack89[base89] as PropertyKey]: stack89[base89 + 1]!,
+              });
+              break;
+            case 2:
+              stPush(frame, {
+                [stack89[base89] as PropertyKey]: stack89[base89 + 1]!,
+                [stack89[base89 + 2] as PropertyKey]: stack89[base89 + 3]!,
+              });
+              break;
+            case 3:
+              stPush(frame, {
+                [stack89[base89] as PropertyKey]: stack89[base89 + 1]!,
+                [stack89[base89 + 2] as PropertyKey]: stack89[base89 + 3]!,
+                [stack89[base89 + 4] as PropertyKey]: stack89[base89 + 5]!,
+              });
+              break;
+            case 4:
+              stPush(frame, {
+                [stack89[base89] as PropertyKey]: stack89[base89 + 1]!,
+                [stack89[base89 + 2] as PropertyKey]: stack89[base89 + 3]!,
+                [stack89[base89 + 4] as PropertyKey]: stack89[base89 + 5]!,
+                [stack89[base89 + 6] as PropertyKey]: stack89[base89 + 7]!,
+              });
+              break;
+            default: {
+              frame.sp = sp89;
+              const items89 = stTakeTop(frame, pairs89 * 2);
+              stPush(frame, makeObjectFromPairs(items89));
+              break;
+            }
+          }
           break;
         }
         case 90: {

@@ -1395,6 +1395,15 @@ export const OP = {
    * 读取方法（保留 getter / 抛错顺序）后以 receiver 为 this 调用，省去两次分发。
    */
   CALL_METHOD_CONST: 470,
+  /**
+   * 常量键属性写入：`[op][objSlot][valueSlot][keyConst]`，栈 [] → []。
+   *
+   * 由 `store-const-local key; copy-local value; set-property-local obj keySlot valueSlot`
+   * 融合而来（`this.x = x` / `o.a = v` 的固定形状）：键取自常量池，省去键槽
+   * 构造与两次搬运分发。处理器用预计算的私有键标志表判定私有键，普通键在
+   * 严格帧下走直接赋值快路径；读槽 TDZ / 空值检查顺序与展开一致。
+   */
+  SET_PROPERTY_CONST_LOCAL: 471,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];

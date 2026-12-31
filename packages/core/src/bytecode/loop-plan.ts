@@ -49,6 +49,8 @@ export const MINI_OP_ACCUM_CONST = 8;
 export const MINI_OP_ACCUM_MUL_CONST = 9;
 export const MINI_OP_RESOLVE_SPREAD = 10;
 export const MINI_OP_INC = 11;
+/** 整数跳表累加分派：`[12, slot, opCode, min, defaultOrNull, [values...]]`。 */
+export const MINI_OP_SWITCH_ACCUM = 12;
 
 /** mini 二元 / 累加运算符编号（与原生 JS 运算符一一对应）。 */
 export const MINI_BIN_ADD = 0;
@@ -204,6 +206,13 @@ export interface LoopPlanPayload {
   w?: unknown;
 }
 
+/** 解码后的整数跳表累加表（默认动作始终执行写回）。 */
+export interface DecodedSwitchAccum {
+  readonly min: number;
+  readonly values: readonly unknown[];
+  readonly defaultValue: unknown;
+}
+
 /** 解码后的 mini 程序：并行数组便于运行时按 pc 直接取值。 */
 export interface DecodedLoopProgram {
   readonly ops: Uint8Array;
@@ -211,6 +220,7 @@ export interface DecodedLoopProgram {
   readonly b: Int32Array;
   readonly c: Int32Array;
   readonly consts: readonly unknown[];
+  readonly tables?: readonly DecodedSwitchAccum[];
   readonly maxStack: number;
 }
 
@@ -286,6 +296,7 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
   const b: number[] = [];
   const c: number[] = [];
   const consts: unknown[] = [];
+  const tables: DecodedSwitchAccum[] = [];
   const addConst = (value: unknown): number => {
     const index = consts.length;
     consts.push(decodeLoopPlanConstant(value));
@@ -354,6 +365,26 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
         a[at] = item[1] as number;
         b[at] = item[2] as number;
         break;
+      case MINI_OP_SWITCH_ACCUM: {
+        const rawValues = item[5];
+        if (
+          !Array.isArray(rawValues) ||
+          typeof item[3] !== "number" ||
+          !Number.isSafeInteger(item[3])
+        ) {
+          throw new Error("loop plan: invalid switch accum table");
+        }
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = tables.length;
+        tables.push({
+          min: item[3],
+          values: rawValues.map((value) => decodeLoopPlanConstant(value)),
+          defaultValue: decodeLoopPlanConstant(item[4]),
+        });
+        depth -= 1;
+        break;
+      }
       default:
         throw new Error("loop plan: unknown mini op");
     }
@@ -367,6 +398,7 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
     b: Int32Array.from(b),
     c: Int32Array.from(c),
     consts,
+    tables: tables.length > 0 ? tables : undefined,
     maxStack: maxStack + 1,
   };
 }

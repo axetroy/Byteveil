@@ -16,7 +16,9 @@ import {
   permuteConstantPool,
 } from "@byteveil/core/advanced";
 
-import { expectVMMatchesNative } from "./helpers.js";
+import { predecodeModule } from "../src/runtime/predecode.js";
+
+import { expectVMMatchesNative, native } from "./helpers.js";
 
 function planKinds(source: string, name = "f"): number[] {
   const { module } = compile(source, {
@@ -266,5 +268,444 @@ describe("字符串常量累加特化", () => {
         expectVMMatchesNative(source, "f", [arg]);
       }
     }
+  });
+});
+
+function hasSwitchAccumPlan(source: string, name = "f"): boolean {
+  const { ir } = compile(source, {
+    functionName: name,
+    sourceType: "script",
+  });
+  return ir.blocks.some((block) =>
+    block.instructions.some(
+      (instruction) =>
+        instruction.op === "loop-plan" &&
+        instruction.kind === "program" &&
+        instruction.program.some((op) => op.op === "switch-accum"),
+    ),
+  );
+}
+
+describe("switch 整数表累加分派程序计划", () => {
+  it("整数表跳转累加循环融合为程序计划且与原生一致", () => {
+    const cases: Array<[string, string, unknown[]]> = [
+      [
+        "cases0to4",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 5) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              case 3: acc += 5; break;
+              case 4: acc += 7; break;
+              default: acc += 11;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 2, 3, 11, 23],
+      ],
+      [
+        "outOfRangeDefault",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 7) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              case 3: acc += 5; break;
+              case 4: acc += 8; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [0, 5, 14, 30],
+      ],
+      [
+        "negativeDiscriminantDefault",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i - 3) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              case 3: acc += 5; break;
+              case 4: acc += 8; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 5, 12],
+      ],
+      [
+        "fractionalDiscriminant",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i / 2) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              case 3: acc += 5; break;
+              case 4: acc += 8; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [1, 7, 15],
+      ],
+      [
+        "nanDiscriminant",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 0) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              case 3: acc += 5; break;
+              case 4: acc += 8; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 6],
+      ],
+      [
+        "infinityAndNaNDiscriminant",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i / 0) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 5],
+      ],
+      [
+        "negativeZeroMatchesZero",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (-i) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 4],
+      ],
+      [
+        "hugeDiscriminant",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i * 1000000000000) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              default: acc += 13;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 4],
+      ],
+      [
+        "sharedCaseTarget",
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 5) {
+              case 0:
+              case 1: acc += 1; break;
+              case 2: acc += 2; break;
+              case 3: acc += 3; break;
+              default: acc += 4;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 7, 18],
+      ],
+      [
+        "stringAccumulator",
+        `function f(n) {
+          let acc = "";
+          for (let i = 0; i < n; i++) {
+            switch (i % 3) {
+              case 0: acc += "a"; break;
+              case 1: acc += "b"; break;
+              case 2: acc += "c"; break;
+              default: acc += "d";
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 7],
+      ],
+      [
+        "bigintAccumulator",
+        `function f(n) {
+          let acc = 0n;
+          for (let i = 0; i < n; i++) {
+            switch (i % 4) {
+              case 0: acc += 1n; break;
+              case 1: acc += 2n; break;
+              case 2: acc += 3n; break;
+              default: acc += 4n;
+            }
+          }
+          return String(acc);
+        }`,
+        [0, 1, 9],
+      ],
+      [
+        "multiplyOperator",
+        `function f(n) {
+          let acc = 1;
+          for (let i = 0; i < n; i++) {
+            switch (i % 4) {
+              case 0: acc *= 2; break;
+              case 1: acc *= 3; break;
+              case 2: acc *= 5; break;
+              default: acc *= 7;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 5],
+      ],
+    ];
+    for (const [, source, argList] of cases) {
+      expect(hasSwitchAccumPlan(source)).toBe(true);
+      for (const arg of argList) {
+        expectVMMatchesNative(source, "f", [arg]);
+      }
+    }
+  });
+
+  it("非数字判别值按严格相等落到 default 且不做类型转换", () => {
+    const cases: Array<[string, ...unknown[][]]> = [
+      [
+        `function f(n) {
+          let acc = 0;
+          const obj = {
+            valueOf() { throw new Error("must not coerce"); },
+            toString() { throw new Error("must not coerce"); },
+          };
+          for (let i = 0; i < n; i++) {
+            switch (obj) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              default: acc += 4;
+            }
+          }
+          return acc;
+        }`,
+        [0, 1, 5],
+      ],
+      [
+        `function f(n, s) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (s) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              default: acc += 4;
+            }
+          }
+          return acc;
+        }`,
+        [3, "1"],
+        [3, 1],
+        [3, "0"],
+        [3, true],
+      ],
+    ];
+    for (const [source, ...argsList] of cases) {
+      expect(hasSwitchAccumPlan(source)).toBe(true);
+      for (const args of argsList) {
+        expectVMMatchesNative(source, "f", args);
+      }
+    }
+  });
+
+  it("Cell 帧闭包捕获、const 写保护与 TDZ 语义一致", () => {
+    const closureSource = `function f(n) {
+      let acc = 0;
+      const read = () => acc;
+      for (let i = 0; i < n; i++) {
+        switch (i % 4) {
+          case 0: acc += 1; break;
+          case 1: acc += 2; break;
+          case 2: acc += 3; break;
+          default: acc += 4;
+        }
+      }
+      return read();
+    }`;
+    expect(hasSwitchAccumPlan(closureSource)).toBe(true);
+    expectVMMatchesNative(closureSource, "f", [9]);
+
+    const constSource = `function f(n) {
+      const acc = 0;
+      try {
+        for (let i = 0; i < n; i++) {
+          switch (i % 4) {
+            case 0: acc += 1; break;
+            case 1: acc += 2; break;
+            case 2: acc += 3; break;
+            default: acc += 4;
+          }
+        }
+      } catch (e) {
+        return e.constructor.name;
+      }
+      return "ok";
+    }`;
+    expect(hasSwitchAccumPlan(constSource)).toBe(true);
+    expectVMMatchesNative(constSource, "f", [0]);
+    expectVMMatchesNative(constSource, "f", [1]);
+    expectVMMatchesNative(constSource, "f", [5]);
+
+    const tdzSource = `function f(n) {
+      const keep = () => acc;
+      try {
+        for (let i = 0; i < n; i++) {
+          switch (i % 4) {
+            case 0: acc += 1; break;
+            case 1: acc += 2; break;
+            case 2: acc += 3; break;
+            default: acc += 4;
+          }
+        }
+      } catch (e) {
+        return e.constructor.name + ":" + typeof keep;
+      }
+      let acc = 0;
+      return "ok";
+    }`;
+    expect(hasSwitchAccumPlan(tdzSource)).toBe(true);
+    expectVMMatchesNative(tdzSource, "f", [0]);
+    expectVMMatchesNative(tdzSource, "f", [3]);
+  });
+
+  it("落空 / 穿透 / 混用运算符 / 稀疏 case 不融合但语义一致", () => {
+    const cases: Array<[string, unknown[]]> = [
+      [
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 5) {
+              case 0: acc += 1; break;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+            }
+          }
+          return acc;
+        }`,
+        [12],
+      ],
+      [
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 5) {
+              case 0: acc += 1;
+              case 1: acc += 2; break;
+              case 2: acc += 3; break;
+              default: acc += 4;
+            }
+          }
+          return acc;
+        }`,
+        [12],
+      ],
+      [
+        `function f(n) {
+          let acc = 1;
+          for (let i = 0; i < n; i++) {
+            switch (i % 4) {
+              case 0: acc = 2; break;
+              case 1: acc += 3; break;
+              case 2: acc *= 5; break;
+              default: acc *= 7;
+            }
+          }
+          return acc;
+        }`,
+        [12],
+      ],
+      [
+        `function f(n) {
+          let acc = 0;
+          for (let i = 0; i < n; i++) {
+            switch (i % 5) {
+              case 0: acc += 1; break;
+              case 2: acc += 2; break;
+              case 4: acc += 3; break;
+              default: acc += 4;
+            }
+          }
+          return acc;
+        }`,
+        [12],
+      ],
+    ];
+    for (const [source, args] of cases) {
+      expect(hasSwitchAccumPlan(source)).toBe(false);
+      expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("常量池扰动、序列化往返与预解码后语义不变", () => {
+    const source = `function f(n) {
+      let acc = 0;
+      for (let i = 0; i < n; i++) {
+        switch (i % 5) {
+          case 0: acc += 1; break;
+          case 1: acc += 2; break;
+          case 2: acc += 3; break;
+          case 3: acc += 5; break;
+          case 4: acc += 7; break;
+          default: acc += 11;
+        }
+      }
+      return acc;
+    }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(hasSwitchAccumPlan(source)).toBe(true);
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
+    const permuted = permuteConstantPool(module, 31);
+    const decoded = decode(serialize(permuted));
+    validateModule(decoded);
+    const predecoded = predecodeModule(decoded);
+    validateModule(predecoded);
+    expect(executeFunction(predecoded, 0, { args: [23] })).toBe(
+      native(source, "f", [23]),
+    );
+    expectVMMatchesNative(source, "f", [23]);
   });
 });

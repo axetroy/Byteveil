@@ -633,6 +633,11 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             if (isTemp(binding)) reads.add(binding);
           }
           break;
+        case "set-property-local-const":
+          for (const binding of [instruction.obj, instruction.value]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
         case "prop-accum-local":
           for (const binding of [
             instruction.obj,

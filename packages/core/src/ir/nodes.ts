@@ -657,6 +657,21 @@ export type IRInstruction =
       readonly value: BindingId;
     }
   /**
+   * 常量键槽位属性写入：`obj[key] = value`（key 为编译期常量），无栈效应。
+   *
+   * 由 `store-const-local key; copy-local value; set-property-local obj keySlot valueSlot`
+   * 融合而来（`this.x = x` / `o.a = v` 的固定形状）：键常量直接随指令编码，
+   * 省掉键槽写入、值槽拷贝与一次额外分发。运行时顺序与展开一致：读 obj / value
+   * 槽（TDZ）→ 空值检查 / 常量键私有标志校验 → `Reflect.set` 语义写入，严格模
+   * 式写入失败抛错。
+   */
+  | {
+      readonly op: "set-property-local-const";
+      readonly obj: BindingId;
+      readonly value: BindingId;
+      readonly key: Constant;
+    }
+  /**
    * 属性复合赋值（局部右操作数）：`result = obj[key] op source; obj[key] = result`，无栈效应。
    *
    * 由 `get-property-local-dynamic obj key; load-local source; binary op;

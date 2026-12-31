@@ -103,6 +103,7 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-up-local":
     case "accum-up-up":
     case "set-property-local":
+    case "set-property-local-const":
     case "prop-accum-local":
     case "prop-accum-const-local":
       return 0; // 自增/自减/累加/属性读写整条指令不经过操作数栈
@@ -444,6 +445,10 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.key, `块 ${block.id}`);
         assertBinding(instruction.value, `块 ${block.id}`);
       }
+      if (instruction.op === "set-property-local-const") {
+        assertBinding(instruction.obj, `块 ${block.id}`);
+        assertBinding(instruction.value, `块 ${block.id}`);
+      }
       if (instruction.op === "prop-accum-local") {
         assertBinding(instruction.obj, `块 ${block.id}`);
         assertBinding(instruction.key, `块 ${block.id}`);
@@ -768,6 +773,11 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
+          case "set-property-local-const":
+            for (const binding of [ins.obj, ins.value]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
           case "prop-accum-local":
             // obj / key / source 只读；result 写入后再被重读（写回属性）。
             for (const binding of [ins.obj, ins.key, ins.source]) {
@@ -1007,6 +1017,10 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
                     defined.add(op.target);
                     break;
                   case "inc":
+                    requireDefined(op.slot);
+                    defined.add(op.slot);
+                    break;
+                  case "switch-accum":
                     requireDefined(op.slot);
                     defined.add(op.slot);
                     break;

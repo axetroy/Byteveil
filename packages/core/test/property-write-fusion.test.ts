@@ -15,7 +15,11 @@
 import { describe, expect, it } from "vitest";
 
 import { OP, compile, decode, serialize, validateModule } from "@byteveil/core";
-import { collectUsedOpcodes, executeFunction } from "@byteveil/core/advanced";
+import {
+  collectUsedOpcodes,
+  executeFunction,
+  permuteConstantPool,
+} from "@byteveil/core/advanced";
 import { predecodeModule } from "../src/runtime/predecode.js";
 
 import { expectVMMatchesNative } from "./helpers.js";
@@ -28,16 +32,29 @@ function irOps(source: string, name = "f"): string[] {
 }
 
 describe("属性写入 / 复合赋值融合", () => {
-  it("o.a = v 与 a[i] = v 融合成 set-property-local", () => {
-    const cases: [string, unknown[]][] = [
+  it("o.a = v 与 a[i] = v 融合成 set-property-local / set-property-local-const", () => {
+    const constKeyCases: [string, unknown[]][] = [
       [`function f(v) { const o = {}; o.a = v; return o.a; }`, [1]],
       [`function f(v) { const o = {}; o["a"] = v; return o.a; }`, [2]],
+    ];
+    for (const [source, args] of constKeyCases) {
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(irOps(source)).toContain("set-property-local-const");
+      expect(collectUsedOpcodes(module).has(OP.SET_PROPERTY_CONST_LOCAL)).toBe(
+        true,
+      );
+      expectVMMatchesNative(source, "f", args);
+    }
+    const dynamicKeyCases: [string, unknown[]][] = [
       [
         `function f(i, v) { const a = [0, 0]; a[i] = v; return a.join(","); }`,
         [1, 3],
       ],
     ];
-    for (const [source, args] of cases) {
+    for (const [source, args] of dynamicKeyCases) {
       const { module } = compile(source, {
         functionName: "f",
         sourceType: "script",
@@ -283,6 +300,196 @@ describe("属性写入 / 复合赋值融合", () => {
         collectUsedOpcodes(module).has(OP.PROP_ACCUM_ADD_CONST_LOCAL),
     ).toBe(true);
     expectVMMatchesNative(source, "f", [{ a: 0, b: 1, c: 0 }, 5]);
+  });
+
+  it("set-property-local-const 的访问器 / Proxy / 严格模式 / 原始值 / 空值语义与原生一致", () => {
+    const cases: [string, unknown[]][] = [
+      // 原型链上的 setter 收到原始对象作为 receiver。
+      [
+        `function f(v) {
+          const proto = {
+            get x() { return this._x; },
+            set x(v) { this._x = v * 2; },
+          };
+          const o = Object.create(proto);
+          o.x = v;
+          return [o._x, Object.hasOwn(o, "x")];
+        }`,
+        [3],
+      ],
+      // Proxy set trap 收到代理作为 receiver，且写入顺序不变。
+      [
+        `function f(v) {
+          const log = [];
+          const p = new Proxy({}, {
+            set(t, k, val, r) {
+              log.push(k + ":" + val + ":" + (r === p));
+              t[k] = val;
+              return true;
+            },
+          });
+          p.a = v;
+          return log.join(",") + ":" + p.a;
+        }`,
+        [7],
+      ],
+      // 只有 getter：严格模式抛 TypeError，非严格模式静默忽略。
+      [
+        `function f(v) {
+          "use strict";
+          const o = { get a() { return 1; } };
+          try { o.a = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [2],
+      ],
+      [
+        `function f(v) {
+          const o = { get a() { return 1; } };
+          o.a = v;
+          return o.a;
+        }`,
+        [2],
+      ],
+      // 冻结 / 只读数据属性。
+      [
+        `function f(v) {
+          const o = Object.freeze({ a: 1 });
+          o.a = v;
+          return o.a;
+        }`,
+        [2],
+      ],
+      [
+        `function f(v) {
+          "use strict";
+          const o = Object.defineProperty({}, "a", {
+            value: 1,
+            writable: false,
+          });
+          try { o.a = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [2],
+      ],
+      // 原始值 receiver：非严格静默忽略，严格模式抛 TypeError。
+      [
+        `function f(v) {
+          let s = "x";
+          s.a = v;
+          return String(s);
+        }`,
+        [2],
+      ],
+      [
+        `function f(v) {
+          "use strict";
+          try { let s = "x"; s.a = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [2],
+      ],
+      // null / undefined 基对象抛 TypeError。
+      [
+        `function f(v) {
+          const o = null;
+          try { o.a = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [2],
+      ],
+      [
+        `function f(v) {
+          const o = undefined;
+          try { o.a = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [2],
+      ],
+      // 数字键与 `__proto__` 常量键。
+      [
+        `function f(v) {
+          const o = {};
+          o[0] = v;
+          return [o[0], Object.keys(o).join(",")];
+        }`,
+        [4],
+      ],
+      [
+        `function f(v) {
+          const o = {};
+          const proto = { z: v };
+          o["__proto__"] = proto;
+          return [Object.getPrototypeOf(o) === proto, o.z];
+        }`,
+        [5],
+      ],
+      // 赋值表达式保留结果（值槽还有其他读取时保留 copy 分支）。
+      [
+        `function f(v) {
+          const o = {};
+          const r = (o.a = v);
+          return [r, o.a];
+        }`,
+        [9],
+      ],
+      // Cell 帧：对象槽 TDZ 与值槽 TDZ 都抛 ReferenceError。
+      [
+        `function f(v) {
+          const keep = () => obj;
+          try { obj.a = v; } catch (e) {
+            return e.constructor.name + ":" + typeof keep;
+          }
+          let obj = {};
+          return "ok";
+        }`,
+        [1],
+      ],
+      [
+        `function f() {
+          const keep = () => v;
+          const o = {};
+          try { o.a = v; } catch (e) {
+            return e.constructor.name + ":" + typeof keep;
+          }
+          let v = 1;
+          return "ok";
+        }`,
+        [],
+      ],
+    ];
+    for (const [source, args] of cases) {
+      expect(irOps(source)).toContain("set-property-local-const");
+      expectVMMatchesNative(source, "f", args);
+    }
+    // 值还要参与后续运算时不强行融合，保持求值顺序一致。
+    expectVMMatchesNative(
+      `function f(v) { const o = {}; return (o.a = v + 1) * 2; }`,
+      "f",
+      [9],
+    );
+  });
+
+  it("set-property-local-const 常量池扰动、序列化往返与预解码后语义不变", () => {
+    const source = `function f(o, v) {
+      o.a = v;
+      o["b"] = v + 1;
+      const p = {};
+      p.total = v;
+      return [o.a, o.b, p.total];
+    }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(irOps(source)).toContain("set-property-local-const");
+    expect(collectUsedOpcodes(module).has(OP.SET_PROPERTY_CONST_LOCAL)).toBe(
+      true,
+    );
+    const permuted = permuteConstantPool(module, 17);
+    const decoded = decode(serialize(permuted));
+    validateModule(decoded);
+    const predecoded = predecodeModule(decoded);
+    validateModule(predecoded);
+    expect(executeFunction(predecoded, 0, { args: [{}, 3] })).toEqual([
+      3, 4, 3,
+    ]);
+    expectVMMatchesNative(source, "f", [{}, 3]);
   });
 
   it("宽操作数、序列化往返与预解码后语义不变", () => {

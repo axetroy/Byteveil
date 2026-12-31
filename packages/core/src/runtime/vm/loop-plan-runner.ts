@@ -61,6 +61,7 @@ import {
   MINI_OP_PUSH,
   MINI_OP_RESOLVE_SPREAD,
   MINI_OP_STORE,
+  MINI_OP_SWITCH_ACCUM,
   MINI_OP_UNARY,
   MINI_UNARY_NEG,
   MINI_UNARY_NOT,
@@ -253,6 +254,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     const B = program.b;
     const C = program.c;
     const consts = program.consts;
+    const tables = program.tables;
     const opCount = ops.length;
     const step = plan.step;
     const compare = plan.compare;
@@ -482,6 +484,26 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               }
               break;
             }
+            case MINI_OP_SWITCH_ACCUM: {
+              const table = tables![C[pc]!]!;
+              const discriminant = st[--sp]!;
+              let delta: Value;
+              let matched = false;
+              if (
+                typeof discriminant === "number" &&
+                discriminant >= table.min
+              ) {
+                const idx = discriminant - table.min;
+                if (idx < table.values.length && idx === (idx | 0)) {
+                  delta = table.values[idx] as Value;
+                  matched = true;
+                }
+              }
+              if (!matched) delta = table.defaultValue as Value;
+              const a = A[pc]!;
+              slots[a] = applyMiniBinary(B[pc]!, slots[a]!, delta);
+              break;
+            }
           }
         }
         if (step !== 0) {
@@ -660,6 +682,28 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                 const spread = [...values];
                 for (let k = 0; k < count; k++) st[start + k] = spread[k]!;
               }
+              break;
+            }
+            case MINI_OP_SWITCH_ACCUM: {
+              const table = tables![C[pc]!]!;
+              const discriminant = st[--sp]!;
+              let delta: Value;
+              let matched = false;
+              if (
+                typeof discriminant === "number" &&
+                discriminant >= table.min
+              ) {
+                const idx = discriminant - table.min;
+                if (idx < table.values.length && idx === (idx | 0)) {
+                  delta = table.values[idx] as Value;
+                  matched = true;
+                }
+              }
+              if (!matched) delta = table.defaultValue as Value;
+              const c = cells[A[pc]!]!;
+              if (!c.initialized) throwTdzError();
+              const next = applyMiniBinary(B[pc]!, c.value, delta);
+              writeAccumCell(frame, c, next);
               break;
             }
           }
