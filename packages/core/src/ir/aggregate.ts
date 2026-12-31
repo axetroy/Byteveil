@@ -30,6 +30,7 @@ import {
   type IRInstruction,
 } from "./nodes.js";
 import { slotAccess } from "./slots.js";
+import { blockSuccessors } from "./successors.js";
 import { stackEffect } from "./verifier.js";
 
 type RefKind = "use" | "write" | "mark" | "other";
@@ -123,8 +124,31 @@ function collectBindingRefs(
   return refs;
 }
 
+/** 从入口出发能否不经过 blocked 块到达 target 块（用于支配判断）。 */
+function canReachWithout(
+  ir: FunctionIR,
+  blocked: BlockId,
+  target: BlockId,
+): boolean {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const block of ir.blocks) byId.set(block.id, block);
+  const seen = new Set<BlockId>();
+  const work: BlockId[] = [ir.entry];
+  while (work.length > 0) {
+    const id = work.pop()!;
+    if (id === blocked || seen.has(id)) continue;
+    if (id === target) return true;
+    seen.add(id);
+    const block = byId.get(id);
+    if (!block) continue;
+    for (const next of blockSuccessors(block)) work.push(next);
+  }
+  return false;
+}
+
 /** 校验候选绑定的全部引用：唯一写入是初始化，所有读取都是静态属性 / 下标访问。 */
 function validateCandidate(
+  ir: FunctionIR,
   candidate: Candidate,
   refs: BindingRef[] | undefined,
   captured: ReadonlySet<BindingId>,
@@ -151,9 +175,12 @@ function validateCandidate(
       continue;
     }
     if (ref.kind !== "use") return false;
-    // 读取必须与初始化在同一基本块、位于初始化之后，并构成
+    // 读取必须由初始化支配：同一块内位于初始化之后，跨块时不能存在绕过
+    // 初始化块到达读取块的路径；并构成
     // `load-local B; push-const key; get-property` 的静态读取形状。
-    if (ref.block !== candidate.block || ref.index <= candidate.initIndex) {
+    if (ref.block === candidate.block) {
+      if (ref.index <= candidate.initIndex) return false;
+    } else if (canReachWithout(ir, candidate.block.id, ref.block.id)) {
       return false;
     }
     const instructions = ref.block.instructions;
@@ -345,6 +372,7 @@ export function scalarizeLocalAggregates(
   const locals = new Set(ir.locals);
   for (const candidate of candidates) {
     candidate.valid = validateCandidate(
+      ir,
       candidate,
       refs.get(candidate.binding),
       captured,
@@ -368,8 +396,18 @@ export function scalarizeLocalAggregates(
     return id;
   };
 
-  const blockResults = new Map<BlockId, IRInstruction[]>();
-  const markSkips = new Map<BlockId, Set<number>>();
+  const blockReplacements = new Map<BlockId, Map<number, IRInstruction[]>>();
+  const blockSkips = new Map<BlockId, Set<number>>();
+  const replacementsFor = (id: BlockId): Map<number, IRInstruction[]> => {
+    let map = blockReplacements.get(id);
+    if (!map) blockReplacements.set(id, (map = new Map()));
+    return map;
+  };
+  const skipsFor = (id: BlockId): Set<number> => {
+    let set = blockSkips.get(id);
+    if (!set) blockSkips.set(id, (set = new Set()));
+    return set;
+  };
   let appliedAny = false;
 
   for (const block of ir.blocks) {
@@ -383,19 +421,11 @@ export function scalarizeLocalAggregates(
     const pending = simulateBlock(block, validMap);
     if (pending === undefined || pending.length === 0) continue;
 
-    const skips = new Set<number>();
-    const replacements = new Map<number, IRInstruction[]>();
     for (const item of pending) {
       const { candidate, keys } = item;
       appliedAny = true;
       for (const mark of candidate.marks) {
-        if (mark.block === block) {
-          skips.add(mark.index);
-        } else {
-          let set = markSkips.get(mark.block.id);
-          if (!set) markSkips.set(mark.block.id, (set = new Set()));
-          set.add(mark.index);
-        }
+        skipsFor(mark.block.id).add(mark.index);
       }
       const temps: BindingId[] = [];
       const keyToTemp = new Map<string, BindingId>();
@@ -405,10 +435,10 @@ export function scalarizeLocalAggregates(
         // 重复键：后写入的属性值覆盖前者，读取映射到最后一个值。
         keyToTemp.set(keys[i]!, temp);
       }
-      for (const keyIndex of item.keyIndices) skips.add(keyIndex);
-      skips.add(candidate.makeIndex);
+      for (const keyIndex of item.keyIndices) skipsFor(block.id).add(keyIndex);
+      skipsFor(block.id).add(candidate.makeIndex);
       if (candidate.spreadIndex !== undefined) {
-        replacements.set(candidate.spreadIndex, [
+        replacementsFor(block.id).set(candidate.spreadIndex, [
           { op: "resolve-array-spread", count: candidate.count },
         ]);
       }
@@ -416,36 +446,27 @@ export function scalarizeLocalAggregates(
       for (let i = candidate.count - 1; i >= 0; i--) {
         stores.push({ op: "store-local", binding: temps[i]! });
       }
-      replacements.set(candidate.initIndex, stores);
+      replacementsFor(block.id).set(candidate.initIndex, stores);
       for (const read of candidate.reads) {
-        if (read.block !== block) continue;
+        let replacement: IRInstruction;
         if (
           candidate.kind === "array" &&
           candidate.spreadIndex === undefined &&
           read.key === "length"
         ) {
-          replacements.set(read.index, [
-            { op: "push-const", value: candidate.count },
-          ]);
+          replacement = { op: "push-const", value: candidate.count };
         } else {
-          const temp = keyToTemp.get(read.key)!;
-          replacements.set(read.index, [{ op: "load-local", binding: temp }]);
+          replacement = {
+            op: "load-local",
+            binding: keyToTemp.get(read.key)!,
+          };
         }
+        replacementsFor(read.block.id).set(read.index, [replacement]);
+        const skips = skipsFor(read.block.id);
         skips.add(read.index + 1);
         skips.add(read.index + 2);
       }
     }
-    const instructions: IRInstruction[] = [];
-    for (let i = 0; i < block.instructions.length; i++) {
-      if (skips.has(i)) continue;
-      const replacement = replacements.get(i);
-      if (replacement) {
-        for (const ins of replacement) instructions.push(ins);
-        continue;
-      }
-      instructions.push(block.instructions[i]!);
-    }
-    blockResults.set(block.id, instructions);
   }
   if (!appliedAny) return ir;
 
@@ -453,16 +474,25 @@ export function scalarizeLocalAggregates(
     ...ir,
     locals: addedLocals.length > 0 ? [...ir.locals, ...addedLocals] : ir.locals,
     blocks: ir.blocks.map((block) => {
-      const existing = blockResults.get(block.id);
-      if (existing) return { ...block, instructions: existing };
-      const markSet = markSkips.get(block.id);
-      if (!markSet || markSet.size === 0) return block;
-      return {
-        ...block,
-        instructions: block.instructions.filter(
-          (_, index) => !markSet.has(index),
-        ),
-      };
+      const skips = blockSkips.get(block.id);
+      const replacements = blockReplacements.get(block.id);
+      if (
+        (!skips || skips.size === 0) &&
+        (!replacements || replacements.size === 0)
+      ) {
+        return block;
+      }
+      const instructions: IRInstruction[] = [];
+      for (let i = 0; i < block.instructions.length; i++) {
+        if (skips?.has(i)) continue;
+        const replacement = replacements?.get(i);
+        if (replacement) {
+          for (const ins of replacement) instructions.push(ins);
+          continue;
+        }
+        instructions.push(block.instructions[i]!);
+      }
+      return { ...block, instructions };
     }),
   };
 }

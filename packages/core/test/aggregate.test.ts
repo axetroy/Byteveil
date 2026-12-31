@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AcornParserAdapter,
   collectFunctions,
+  compile,
   compileFunctionNodes,
   createRuntime,
   obfuscate,
@@ -135,6 +136,69 @@ describe("多目标聚合编译", () => {
     expect(
       plain.module.functions[plain.targets[0]!.functionId]!.flags & 4096,
     ).toBe(0);
+  });
+});
+
+describe("跨基本块局部聚合标量替换", () => {
+  it("对象字面量属性在支配块内跨块读取时折叠", () => {
+    const source = `
+      function f(cond) {
+        const o = { a: 1, b: 2 };
+        if (cond) return o.a;
+        return o.b;
+      }
+    `;
+    const { ir } = compile(source, { functionName: "f" });
+    const ops = ir.blocks.flatMap((b) => b.instructions.map((i) => i.op));
+    expect(ops).not.toContain("make-object");
+    expect(ops).not.toContain("get-property");
+    const { code } = obfuscate(source, { functionName: "f" });
+    const f = load<(cond: boolean) => number>(code, "f");
+    expect([f(true), f(false)]).toEqual([1, 2]);
+  });
+
+  it("数组字面量下标与 length 在循环体读取时折叠", () => {
+    const source = `
+      function f(n) {
+        const arr = [10, 20, 30];
+        let s = 0;
+        for (let i = 0; i < n; i++) s += arr.length + arr[2];
+        return s;
+      }
+    `;
+    const { ir } = compile(source, { functionName: "f" });
+    const ops = ir.blocks.flatMap((b) => b.instructions.map((i) => i.op));
+    expect(ops).not.toContain("make-array");
+    const { code } = obfuscate(source, { functionName: "f" });
+    const f = load<(n: number) => number>(code, "f");
+    expect(f(4)).toBe(4 * (3 + 30));
+  });
+
+  it("声明前跨块读取仍保留 TDZ 抛错", () => {
+    const source = `
+      function g(cond) {
+        if (cond) return o.a;
+        const o = { a: 1 };
+        return o.a;
+      }
+    `;
+    const { code } = obfuscate(source, { functionName: "g" });
+    const g = load<(cond: boolean) => number>(code, "g");
+    expect(() => g(true)).toThrow(ReferenceError);
+    expect(g(false)).toBe(1);
+  });
+
+  it("属性被写入时不做聚合折叠", () => {
+    const source = `
+      function f(cond) {
+        const o = { a: 1 };
+        if (cond) o.a = 5;
+        return o.a;
+      }
+    `;
+    const { code } = obfuscate(source, { functionName: "f" });
+    const f = load<(cond: boolean) => number>(code, "f");
+    expect([f(true), f(false)]).toEqual([5, 1]);
   });
 });
 
