@@ -505,7 +505,10 @@ class WorkerSlot {
       pending.resolve(message);
     });
     const fail = (reason) => {
-      if (this.worker === worker) this.worker = null;
+      // 旧 worker 终止事件可能在新 worker 已创建后才到达；此时不能误把
+      // 新任务标记为 workerExit，也不能清空新 worker 的 pending。
+      if (this.worker !== worker) return;
+      this.worker = null;
       if (this.pending) {
         const pending = this.pending;
         this.pending = null;
