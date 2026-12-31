@@ -13,7 +13,11 @@ import {
 } from "./container.js";
 import {
   LAYOUT_CONST,
+  LAYOUT_CONST2,
+  LAYOUT_CONST_TARGET,
+  LAYOUT_CONST_TARGET_I8,
   LAYOUT_NAME,
+  LAYOUT_SLOT_CONST2,
   LAYOUT_SLOT_CONST,
   LAYOUT_SLOT_CONST_TARGET,
   LAYOUT_SLOT_CONST_TARGET_I8,
@@ -22,6 +26,7 @@ import {
   LAYOUT_SLOT2_CONST_TARGET,
   LAYOUT_SLOT2_CONST_TARGET_I8,
   LAYOUT_SLOT3,
+  LAYOUT_SLOT3_CONST,
   LAYOUT_SLOT3_CONST_TARGET,
   LAYOUT_SLOT3_CONST_TARGET_I8,
   instructionSize,
@@ -90,7 +95,13 @@ function constantOperandPositions(
   switch (layout) {
     case LAYOUT_CONST:
     case LAYOUT_NAME:
+    case LAYOUT_CONST_TARGET:
+    case LAYOUT_CONST_TARGET_I8:
       return [0];
+    case LAYOUT_CONST2:
+      return [0, 1];
+    case LAYOUT_SLOT_CONST2:
+      return [1, 2];
     case LAYOUT_SLOT_CONST:
     case LAYOUT_SLOT_CONST_TARGET:
     case LAYOUT_SLOT_CONST_TARGET_I8:
@@ -101,6 +112,7 @@ function constantOperandPositions(
       return [2];
     case LAYOUT_SLOT3_CONST_TARGET:
     case LAYOUT_SLOT3_CONST_TARGET_I8:
+    case LAYOUT_SLOT3_CONST:
       return [3];
     case LAYOUT_SLOT2:
       // 全局词法声明的第一个操作数是名字索引，其余混合布局的常量都在第二位。

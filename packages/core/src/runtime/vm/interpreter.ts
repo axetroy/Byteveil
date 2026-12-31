@@ -1533,6 +1533,815 @@ OP_HANDLERS[403] = (ctx) => {
   slots[a] = (slots[a] as any) + (slots[b] as any);
 };
 
+// ── 常量 / 本地算术累加循环步（404–423） ──
+// 这些指令只在编译期由 IR 融合产生，处理器同时覆盖 Cell 环境与平坦帧
+// 裸值数组，检查顺序与两条原指令展开逐项一致。
+
+type ArithAccumLoopOp = "+" | "-" | "*" | "/" | "%";
+
+/** 按运算符执行 `left op right`，保留 JS 原生类型转换与 BigInt 语义。 */
+function applyArithAccumLoop(
+  operator: ArithAccumLoopOp,
+  left: Value,
+  right: Value,
+): Value {
+  switch (operator) {
+    case "+":
+      return (left as any) + (right as any);
+    case "-":
+      return (left as any) - (right as any);
+    case "*":
+      return (left as any) * (right as any);
+    case "/":
+      return (left as any) / (right as any);
+    case "%":
+      return (left as any) % (right as any);
+  }
+}
+
+/** 读取循环步指令末尾的跳转目标（短跳相对、长跳绝对）。 */
+function readLoopStepJump(
+  r: BytecodeReader,
+  module: BytecodeModule,
+  isShort: boolean,
+): number {
+  if (isShort) {
+    const pos = r.pos;
+    r.pos = pos + 1;
+    return r.pos + ((r.bytes[pos]! << 24) >> 24);
+  }
+  return module.targetWidth === 2 ? r.readU16() : r.readU32();
+}
+
+/** 对索引槽执行 `index += 1`（与 INCREMENT_LOCAL 相同的 TDZ / 写保护检查）。 */
+function incrementLoopIndexCell(
+  frame: VMFrame,
+  env: EnvironmentRecord,
+  slot: number,
+): void {
+  const cell = env[slot]!;
+  if (!cell.initialized) throwTdzError();
+  const numeric = toNumeric(cell.value);
+  if (cell.constant === true) throwConstAssignError();
+  if (cell.fnNameBinding === true) {
+    if (frame.strict) throwConstAssignError();
+  } else {
+    cell.value = typeof numeric === "bigint" ? numeric + 1n : numeric + 1;
+  }
+}
+
+/** 累加并写回目标槽（与 *LocalToAccAndStore / *ConstToAccAndStore 相同的检查顺序）。 */
+function writeAccumCell(frame: VMFrame, cell: Cell, next: Value): void {
+  if (cell.constant === true) throwConstAssignError();
+  if (cell.fnNameBinding === true) {
+    if (frame.strict) throwConstAssignError();
+    return;
+  }
+  if (cell.tdz === true && !cell.initialized) throwTdzError();
+  cell.value = next;
+  cell.initialized = true;
+}
+
+/**
+ * 常量累加循环步：`target = target op const; index += 1;
+ * if (index < bound) jump loop`。操作数 `[target][index][bound][constIndex]`。
+ */
+function runAccumConstLoopStep(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: ArithAccumLoopOp,
+  isShort: boolean,
+): void {
+  const target = r.readOperand();
+  const index = r.readOperand();
+  const bound = r.readOperand();
+  const constant = module.constants[r.readOperand()]!;
+  const jumpTo = readLoopStepJump(r, module, isShort);
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    slots[target] = applyArithAccumLoop(operator, slots[target], constant);
+    const numeric = toNumeric(slots[index]);
+    slots[index] =
+      typeof numeric === "bigint" ? numeric + 1n : (numeric as number) + 1;
+    if ((slots[index] as number) < (slots[bound] as number)) {
+      r.pos = jumpTo;
+    }
+    return;
+  }
+  const targetCell = env[target]!;
+  if (!targetCell.initialized) throwTdzError();
+  const next = applyArithAccumLoop(operator, targetCell.value, constant);
+  writeAccumCell(frame, targetCell, next);
+  incrementLoopIndexCell(frame, env, index);
+  // 与展开形态一致：自增后重新读取索引槽的 Cell 再比较。
+  const leftCell = env[index]!;
+  const boundCell = env[bound]!;
+  if (!leftCell.initialized || !boundCell.initialized) throwTdzError();
+  if ((leftCell.value as number) < (boundCell.value as number)) {
+    r.pos = jumpTo;
+  }
+}
+
+/**
+ * 本地算术循环步：`target = target op first; index += 1;
+ * if (index < bound) jump loop`。操作数 `[target][first][index][bound]`。
+ */
+function runAccumLocalArithLoopStep(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: "-" | "*" | "/" | "%",
+  isShort: boolean,
+): void {
+  const target = r.readOperand();
+  const first = r.readOperand();
+  const index = r.readOperand();
+  const bound = r.readOperand();
+  const jumpTo = readLoopStepJump(r, module, isShort);
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    slots[target] = applyArithAccumLoop(operator, slots[target], slots[first]);
+    const numeric = toNumeric(slots[index]);
+    slots[index] =
+      typeof numeric === "bigint" ? numeric + 1n : (numeric as number) + 1;
+    if ((slots[index] as number) < (slots[bound] as number)) {
+      r.pos = jumpTo;
+    }
+    return;
+  }
+  const targetCell = env[target]!;
+  const firstCell = env[first]!;
+  if (!targetCell.initialized || !firstCell.initialized) throwTdzError();
+  const next = applyArithAccumLoop(operator, targetCell.value, firstCell.value);
+  writeAccumCell(frame, targetCell, next);
+  incrementLoopIndexCell(frame, env, index);
+  const leftCell = env[index]!;
+  const boundCell = env[bound]!;
+  if (!leftCell.initialized || !boundCell.initialized) throwTdzError();
+  if ((leftCell.value as number) < (boundCell.value as number)) {
+    r.pos = jumpTo;
+  }
+}
+
+/**
+ * 常量乘法累加循环步：`target += index * const; index += 1;
+ * if (index < bound) jump loop`。操作数 `[target][index][bound][constIndex]`。
+ */
+function runAccumLocalMulConstLoopStep(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  isShort: boolean,
+): void {
+  const target = r.readOperand();
+  const index = r.readOperand();
+  const bound = r.readOperand();
+  const constant = module.constants[r.readOperand()] as number;
+  const jumpTo = readLoopStepJump(r, module, isShort);
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    slots[target] =
+      (slots[target] as number) + (slots[index] as number) * constant;
+    const numeric = toNumeric(slots[index]);
+    slots[index] =
+      typeof numeric === "bigint" ? numeric + 1n : (numeric as number) + 1;
+    if ((slots[index] as number) < (slots[bound] as number)) {
+      r.pos = jumpTo;
+    }
+    return;
+  }
+  const targetCell = env[target]!;
+  const indexCell = env[index]!;
+  if (!targetCell.initialized || !indexCell.initialized) throwTdzError();
+  const next =
+    (targetCell.value as number) + (indexCell.value as number) * constant;
+  writeAccumCell(frame, targetCell, next);
+  incrementLoopIndexCell(frame, env, index);
+  const leftCell = env[index]!;
+  const boundCell = env[bound]!;
+  if (!leftCell.initialized || !boundCell.initialized) throwTdzError();
+  if ((leftCell.value as number) < (boundCell.value as number)) {
+    r.pos = jumpTo;
+  }
+}
+
+// 常量 / 本地算术累加循环步：短跳 / 长跳成对登记。
+OP_HANDLERS[404] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "+", true);
+};
+OP_HANDLERS[405] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "+", false);
+};
+OP_HANDLERS[406] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "-", true);
+};
+OP_HANDLERS[407] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "-", false);
+};
+OP_HANDLERS[408] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "*", true);
+};
+OP_HANDLERS[409] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "*", false);
+};
+OP_HANDLERS[410] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "/", true);
+};
+OP_HANDLERS[411] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "/", false);
+};
+OP_HANDLERS[412] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "%", true);
+};
+OP_HANDLERS[413] = (ctx) => {
+  runAccumConstLoopStep(ctx.frame, ctx.reader, ctx.module, "%", false);
+};
+OP_HANDLERS[414] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "-", true);
+};
+OP_HANDLERS[415] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "-", false);
+};
+OP_HANDLERS[416] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "*", true);
+};
+OP_HANDLERS[417] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "*", false);
+};
+OP_HANDLERS[418] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "/", true);
+};
+OP_HANDLERS[419] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "/", false);
+};
+OP_HANDLERS[420] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "%", true);
+};
+OP_HANDLERS[421] = (ctx) => {
+  runAccumLocalArithLoopStep(ctx.frame, ctx.reader, ctx.module, "%", false);
+};
+
+OP_HANDLERS[422] = (ctx) => {
+  runAccumLocalMulConstLoopStep(ctx.frame, ctx.reader, ctx.module, true);
+};
+
+OP_HANDLERS[423] = (ctx) => {
+  runAccumLocalMulConstLoopStep(ctx.frame, ctx.reader, ctx.module, false);
+};
+
+// ARRAY_INDEX_ACCUM_LOOP_STEP：数组 for-of 快路径迭代步 + 绑定初始化 + 累加融合。
+// 操作数 `[arr][index][binding][target]` + 绝对跳转目标。
+OP_HANDLERS[424] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const arrSlot = reader.readOperand();
+  const indexSlot = reader.readOperand();
+  const bindingSlot = reader.readOperand();
+  const targetSlot = reader.readOperand();
+  const jumpTo = module.targetWidth === 2 ? reader.readU16() : reader.readU32();
+  const env = frame.environment;
+  // 与 ARRAY_INDEX_STEP_BRANCH 一致：该指令不进入平坦帧，直接按 Cell 读取。
+  const arr = env[arrSlot]!.value as Value[];
+  const indexCell = env[indexSlot]!;
+  const i = indexCell.value as number;
+  if (i < arr.length) {
+    indexCell.value = i + 1;
+    const bindingCell = env[bindingSlot]!;
+    bindingCell.value = arr[i];
+    bindingCell.initialized = true;
+    // 展开形态：INIT_BINDING 之后紧接 ADD_LOCAL_TO_ACC_AND_STORE（+）。
+    const targetCell = env[targetSlot]!;
+    if (!targetCell.initialized || !bindingCell.initialized) throwTdzError();
+    const next = (targetCell.value as any) + (bindingCell.value as any);
+    if (targetCell.constant === true) throwConstAssignError();
+    if (targetCell.fnNameBinding === true) {
+      if (frame.strict) throwConstAssignError();
+    } else {
+      if (targetCell.tdz === true && !targetCell.initialized) {
+        throwTdzError();
+      }
+      targetCell.value = next;
+      targetCell.initialized = true;
+    }
+    reader.pos = jumpTo;
+  } else {
+    // 条件不成立时压入占位，沿终结符落空到 fastExit（那里 POP 占位）。
+    stPush(frame, undefined);
+  }
+};
+
+/**
+ * 属性读取公共实现（与 GET_PROPERTY_LOCAL_DYNAMIC 相同的语义）：
+ * 空值检查 → 私有 mangled 成员品牌校验 / 读取 → 普通键控读取（receiver 保留原始值）。
+ */
+function readLocalPropertyValue(
+  frame: VMFrame,
+  obj: Value,
+  key: PropertyKey,
+): Value {
+  if (obj === null || obj === undefined) {
+    throw new TypeError("cannot read property of " + obj);
+  }
+  if (isPrivateKeyString(key)) {
+    const boxed = Object(obj);
+    let owns = Object.prototype.hasOwnProperty.call(boxed, key);
+    let proto = Object.getPrototypeOf(boxed);
+    while (!owns && proto !== null) {
+      owns = Object.prototype.hasOwnProperty.call(proto, key);
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (!owns) {
+      const via = readPrivateElementFromBrand(frame.brand, obj, key);
+      if (!via.found) {
+        throw new TypeError(
+          "Byteveil VM: cannot access private member on non-instance",
+        );
+      }
+      return via.value;
+    }
+    return getPrivateMember(obj, key);
+  }
+  return (obj as any)[key];
+}
+
+/**
+ * 属性写入公共实现（与 SET_PROPERTY 相同的语义）：
+ * 空值检查 → 私有 mangled 成员品牌校验 → `Reflect.set(Object(obj), key, value, obj)`，
+ * 严格模式写入失败抛 TypeError。
+ */
+function writeLocalProperty(
+  frame: VMFrame,
+  obj: Value,
+  key: PropertyKey,
+  value: Value,
+): void {
+  if (obj === null || obj === undefined) {
+    throw new TypeError("cannot set property of " + obj);
+  }
+  if (isPrivateKeyString(key)) {
+    const boxed = Object(obj);
+    let owns = Object.prototype.hasOwnProperty.call(boxed, key);
+    let proto = Object.getPrototypeOf(boxed);
+    while (!owns && proto !== null) {
+      owns = Object.prototype.hasOwnProperty.call(proto, key);
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (!owns) {
+      throw new TypeError(
+        "Byteveil VM: cannot access private member on non-instance",
+      );
+    }
+  }
+  if (!Reflect.set(Object(obj), key, value, obj) && frame.strict) {
+    throw new TypeError(
+      "Cannot create property '" +
+        String(key) +
+        "' on " +
+        typeof obj +
+        " '" +
+        String(obj) +
+        "'",
+    );
+  }
+}
+
+// SET_PROPERTY_LOCAL：`load-local2 obj key; load-local value; set-property` 融合。
+// 操作数 `[obj][key][value]`，无栈效应；检查顺序与展开逐项一致。
+OP_HANDLERS[425] = (ctx) => {
+  const { frame, reader } = ctx;
+  const objSlot = reader.readOperand();
+  const keySlot = reader.readOperand();
+  const valueSlot = reader.readOperand();
+  const env = frame.environment;
+  let obj: Value;
+  let key: PropertyKey;
+  let value: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    // 平坦帧：槽位直接存裸值，无 Cell / TDZ 检查。
+    const slots = env as unknown as Value[];
+    obj = slots[objSlot]!;
+    key = slots[keySlot] as PropertyKey;
+    value = slots[valueSlot]!;
+  } else {
+    const objCell = env[objSlot]!;
+    if (!objCell.initialized) throwTdzError();
+    obj = objCell.value as Value;
+    const keyCell = env[keySlot]!;
+    if (!keyCell.initialized) throwTdzError();
+    key = keyCell.value as PropertyKey;
+    const valueCell = env[valueSlot]!;
+    if (!valueCell.initialized) throwTdzError();
+    value = valueCell.value;
+  }
+  writeLocalProperty(frame, obj, key, value);
+};
+
+/**
+ * 属性复合赋值（局部 / 常量右操作数）公共实现：
+ * `result = obj[key] op rhs; obj[key] = result`，无栈效应。
+ * 顺序照搬展开：读 obj/key 槽（TDZ）→ 属性读取 → 读 rhs → 运算 →
+ * 写 result 槽（含保护检查）→ 重读三槽 → SET_PROPERTY 语义写回。
+ */
+function runPropAccum(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: ArithAccumLoopOp,
+  isConst: boolean,
+): void {
+  const objSlot = r.readOperand();
+  const keySlot = r.readOperand();
+  let sourceSlot = 0;
+  let resultSlot = 0;
+  let constant: Value;
+  if (isConst) {
+    // 常量形态布局：[obj][key][result][constIndex]。
+    resultSlot = r.readOperand();
+    constant = module.constants[r.readOperand()];
+  } else {
+    // 局部形态布局：[obj][key][source][result]。
+    sourceSlot = r.readOperand();
+    resultSlot = r.readOperand();
+  }
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    const oldValue = readLocalPropertyValue(
+      frame,
+      slots[objSlot]!,
+      slots[keySlot] as PropertyKey,
+    );
+    const rhs = isConst ? constant : slots[sourceSlot]!;
+    const next = applyArithAccumLoop(operator, oldValue, rhs);
+    slots[resultSlot] = next;
+    writeLocalProperty(
+      frame,
+      slots[objSlot]!,
+      slots[keySlot] as PropertyKey,
+      slots[resultSlot]!,
+    );
+    return;
+  }
+  const objCell = env[objSlot]!;
+  if (!objCell.initialized) throwTdzError();
+  const keyCell = env[keySlot]!;
+  if (!keyCell.initialized) throwTdzError();
+  const oldValue = readLocalPropertyValue(
+    frame,
+    objCell.value as Value,
+    keyCell.value as PropertyKey,
+  );
+  let rhs: Value;
+  if (isConst) {
+    rhs = constant;
+  } else {
+    const sourceCell = env[sourceSlot]!;
+    if (!sourceCell.initialized) throwTdzError();
+    rhs = sourceCell.value;
+  }
+  const next = applyArithAccumLoop(operator, oldValue, rhs);
+  const resultCell = env[resultSlot]!;
+  writeAccumCell(frame, resultCell, next);
+  // 与展开形态一致：set-property-local 重新读取 obj / key / result 槽。
+  if (!objCell.initialized) throwTdzError();
+  if (!keyCell.initialized) throwTdzError();
+  if (!resultCell.initialized) throwTdzError();
+  writeLocalProperty(
+    frame,
+    objCell.value as Value,
+    keyCell.value as PropertyKey,
+    resultCell.value,
+  );
+}
+
+// 属性复合赋值（局部右操作数）：426–430。
+OP_HANDLERS[426] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "+", false);
+};
+OP_HANDLERS[427] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "-", false);
+};
+OP_HANDLERS[428] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "*", false);
+};
+OP_HANDLERS[429] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "/", false);
+};
+OP_HANDLERS[430] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "%", false);
+};
+// 属性复合赋值（常量右操作数）：431–435。
+OP_HANDLERS[431] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "+", true);
+};
+OP_HANDLERS[432] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "-", true);
+};
+OP_HANDLERS[433] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "*", true);
+};
+OP_HANDLERS[434] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "/", true);
+};
+OP_HANDLERS[435] = (ctx) => {
+  runPropAccum(ctx.frame, ctx.reader, ctx.module, "%", true);
+};
+
+type TopConstCompareOperator =
+  "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
+
+/** 原生比较语义：保持左右操作数顺序，可能触发用户 valueOf。 */
+function applyCompareOperator(
+  left: Value,
+  right: Value,
+  operator: TopConstCompareOperator,
+): boolean {
+  switch (operator) {
+    case "<":
+      return left < right;
+    case "<=":
+      return left <= right;
+    case ">":
+      return left > right;
+    case ">=":
+      return left >= right;
+    case "===":
+      return left === right;
+    case "!==":
+      return left !== right;
+    case "==":
+      return left == right;
+    default:
+      return left != right;
+  }
+}
+
+/**
+ * 局部槽真值分支：`[slot][rel i8 / target]`，无栈效应。
+ * 读槽（TDZ 检查）→ ToBoolean → 按 `jumpIfTrue` 决定跳转条件。
+ */
+function runJumpIfLocal(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  jumpIfTrue: boolean,
+  isShort: boolean,
+): void {
+  const slot = r.readOperand();
+  const jumpTo = readLoopStepJump(r, module, isShort);
+  const env = frame.environment;
+  let value: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    value = (env as unknown as Value[])[slot]!;
+  } else {
+    const cell = env[slot]!;
+    if (!cell.initialized) throwTdzError();
+    value = cell.value;
+  }
+  if (Boolean(value) === jumpIfTrue) r.pos = jumpTo;
+}
+
+OP_HANDLERS[436] = (ctx) => {
+  runJumpIfLocal(ctx.frame, ctx.reader, ctx.module, false, true);
+};
+OP_HANDLERS[437] = (ctx) => {
+  runJumpIfLocal(ctx.frame, ctx.reader, ctx.module, false, false);
+};
+OP_HANDLERS[438] = (ctx) => {
+  runJumpIfLocal(ctx.frame, ctx.reader, ctx.module, true, true);
+};
+OP_HANDLERS[439] = (ctx) => {
+  runJumpIfLocal(ctx.frame, ctx.reader, ctx.module, true, false);
+};
+
+/**
+ * 栈顶值与常量比较 + 为假跳转：`[constIndex][rel i8 / target]`。
+ * 弹出栈顶值与常量按原生语义比较，为假时跳转。
+ */
+function runCmpTopConst(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: TopConstCompareOperator,
+  isShort: boolean,
+): void {
+  const constant = module.constants[r.readOperand()];
+  const jumpTo = readLoopStepJump(r, module, isShort);
+  const sp = frame.sp;
+  if (sp < 1) throwStackUnderflowError();
+  const left = frame.stack[sp - 1]!;
+  frame.sp = sp - 1;
+  if (!applyCompareOperator(left, constant, operator)) {
+    r.pos = jumpTo;
+  }
+}
+
+// 栈顶值与常量比较分支：440–455（短跳 / 长跳成对）。
+OP_HANDLERS[440] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "<", true);
+};
+OP_HANDLERS[441] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "<", false);
+};
+OP_HANDLERS[442] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "<=", true);
+};
+OP_HANDLERS[443] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "<=", false);
+};
+OP_HANDLERS[444] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, ">", true);
+};
+OP_HANDLERS[445] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, ">", false);
+};
+OP_HANDLERS[446] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, ">=", true);
+};
+OP_HANDLERS[447] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, ">=", false);
+};
+OP_HANDLERS[448] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "===", true);
+};
+OP_HANDLERS[449] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "===", false);
+};
+OP_HANDLERS[450] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "!==", true);
+};
+OP_HANDLERS[451] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "!==", false);
+};
+OP_HANDLERS[452] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "==", true);
+};
+OP_HANDLERS[453] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "==", false);
+};
+OP_HANDLERS[454] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "!=", true);
+};
+OP_HANDLERS[455] = (ctx) => {
+  runCmpTopConst(ctx.frame, ctx.reader, ctx.module, "!=", false);
+};
+
+/** 值位置局部槽比较：`[first][second]`，栈 [] → [boolean]。 */
+function runCmpLocalsValue(
+  frame: VMFrame,
+  r: BytecodeReader,
+  operator: TopConstCompareOperator,
+): void {
+  const first = r.readOperand();
+  const second = r.readOperand();
+  const env = frame.environment;
+  let left: Value;
+  let right: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    left = slots[first]!;
+    right = slots[second]!;
+  } else {
+    const firstCell = env[first]!;
+    const secondCell = env[second]!;
+    if (!firstCell.initialized || !secondCell.initialized) throwTdzError();
+    left = firstCell.value;
+    right = secondCell.value;
+  }
+  stPush(frame, applyCompareOperator(left, right, operator));
+}
+
+// 值位置局部槽比较：456–463。
+OP_HANDLERS[456] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, "<");
+};
+OP_HANDLERS[457] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, "<=");
+};
+OP_HANDLERS[458] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, ">");
+};
+OP_HANDLERS[459] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, ">=");
+};
+OP_HANDLERS[460] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, "===");
+};
+OP_HANDLERS[461] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, "!==");
+};
+OP_HANDLERS[462] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, "==");
+};
+OP_HANDLERS[463] = (ctx) => {
+  runCmpLocalsValue(ctx.frame, ctx.reader, "!=");
+};
+
+/**
+ * 两级属性链读取的公共实现：先读 `base[firstKey]`，再读结果上的
+ * `[secondKey]`。顺序与逐条 `GET_PROPERTY_*` 完全一致 —— 含 null/undefined
+ * 检查、私有键品牌校验与 getter 副作用；省去中间值压栈与一次分发。
+ */
+function readPropertyChain(
+  frame: VMFrame,
+  base: Value,
+  firstKey: PropertyKey,
+  firstIsPrivate: boolean,
+  secondKey: PropertyKey,
+  secondIsPrivate: boolean,
+): Value {
+  const mid = readIndexValue(frame, base, firstKey, firstIsPrivate);
+  return readIndexValue(frame, mid, secondKey, secondIsPrivate);
+}
+
+// 属性链两级读取：`slot.k1.k2`（464）。
+OP_HANDLERS[464] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const slot = reader.readOperand();
+  const firstKeyIndex = reader.readOperand();
+  const secondKeyIndex = reader.readOperand();
+  const env = frame.environment;
+  let base: Value;
+  if ((env as object).constructor !== EnvironmentRecord) {
+    // 平坦帧：槽位直接存裸值，无 Cell 可解引用（无 TDZ 检查）。
+    base = (env as unknown as Value[])[slot]!;
+  } else {
+    const cell = env[slot]!;
+    if (!cell.initialized) throwTdzError();
+    base = cell.value;
+  }
+  const flags = getPrivateKeyFlags(module);
+  stPush(
+    frame,
+    readPropertyChain(
+      frame,
+      base,
+      module.constants[firstKeyIndex] as PropertyKey,
+      flags[firstKeyIndex] === 1,
+      module.constants[secondKeyIndex] as PropertyKey,
+      flags[secondKeyIndex] === 1,
+    ),
+  );
+};
+
+// 属性链两级读取：`slot.obj[key].k`（465）。
+OP_HANDLERS[465] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const objSlot = reader.readOperand();
+  const keySlot = reader.readOperand();
+  const keyIndex = reader.readOperand();
+  const env = frame.environment;
+  let base: Value;
+  let firstKey: PropertyKey;
+  if ((env as object).constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    base = slots[objSlot]!;
+    firstKey = slots[keySlot] as PropertyKey;
+  } else {
+    const objCell = env[objSlot]!;
+    if (!objCell.initialized) throwTdzError();
+    base = objCell.value;
+    const keyCell = env[keySlot]!;
+    if (!keyCell.initialized) throwTdzError();
+    firstKey = keyCell.value as PropertyKey;
+  }
+  const flags = getPrivateKeyFlags(module);
+  stPush(
+    frame,
+    readPropertyChain(
+      frame,
+      base,
+      firstKey,
+      isPrivateKeyString(firstKey),
+      module.constants[keyIndex] as PropertyKey,
+      flags[keyIndex] === 1,
+    ),
+  );
+};
+
+// 属性链两级读取：`stackTop.k1.k2`（466）。
+OP_HANDLERS[466] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const firstKeyIndex = reader.readOperand();
+  const secondKeyIndex = reader.readOperand();
+  const base = stPop(frame);
+  const flags = getPrivateKeyFlags(module);
+  stPush(
+    frame,
+    readPropertyChain(
+      frame,
+      base,
+      module.constants[firstKeyIndex] as PropertyKey,
+      flags[firstKeyIndex] === 1,
+      module.constants[secondKeyIndex] as PropertyKey,
+      flags[secondKeyIndex] === 1,
+    ),
+  );
+};
+
 OP_HANDLERS[346] = (ctx) => {
   const slots = ctx.frame.environment as unknown as Value[];
   const slot = ctx.reader.readOperand();

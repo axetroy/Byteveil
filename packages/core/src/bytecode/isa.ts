@@ -26,6 +26,9 @@
 import {
   LAYOUT_ARGC,
   LAYOUT_CONST,
+  LAYOUT_CONST2,
+  LAYOUT_CONST_TARGET,
+  LAYOUT_CONST_TARGET_I8,
   LAYOUT_CTOR,
   LAYOUT_NAME,
   LAYOUT_NONE,
@@ -40,11 +43,15 @@ import {
   LAYOUT_SLOT2_TARGET,
   LAYOUT_SLOT2_TARGET_I8,
   LAYOUT_SLOT3,
+  LAYOUT_SLOT3_CONST,
   LAYOUT_SLOT3_CONST_TARGET,
   LAYOUT_SLOT3_CONST_TARGET_I8,
+  LAYOUT_SLOT4,
   LAYOUT_SLOT4_TARGET,
   LAYOUT_SLOT4_TARGET_I8,
+  LAYOUT_SLOT_CONST2,
   LAYOUT_SLOT_TARGET,
+  LAYOUT_SLOT_TARGET_I8,
   LAYOUT_TARGET,
   LAYOUT_TARGET_I8,
   OPCODE_COUNT,
@@ -1240,6 +1247,167 @@ export const OP = {
   ACCUM_LOCAL_CONST_LOOP_STEP: 402,
   /** ADD_LOCAL_TO_ACC_AND_STORE 的平坦帧无保护变体。 */
   PLAIN_ADD_LOCAL_TO_ACC_AND_STORE: 403,
+  /**
+   * 常量累加循环步（短跳转）：
+   * `[op][target][index][bound][constIndex][rel i8]`。
+   *
+   * 由块末 `accum-const-local`（算术运算符）与回边 `inc-cmp-local`（`<`）
+   * 融合而来：`target = target op constants[k]; index += 1;
+   * if (index < bound) jump loop`。先完成累加及写保护检查，再重新读取 index
+   * 槽自增并比较，检查顺序与两条原指令展开逐项相同。
+   */
+  ACCUM_ADD_CONST_LOOP_STEP_SHORT: 404,
+  /** 常量加法累加循环步（绝对跳转）。 */
+  ACCUM_ADD_CONST_LOOP_STEP: 405,
+  ACCUM_SUB_CONST_LOOP_STEP_SHORT: 406,
+  ACCUM_SUB_CONST_LOOP_STEP: 407,
+  ACCUM_MUL_CONST_LOOP_STEP_SHORT: 408,
+  ACCUM_MUL_CONST_LOOP_STEP: 409,
+  ACCUM_DIV_CONST_LOOP_STEP_SHORT: 410,
+  ACCUM_DIV_CONST_LOOP_STEP: 411,
+  ACCUM_MOD_CONST_LOOP_STEP_SHORT: 412,
+  ACCUM_MOD_CONST_LOOP_STEP: 413,
+  /**
+   * 本地算术循环步（短跳转）：
+   * `[op][target][first][index][bound][rel i8]`。
+   *
+   * 由块末 `accum-local`（`- * / %`）与回边 `inc-cmp-local`（`<`）融合而来：
+   * `target = target op first; index += 1; if (index < bound) jump loop`。
+   */
+  ACCUM_SUB_LOCAL_LOOP_STEP_SHORT: 414,
+  ACCUM_SUB_LOCAL_LOOP_STEP: 415,
+  ACCUM_MULTIPLY_LOCAL_LOOP_STEP_SHORT: 416,
+  ACCUM_MULTIPLY_LOCAL_LOOP_STEP: 417,
+  ACCUM_DIV_LOCAL_LOOP_STEP_SHORT: 418,
+  ACCUM_DIV_LOCAL_LOOP_STEP: 419,
+  ACCUM_MOD_LOCAL_LOOP_STEP_SHORT: 420,
+  ACCUM_MOD_LOCAL_LOOP_STEP: 421,
+  /**
+   * 常量乘法累加循环步（短跳转）：
+   * `[op][target][index][bound][constIndex][rel i8]`。
+   *
+   * `target += index * constants[k]; index += 1; if (index < bound) jump loop`，
+   * 对应 `s += i * 2` 的循环体。
+   */
+  ACCUM_LOCAL_MUL_CONST_LOOP_STEP_SHORT: 422,
+  ACCUM_LOCAL_MUL_CONST_LOOP_STEP: 423,
+  /**
+   * 数组 for-of 快路径迭代步 + 绑定初始化 + 累加融合：
+   * `[op][arr][index][binding][target][target]`。
+   *
+   * 一轮迭代内完成 `i < arr.length` 判定、`index = i + 1`、把 `arr[i]` 初始化到
+   * `binding`、`target += binding` 并跳回循环头；条件不成立时压入 undefined
+   * 占位并落空到循环出口。等价于 ARRAY_INDEX_STEP_BRANCH + INIT_BINDING +
+   * ADD_LOCAL_TO_ACC_AND_STORE + JUMP_SHORT 的展开序列。
+   */
+  ARRAY_INDEX_ACCUM_LOOP_STEP: 424,
+  /**
+   * 槽位属性写入：`[op][obj][key][value]`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL_PAIR obj key; LOAD_LOCAL value; SET_PROPERTY` 融合而来：
+   * 读三槽（TDZ）→ 空值检查 / 私有键校验 → `Reflect.set(Object(obj), key, value, obj)`，
+   * 严格模式写入失败抛 TypeError。语义与 SET_PROPERTY 逐项一致。
+   */
+  SET_PROPERTY_LOCAL: 425,
+  /**
+   * 槽位属性复合赋值（局部右操作数）：`[op][obj][key][source][result]`，无栈效应。
+   *
+   * `result = obj[key] op source; obj[key] = result`。顺序照搬展开：
+   * 读 obj/key 槽（TDZ）→ 属性读取（getter）→ 读 source 槽（TDZ）→ 二元运算
+   * （可能触发 valueOf）→ result 槽写保护检查并写入 → 重读三槽 → SET_PROPERTY 写回。
+   */
+  PROP_ACCUM_ADD_LOCAL: 426,
+  PROP_ACCUM_SUB_LOCAL: 427,
+  PROP_ACCUM_MUL_LOCAL: 428,
+  PROP_ACCUM_DIV_LOCAL: 429,
+  PROP_ACCUM_MOD_LOCAL: 430,
+  /**
+   * 槽位属性复合赋值（常量右操作数）：`[op][obj][key][result][constIndex]`。
+   *
+   * `result = obj[key] op constants[k]; obj[key] = result`，语义同上，
+   * 右操作数直接取自常量池。
+   */
+  PROP_ACCUM_ADD_CONST_LOCAL: 431,
+  PROP_ACCUM_SUB_CONST_LOCAL: 432,
+  PROP_ACCUM_MUL_CONST_LOCAL: 433,
+  PROP_ACCUM_DIV_CONST_LOCAL: 434,
+  PROP_ACCUM_MOD_CONST_LOCAL: 435,
+  /**
+   * 局部槽真值分支：`[op][slot][rel i8 / target]`。
+   *
+   * 由 `LOAD_LOCAL slot; JUMP_IF_FALSE` 融合而来（`if (x)` / `while (x)` 的固定
+   * 形状）：读槽（TDZ 检查）→ ToBoolean → 为假时跳转，栈效应为 0。
+   */
+  JUMP_IF_FALSE_LOCAL_SHORT: 436,
+  JUMP_IF_FALSE_LOCAL: 437,
+  /**
+   * 局部槽真值分支（取反）：`[op][slot][rel i8 / target]`。
+   *
+   * 由 `LOAD_LOCAL slot; NOT; JUMP_IF_FALSE` 融合而来（`if (!x)` 的固定形状）：
+   * 读槽（TDZ 检查）→ ToBoolean → 为真时跳转（等价于 `!x` 为假），栈效应为 0。
+   */
+  JUMP_IF_TRUE_LOCAL_SHORT: 438,
+  JUMP_IF_TRUE_LOCAL: 439,
+  /**
+   * 栈顶值与常量比较 + 「为假则跳转」：`[op][constIndex][rel i8 / target]`。
+   *
+   * 由 `PUSH_CONST k; BINARY 比较; JUMP_IF_FALSE` 融合而来（`i % 2 === 0`、
+   * `o.x > 0` 等表达式的条件分支）。弹出栈顶值与常量按原生运算符语义比较
+   * （可能触发用户 valueOf），结果为假时跳转；栈效应 -1。
+   */
+  CMP_LESS_THAN_TOP_CONST_SHORT: 440,
+  CMP_LESS_THAN_TOP_CONST: 441,
+  CMP_LESS_EQUAL_TOP_CONST_SHORT: 442,
+  CMP_LESS_EQUAL_TOP_CONST: 443,
+  CMP_GREATER_THAN_TOP_CONST_SHORT: 444,
+  CMP_GREATER_THAN_TOP_CONST: 445,
+  CMP_GREATER_EQUAL_TOP_CONST_SHORT: 446,
+  CMP_GREATER_EQUAL_TOP_CONST: 447,
+  CMP_STRICT_EQUAL_TOP_CONST_SHORT: 448,
+  CMP_STRICT_EQUAL_TOP_CONST: 449,
+  CMP_STRICT_NOT_EQUAL_TOP_CONST_SHORT: 450,
+  CMP_STRICT_NOT_EQUAL_TOP_CONST: 451,
+  CMP_LOOSE_EQUAL_TOP_CONST_SHORT: 452,
+  CMP_LOOSE_EQUAL_TOP_CONST: 453,
+  CMP_LOOSE_NOT_EQUAL_TOP_CONST_SHORT: 454,
+  CMP_LOOSE_NOT_EQUAL_TOP_CONST: 455,
+  /**
+   * 值位置的局部槽比较：`[op][first][second]`，栈 [] → [boolean]。
+   *
+   * 由 `LOAD_LOCAL_PAIR first second; BINARY 比较` 融合而来：先读两个槽位
+   * （TDZ 检查），再按原生运算符语义比较并压入布尔结果。
+   */
+  LESS_THAN_LOCALS: 456,
+  LESS_EQUAL_LOCALS: 457,
+  GREATER_THAN_LOCALS: 458,
+  GREATER_EQUAL_LOCALS: 459,
+  STRICT_EQUAL_LOCALS: 460,
+  STRICT_NOT_EQUAL_LOCALS: 461,
+  LOOSE_EQUAL_LOCALS: 462,
+  LOOSE_NOT_EQUAL_LOCALS: 463,
+  /**
+   * 属性链两级常量键读取（局部接收者）：`[op][slot][key1][key2]`，栈 [] → [value]。
+   *
+   * 由 `GET_PROPERTY_LOCAL_CONST slot key1; GET_PROPERTY_CONST key2` 融合而来
+   * （`o.a.b` 的固定形状）。语义顺序照搬展开：读槽（TDZ）→ 读取 `obj[key1]`
+   * （null 检查 / 私有键校验 / getter）→ 读取结果上的 `[key2]`。
+   */
+  GET_PROPERTY_LOCAL_CONST_CHAIN: 464,
+  /**
+   * 属性链两级读取（动态键 + 常量键）：`[op][obj][key][key2]`，栈 [] → [value]。
+   *
+   * 由 `GET_PROPERTY_LOCAL_DYNAMIC obj key; GET_PROPERTY_CONST key2` 融合而来
+   * （`a[i].x` / `o[k].b` 的固定形状）。读两个槽（TDZ）→ 读取 `obj[key]` →
+   * 读取结果上的 `[key2]`。
+   */
+  GET_PROPERTY_LOCAL_DYNAMIC_CONST: 465,
+  /**
+   * 属性链两级常量键读取（栈顶接收者）：`[op][key1][key2]`，栈 [base] → [value]。
+   *
+   * 由 `GET_PROPERTY_CONST key1; GET_PROPERTY_CONST key2` 融合而来
+   * （`foo().a.b` 的固定形状）：弹出栈顶值 → 读取 `[key1]` → 读取 `[key2]`。
+   */
+  GET_PROPERTY_CONST_CHAIN: 466,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -1301,12 +1469,26 @@ export function layoutLabel(layout: number): string {
       return "slot,slot,slot,slot,target";
     case LAYOUT_SLOT4_TARGET_I8:
       return "slot,slot,slot,slot,target:i8";
+    case LAYOUT_SLOT4:
+      return "slot,slot,slot,slot";
+    case LAYOUT_SLOT3_CONST:
+      return "slot,slot,slot,const";
     case LAYOUT_SLOT_CONST_TARGET:
       return "slot,const,target";
     case LAYOUT_SLOT_CONST_TARGET_I8:
       return "slot,const,target:i8";
     case LAYOUT_SLOT_TARGET:
       return "slot,target";
+    case LAYOUT_SLOT_TARGET_I8:
+      return "slot,target:i8";
+    case LAYOUT_CONST_TARGET:
+      return "const,target";
+    case LAYOUT_CONST_TARGET_I8:
+      return "const,target:i8";
+    case LAYOUT_SLOT_CONST2:
+      return "slot,const,const";
+    case LAYOUT_CONST2:
+      return "const,const";
     case LAYOUT_SLOT_CONST:
       return "slot,const";
     case LAYOUT_SLOT2_CONST:

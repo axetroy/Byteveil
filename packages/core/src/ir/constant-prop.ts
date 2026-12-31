@@ -85,6 +85,9 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.binding;
     case "get-property-local-const-store":
       return instruction.target;
+    case "prop-accum-local":
+    case "prop-accum-const-local":
+      return instruction.result;
     case "inc-local":
     case "init-fn-name":
     case "refresh-binding":
@@ -101,6 +104,10 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "accum-index-loop-step":
     case "accum-local-loop-step":
     case "accum-local-const-loop-step":
+    case "accum-const-loop-step":
+    case "accum-local-arith-loop-step":
+    case "accum-local-mul-const-loop-step":
+    case "array-index-accum-loop-step":
       return instruction.target;
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
@@ -295,11 +302,21 @@ function transferBlock(
         const value = facts.get(current.binding)!;
         const next = source[index + 1];
         const nextNext = source[index + 2];
+        const nextNextNext = source[index + 3];
         const worthIt =
           constantRun >= 1 ||
           (isConstantLoad(next, facts) && nextNext?.op === "binary") ||
           (next?.op === "unary" &&
             foldConstantUnary(next.operator, value) !== NO_FOLD) ||
+          // 属性链的键：把已知常量键替换成字面量后，优化器能把
+          // `load-local obj; push-const k; get-property; push-const k2;
+          // get-property` 融成常量键读取并参与属性链融合；保留 `load-local`
+          // 会停在动态键路径上。仅限链式读取：`o[k] += v` 等复合赋值依赖
+          // `get-property-local-dynamic` 形态做 prop-accum 融合，直接替换会
+          // 退化成 `get-property-local-const` 而失去融合。
+          (next?.op === "get-property" &&
+            nextNext?.op === "push-const" &&
+            nextNextNext?.op === "get-property") ||
           (next !== undefined && SINK_OPS.has(next.op));
         if (worthIt) {
           instructions.push({ op: "push-const", value });
@@ -455,9 +472,17 @@ function transferBlock(
         if (
           current.op === "accum-index-loop-step" ||
           current.op === "accum-local-loop-step" ||
-          current.op === "accum-local-const-loop-step"
+          current.op === "accum-local-const-loop-step" ||
+          current.op === "accum-const-loop-step" ||
+          current.op === "accum-local-arith-loop-step" ||
+          current.op === "accum-local-mul-const-loop-step"
         ) {
           facts.delete(current.index);
+        }
+        if (current.op === "array-index-accum-loop-step") {
+          // 同时改写索引、循环变量与累加目标。
+          facts.delete(current.index);
+          facts.delete(current.binding);
         }
         // for-in 步进除索引外还会写入命中键槽。
         if (current.op === "for-in-step") {
@@ -603,6 +628,34 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
           if (isTemp(instruction.target)) reads.add(instruction.target);
           if (isTemp(instruction.key)) reads.add(instruction.key);
           break;
+        case "set-property-local":
+          for (const binding of [
+            instruction.obj,
+            instruction.key,
+            instruction.value,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "prop-accum-local":
+          for (const binding of [
+            instruction.obj,
+            instruction.key,
+            instruction.source,
+            instruction.result,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "prop-accum-const-local":
+          for (const binding of [
+            instruction.obj,
+            instruction.key,
+            instruction.result,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
         case "accum-local-mul":
           for (const binding of [
             instruction.target,
@@ -696,6 +749,44 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
             if (isTemp(binding)) reads.add(binding);
           }
           break;
+        case "accum-const-loop-step":
+          for (const binding of [
+            instruction.target,
+            instruction.index,
+            instruction.bound,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-local-arith-loop-step":
+          for (const binding of [
+            instruction.target,
+            instruction.first,
+            instruction.index,
+            instruction.bound,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "accum-local-mul-const-loop-step":
+          for (const binding of [
+            instruction.target,
+            instruction.index,
+            instruction.bound,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
+        case "array-index-accum-loop-step":
+          for (const binding of [
+            instruction.arr,
+            instruction.index,
+            instruction.binding,
+            instruction.target,
+          ]) {
+            if (isTemp(binding)) reads.add(binding);
+          }
+          break;
         case "copy-local":
         case "init-local-binding":
         case "get-property-local-const-store":
@@ -707,6 +798,154 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
     }
   }
   return reads;
+}
+
+/**
+ * 保守的读取集合：指令对象上所有非负整数字段都当作可能读取的绑定。
+ *
+ * 绑定 ID 是数字，常量、计数、位标志也可能是数字——多算读取只会让活跃性
+ * 偏大（少删几条死存储），漏算才会错删，因此宁可全部当成读取。唯一例外是
+ * `store-local`：它只弹栈写入目标槽位，不读取任何本地绑定。
+ */
+function conservativeReads(instruction: IRInstruction): BindingId[] {
+  if (instruction.op === "store-local") return [];
+  const reads: BindingId[] = [];
+  const record = instruction as unknown as Record<string, unknown>;
+  for (const key in record) {
+    if (key === "op") continue;
+    const value = record[key];
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+      reads.push(value as BindingId);
+    }
+  }
+  return reads;
+}
+
+function setsEqual(
+  a: ReadonlySet<BindingId>,
+  b: ReadonlySet<BindingId>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+/**
+ * 跨块活跃性分析：返回每个块的 live-out 绑定集合。
+ *
+ * 后继包含指令级条件跳转与异常处理器边（`blockSuccessors`）。处理器可在
+ * 块内任意指令处进入，按块末后继处理会让处理器读到的绑定在整个块内都保持
+ * 活跃——保守但安全。
+ */
+function computeLiveOut(
+  blocks: readonly BasicBlock[],
+): Map<BlockId, Set<BindingId>> {
+  const liveIn = new Map<BlockId, Set<BindingId>>();
+  const liveOut = new Map<BlockId, Set<BindingId>>();
+  for (const block of blocks) {
+    liveIn.set(block.id, new Set());
+    liveOut.set(block.id, new Set());
+  }
+  const limit = blocks.length * 8 + 16;
+  for (let round = 0; round < limit; round++) {
+    let changed = false;
+    for (const block of blocks) {
+      const out = new Set<BindingId>();
+      for (const next of blockSuccessors(block)) {
+        const inNext = liveIn.get(next);
+        if (inNext !== undefined) for (const id of inNext) out.add(id);
+      }
+      const live = new Set(out);
+      for (let i = block.instructions.length - 1; i >= 0; i--) {
+        const instruction = block.instructions[i]!;
+        const written = slotWrite(instruction);
+        if (written !== undefined) live.delete(written);
+        for (const read of conservativeReads(instruction)) live.add(read);
+      }
+      const previousOut = liveOut.get(block.id)!;
+      const previousIn = liveIn.get(block.id)!;
+      if (!setsEqual(out, previousOut) || !setsEqual(live, previousIn)) {
+        liveOut.set(block.id, out);
+        liveIn.set(block.id, live);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return liveOut;
+}
+
+/**
+ * 普通局部绑定的死存储删除：`store-local x` 写入的值在所有路径上被覆盖或
+ * 函数结束前都不再被读取时，退化为 `pop`（栈效应相同，但省掉 Cell 写入与
+ * 写保护检查）。
+ *
+ * 只处理满足全部条件的写入，任何一条不成立都保留：
+ * - 绑定不是临时槽（临时槽仍由 `readTemps` 全局判定）、不被嵌套函数捕获；
+ * - 绑定是可写普通绑定（排除 const / NFE 名称绑定，否则删除会吞掉 TypeError）；
+ * - 写入时绑定已确定初始化（形参，或同一块内此前有初始化指令），否则删除
+ *   会吞掉 TDZ 的 ReferenceError；
+ * - 非 sloppy 映射 `arguments` 的形参（写回参数槽对 `arguments[i]` 可见）。
+ */
+function eliminateDeadLocalStores(
+  blocks: readonly BasicBlock[],
+  ir: FunctionIR,
+  captured: ReadonlySet<BindingId>,
+  writable: (id: BindingId) => boolean,
+): { blocks: BasicBlock[]; changed: boolean } {
+  const liveOut = computeLiveOut(blocks);
+  let changed = false;
+  const nextBlocks = blocks.map((block) => {
+    if (block.instructions.length === 0) return block;
+    const initiallyInitialized = new Set<BindingId>(
+      ir.mappedArguments ? [] : ir.params,
+    );
+    const eligible = new Set<IRInstruction>();
+    for (const instruction of block.instructions) {
+      if (
+        instruction.op === "init-binding" ||
+        instruction.op === "init-const-binding" ||
+        instruction.op === "init-undefined-binding"
+      ) {
+        initiallyInitialized.add(instruction.binding);
+      } else if (instruction.op === "init-local-binding") {
+        initiallyInitialized.add(instruction.target);
+      } else if (
+        instruction.op === "store-local" &&
+        initiallyInitialized.has(instruction.binding)
+      ) {
+        eligible.add(instruction);
+      }
+    }
+    const live = new Set(liveOut.get(block.id)!);
+    const rewritten: IRInstruction[] = [];
+    let blockChanged = false;
+    for (let i = block.instructions.length - 1; i >= 0; i--) {
+      const instruction = block.instructions[i]!;
+      if (
+        instruction.op === "store-local" &&
+        !isTemp(instruction.binding) &&
+        eligible.has(instruction) &&
+        writable(instruction.binding) &&
+        !captured.has(instruction.binding) &&
+        !live.has(instruction.binding) &&
+        (ir.params.includes(instruction.binding) ||
+          ir.locals.includes(instruction.binding))
+      ) {
+        rewritten.push({ op: "pop" });
+        blockChanged = true;
+        continue;
+      }
+      const written = slotWrite(instruction);
+      if (written !== undefined) live.delete(written);
+      for (const read of conservativeReads(instruction)) live.add(read);
+      rewritten.push(instruction);
+    }
+    if (!blockChanged) return block;
+    changed = true;
+    return { ...block, instructions: rewritten.reverse() };
+  });
+  return { blocks: nextBlocks, changed };
 }
 
 /** 读取一条指令能确定压入的原始常量；对象与未知值不折叠。 */
@@ -917,6 +1156,13 @@ export function propagateConstants(
       changed = true;
       return { ...block, instructions };
     });
+
+    // 第三遍：普通局部绑定的死存储删除（跨块活跃性，只删确定不再被读取的写入）。
+    const dse = eliminateDeadLocalStores(blocks, current, captured, writable);
+    if (dse.changed) {
+      blocks = dse.blocks;
+      changed = true;
+    }
 
     // 控制流整理：线索化跳转并移除不可达块，让下一轮常量事实继续沿单一路径传播。
     const threaded = threadJumps(blocks);

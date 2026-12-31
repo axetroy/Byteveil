@@ -18,6 +18,7 @@ import type {
   TargetWidth,
 } from "../bytecode/container.js";
 import {
+  LAYOUT_CONST_TARGET,
   LAYOUT_CTOR,
   LAYOUT_INVALID,
   LAYOUT_SLOT2_CONST_TARGET,
@@ -186,6 +187,7 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     if (
       oldLayout === LAYOUT_TARGET ||
       oldLayout === LAYOUT_SLOT_TARGET ||
+      oldLayout === LAYOUT_CONST_TARGET ||
       oldLayout === LAYOUT_SLOT2_TARGET ||
       oldLayout === LAYOUT_SLOT_CONST_TARGET ||
       oldLayout === LAYOUT_SLOT2_CONST_TARGET ||

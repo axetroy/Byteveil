@@ -288,6 +288,21 @@ function simplifyBlock(
         continue;
       }
 
+      // 临时槽读取后立即丢弃：`load-local temp; pop`。
+      // 成员赋值语句末尾会发射 `load-local value; pop` 把表达式结果丢弃；
+      // 临时槽由编译器保证读取前已写入（无 TDZ / 保护语义），读本身无副作用。
+      // 正式绑定仍保留：读取处于 TDZ 的 let/const 会抛 ReferenceError。
+      if (
+        current.op === "load-local" &&
+        next?.op === "pop" &&
+        current.binding !== undefined &&
+        current.binding >= TEMP_BINDING_BASE
+      ) {
+        i += 1;
+        changed = true;
+        continue;
+      }
+
       // `push-const k; store-local a` → `store-const-local a k`
       //
       // 局部变量常量初始化 / 赋值（`let x = 1`、`x = 5`）的固定形状：
@@ -395,6 +410,89 @@ function simplifyBlock(
           op: "get-property-local-dynamic",
           target: current.binding,
           key: next.binding,
+        });
+        i += 2;
+        changed = true;
+        continue;
+      }
+
+      // `get-property-local-dynamic obj key; load-local source; binary op;
+      // store-local result; set-property-local obj key result`
+      // → `prop-accum-local obj key source result op`
+      //
+      // `o.x op= v` 的固定形状：属性读取 + 局部值运算 + 回写，原本 5 条指令
+      // （GET_PROPERTY_LOCAL_DYNAMIC + LOAD_LOCAL + BINARY + STORE_LOCAL +
+      // SET_PROPERTY_LOCAL）合成一条，少四次分发且中间值不入栈。
+      // 运行时逐项保留展开顺序（属性读取的 getter → 读 source → 运算可能
+      // valueOf → result 槽写保护检查 → 重读槽后按 SET_PROPERTY 语义写回）。
+      if (
+        current.op === "get-property-local-dynamic" &&
+        next?.op === "load-local" &&
+        third?.op === "binary" &&
+        FUSABLE.has(third.operator) &&
+        fourth?.op === "store-local" &&
+        fifth?.op === "set-property-local" &&
+        fifth.obj === current.target &&
+        fifth.key === current.key &&
+        fifth.value === fourth.binding
+      ) {
+        output.push({
+          op: "prop-accum-local",
+          obj: current.target,
+          key: current.key,
+          source: next.binding,
+          result: fourth.binding,
+          operator: third.operator as "+" | "-" | "*" | "/" | "%",
+        });
+        i += 4;
+        changed = true;
+        continue;
+      }
+
+      // `get-property-local-dynamic obj key; binary-const op rhs;
+      // store-local result; set-property-local obj key result`
+      // → `prop-accum-const-local obj key result op rhs`
+      //
+      // `o.x op= 1` 的常量右操作数形态，语义与 prop-accum-local 相同。
+      if (
+        current.op === "get-property-local-dynamic" &&
+        next?.op === "binary-const" &&
+        FUSABLE.has(next.operator) &&
+        third?.op === "store-local" &&
+        fourth?.op === "set-property-local" &&
+        fourth.obj === current.target &&
+        fourth.key === current.key &&
+        fourth.value === third.binding
+      ) {
+        output.push({
+          op: "prop-accum-const-local",
+          obj: current.target,
+          key: current.key,
+          result: third.binding,
+          operator: next.operator as "+" | "-" | "*" | "/" | "%",
+          rhs: next.value,
+        });
+        i += 3;
+        changed = true;
+        continue;
+      }
+
+      // `load-local2 obj key; load-local value; set-property`
+      // → `set-property-local obj key value`
+      //
+      // 成员赋值回填阶段的固定形状：三槽直接传入 `SET_PROPERTY` 语义写回，
+      // 不经过操作数栈，少两次分发。运行时顺序与展开一致：读三槽（TDZ）→
+      // 空值检查 / 私有键校验 → Reflect.set / 严格模式抛错。
+      if (
+        current.op === "load-local2" &&
+        next?.op === "load-local" &&
+        third?.op === "set-property"
+      ) {
+        output.push({
+          op: "set-property-local",
+          obj: current.first,
+          key: current.second,
+          value: next.binding,
         });
         i += 2;
         changed = true;
@@ -1467,14 +1565,82 @@ function fuseLocalLoopStep(blocks: BasicBlock[]): BasicBlock[] {
       return block;
     }
     const index = cmp.first;
+    const bound = cmp.second;
+    const prefix = block.instructions.slice(0, count - (cmp === last ? 2 : 1));
+    // 常量累加循环步：`s += "x"` / `s *= 2` 等算术复合赋值。
+    if (
+      accum.op === "accum-const-local" &&
+      (accum.operator === "+" ||
+        accum.operator === "-" ||
+        accum.operator === "*" ||
+        accum.operator === "/" ||
+        accum.operator === "%")
+    ) {
+      return {
+        ...block,
+        instructions: [
+          ...prefix,
+          {
+            op: "accum-const-loop-step",
+            operator: accum.operator,
+            target: accum.binding,
+            index,
+            value: accum.value,
+            bound,
+            loop: block.id,
+          },
+        ],
+        terminator: { op: "jump", target: exitTarget },
+      };
+    }
+    // 常量乘法累加循环步：`s += i * 2`，索引与乘数槽位相同才能省掉一个槽位。
+    if (accum.op === "accum-local-mul-const" && accum.first === index) {
+      return {
+        ...block,
+        instructions: [
+          ...prefix,
+          {
+            op: "accum-local-mul-const-loop-step",
+            target: accum.target,
+            index,
+            value: accum.value,
+            bound,
+            loop: block.id,
+          },
+        ],
+        terminator: { op: "jump", target: exitTarget },
+      };
+    }
+    // 本地算术循环步：`s -= i` / `s *= i` 等，运算符直接写进指令变体。
+    if (
+      accum.op === "accum-local" &&
+      accum.operator !== "+" &&
+      (accum.operator === "-" ||
+        accum.operator === "*" ||
+        accum.operator === "/" ||
+        accum.operator === "%")
+    ) {
+      return {
+        ...block,
+        instructions: [
+          ...prefix,
+          {
+            op: "accum-local-arith-loop-step",
+            operator: accum.operator,
+            target: accum.first,
+            first: accum.second,
+            index,
+            bound,
+            loop: block.id,
+          },
+        ],
+        terminator: { op: "jump", target: exitTarget },
+      };
+    }
     let operator: "+" | "*";
     let target: BindingId;
     let first: BindingId;
-    if (
-      accum.op === "accum-local" &&
-      accum.operator === "+" &&
-      (accum.first === index || accum.second === index)
-    ) {
+    if (accum.op === "accum-local" && accum.operator === "+") {
       operator = "+";
       // accum-local 固定把结果写回 accum.first，故加法右操作数恒为 accum.second。
       target = accum.first;
@@ -1489,7 +1655,7 @@ function fuseLocalLoopStep(blocks: BasicBlock[]): BasicBlock[] {
     return {
       ...block,
       instructions: [
-        ...block.instructions.slice(0, count - (cmp === last ? 2 : 1)),
+        ...prefix,
         {
           op: "accum-local-loop-step",
           operator,
@@ -1574,6 +1740,73 @@ function fuseConstBoundLoopStep(blocks: BasicBlock[]): BasicBlock[] {
         },
       ],
       terminator: { op: "jump", target: cmp.target },
+    };
+  });
+}
+
+/**
+ * 数组 for-of 快路径循环步融合：
+ * `array-index-step-branch` + 循环体 `init-binding; accum-local(+)` → 一条。
+ *
+ * `for (const x of arr) s += x` 的数组快路径每轮原本要走
+ * 「迭代步 → 初始化绑定 → 累加 → 回跳」四次分发。循环头块只有单条
+ * `array-index-step-branch`、循环体只被它到达且恰好是「初始化绑定 + 加法
+ * 累加」并跳回循环头时，合并为 `array-index-accum-loop-step`：条件成立时
+ * 直接完成取值 / 自增 / 初始化 / 累加并跳回自身；条件不成立时压入占位并
+ * 沿原终结符落空到循环出口，栈深度与展开形态一致。
+ */
+function fuseArrayIterLoopStep(blocks: BasicBlock[]): BasicBlock[] {
+  const byId = new Map<BlockId, BasicBlock>();
+  for (const b of blocks) byId.set(b.id, b);
+  const predCounts = new Map<BlockId, number>();
+  for (const b of blocks) {
+    for (const next of blockSuccessors(b)) {
+      predCounts.set(next, (predCounts.get(next) ?? 0) + 1);
+    }
+  }
+  return blocks.map((block) => {
+    if (block.handler !== undefined || block.finallyHandler !== undefined) {
+      return block;
+    }
+    if (block.instructions.length !== 1) return block;
+    const step = block.instructions[0]!;
+    if (step.op !== "array-index-step-branch") return block;
+    if (block.terminator.op !== "jump") return block;
+    const body = byId.get(step.target);
+    if (
+      !body ||
+      body.id === block.id ||
+      body.handler !== undefined ||
+      body.finallyHandler !== undefined ||
+      body.instructions.length !== 2 ||
+      body.terminator.op !== "jump" ||
+      body.terminator.target !== block.id ||
+      (predCounts.get(body.id) ?? 0) !== 1
+    ) {
+      return block;
+    }
+    const init = body.instructions[0]!;
+    const accum = body.instructions[1]!;
+    if (
+      init.op !== "init-binding" ||
+      accum.op !== "accum-local" ||
+      accum.operator !== "+" ||
+      accum.second !== init.binding
+    ) {
+      return block;
+    }
+    return {
+      ...block,
+      instructions: [
+        {
+          op: "array-index-accum-loop-step",
+          arr: step.arr,
+          index: step.index,
+          binding: init.binding,
+          target: accum.first,
+          loop: block.id,
+        },
+      ],
     };
   });
 }
@@ -1736,6 +1969,9 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
       return instruction.target;
     case "get-property-local-dynamic":
       return instruction.target;
+    case "prop-accum-local":
+    case "prop-accum-const-local":
+      return instruction.result;
     case "array-index-step-branch":
       return instruction.index;
     default:
@@ -1753,9 +1989,15 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
   if (
     instruction.op === "accum-index-loop-step" ||
     instruction.op === "accum-local-loop-step" ||
-    instruction.op === "accum-local-const-loop-step"
+    instruction.op === "accum-local-const-loop-step" ||
+    instruction.op === "accum-const-loop-step" ||
+    instruction.op === "accum-local-arith-loop-step" ||
+    instruction.op === "accum-local-mul-const-loop-step"
   ) {
     return [instruction.target, instruction.index];
+  }
+  if (instruction.op === "array-index-accum-loop-step") {
+    return [instruction.index, instruction.binding, instruction.target];
   }
   if (instruction.op === "for-in-step") {
     return [instruction.index, instruction.key];
@@ -2308,7 +2550,11 @@ function remapInstructionTargets(
     }
     case "accum-index-loop-step":
     case "accum-local-loop-step":
-    case "accum-local-const-loop-step": {
+    case "accum-local-const-loop-step":
+    case "accum-const-loop-step":
+    case "accum-local-arith-loop-step":
+    case "accum-local-mul-const-loop-step":
+    case "array-index-accum-loop-step": {
       const loop = map.get(instruction.loop);
       return loop === undefined ? instruction : { ...instruction, loop };
     }
@@ -2704,6 +2950,7 @@ export function optimizeFunctionIR(
   blocks = fuseIndexLoopStep(blocks);
   blocks = fuseLocalLoopStep(blocks);
   blocks = fuseConstBoundLoopStep(blocks);
+  blocks = fuseArrayIterLoopStep(blocks);
   blocks = threadJumps(blocks);
   let optimized: FunctionIR = { ...ir, blocks };
   const reachable = removeUnreachable(optimized);

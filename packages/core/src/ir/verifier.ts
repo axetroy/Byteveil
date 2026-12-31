@@ -93,6 +93,9 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-index-loop-step":
     case "accum-local-loop-step":
     case "accum-local-const-loop-step":
+    case "accum-const-loop-step":
+    case "accum-local-arith-loop-step":
+    case "accum-local-mul-const-loop-step":
     case "accum-local-mul":
     case "accum-local-mul-const":
     case "accum-up-local":
@@ -107,7 +110,10 @@ export function stackEffect(instruction: IRInstruction): number {
     case "accum-prop-local-local-mul":
     case "accum-prop-local-local-div":
     case "accum-prop-local-local-mod":
-      return 0; // 自增/自减/累加整条指令读写同一槽位，栈上不留值
+    case "set-property-local":
+    case "prop-accum-local":
+    case "prop-accum-const-local":
+      return 0; // 自增/自减/累加/属性读写整条指令不经过操作数栈
     case "switch-int-table":
       return -1; // 弹出栈顶判别值后按下标跳转
     case "cmp-branch":
@@ -265,6 +271,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return 1; // 只读槽位，压入守卫布尔值
     case "array-index-step-branch":
       return 1; // 读槽位并压入 value（结束时为 undefined 占位）
+    case "array-index-accum-loop-step":
+      return 1; // 落空路径压入 undefined 占位；回边路径不经过操作数栈
     case "for-in-step":
       return 0; // 只写局部槽位并分支，不经过操作数栈
     case "iterator-step-value":
@@ -393,9 +401,56 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         }
         requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
       }
+      if (instruction.op === "accum-const-loop-step") {
+        for (const binding of [
+          instruction.target,
+          instruction.index,
+          instruction.bound,
+        ]) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
+      if (instruction.op === "accum-local-arith-loop-step") {
+        for (const binding of [
+          instruction.target,
+          instruction.first,
+          instruction.index,
+          instruction.bound,
+        ]) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
+      if (instruction.op === "accum-local-mul-const-loop-step") {
+        for (const binding of [
+          instruction.target,
+          instruction.index,
+          instruction.bound,
+        ]) {
+          assertBinding(binding, `块 ${block.id}`);
+        }
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
+      }
       if (instruction.op === "accum-local-mul-const") {
         assertBinding(instruction.target, `块 ${block.id}`);
         assertBinding(instruction.first, `块 ${block.id}`);
+      }
+      if (instruction.op === "set-property-local") {
+        assertBinding(instruction.obj, `块 ${block.id}`);
+        assertBinding(instruction.key, `块 ${block.id}`);
+        assertBinding(instruction.value, `块 ${block.id}`);
+      }
+      if (instruction.op === "prop-accum-local") {
+        assertBinding(instruction.obj, `块 ${block.id}`);
+        assertBinding(instruction.key, `块 ${block.id}`);
+        assertBinding(instruction.source, `块 ${block.id}`);
+        assertBinding(instruction.result, `块 ${block.id}`);
+      }
+      if (instruction.op === "prop-accum-const-local") {
+        assertBinding(instruction.obj, `块 ${block.id}`);
+        assertBinding(instruction.key, `块 ${block.id}`);
+        assertBinding(instruction.result, `块 ${block.id}`);
       }
       if (instruction.op === "accum-up-local") {
         // binding 是父函数的上值，不在本函数局部绑定集合中，不校验；
@@ -447,6 +502,13 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.arr, `块 ${block.id}`);
         assertBinding(instruction.index, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的数组分支`);
+      }
+      if (instruction.op === "array-index-accum-loop-step") {
+        assertBinding(instruction.arr, `块 ${block.id}`);
+        assertBinding(instruction.index, `块 ${block.id}`);
+        assertBinding(instruction.binding, `块 ${block.id}`);
+        assertBinding(instruction.target, `块 ${block.id}`);
+        requireBlock(instruction.loop, `块 ${block.id} 的循环步跳转`);
       }
       if (instruction.op === "for-in-step") {
         assertBinding(instruction.obj, `块 ${block.id}`);
@@ -579,10 +641,16 @@ export function verifyFunctionIR(ir: FunctionIR): void {
     ) {
       propagate(last.target, depth);
     }
-    if (
+    if (last?.op === "array-index-accum-loop-step") {
+      // 回边直接跳回循环头，不经过压入占位的落空路径，栈深度回到指令执行前。
+      propagate(last.loop, depth - 1);
+    } else if (
       last?.op === "accum-index-loop-step" ||
       last?.op === "accum-local-loop-step" ||
-      last?.op === "accum-local-const-loop-step"
+      last?.op === "accum-local-const-loop-step" ||
+      last?.op === "accum-const-loop-step" ||
+      last?.op === "accum-local-arith-loop-step" ||
+      last?.op === "accum-local-mul-const-loop-step"
     ) {
       propagate(last.loop, depth);
     }
@@ -691,6 +759,25 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             break;
+          case "set-property-local":
+            // 三槽只读，写的是对象属性而不是槽位。
+            for (const binding of [ins.obj, ins.key, ins.value]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            break;
+          case "prop-accum-local":
+            // obj / key / source 只读；result 写入后再被重读（写回属性）。
+            for (const binding of [ins.obj, ins.key, ins.source]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.result);
+            break;
+          case "prop-accum-const-local":
+            for (const binding of [ins.obj, ins.key]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.result);
+            break;
           case "set-function-name-key":
             if (!current.has(ins.key)) {
               issues.push({ block: b.id, binding: ins.key });
@@ -728,6 +815,19 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.index);
+            break;
+          case "array-index-accum-loop-step":
+            // arr / index 由循环前置块定值；binding 先被初始化再读取，
+            // target 在初始化之后参与累加。
+            for (const binding of [ins.arr, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.binding);
+            if (!current.has(ins.target)) {
+              issues.push({ block: b.id, binding: ins.target });
+            }
+            current.add(ins.index);
+            current.add(ins.target);
             break;
           case "for-in-step":
             // obj / keys / index 只读后自增写，key 写入命中键。
@@ -844,6 +944,28 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           case "accum-local-const-loop-step":
             // target 累加写、index 先读后自增写、first 只读。
             for (const binding of [ins.target, ins.first, ins.index]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            current.add(ins.index);
+            break;
+          case "accum-const-loop-step":
+          case "accum-local-mul-const-loop-step":
+            // target 累加写、index 先读后自增写、bound 只读。
+            for (const binding of [ins.target, ins.index, ins.bound]) {
+              if (!current.has(binding)) issues.push({ block: b.id, binding });
+            }
+            current.add(ins.target);
+            current.add(ins.index);
+            break;
+          case "accum-local-arith-loop-step":
+            // target 累加写、index 先读后自增写、first / bound 只读。
+            for (const binding of [
+              ins.target,
+              ins.first,
+              ins.index,
+              ins.bound,
+            ]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
             }
             current.add(ins.target);

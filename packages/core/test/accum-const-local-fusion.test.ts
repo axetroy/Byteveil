@@ -33,14 +33,21 @@ function accumConstOps(source: string): string[] {
 
 describe("常量累加融合", () => {
   it("s += 常量融合成 accum-const-local，不再有 store-local 尾随", () => {
-    const source = `function f(n) { let s = ""; for (let i = 0; i < n; i++) s += "x"; return s; }`;
+    // 循环体内会被进一步融合成 accum-const-loop-step（见循环步测试），
+    // 这里用单条语句验证 accum-const-local 本身的形状。
+    const source = `function f(a) { let s = a; s += "x"; return s; }`;
     const all = ops(source);
     expect(all).toContain("accum-const-local");
     expect(accumConstOps(source)).toEqual(["+"]);
     const { ir } = compile(source, { functionName: "f", sourceType: "script" });
     expect(
-      ir.blocks.some((b) => b.instructions[0]?.op === "accum-const-local"),
+      ir.blocks.some((b) =>
+        b.instructions.some((i) => i.op === "accum-const-local"),
+      ),
     ).toBe(true);
+    // 循环内的常量累加则继续融合为单条循环步指令。
+    const loopSource = `function f(n) { let s = ""; for (let i = 0; i < n; i++) s += "x"; return s; }`;
+    expect(ops(loopSource)).toContain("accum-const-loop-step");
   });
 
   it("五种算术赋值各自带上原运算符", () => {

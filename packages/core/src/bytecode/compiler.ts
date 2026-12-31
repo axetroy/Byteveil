@@ -75,6 +75,57 @@ const COMPARE_CONST_JUMP: Record<
   ],
 };
 
+/** 判断二元运算符是否为可融合的比较运算符。 */
+const COMPARE_OPERATOR_SET: ReadonlySet<string> = new Set([
+  "<",
+  ">",
+  "<=",
+  ">=",
+  "===",
+  "!==",
+  "==",
+  "!=",
+] satisfies CompareOperator[]);
+
+function isCompareBinary(
+  operator: BinaryOperator,
+): operator is CompareOperator {
+  return COMPARE_OPERATOR_SET.has(operator);
+}
+
+/** 栈顶值-常量比较运算符 → 融合后「比较 + 为假跳转」的短 / 长 opcode 对。 */
+const COMPARE_TOP_CONST_JUMP: Record<
+  CompareOperator,
+  readonly [Opcode, Opcode]
+> = {
+  "<": [OP.CMP_LESS_THAN_TOP_CONST_SHORT, OP.CMP_LESS_THAN_TOP_CONST],
+  "<=": [OP.CMP_LESS_EQUAL_TOP_CONST_SHORT, OP.CMP_LESS_EQUAL_TOP_CONST],
+  ">": [OP.CMP_GREATER_THAN_TOP_CONST_SHORT, OP.CMP_GREATER_THAN_TOP_CONST],
+  ">=": [OP.CMP_GREATER_EQUAL_TOP_CONST_SHORT, OP.CMP_GREATER_EQUAL_TOP_CONST],
+  "===": [OP.CMP_STRICT_EQUAL_TOP_CONST_SHORT, OP.CMP_STRICT_EQUAL_TOP_CONST],
+  "!==": [
+    OP.CMP_STRICT_NOT_EQUAL_TOP_CONST_SHORT,
+    OP.CMP_STRICT_NOT_EQUAL_TOP_CONST,
+  ],
+  "==": [OP.CMP_LOOSE_EQUAL_TOP_CONST_SHORT, OP.CMP_LOOSE_EQUAL_TOP_CONST],
+  "!=": [
+    OP.CMP_LOOSE_NOT_EQUAL_TOP_CONST_SHORT,
+    OP.CMP_LOOSE_NOT_EQUAL_TOP_CONST,
+  ],
+};
+
+/** 比较运算符 → 值位置局部槽比较 opcode（栈 [] → [boolean]）。 */
+const COMPARE_VALUES_OPCODE: Record<CompareOperator, Opcode> = {
+  "<": OP.LESS_THAN_LOCALS,
+  "<=": OP.LESS_EQUAL_LOCALS,
+  ">": OP.GREATER_THAN_LOCALS,
+  ">=": OP.GREATER_EQUAL_LOCALS,
+  "===": OP.STRICT_EQUAL_LOCALS,
+  "!==": OP.STRICT_NOT_EQUAL_LOCALS,
+  "==": OP.LOOSE_EQUAL_LOCALS,
+  "!=": OP.LOOSE_NOT_EQUAL_LOCALS,
+};
+
 /** 比较运算符 → 属性比较 + 为假跳转的「短 / 长」opcode 对。 */
 const COMPARE_PROP_JUMP: Record<CompareOperator, readonly [Opcode, Opcode]> = {
   "<": [OP.CMP_LESS_THAN_LOCAL_PROP_SHORT, OP.CMP_LESS_THAN_LOCAL_PROP],
@@ -185,6 +236,50 @@ const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
   "*": OP.MUL_ACCUMULATE_LOCAL_INDEX,
   "/": OP.DIV_ACCUMULATE_LOCAL_INDEX,
   "%": OP.MOD_ACCUMULATE_LOCAL_INDEX,
+};
+
+/** 算术运算符 → 常量累加循环步的「短 / 长」opcode 对。 */
+const ACCUM_CONST_LOOP_JUMP: Record<
+  ArithAccumOperator,
+  readonly [Opcode, Opcode]
+> = {
+  "+": [OP.ACCUM_ADD_CONST_LOOP_STEP_SHORT, OP.ACCUM_ADD_CONST_LOOP_STEP],
+  "-": [OP.ACCUM_SUB_CONST_LOOP_STEP_SHORT, OP.ACCUM_SUB_CONST_LOOP_STEP],
+  "*": [OP.ACCUM_MUL_CONST_LOOP_STEP_SHORT, OP.ACCUM_MUL_CONST_LOOP_STEP],
+  "/": [OP.ACCUM_DIV_CONST_LOOP_STEP_SHORT, OP.ACCUM_DIV_CONST_LOOP_STEP],
+  "%": [OP.ACCUM_MOD_CONST_LOOP_STEP_SHORT, OP.ACCUM_MOD_CONST_LOOP_STEP],
+};
+
+/** 非加法本地算术循环步的「短 / 长」opcode 对（`+` 走 ACCUM_LOCAL_LOOP_STEP）。 */
+const ACCUM_LOCAL_ARITH_LOOP_JUMP: Record<
+  "-" | "*" | "/" | "%",
+  readonly [Opcode, Opcode]
+> = {
+  "-": [OP.ACCUM_SUB_LOCAL_LOOP_STEP_SHORT, OP.ACCUM_SUB_LOCAL_LOOP_STEP],
+  "*": [
+    OP.ACCUM_MULTIPLY_LOCAL_LOOP_STEP_SHORT,
+    OP.ACCUM_MULTIPLY_LOCAL_LOOP_STEP,
+  ],
+  "/": [OP.ACCUM_DIV_LOCAL_LOOP_STEP_SHORT, OP.ACCUM_DIV_LOCAL_LOOP_STEP],
+  "%": [OP.ACCUM_MOD_LOCAL_LOOP_STEP_SHORT, OP.ACCUM_MOD_LOCAL_LOOP_STEP],
+};
+
+/** 算术运算符 → 槽位属性复合赋值（局部右操作数）opcode。 */
+const PROP_ACCUM_LOCAL_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.PROP_ACCUM_ADD_LOCAL,
+  "-": OP.PROP_ACCUM_SUB_LOCAL,
+  "*": OP.PROP_ACCUM_MUL_LOCAL,
+  "/": OP.PROP_ACCUM_DIV_LOCAL,
+  "%": OP.PROP_ACCUM_MOD_LOCAL,
+};
+
+/** 算术运算符 → 槽位属性复合赋值（常量右操作数）opcode。 */
+const PROP_ACCUM_CONST_LOCAL_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.PROP_ACCUM_ADD_CONST_LOCAL,
+  "-": OP.PROP_ACCUM_SUB_CONST_LOCAL,
+  "*": OP.PROP_ACCUM_MUL_CONST_LOCAL,
+  "/": OP.PROP_ACCUM_DIV_CONST_LOCAL,
+  "%": OP.PROP_ACCUM_MOD_CONST_LOCAL,
 };
 
 /**
@@ -468,6 +563,56 @@ export function compileFunctionIRs(
             break;
           }
           const instruction = instructions[ii]!;
+          // 属性链两级读取融合：把相邻的两次常量键属性读取合并成一条超级指令，
+          // 中间属性值不落栈、少一次分发。仅当两次读取都在同一基本块内且未被
+          // 其它融合消费时生效。
+          if (
+            instruction.op === "get-property-local-const" ||
+            instruction.op === "get-property-local-dynamic" ||
+            instruction.op === "get-property-const"
+          ) {
+            const nextIns = instructions[ii + 1];
+            if (nextIns?.op === "get-property-const") {
+              if (instruction.op === "get-property-local-const") {
+                builder.getPropLocalConstChain(
+                  requireSlot(slotOf, instruction.binding),
+                  builder.addConstant(instruction.key),
+                  builder.addConstant(nextIns.key),
+                );
+                ii += 2;
+                continue;
+              }
+              if (instruction.op === "get-property-local-dynamic") {
+                builder.getPropLocalDynamicConst(
+                  requireSlot(slotOf, instruction.target),
+                  requireSlot(slotOf, instruction.key),
+                  builder.addConstant(nextIns.key),
+                );
+                ii += 2;
+                continue;
+              }
+              builder.getPropConstChain(
+                builder.addConstant(instruction.key),
+                builder.addConstant(nextIns.key),
+              );
+              ii += 2;
+              continue;
+            }
+          }
+          // 值位置局部比较融合：`load-local2 a b; binary 比较` → 单条
+          // `*_LOCALS` 指令，读取两槽并压入布尔结果，省去一次装载分发。
+          if (instruction.op === "load-local2") {
+            const nextIns = instructions[ii + 1];
+            if (nextIns?.op === "binary" && isCompareBinary(nextIns.operator)) {
+              builder.cmpValuesLocal(
+                COMPARE_VALUES_OPCODE[nextIns.operator],
+                requireSlot(slotOf, instruction.first),
+                requireSlot(slotOf, instruction.second),
+              );
+              ii += 2;
+              continue;
+            }
+          }
           // 解构单步 + 声明初始化融合：`iterator-step-value; init-binding` 合成
           // 一条指令，把取出的值直接写入绑定槽，省去压栈与随后的初始化分发。
           if (instruction.op === "iterator-step-value") {
@@ -674,6 +819,9 @@ function prescanNeedsWideOperands(
           case "accum-prop-local-local-div":
           case "accum-prop-local-local-mod":
             add(instruction.key);
+            break;
+          case "prop-accum-const-local":
+            add(instruction.rhs);
             break;
           default:
             break;
@@ -1103,6 +1251,47 @@ function emitInstruction(
         blockLabel(instruction.loop),
       );
       return;
+    case "accum-const-loop-step": {
+      const [shortOp, longOp] = ACCUM_CONST_LOOP_JUMP[instruction.operator];
+      // 布局与常量上界循环步相同：3 个槽位 + 常量 + 跳转。
+      // 操作数顺序 [target][index][bound][constIndex]。
+      builder.accumLocalConstLoopStepShort(
+        shortOp,
+        longOp,
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.index),
+        requireSlot(slotOf, instruction.bound),
+        builder.addConstant(instruction.value),
+        blockLabel(instruction.loop),
+      );
+      return;
+    }
+    case "accum-local-arith-loop-step": {
+      const [shortOp, longOp] =
+        ACCUM_LOCAL_ARITH_LOOP_JUMP[instruction.operator];
+      builder.accumLocalLoopStepShort(
+        shortOp,
+        longOp,
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.index),
+        requireSlot(slotOf, instruction.bound),
+        blockLabel(instruction.loop),
+      );
+      return;
+    }
+    case "accum-local-mul-const-loop-step":
+      // 操作数顺序 [target][index][bound][constIndex]，与常量上界循环步同布局。
+      builder.accumLocalConstLoopStepShort(
+        OP.ACCUM_LOCAL_MUL_CONST_LOOP_STEP_SHORT,
+        OP.ACCUM_LOCAL_MUL_CONST_LOOP_STEP,
+        requireSlot(slotOf, instruction.target),
+        requireSlot(slotOf, instruction.index),
+        requireSlot(slotOf, instruction.bound),
+        builder.addConstant(instruction.value),
+        blockLabel(instruction.loop),
+      );
+      return;
     case "accum-local-mul":
       builder.accumLocalMul(
         requireSlot(slotOf, instruction.target),
@@ -1344,6 +1533,15 @@ function emitInstruction(
         blockLabel(instruction.target),
       );
       return;
+    case "array-index-accum-loop-step":
+      builder.arrayIndexAccumLoopStep(
+        requireSlot(slotOf, instruction.arr),
+        requireSlot(slotOf, instruction.index),
+        requireSlot(slotOf, instruction.binding),
+        requireSlot(slotOf, instruction.target),
+        blockLabel(instruction.loop),
+      );
+      return;
     case "async-from-sync":
       builder.asyncFromSync();
       return;
@@ -1452,6 +1650,31 @@ function emitInstruction(
       builder.getPropLocalDynamic(
         requireSlot(slotOf, instruction.target),
         requireSlot(slotOf, instruction.key),
+      );
+      return;
+    case "set-property-local":
+      builder.setPropertyLocal(
+        requireSlot(slotOf, instruction.obj),
+        requireSlot(slotOf, instruction.key),
+        requireSlot(slotOf, instruction.value),
+      );
+      return;
+    case "prop-accum-local":
+      builder.propAccumLocal(
+        PROP_ACCUM_LOCAL_OPCODE[instruction.operator],
+        requireSlot(slotOf, instruction.obj),
+        requireSlot(slotOf, instruction.key),
+        requireSlot(slotOf, instruction.source),
+        requireSlot(slotOf, instruction.result),
+      );
+      return;
+    case "prop-accum-const-local":
+      builder.propAccumConstLocal(
+        PROP_ACCUM_CONST_LOCAL_OPCODE[instruction.operator],
+        requireSlot(slotOf, instruction.obj),
+        requireSlot(slotOf, instruction.key),
+        requireSlot(slotOf, instruction.result),
+        builder.addConstant(instruction.rhs),
       );
       return;
     case "copy-local": {
@@ -1851,6 +2074,72 @@ function matchBranchFusion(
           requireSlot(slotOf, load.second),
           requireSlot(slotOf, key.binding),
           requireSlot(slotOf, other.binding),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `load-local x` + `branch`：`if (x)` / `while (x)` 的真值分支。
+  // 展开形态是读槽压栈再弹栈条件跳转；融合后直接读槽判断并跳转，栈效应为 0。
+  if (last?.op === "load-local") {
+    const binding = last.binding;
+    return {
+      start: n - 1,
+      emit(builder, slotOf, nextBlockId) {
+        builder.jumpIfLocalShort(
+          OP.JUMP_IF_FALSE_LOCAL_SHORT,
+          OP.JUMP_IF_FALSE_LOCAL,
+          requireSlot(slotOf, binding),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `load-local x; unary !` + `branch`：`if (!x)` / `while (!x)`。
+  // `!x` 只做 ToBoolean 后取反，没有副作用；分支为假（即 x 为真）时跳到 else。
+  if (
+    last?.op === "unary" &&
+    last.operator === "!" &&
+    second?.op === "load-local"
+  ) {
+    const binding = second.binding;
+    return {
+      start: n - 2,
+      emit(builder, slotOf, nextBlockId) {
+        builder.jumpIfLocalShort(
+          OP.JUMP_IF_TRUE_LOCAL_SHORT,
+          OP.JUMP_IF_TRUE_LOCAL,
+          requireSlot(slotOf, binding),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `push-const k; binary 比较` + `branch`：栈顶值与常量的通用比较分支。
+  // 覆盖 `i % 2 === 0`、`o.x > 0` 等「表达式结果与常量比较」的条件；前面的
+  // 专化规则优先匹配更完整的形状，这里兜住其余情形。比较顺序保持原样，
+  // 不交换左右操作数，避免对象常量与局部值之间的 ToPrimitive 顺序变化。
+  if (
+    last?.op === "binary" &&
+    isCompareBinary(last.operator) &&
+    second?.op === "push-const"
+  ) {
+    const operator = last.operator;
+    const constant = second.value;
+    return {
+      start: n - 2,
+      emit(builder, _slotOf, nextBlockId) {
+        const [shortOp, longOp] = COMPARE_TOP_CONST_JUMP[operator];
+        builder.cmpTopConstShort(
+          shortOp,
+          longOp,
+          builder.addConstant(constant),
           blockLabel(terminator.else),
         );
         emitJumpThen(builder, nextBlockId);

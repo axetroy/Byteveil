@@ -92,6 +92,33 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
         defs: [instruction.target, instruction.index],
         uses: [instruction.target, instruction.first, instruction.index],
       };
+    case "accum-const-loop-step":
+    case "accum-local-mul-const-loop-step":
+      return {
+        defs: [instruction.target, instruction.index],
+        uses: [instruction.target, instruction.index, instruction.bound],
+      };
+    case "accum-local-arith-loop-step":
+      return {
+        defs: [instruction.target, instruction.index],
+        uses: [
+          instruction.target,
+          instruction.first,
+          instruction.index,
+          instruction.bound,
+        ],
+      };
+    case "array-index-accum-loop-step":
+      // index / binding / target 均被改写，arr 只读。
+      return {
+        defs: [instruction.index, instruction.binding, instruction.target],
+        uses: [
+          instruction.arr,
+          instruction.index,
+          instruction.binding,
+          instruction.target,
+        ],
+      };
     case "for-in-step":
       // index 先读后自增写，key 命中时写入；obj / keys 只读。
       return {
@@ -173,6 +200,29 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return {
         defs: [],
         uses: [instruction.target, instruction.key],
+      };
+    case "set-property-local":
+      // 三槽均只读，写的是对象属性而不是槽位。
+      return {
+        defs: [],
+        uses: [instruction.obj, instruction.key, instruction.value],
+      };
+    case "prop-accum-local":
+      // result 既被写入又被重读（写回属性前按展开语义再读槽），同时列为
+      // 使用以保证着色时不会与 obj / key / source 共用槽位。
+      return {
+        defs: [instruction.result],
+        uses: [
+          instruction.obj,
+          instruction.key,
+          instruction.source,
+          instruction.result,
+        ],
+      };
+    case "prop-accum-const-local":
+      return {
+        defs: [instruction.result],
+        uses: [instruction.obj, instruction.key, instruction.result],
       };
     case "load-local2":
     case "add-locals":
@@ -375,6 +425,28 @@ function rewriteInstruction(
         target: remap(instruction.target),
         key: remap(instruction.key),
       };
+    case "set-property-local":
+      return {
+        ...instruction,
+        obj: remap(instruction.obj),
+        key: remap(instruction.key),
+        value: remap(instruction.value),
+      };
+    case "prop-accum-local":
+      return {
+        ...instruction,
+        obj: remap(instruction.obj),
+        key: remap(instruction.key),
+        source: remap(instruction.source),
+        result: remap(instruction.result),
+      };
+    case "prop-accum-const-local":
+      return {
+        ...instruction,
+        obj: remap(instruction.obj),
+        key: remap(instruction.key),
+        result: remap(instruction.result),
+      };
     case "set-function-name-key":
       return { ...instruction, key: remap(instruction.key) };
     case "make-method":
@@ -444,6 +516,30 @@ function rewriteInstruction(
         target: remap(instruction.target),
         first: remap(instruction.first),
         index: remap(instruction.index),
+      };
+    case "accum-const-loop-step":
+    case "accum-local-mul-const-loop-step":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        index: remap(instruction.index),
+        bound: remap(instruction.bound),
+      };
+    case "accum-local-arith-loop-step":
+      return {
+        ...instruction,
+        target: remap(instruction.target),
+        first: remap(instruction.first),
+        index: remap(instruction.index),
+        bound: remap(instruction.bound),
+      };
+    case "array-index-accum-loop-step":
+      return {
+        ...instruction,
+        arr: remap(instruction.arr),
+        index: remap(instruction.index),
+        binding: remap(instruction.binding),
+        target: remap(instruction.target),
       };
     case "accum-local-mul":
       return {

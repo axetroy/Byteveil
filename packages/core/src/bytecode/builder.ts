@@ -198,6 +198,26 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.ACCUM_MUL_LOCAL_LOOP_STEP,
   OP.ACCUM_LOCAL_CONST_LOOP_STEP_SHORT,
   OP.ACCUM_LOCAL_CONST_LOOP_STEP,
+  OP.ACCUM_ADD_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_ADD_CONST_LOOP_STEP,
+  OP.ACCUM_SUB_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_SUB_CONST_LOOP_STEP,
+  OP.ACCUM_MUL_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_MUL_CONST_LOOP_STEP,
+  OP.ACCUM_DIV_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_DIV_CONST_LOOP_STEP,
+  OP.ACCUM_MOD_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_MOD_CONST_LOOP_STEP,
+  OP.ACCUM_SUB_LOCAL_LOOP_STEP_SHORT,
+  OP.ACCUM_SUB_LOCAL_LOOP_STEP,
+  OP.ACCUM_MULTIPLY_LOCAL_LOOP_STEP_SHORT,
+  OP.ACCUM_MULTIPLY_LOCAL_LOOP_STEP,
+  OP.ACCUM_DIV_LOCAL_LOOP_STEP_SHORT,
+  OP.ACCUM_DIV_LOCAL_LOOP_STEP,
+  OP.ACCUM_MOD_LOCAL_LOOP_STEP_SHORT,
+  OP.ACCUM_MOD_LOCAL_LOOP_STEP,
+  OP.ACCUM_LOCAL_MUL_CONST_LOOP_STEP_SHORT,
+  OP.ACCUM_LOCAL_MUL_CONST_LOOP_STEP,
   OP.CMP_LESS_THAN_LOCAL_INDEX_PROP_SHORT,
   OP.CMP_LESS_THAN_LOCAL_INDEX_PROP,
   OP.CMP_LESS_EQUAL_LOCAL_INDEX_PROP_SHORT,
@@ -213,6 +233,48 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST_SHORT,
   OP.TYPEOF_PROPERTY_STRICT_EQUAL_CONST,
   OP.ADD_ACCUMULATE_LOCAL_INDEX,
+  OP.SET_PROPERTY_LOCAL,
+  OP.PROP_ACCUM_ADD_LOCAL,
+  OP.PROP_ACCUM_SUB_LOCAL,
+  OP.PROP_ACCUM_MUL_LOCAL,
+  OP.PROP_ACCUM_DIV_LOCAL,
+  OP.PROP_ACCUM_MOD_LOCAL,
+  OP.PROP_ACCUM_ADD_CONST_LOCAL,
+  OP.PROP_ACCUM_SUB_CONST_LOCAL,
+  OP.PROP_ACCUM_MUL_CONST_LOCAL,
+  OP.PROP_ACCUM_DIV_CONST_LOCAL,
+  OP.PROP_ACCUM_MOD_CONST_LOCAL,
+  OP.JUMP_IF_FALSE_LOCAL_SHORT,
+  OP.JUMP_IF_FALSE_LOCAL,
+  OP.JUMP_IF_TRUE_LOCAL_SHORT,
+  OP.JUMP_IF_TRUE_LOCAL,
+  OP.CMP_LESS_THAN_TOP_CONST_SHORT,
+  OP.CMP_LESS_THAN_TOP_CONST,
+  OP.CMP_LESS_EQUAL_TOP_CONST_SHORT,
+  OP.CMP_LESS_EQUAL_TOP_CONST,
+  OP.CMP_GREATER_THAN_TOP_CONST_SHORT,
+  OP.CMP_GREATER_THAN_TOP_CONST,
+  OP.CMP_GREATER_EQUAL_TOP_CONST_SHORT,
+  OP.CMP_GREATER_EQUAL_TOP_CONST,
+  OP.CMP_STRICT_EQUAL_TOP_CONST_SHORT,
+  OP.CMP_STRICT_EQUAL_TOP_CONST,
+  OP.CMP_STRICT_NOT_EQUAL_TOP_CONST_SHORT,
+  OP.CMP_STRICT_NOT_EQUAL_TOP_CONST,
+  OP.CMP_LOOSE_EQUAL_TOP_CONST_SHORT,
+  OP.CMP_LOOSE_EQUAL_TOP_CONST,
+  OP.CMP_LOOSE_NOT_EQUAL_TOP_CONST_SHORT,
+  OP.CMP_LOOSE_NOT_EQUAL_TOP_CONST,
+  OP.LESS_THAN_LOCALS,
+  OP.LESS_EQUAL_LOCALS,
+  OP.GREATER_THAN_LOCALS,
+  OP.GREATER_EQUAL_LOCALS,
+  OP.STRICT_EQUAL_LOCALS,
+  OP.STRICT_NOT_EQUAL_LOCALS,
+  OP.LOOSE_EQUAL_LOCALS,
+  OP.LOOSE_NOT_EQUAL_LOCALS,
+  OP.GET_PROPERTY_LOCAL_CONST_CHAIN,
+  OP.GET_PROPERTY_LOCAL_DYNAMIC_CONST,
+  OP.GET_PROPERTY_CONST_CHAIN,
   OP.MUL_CONST_TO_ACC_AND_STORE,
   OP.PLAIN_INCREMENT_LOCAL,
   OP.PLAIN_DECREMENT_LOCAL,
@@ -758,6 +820,37 @@ export class BytecodeBuilder {
     this.emitOperand(keyIndex);
     return this;
   }
+  /** 属性链两级常量键读取（局部接收者）：`[op][slot][key1][key2]`。 */
+  getPropLocalConstChain(
+    slot: number,
+    firstKeyIndex: number,
+    secondKeyIndex: number,
+  ): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_CONST_CHAIN);
+    this.emitOperand(slot);
+    this.emitOperand(firstKeyIndex);
+    this.emitOperand(secondKeyIndex);
+    return this;
+  }
+  /** 属性链两级读取（动态键 + 常量键）：`[op][obj][key][key2]`。 */
+  getPropLocalDynamicConst(
+    objSlot: number,
+    keySlot: number,
+    constKeyIndex: number,
+  ): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_DYNAMIC_CONST);
+    this.emitOperand(objSlot);
+    this.emitOperand(keySlot);
+    this.emitOperand(constKeyIndex);
+    return this;
+  }
+  /** 属性链两级常量键读取（栈顶接收者）：`[op][key1][key2]`。 */
+  getPropConstChain(firstKeyIndex: number, secondKeyIndex: number): this {
+    this.emit(OP.GET_PROPERTY_CONST_CHAIN);
+    this.emitOperand(firstKeyIndex);
+    this.emitOperand(secondKeyIndex);
+    return this;
+  }
   copyLocal(source: number, target: number): this {
     this.emit(OP.COPY_LOCAL);
     this.emitOperand(source);
@@ -1270,6 +1363,44 @@ export class BytecodeBuilder {
     this.emitOperand(target);
     this.emitOperand(keyIndex);
     this.emitOperand(localIndex);
+    return this;
+  }
+  /** 槽位属性写入：`obj[key] = value`（三槽操作数，无栈效应）。 */
+  setPropertyLocal(obj: number, key: number, value: number): this {
+    this.emit(OP.SET_PROPERTY_LOCAL);
+    this.emitOperand(obj);
+    this.emitOperand(key);
+    this.emitOperand(value);
+    return this;
+  }
+  /** 槽位属性复合赋值：`result = obj[key] op source; obj[key] = result`（四槽操作数）。 */
+  propAccumLocal(
+    opcode: Opcode,
+    obj: number,
+    key: number,
+    source: number,
+    result: number,
+  ): this {
+    this.emit(opcode);
+    this.emitOperand(obj);
+    this.emitOperand(key);
+    this.emitOperand(source);
+    this.emitOperand(result);
+    return this;
+  }
+  /** 槽位属性常量复合赋值：`result = obj[key] op constants[k]; obj[key] = result`。 */
+  propAccumConstLocal(
+    opcode: Opcode,
+    obj: number,
+    key: number,
+    result: number,
+    constIndex: number,
+  ): this {
+    this.emit(opcode);
+    this.emitOperand(obj);
+    this.emitOperand(key);
+    this.emitOperand(result);
+    this.emitOperand(constIndex);
     return this;
   }
   loadTemplateCache(site: number): this {
@@ -1858,6 +1989,20 @@ export class BytecodeBuilder {
       target,
     );
   }
+  /** 数组 for-of 快路径迭代步 + 绑定初始化 + 累加融合（绝对跳转）。 */
+  arrayIndexAccumLoopStep(
+    arr: number,
+    index: number,
+    binding: number,
+    target: number,
+    loopLabel: string,
+  ): this {
+    return this.iteratorNextBranchOp(
+      OP.ARRAY_INDEX_ACCUM_LOOP_STEP,
+      [arr, index, binding, target],
+      loopLabel,
+    );
+  }
   asyncFromSync(): this {
     this.emit(OP.ASYNC_FROM_SYNC);
     return this;
@@ -1987,6 +2132,61 @@ export class BytecodeBuilder {
   }
   jumpIfFalseShort(label: string): this {
     this.emitJumpShort(OP.JUMP_IF_FALSE_SHORT, OP.JUMP_IF_FALSE, label);
+    return this;
+  }
+  /**
+   * 槽位真值分支（短跳转）：`[op][slot][rel i8]`。
+   * 越界时由 build() 按 opcodePos 升格为绝对长跳转。
+   */
+  jumpIfLocalShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    slot: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(slot);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /**
+   * 栈顶值与常量比较 + 为假短跳转：`[op][constIndex][rel i8]`。
+   * 越界时由 build() 按 opcodePos 升格为绝对长跳转。
+   */
+  cmpTopConstShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    constIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(constIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /** 值位置局部槽比较：`[op][first][second]`，栈 [] → [boolean]。 */
+  cmpValuesLocal(op: Opcode, first: number, second: number): this {
+    this.emit(op);
+    this.emitOperand(first);
+    this.emitOperand(second);
     return this;
   }
   call(argc: number): this {

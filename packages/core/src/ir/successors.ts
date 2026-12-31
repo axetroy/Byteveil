@@ -23,6 +23,10 @@ export function instructionTargets(block: BasicBlock): BlockId[] {
     if (last.op === "accum-index-loop-step") return [last.loop];
     if (last.op === "accum-local-loop-step") return [last.loop];
     if (last.op === "accum-local-const-loop-step") return [last.loop];
+    if (last.op === "accum-const-loop-step") return [last.loop];
+    if (last.op === "accum-local-arith-loop-step") return [last.loop];
+    if (last.op === "accum-local-mul-const-loop-step") return [last.loop];
+    if (last.op === "array-index-accum-loop-step") return [last.loop];
     if (last.op === "iterator-next-branch") return [last.target];
     if (last.op === "iterator-next-fast-branch") return [last.target];
     if (last.op === "iterator-next-slow-branch") return [last.target];

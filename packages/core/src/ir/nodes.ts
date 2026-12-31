@@ -537,6 +537,55 @@ export type IRInstruction =
       readonly loop: BlockId;
     }
   /**
+   * 常量累加循环步：`target = target op value; index += 1;
+   * if (index < bound) jump loop`。
+   *
+   * 由块末 `accum-const-local`（算术运算符）与回边 `inc-cmp-local`（`<`）
+   * 融合而来，覆盖 `s += "x"`、`s *= 2` 这类循环体。运行时先按原顺序完成
+   * 读槽 / 算术 / 写保护检查，再重新读取 index 槽自增并比较。
+   */
+  | {
+      readonly op: "accum-const-loop-step";
+      readonly operator: ArithAccumOperator;
+      readonly target: BindingId;
+      readonly index: BindingId;
+      readonly value: Constant;
+      readonly bound: BindingId;
+      readonly loop: BlockId;
+    }
+  /**
+   * 本地算术循环步：`target = target op first; index += 1;
+   * if (index < bound) jump loop`。
+   *
+   * 由块末 `accum-local`（`- * / %`）与回边 `inc-cmp-local`（`<`）融合而来；
+   * `+` 仍走 `accum-local-loop-step`。`target` 与 `index` 可能重叠，运行时
+   * 在写回 target 后重新读取 index 槽，保持与展开形态逐项一致的检查顺序。
+   */
+  | {
+      readonly op: "accum-local-arith-loop-step";
+      readonly operator: "-" | "*" | "/" | "%";
+      readonly target: BindingId;
+      readonly first: BindingId;
+      readonly index: BindingId;
+      readonly bound: BindingId;
+      readonly loop: BlockId;
+    }
+  /**
+   * 常量乘法累加循环步：`target += index * value; index += 1;
+   * if (index < bound) jump loop`。
+   *
+   * 由块末 `accum-local-mul-const`（first === index）与回边
+   * `inc-cmp-local`（`<`）融合而来，对应 `s += i * 2` 的循环体。
+   */
+  | {
+      readonly op: "accum-local-mul-const-loop-step";
+      readonly target: BindingId;
+      readonly index: BindingId;
+      readonly value: Constant;
+      readonly bound: BindingId;
+      readonly loop: BlockId;
+    }
+  /**
    * 索引元素累加乘法：`target = target + first * second`，无栈效应。
    *
    * 由 `load-local2 target first; load-local second; binary *; binary +;
@@ -678,6 +727,52 @@ export type IRInstruction =
       readonly binding: BindingId;
       readonly source: BindingId;
       readonly operator: "+" | "-" | "*" | "/" | "%";
+    }
+  /**
+   * 槽位属性写入：`obj[key] = value`，无栈效应。
+   *
+   * 由 `load-local2 obj key; load-local value; set-property` 融合而来（成员赋值
+   * 回填阶段的固定形状）。运行时顺序与展开一致：读三槽（TDZ）→ 空值检查 /
+   * 私有键校验 → `Reflect.set(Object(obj), key, value, obj)`，严格模式写入失败抛错。
+   * 注意与 `accum-prop-*` 不同：写回使用完整 `SET_PROPERTY` 语义，而不是裸属性赋值。
+   */
+  | {
+      readonly op: "set-property-local";
+      readonly obj: BindingId;
+      readonly key: BindingId;
+      readonly value: BindingId;
+    }
+  /**
+   * 属性复合赋值（局部右操作数）：`result = obj[key] op source; obj[key] = result`，无栈效应。
+   *
+   * 由 `get-property-local-dynamic obj key; load-local source; binary op;
+   * store-local result; set-property-local obj key result` 融合而来（`o.x op= v`
+   * 的固定形状）。运行时照搬展开顺序：读 obj/key 槽（TDZ）→ 属性读取 →
+   * 读 source 槽（TDZ）→ 二元运算 → 写 result 槽（含 constant / NFE / TDZ 检查）→
+   * 重读 obj/key/result 槽 → `SET_PROPERTY` 语义写回属性。
+   */
+  | {
+      readonly op: "prop-accum-local";
+      readonly obj: BindingId;
+      readonly key: BindingId;
+      readonly source: BindingId;
+      readonly result: BindingId;
+      readonly operator: "+" | "-" | "*" | "/" | "%";
+    }
+  /**
+   * 属性复合赋值（常量右操作数）：`result = obj[key] op rhs; obj[key] = result`，无栈效应。
+   *
+   * 由 `get-property-local-dynamic obj key; binary-const op rhs;
+   * store-local result; set-property-local obj key result` 融合而来（`o.x op= 1`）。
+   * 语义与 `prop-accum-local` 相同，只是右操作数直接取自常量池。
+   */
+  | {
+      readonly op: "prop-accum-const-local";
+      readonly obj: BindingId;
+      readonly key: BindingId;
+      readonly result: BindingId;
+      readonly operator: "+" | "-" | "*" | "/" | "%";
+      readonly rhs: Constant;
     }
   | { readonly op: "load-template-cache"; readonly site: number }
   | { readonly op: "store-template-cache"; readonly site: number }
@@ -828,6 +923,24 @@ export type IRInstruction =
       readonly arr: BindingId;
       readonly index: BindingId;
       readonly target: BlockId;
+    }
+  /**
+   * 数组 `for-of` 下标迭代步 + 循环变量初始化 + 累加融合：
+   * `if (i < arr.length) { index = i + 1; binding = arr[i]; target += binding;
+   * jump loop } else { push undefined; fall through }`。
+   *
+   * 由 `array-index-step-branch`、循环体唯一的 `init-binding` 与
+   * `accum-local`（`+`）三块融合而来，每轮迭代从四次分发压成一次。
+   * 成功路径不经过操作数栈；失败路径压入 undefined 占位，与展开形态在
+   * 循环出口处的栈深度一致。
+   */
+  | {
+      readonly op: "array-index-accum-loop-step";
+      readonly arr: BindingId;
+      readonly index: BindingId;
+      readonly binding: BindingId;
+      readonly target: BindingId;
+      readonly loop: BlockId;
     }
   /**
    * 连续整数 case 的 `switch` 跳转表：编译期已证明所有 case 是唯一且连续的

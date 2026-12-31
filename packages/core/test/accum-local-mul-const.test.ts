@@ -9,24 +9,27 @@ import { describe, expect, it } from "vitest";
 import { compile, disassemble } from "@byteveil/core";
 import { executeFunction } from "@byteveil/core/advanced";
 
-function fusedOps(source: string): string[] {
+function hasOp(source: string, op: string): boolean {
   const { module } = compile(source, { functionName: "f" });
   return disassemble(module)
     .split("\n")
-    .map((line) => line.trim().split(" ")[1])
-    .filter(
-      (op): op is string =>
-        op !== undefined && op === "ADD_ACCUMULATE_MUL_CONST_LOCAL",
-    );
+    .some((line) => line.trim().split(" ")[1] === op);
 }
 
 describe("常量乘法累加融合", () => {
-  it("s += i * 2 融合成 accum-local-mul-const", () => {
+  it("s += i * 2 融合成 accum-local-mul-const（循环内进一步融合为循环步）", () => {
     expect(
-      fusedOps(
+      hasOp(
         `function f(n) { let s = 0; for (let i = 0; i < n; i++) s += i * 2; return s; }`,
+        "ACCUM_LOCAL_MUL_CONST_LOOP_STEP_SHORT",
       ),
-    ).toEqual(["ADD_ACCUMULATE_MUL_CONST_LOCAL"]);
+    ).toBe(true);
+    expect(
+      hasOp(
+        `function f(i) { let s = 0; s += i * 2; return s; }`,
+        "ADD_ACCUMULATE_MUL_CONST_LOCAL",
+      ),
+    ).toBe(true);
   });
 
   it("保持字符串拼接、BigInt 与对象 valueOf 的运算顺序", () => {

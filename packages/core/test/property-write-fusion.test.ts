@@ -1,0 +1,312 @@
+/**
+ * 属性写入 / 复合赋值 AOT 融合的差分回归测试。
+ *
+ * 覆盖：
+ * - `load-local2 obj key; load-local value; set-property` → `set-property-local`
+ * - `get-property-local-dynamic; load-local source; binary; store-local; set-property-local`
+ *   → `prop-accum-local`
+ * - `get-property-local-dynamic; binary-const; store-local; set-property-local`
+ *   → `prop-accum-const-local`
+ *
+ * 同时验证新指令的运行时顺序与 `SET_PROPERTY` / `GET_PROPERTY_LOCAL_DYNAMIC`
+ * 完全一致（getter / setter / Reflect.set / 严格模式 / 原始值 receiver / TDZ），
+ * 以及平坦帧、宽操作数与序列化往返。
+ */
+import { describe, expect, it } from "vitest";
+
+import { OP, compile, decode, serialize, validateModule } from "@byteveil/core";
+import { collectUsedOpcodes, executeFunction } from "@byteveil/core/advanced";
+import { predecodeModule } from "../src/runtime/predecode.js";
+
+import { expectVMMatchesNative } from "./helpers.js";
+
+function irOps(source: string, name = "f"): string[] {
+  const { ir } = compile(source, { functionName: name, sourceType: "script" });
+  return ir.blocks.flatMap((block) =>
+    block.instructions.map((instruction) => instruction.op),
+  );
+}
+
+describe("属性写入 / 复合赋值融合", () => {
+  it("o.a = v 与 a[i] = v 融合成 set-property-local", () => {
+    const cases: [string, unknown[]][] = [
+      [`function f(v) { const o = {}; o.a = v; return o.a; }`, [1]],
+      [`function f(v) { const o = {}; o["a"] = v; return o.a; }`, [2]],
+      [
+        `function f(i, v) { const a = [0, 0]; a[i] = v; return a.join(","); }`,
+        [1, 3],
+      ],
+    ];
+    for (const [source, args] of cases) {
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(irOps(source)).toContain("set-property-local");
+      expect(collectUsedOpcodes(module).has(OP.SET_PROPERTY_LOCAL)).toBe(true);
+      expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("复合赋值融合成 prop-accum-local / prop-accum-const-local 及对应 opcode", () => {
+    const localCases: [string, number][] = [
+      [
+        `function f(v) { const o = { a: 10 }; o.a += v; return o.a; }`,
+        OP.PROP_ACCUM_ADD_LOCAL,
+      ],
+      [
+        `function f(v) { const o = { a: 10 }; o.a -= v; return o.a; }`,
+        OP.PROP_ACCUM_SUB_LOCAL,
+      ],
+      [
+        `function f(v) { const o = { a: 10 }; o.a *= v; return o.a; }`,
+        OP.PROP_ACCUM_MUL_LOCAL,
+      ],
+      [
+        `function f(v) { const o = { a: 10 }; o.a /= v; return o.a; }`,
+        OP.PROP_ACCUM_DIV_LOCAL,
+      ],
+      [
+        `function f(v) { const o = { a: 10 }; o.a %= v; return o.a; }`,
+        OP.PROP_ACCUM_MOD_LOCAL,
+      ],
+    ];
+    for (const [source, opcode] of localCases) {
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(irOps(source)).toContain("prop-accum-local");
+      expect(collectUsedOpcodes(module).has(opcode)).toBe(true);
+      expectVMMatchesNative(source, "f", [3]);
+    }
+    const constCases: [string, number][] = [
+      [
+        `function f() { const o = { a: 10 }; o.a += 1; return o.a; }`,
+        OP.PROP_ACCUM_ADD_CONST_LOCAL,
+      ],
+      [
+        `function f() { const o = { a: 10 }; o.a -= 1; return o.a; }`,
+        OP.PROP_ACCUM_SUB_CONST_LOCAL,
+      ],
+      [
+        `function f() { const o = { a: 10 }; o.a *= 2; return o.a; }`,
+        OP.PROP_ACCUM_MUL_CONST_LOCAL,
+      ],
+      [
+        `function f() { const o = { a: 10 }; o.a /= 2; return o.a; }`,
+        OP.PROP_ACCUM_DIV_CONST_LOCAL,
+      ],
+      [
+        `function f() { const o = { a: 10 }; o.a %= 3; return o.a; }`,
+        OP.PROP_ACCUM_MOD_CONST_LOCAL,
+      ],
+    ];
+    for (const [source, opcode] of constCases) {
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(irOps(source)).toContain("prop-accum-const-local");
+      expect(collectUsedOpcodes(module).has(opcode)).toBe(true);
+      expectVMMatchesNative(source, "f", []);
+    }
+  });
+
+  it("下标属性复合赋值与值位置结果保持原生语义", () => {
+    const cases: [string, unknown[]][] = [
+      [`function f(i, v) { const a = [1, 2]; a[i] += v; return a; }`, [1, 5]],
+      [`function f(v) { const o = { a: 1 }; return (o.a += v); }`, [2]],
+      [
+        `function f(v) { const o = {}; let r = (o.a = v); return [r, o.a]; }`,
+        [7],
+      ],
+      [
+        `function f(v) { const o = { a: 10 }; let r = (o.a -= v); return [r, o.a]; }`,
+        [3],
+      ],
+      [`function f() { const o = { a: 5 }; return o.a++; }`, []],
+      [`function f() { const o = { a: 5 }; return ++o.a; }`, []],
+      [`function f(v) { const o = { a: 0 }; o.a ||= v; return o.a; }`, [9]],
+      [`function f(v) { const o = { a: null }; o.a ??= v; return o.a; }`, [9]],
+      [`function f(v) { const o = { a: 1 }; o.a &&= v; return o.a; }`, [9]],
+    ];
+    for (const [source, args] of cases) {
+      expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("getter / setter / valueOf / Reflect.set 的求值顺序与原生一致", () => {
+    const cases: [string, unknown[]][] = [
+      // 复合赋值：getter 先于 RHS 求值，valueOf 先于 setter。
+      [
+        `function f(o) {
+          const log = [];
+          const rhs = { valueOf() { log.push("valueOf"); return 2; } };
+          const target = {
+            get a() { log.push("get"); return 10; },
+            set a(v) { log.push("set:" + v); },
+          };
+          target.a += rhs;
+          return log.join(",");
+        }`,
+        [],
+      ],
+      // RHS 抛错时不执行 setter。
+      [
+        `function f() {
+          let setCalls = 0;
+          const target = {
+            get a() { return 1; },
+            set a(v) { setCalls++; },
+          };
+          try {
+            target.a += (() => { throw new Error("boom"); })();
+          } catch (e) {
+            return [e.message, setCalls];
+          }
+        }`,
+        [],
+      ],
+      // getter 抛错时 RHS 不求值。
+      [
+        `function f() {
+          let rhsCalls = 0;
+          const target = {
+            get a() { throw new Error("get-fail"); },
+            set a(v) {},
+          };
+          try {
+            target.a += (rhsCalls++, 1);
+          } catch (e) {
+            return [e.message, rhsCalls];
+          }
+        }`,
+        [],
+      ],
+      // 简单赋值：键转换推迟到 RHS 之后，setter 收到最终值。
+      [
+        `function f(o) {
+          const log = [];
+          const key = { toString() { log.push("key"); return "a"; } };
+          o[key] = (log.push("rhs"), 3);
+          return log.join(",") + ":" + o.a;
+        }`,
+        [{}],
+      ],
+      // 原始值基对象：非严格模式静默忽略，严格模式抛 TypeError。
+      [
+        `function f() {
+          let s = 1;
+          s.a = 2;
+          s.a += 1;
+          return String(s);
+        }`,
+        [],
+      ],
+      [
+        `function f() {
+          "use strict";
+          let s = 1;
+          try { s.a = 2; } catch (e) { return e.constructor.name; }
+        }`,
+        [],
+      ],
+      // 冻结对象：严格模式抛 TypeError，非严格模式忽略。
+      [
+        `function f() {
+          "use strict";
+          const o = Object.freeze({ a: 1 });
+          try { o.a = 2; } catch (e) { return e.constructor.name; }
+        }`,
+        [],
+      ],
+      [
+        `function f() {
+          const o = Object.freeze({ a: 1 });
+          o.a = 2;
+          o.a += 3;
+          return o.a;
+        }`,
+        [],
+      ],
+      // null / undefined 基对象：读写都抛 TypeError。
+      [
+        `function f() {
+          let o = null;
+          try { o.a = 1; } catch (e) { return e.constructor.name; }
+        }`,
+        [],
+      ],
+      [
+        `function f() {
+          let o = undefined;
+          try { o.a += 1; } catch (e) { return e.constructor.name; }
+        }`,
+        [],
+      ],
+      // BigInt 与字符串的复合赋值。
+      [
+        `function f(v) { const o = { a: 1n }; o.a += v; return String(o.a); }`,
+        [2n],
+      ],
+      [`function f() { const o = { a: "y" }; o.a += "x"; return o.a; }`, []],
+      [
+        `function f(v) { const o = { a: 2n }; o.a *= v; return String(o.a); }`,
+        [3n],
+      ],
+      // valueOf 期间改写属性：写回使用运算后的新值。
+      [
+        `function f() {
+          const o = { a: 5 };
+          const v = { valueOf() { o.a = 100; return 1; } };
+          o.a += v;
+          return o.a;
+        }`,
+        [],
+      ],
+    ];
+    for (const [source, args] of cases) {
+      expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("平坦帧下使用新指令并保持语义", () => {
+    const source = `function f(o, v) { var x = 0; o.a = v; o.b += 1; o.c = x; return o; }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(module.functions[0]!.flags & 1024).toBe(1024);
+    expect(
+      collectUsedOpcodes(module).has(OP.SET_PROPERTY_LOCAL) ||
+        collectUsedOpcodes(module).has(OP.PROP_ACCUM_ADD_CONST_LOCAL),
+    ).toBe(true);
+    expectVMMatchesNative(source, "f", [{ a: 0, b: 1, c: 0 }, 5]);
+  });
+
+  it("宽操作数、序列化往返与预解码后语义不变", () => {
+    const decls = Array.from(
+      { length: 260 },
+      (_, k) => `let v${k} = ${k};`,
+    ).join("");
+    const use = Array.from({ length: 260 }, (_, k) => `o.p${k} = v${k};`).join(
+      "",
+    );
+    const source = `function f(v) { ${decls} const o = { total: 1 }; ${use} o.total += v; return o.total; }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(irOps(source)).toContain("set-property-local");
+    expect(irOps(source)).toContain("prop-accum-local");
+    expect(module.operandWidth).toBe(2);
+    const decoded = decode(serialize(module));
+    validateModule(decoded);
+    const predecoded = predecodeModule(decoded);
+    validateModule(predecoded);
+    const vmResult = executeFunction(predecoded, 0, { args: [4] });
+    expect(vmResult).toBe(5);
+    expectVMMatchesNative(source, "f", [4]);
+  });
+});

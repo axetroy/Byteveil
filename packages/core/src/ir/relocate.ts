@@ -125,6 +125,23 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       ];
     case "accum-local-const-loop-step":
       return [instruction.target, instruction.first, instruction.index];
+    case "accum-const-loop-step":
+    case "accum-local-mul-const-loop-step":
+      return [instruction.target, instruction.index, instruction.bound];
+    case "array-index-accum-loop-step":
+      return [
+        instruction.arr,
+        instruction.index,
+        instruction.binding,
+        instruction.target,
+      ];
+    case "accum-local-arith-loop-step":
+      return [
+        instruction.target,
+        instruction.first,
+        instruction.index,
+        instruction.bound,
+      ];
     case "accum-local-mul":
       return [instruction.target, instruction.first, instruction.second];
     case "accum-local-mul-const":
@@ -148,6 +165,17 @@ function instructionBindings(instruction: IRInstruction): readonly BindingId[] {
       return [instruction.target, instruction.source];
     case "get-property-local-dynamic":
       return [instruction.target, instruction.key];
+    case "set-property-local":
+      return [instruction.obj, instruction.key, instruction.value];
+    case "prop-accum-local":
+      return [
+        instruction.obj,
+        instruction.key,
+        instruction.source,
+        instruction.result,
+      ];
+    case "prop-accum-const-local":
+      return [instruction.obj, instruction.key, instruction.result];
     case "set-function-name-key":
       return [instruction.key];
     case "make-method":
@@ -266,6 +294,31 @@ export function remapInstruction(
         target: mapBinding(instruction.target),
         key: mapBinding(instruction.key),
       };
+    case "set-property-local":
+      return {
+        op: "set-property-local",
+        obj: mapBinding(instruction.obj),
+        key: mapBinding(instruction.key),
+        value: mapBinding(instruction.value),
+      };
+    case "prop-accum-local":
+      return {
+        op: "prop-accum-local",
+        obj: mapBinding(instruction.obj),
+        key: mapBinding(instruction.key),
+        source: mapBinding(instruction.source),
+        result: mapBinding(instruction.result),
+        operator: instruction.operator,
+      };
+    case "prop-accum-const-local":
+      return {
+        op: "prop-accum-const-local",
+        obj: mapBinding(instruction.obj),
+        key: mapBinding(instruction.key),
+        result: mapBinding(instruction.result),
+        operator: instruction.operator,
+        rhs: instruction.rhs,
+      };
     case "get-property-local-const-store":
       return {
         op: "get-property-local-const-store",
@@ -353,6 +406,44 @@ export function remapInstruction(
         first: mapBinding(instruction.first),
         index: mapBinding(instruction.index),
         value: instruction.value,
+        loop: instruction.loop,
+      };
+    case "accum-const-loop-step":
+      return {
+        op: "accum-const-loop-step",
+        operator: instruction.operator,
+        target: mapBinding(instruction.target),
+        index: mapBinding(instruction.index),
+        value: instruction.value,
+        bound: mapBinding(instruction.bound),
+        loop: instruction.loop,
+      };
+    case "accum-local-arith-loop-step":
+      return {
+        op: "accum-local-arith-loop-step",
+        operator: instruction.operator,
+        target: mapBinding(instruction.target),
+        first: mapBinding(instruction.first),
+        index: mapBinding(instruction.index),
+        bound: mapBinding(instruction.bound),
+        loop: instruction.loop,
+      };
+    case "accum-local-mul-const-loop-step":
+      return {
+        op: "accum-local-mul-const-loop-step",
+        target: mapBinding(instruction.target),
+        index: mapBinding(instruction.index),
+        value: instruction.value,
+        bound: mapBinding(instruction.bound),
+        loop: instruction.loop,
+      };
+    case "array-index-accum-loop-step":
+      return {
+        op: "array-index-accum-loop-step",
+        arr: mapBinding(instruction.arr),
+        index: mapBinding(instruction.index),
+        binding: mapBinding(instruction.binding),
+        target: mapBinding(instruction.target),
         loop: instruction.loop,
       };
     case "accum-local-mul":
