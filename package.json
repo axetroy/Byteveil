@@ -22,6 +22,7 @@
     "test:262:vm": "node tests/test262/runner.mjs --mode vm",
     "test:fuzz": "node tests/fuzz/runner.mjs",
     "test:npm-packages": "node tests/npm-packages/runner.mjs",
+    "test:npm-packages:ci": "node tests/npm-packages/runner.mjs --report tests/npm-packages/npm-packages-report.json",
     "bench": "node benchmarks/bench.mjs",
     "bench:suite": "node benchmarks/bench-suite.mjs",
     "bench:save-baseline": "node benchmarks/bench-suite.mjs --save-baseline benchmarks/baseline.json",

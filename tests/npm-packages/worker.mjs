@@ -158,16 +158,14 @@ function runTask(task) {
       if (JSON.stringify(native) !== JSON.stringify(vm)) {
         itemFailed = true;
         result.failedCases++;
-        if (result.failures.length < 20) {
-          result.failures.push({
-            file: item.file,
-            name: item.name,
-            variant,
-            args: nativeArgs,
-            native,
-            vm,
-          });
-        }
+        result.failures.push({
+          file: item.file,
+          name: item.name,
+          variant,
+          args: nativeArgs,
+          native,
+          vm,
+        });
       }
     }
     if (itemFailed) result.failedFunctions = (result.failedFunctions ?? 0) + 1;

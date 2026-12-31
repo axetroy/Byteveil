@@ -1,0 +1,50 @@
+name: Nightly npm packages
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm-packages:
+    name: Real-world npm package regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.4.1
+          cache: true
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build core
+        run: pnpm run build
+
+      # 网络失败、超时和不支持的语法会分别计入 report，不计入语义回归失败数。
+      - name: Run real-world npm package regression
+        run: |
+          node tests/npm-packages/runner.mjs \
+            --report tests/npm-packages/npm-packages-report.json
+
+      - name: Upload full report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages-report
+          path: tests/npm-packages/npm-packages-report.json
+          retention-days: 30

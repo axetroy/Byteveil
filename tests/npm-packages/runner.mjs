@@ -124,6 +124,7 @@ const maxFunctionsPerPackage = Math.max(
   1,
   Number(option("max-functions", "6")) || 6,
 );
+const maxFailures = Math.max(0, Number(option("max-failures", "0")) || 0);
 
 const adapter = new AcornParserAdapter();
 
@@ -332,17 +333,28 @@ function preparePackage(pkg) {
       items: [],
       ignored,
       files: 0,
+      networkErrors: [],
     };
     let manifest;
     try {
       manifest = await fetchManifest(pkg.name, pkg.version);
-    } catch {
+    } catch (error) {
       ignore("manifestError");
+      result.networkErrors.push({
+        name: pkg.name,
+        version: pkg.version,
+        reason: `manifestError:${String(error?.message ?? error)}`,
+      });
       return result;
     }
     const tarballUrl = manifest?.dist?.tarball;
     if (typeof tarballUrl !== "string") {
       ignore("missingTarball");
+      result.networkErrors.push({
+        name: pkg.name,
+        version: pkg.version,
+        reason: "missingTarball",
+      });
       return result;
     }
     const unpackedSize = Number(manifest?.dist?.unpackedSize) || 0;
@@ -353,8 +365,13 @@ function preparePackage(pkg) {
     let tarball;
     try {
       tarball = await fetchBuffer(tarballUrl);
-    } catch {
+    } catch (error) {
       ignore("tarballError");
+      result.networkErrors.push({
+        name: pkg.name,
+        version: pkg.version,
+        reason: `tarballError:${String(error?.message ?? error)}`,
+      });
       return result;
     }
     if (tarball.length > maxUnpacked) {
@@ -364,8 +381,13 @@ function preparePackage(pkg) {
     let extracted;
     try {
       extracted = extractTarball(tarball);
-    } catch {
+    } catch (error) {
       ignore("extractError");
+      result.networkErrors.push({
+        name: pkg.name,
+        version: pkg.version,
+        reason: `extractError:${String(error?.message ?? error)}`,
+      });
       return result;
     }
     result.files = extracted.files.length;
@@ -583,6 +605,8 @@ async function main() {
     packageIgnored: {},
     timedOutPackages: [],
     errors: [],
+    networkErrors: [],
+    semanticRegression: false,
   };
   const startedAt = Date.now();
 
@@ -596,6 +620,9 @@ async function main() {
       for (const [reason, count] of Object.entries(pkg.ignored)) {
         summary.packageIgnored[reason] =
           (summary.packageIgnored[reason] ?? 0) + count;
+      }
+      if (Array.isArray(pkg.networkErrors)) {
+        summary.networkErrors.push(...pkg.networkErrors);
       }
       if (pkg.files > 0) summary.downloadedPackages++;
       if (pkg.items.length === 0) continue;
@@ -630,7 +657,9 @@ async function main() {
           summary.failedFunctions += result.failedFunctions ?? 0;
           summary.failedCases += result.failedCases ?? 0;
           for (const failure of result.failures ?? []) {
-            if (summary.failures.length < 50) summary.failures.push(failure);
+            if (maxFailures === 0 || summary.failures.length < maxFailures) {
+              summary.failures.push(failure);
+            }
           }
           for (const [reason, count] of Object.entries(result.ignored ?? {})) {
             summary.ignored[reason] = (summary.ignored[reason] ?? 0) + count;
@@ -669,6 +698,7 @@ async function main() {
   summary.elapsedSeconds = elapsedSeconds;
   summary.minPackages = minPackages;
   summary.minPackagesSatisfied = summary.testedPackages >= minPackages;
+  summary.semanticRegression = summary.failedCases > 0;
 
   console.log("");
   console.log(`真实 npm 包回归测试完成（${elapsedSeconds.toFixed(1)}s）`);
@@ -719,6 +749,7 @@ async function main() {
     writeFileSync(reportFile, `${JSON.stringify(summary, null, 2)}\n`);
     console.log(`  报告: ${reportFile}`);
   }
+  // 语义回归只看差分失败；网络失败与超时单独记录，不计入 failedCases。
   if (summary.failedCases > 0 || !summary.minPackagesSatisfied) {
     process.exitCode = 1;
   }
