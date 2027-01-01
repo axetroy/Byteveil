@@ -294,6 +294,68 @@ const ACCUM_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
   "%": OP.MOD_ACCUMULATE_LOCAL_INDEX,
 };
 
+/** 算术运算符 → 属性累加（语句位置 / 值位置）opcode。 */
+const ACCUM_LOCAL_PROP_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUMULATE_LOCAL_PROP,
+  "-": OP.SUB_ACCUMULATE_LOCAL_PROP,
+  "*": OP.MUL_ACCUMULATE_LOCAL_PROP,
+  "/": OP.DIV_ACCUMULATE_LOCAL_PROP,
+  "%": OP.MOD_ACCUMULATE_LOCAL_PROP,
+};
+const ACCUM_LOCAL_PROP_PUSH_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUMULATE_LOCAL_PROP_PUSH,
+  "-": OP.SUB_ACCUMULATE_LOCAL_PROP_PUSH,
+  "*": OP.MUL_ACCUMULATE_LOCAL_PROP_PUSH,
+  "/": OP.DIV_ACCUMULATE_LOCAL_PROP_PUSH,
+  "%": OP.MOD_ACCUMULATE_LOCAL_PROP_PUSH,
+};
+
+/** 算术运算符 → 属性索引链累加（语句位置 / 值位置）opcode。 */
+const ACCUM_LOCAL_PROP_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUMULATE_LOCAL_PROP_INDEX,
+  "-": OP.SUB_ACCUMULATE_LOCAL_PROP_INDEX,
+  "*": OP.MUL_ACCUMULATE_LOCAL_PROP_INDEX,
+  "/": OP.DIV_ACCUMULATE_LOCAL_PROP_INDEX,
+  "%": OP.MOD_ACCUMULATE_LOCAL_PROP_INDEX,
+};
+const ACCUM_LOCAL_PROP_INDEX_PUSH_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  "-": OP.SUB_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  "*": OP.MUL_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  "/": OP.DIV_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  "%": OP.MOD_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+};
+
+/** 算术运算符 → 双重索引累加（语句位置 / 值位置）opcode。 */
+const ACCUM_LOCAL_DOUBLE_INDEX_OPCODE: Record<ArithAccumOperator, Opcode> = {
+  "+": OP.ADD_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  "-": OP.SUB_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  "*": OP.MUL_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  "/": OP.DIV_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  "%": OP.MOD_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+};
+const ACCUM_LOCAL_DOUBLE_INDEX_PUSH_OPCODE: Record<ArithAccumOperator, Opcode> =
+  {
+    "+": OP.ADD_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+    "-": OP.SUB_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+    "*": OP.MUL_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+    "/": OP.DIV_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+    "%": OP.MOD_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+  };
+
+/** 判断运算符是否属于可融合的算术复合赋值。 */
+function isArithAccumOperator(
+  operator: BinaryOperator,
+): operator is ArithAccumOperator {
+  return (
+    operator === "+" ||
+    operator === "-" ||
+    operator === "*" ||
+    operator === "/" ||
+    operator === "%"
+  );
+}
+
 /** 算术运算符 → 常量累加循环步的「短 / 长」opcode 对。 */
 const ACCUM_CONST_LOOP_JUMP: Record<
   ArithAccumOperator,
@@ -524,6 +586,150 @@ function blockLabel(id: number): string {
   return `B${id}`;
 }
 
+/**
+ * 属性 / 属性索引链累加融合：
+ * - `load-local2 t obj; get-property-const k; binary op; store-local t`
+ *   → `*_ACCUMULATE_LOCAL_PROP`
+ * - `load-local2 t obj; get-property-const k; load-local i; get-property;
+ *   binary op; store-local t` → `*_ACCUMULATE_LOCAL_PROP_INDEX`
+ * - `load-local2 t obj; load-local i; get-property; load-local j; get-property;
+ *   binary op; store-local t` → `*_ACCUMULATE_LOCAL_DOUBLE_INDEX`
+ *
+ * `binary` 后若是 `dup; store-local t`（值位置赋值表达式），改用带 `_PUSH`
+ * 后缀的形态：写回后把结果压栈，与展开的 dup 语义一致。
+ */
+interface AccumFusionMatch {
+  readonly consumed: number;
+  emit(builder: BytecodeBuilder, slotOf: Map<BindingId, number>): void;
+}
+
+function matchAccumTail(
+  instructions: readonly IRInstruction[],
+  start: number,
+  target: BindingId,
+): { readonly consumed: number; readonly push: boolean } | undefined {
+  const tail = instructions[start];
+  if (tail?.op === "store-local" && tail.binding === target) {
+    return { consumed: 1, push: false };
+  }
+  if (tail?.op === "dup") {
+    const store = instructions[start + 1];
+    if (store?.op === "store-local" && store.binding === target) {
+      return { consumed: 2, push: true };
+    }
+  }
+  return undefined;
+}
+
+function matchAccumFusion(
+  instructions: readonly IRInstruction[],
+  start: number,
+): AccumFusionMatch | undefined {
+  const load = instructions[start];
+  if (load?.op !== "load-local2") return undefined;
+  const target = load.first;
+  const base = load.second;
+  const second = instructions[start + 1];
+  if (second === undefined) return undefined;
+
+  // 形态 1：`target op= base[key]`。
+  if (second.op === "get-property-const") {
+    const binary = instructions[start + 2];
+    if (binary?.op === "binary" && isArithAccumOperator(binary.operator)) {
+      const tail = matchAccumTail(instructions, start + 3, target);
+      if (tail !== undefined) {
+        const operator = binary.operator;
+        const key = second.key;
+        return {
+          consumed: 3 + tail.consumed,
+          emit(builder, slotOf) {
+            const opcode = tail.push
+              ? ACCUM_LOCAL_PROP_PUSH_OPCODE[operator]
+              : ACCUM_LOCAL_PROP_OPCODE[operator];
+            builder.accumLocalProp(
+              opcode,
+              requireSlot(slotOf, target),
+              requireSlot(slotOf, base),
+              builder.addConstant(key),
+            );
+          },
+        };
+      }
+    }
+    // 形态 2：`target op= base[key][index]`。
+    const indexLoad = instructions[start + 2];
+    const getProp = instructions[start + 3];
+    const binary2 = instructions[start + 4];
+    if (
+      indexLoad?.op === "load-local" &&
+      getProp?.op === "get-property" &&
+      binary2?.op === "binary" &&
+      isArithAccumOperator(binary2.operator)
+    ) {
+      const tail = matchAccumTail(instructions, start + 5, target);
+      if (tail !== undefined) {
+        const operator = binary2.operator;
+        const index = indexLoad.binding;
+        const key = second.key;
+        return {
+          consumed: 5 + tail.consumed,
+          emit(builder, slotOf) {
+            const opcode = tail.push
+              ? ACCUM_LOCAL_PROP_INDEX_PUSH_OPCODE[operator]
+              : ACCUM_LOCAL_PROP_INDEX_OPCODE[operator];
+            builder.accumLocalPropIndex(
+              opcode,
+              requireSlot(slotOf, target),
+              requireSlot(slotOf, base),
+              requireSlot(slotOf, index),
+              builder.addConstant(key),
+            );
+          },
+        };
+      }
+    }
+  }
+
+  // 形态 3：`target op= base[i][j]`。
+  if (second.op === "load-local") {
+    const getProp1 = instructions[start + 2];
+    const indexLoad2 = instructions[start + 3];
+    const getProp2 = instructions[start + 4];
+    const binary = instructions[start + 5];
+    if (
+      getProp1?.op === "get-property" &&
+      indexLoad2?.op === "load-local" &&
+      getProp2?.op === "get-property" &&
+      binary?.op === "binary" &&
+      isArithAccumOperator(binary.operator)
+    ) {
+      const tail = matchAccumTail(instructions, start + 6, target);
+      if (tail !== undefined) {
+        const operator = binary.operator;
+        const firstIndex = second.binding;
+        const secondIndex = indexLoad2.binding;
+        return {
+          consumed: 6 + tail.consumed,
+          emit(builder, slotOf) {
+            const opcode = tail.push
+              ? ACCUM_LOCAL_DOUBLE_INDEX_PUSH_OPCODE[operator]
+              : ACCUM_LOCAL_DOUBLE_INDEX_OPCODE[operator];
+            builder.accumLocalDoubleIndex(
+              opcode,
+              requireSlot(slotOf, target),
+              requireSlot(slotOf, base),
+              requireSlot(slotOf, firstIndex),
+              requireSlot(slotOf, secondIndex),
+            );
+          },
+        };
+      }
+    }
+  }
+
+  return undefined;
+}
+
 /** 把一个或多个函数的 IR 编译进同一个模块。 */
 export function compileFunctionIRs(
   irs: FunctionIR[],
@@ -619,6 +825,16 @@ export function compileFunctionIRs(
             break;
           }
           const instruction = instructions[ii]!;
+          // 属性 / 索引链累加融合（`s += o.x` / `s += o.arr[i]` / `s += m[i][j]`）：
+          // 整段读改写合成一条超级指令，值位置（`dup; store-local`）使用 `_PUSH` 形态。
+          if (instruction.op === "load-local2") {
+            const accum = matchAccumFusion(instructions, ii);
+            if (accum !== undefined) {
+              accum.emit(builder, slotOf);
+              ii += accum.consumed;
+              continue;
+            }
+          }
           // `dup; get-property-const key`（方法调用 / 复制接收者后读属性）融合：
           // 一条指令完成「保留接收者 + 读常量键属性」。
           if (instruction.op === "dup") {
@@ -672,6 +888,58 @@ export function compileFunctionIRs(
                 builder.addConstant(nextIns.key),
               );
               ii += 2;
+              continue;
+            }
+            // 属性链 + 索引读取融合：`get-property-* ; load-local index; get-property`
+            // 覆盖 `block.next[target]`、`block.effects[i]`、`m[i][j]` 等固定形状。
+            const indexIns = nextIns;
+            const readIns = instructions[ii + 2];
+            if (
+              indexIns?.op === "load-local" &&
+              readIns?.op === "get-property"
+            ) {
+              if (instruction.op === "get-property-local-const") {
+                builder.getPropLocalConstIndex(
+                  requireSlot(slotOf, instruction.binding),
+                  requireSlot(slotOf, indexIns.binding),
+                  builder.addConstant(instruction.key),
+                );
+                ii += 3;
+                continue;
+              }
+              if (instruction.op === "get-property-local-dynamic") {
+                builder.getPropLocalDynamicIndex(
+                  requireSlot(slotOf, instruction.target),
+                  requireSlot(slotOf, instruction.key),
+                  requireSlot(slotOf, indexIns.binding),
+                );
+                ii += 3;
+                continue;
+              }
+              builder.getPropConstIndex(
+                requireSlot(slotOf, indexIns.binding),
+                builder.addConstant(instruction.key),
+              );
+              ii += 3;
+              continue;
+            }
+          }
+          // 索引链读取融合：`load-local2 base keyBase; load-local keyIndex;
+          // get-property; get-property` → `base[keyBase[keyIndex]]`。
+          if (instruction.op === "load-local2") {
+            const nextIns = instructions[ii + 1];
+            const getIns = instructions[ii + 3];
+            if (
+              nextIns?.op === "load-local" &&
+              instructions[ii + 2]?.op === "get-property" &&
+              getIns?.op === "get-property"
+            ) {
+              builder.getPropLocalIndexChain(
+                requireSlot(slotOf, instruction.first),
+                requireSlot(slotOf, instruction.second),
+                requireSlot(slotOf, nextIns.binding),
+              );
+              ii += 4;
               continue;
             }
           }
@@ -2484,6 +2752,87 @@ function matchBranchFusion(
     };
   }
 
+  // `first < base[key1][key2]` / `<=`：对象字段数组长度循环条件。
+  if (
+    last?.op === "binary" &&
+    (last.operator === "<" || last.operator === "<=") &&
+    second?.op === "get-property-const" &&
+    third?.op === "get-property-const" &&
+    fourth?.op === "load-local2"
+  ) {
+    const load = fourth;
+    const firstKey = third;
+    const secondKey = second;
+    const isLess = last.operator === "<";
+    return {
+      start: n - 4,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpLocalPropChainShort(
+          isLess
+            ? OP.CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT
+            : OP.CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT,
+          isLess
+            ? OP.CMP_LESS_THAN_LOCAL_PROP_CHAIN
+            : OP.CMP_LESS_EQUAL_LOCAL_PROP_CHAIN,
+          requireSlot(slotOf, load.first),
+          requireSlot(slotOf, load.second),
+          builder.addConstant(firstKey.key),
+          builder.addConstant(secondKey.key),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `base[key] === undefined`：动态键缺失检查（`depths[target] === undefined`）。
+  if (
+    last?.op === "binary" &&
+    last.operator === "===" &&
+    second?.op === "push-undefined" &&
+    third?.op === "get-property-local-dynamic"
+  ) {
+    const prop = third;
+    return {
+      start: n - 3,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpDynamicUndefinedShort(
+          OP.CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC_SHORT,
+          OP.CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC,
+          requireSlot(slotOf, prop.target),
+          requireSlot(slotOf, prop.key),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
+  // `base[key] !== other`：动态键属性与局部槽比较分支。
+  if (
+    last?.op === "binary" &&
+    last.operator === "!==" &&
+    second?.op === "load-local" &&
+    third?.op === "get-property-local-dynamic"
+  ) {
+    const prop = third;
+    const other = second;
+    return {
+      start: n - 3,
+      emit(builder, slotOf, nextBlockId) {
+        builder.cmpDynamicLocalShort(
+          OP.CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL_SHORT,
+          OP.CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL,
+          requireSlot(slotOf, prop.target),
+          requireSlot(slotOf, prop.key),
+          requireSlot(slotOf, other.binding),
+          blockLabel(terminator.else),
+        );
+        emitJumpThen(builder, nextBlockId);
+      },
+    };
+  }
+
   // `first < base[index][key]` / `<=`：二维循环条件。
   if (
     last?.op === "binary" &&
@@ -2762,6 +3111,45 @@ function matchIncBranchFusion(
     return undefined;
   }
   const ci = cond.instructions;
+  // 形状 A：`first < base[key1][key2]`（对象字段数组长度循环条件）。
+  if (ci.length === 4) {
+    const load = ci[0];
+    const firstKey = ci[1];
+    const secondKey = ci[2];
+    const cmp = ci[3];
+    if (
+      load?.op !== "load-local2" ||
+      firstKey?.op !== "get-property-const" ||
+      secondKey?.op !== "get-property-const" ||
+      cmp?.op !== "binary" ||
+      (cmp.operator !== "<" && cmp.operator !== "<=") ||
+      load.first !== inc.binding
+    ) {
+      return undefined;
+    }
+    const thenTarget = cond.terminator.then;
+    const elseTarget = cond.terminator.else;
+    const isLess = cmp.operator === "<";
+    return {
+      start: incIndex,
+      terminator: { op: "jump", target: elseTarget },
+      emit(builder, slotOf) {
+        builder.incCmpLocalPropChainShort(
+          isLess
+            ? OP.INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT
+            : OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT,
+          isLess
+            ? OP.INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN
+            : OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN,
+          requireSlot(slotOf, load.first),
+          requireSlot(slotOf, load.second),
+          builder.addConstant(firstKey.key),
+          builder.addConstant(secondKey.key),
+          blockLabel(thenTarget),
+        );
+      },
+    };
+  }
   if (ci.length !== 5) return undefined;
   const load = ci[0];
   const index = ci[1];

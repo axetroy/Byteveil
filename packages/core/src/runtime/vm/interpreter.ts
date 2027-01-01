@@ -2278,6 +2278,516 @@ OP_HANDLERS[435] = (ctx) => {
   runPropAccum(ctx.frame, ctx.reader, ctx.module, "%", true);
 };
 
+// ── 属性链比较、属性/索引链读取与属性累加超级指令（476–521） ──
+// 均由编译期把固定 IR 形状融合而来，语义与展开形态逐项一致。
+
+/** 读取跳转目标（短跳相对、长跳绝对），返回目标绝对位置。 */
+function readBranchTarget(
+  r: BytecodeReader,
+  module: BytecodeModule,
+  isShort: boolean,
+): number {
+  if (isShort) {
+    const pos = r.pos;
+    r.pos = pos + 1;
+    return r.pos + ((r.bytes[pos]! << 24) >> 24);
+  }
+  return module.targetWidth === 2 ? r.readU16() : r.readU32();
+}
+
+/** 读槽位值：Cell 环境做 TDZ 检查，平坦帧直接取裸值。 */
+function loadSlotValue(frame: VMFrame, slot: number): Value {
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    return (env as unknown as Value[])[slot]!;
+  }
+  const cell = env[slot]!;
+  if (!cell.initialized) throwTdzError();
+  return cell.value;
+}
+
+/** 两级常量键属性链读取：`base[firstKey][secondKey]`。 */
+function readPropertyChainConst(
+  frame: VMFrame,
+  base: Value,
+  module: BytecodeModule,
+  flags: Uint8Array,
+  firstKeyIndex: number,
+  secondKeyIndex: number,
+): Value {
+  const mid = readIndexValue(
+    frame,
+    base,
+    module.constants[firstKeyIndex] as PropertyKey,
+    flags[firstKeyIndex] === 1,
+  );
+  return readIndexValue(
+    frame,
+    mid,
+    module.constants[secondKeyIndex] as PropertyKey,
+    flags[secondKeyIndex] === 1,
+  );
+}
+
+/** 属性链两级常量键比较 + 为假跳转：`first <(=) base[k1][k2]`。 */
+function cmpLocalPropChain(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  orEqual: boolean,
+  isShort: boolean,
+): void {
+  const firstSlot = r.readOperand();
+  const baseSlot = r.readOperand();
+  const firstKeyIndex = r.readOperand();
+  const secondKeyIndex = r.readOperand();
+  const jumpTo = readBranchTarget(r, module, isShort);
+  const env = frame.environment;
+  let firstValue: Value;
+  let base: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    firstValue = slots[firstSlot]!;
+    base = slots[baseSlot]!;
+  } else {
+    const firstCell = env[firstSlot]!;
+    const baseCell = env[baseSlot]!;
+    if (!firstCell.initialized || !baseCell.initialized) throwTdzError();
+    firstValue = firstCell.value;
+    base = baseCell.value;
+  }
+  const prop = readPropertyChainConst(
+    frame,
+    base,
+    module,
+    getPrivateKeyFlags(module),
+    firstKeyIndex,
+    secondKeyIndex,
+  );
+  const holds = orEqual
+    ? (firstValue as number) <= (prop as number)
+    : (firstValue as number) < (prop as number);
+  if (!holds) r.pos = jumpTo;
+}
+
+/** 回边属性链比较：`first += 1; first <(=) base[k1][k2]`，为真跳转。 */
+function incCmpLocalPropChain(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  orEqual: boolean,
+  isShort: boolean,
+): void {
+  const firstSlot = r.readOperand();
+  const baseSlot = r.readOperand();
+  const firstKeyIndex = r.readOperand();
+  const secondKeyIndex = r.readOperand();
+  const jumpTo = readBranchTarget(r, module, isShort);
+  const env = frame.environment;
+  let firstValue: Value;
+  let base: Value;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    const numeric = toNumeric(slots[firstSlot]);
+    slots[firstSlot] =
+      typeof numeric === "bigint" ? numeric + 1n : (numeric as number) + 1;
+    firstValue = slots[firstSlot]!;
+    base = slots[baseSlot]!;
+  } else {
+    const firstCell = env[firstSlot]!;
+    if (!firstCell.initialized) throwTdzError();
+    const numeric = toNumeric(firstCell.value);
+    const next: Value =
+      typeof numeric === "bigint" ? numeric + 1n : numeric + 1;
+    if (firstCell.constant === true) throwConstAssignError();
+    if (firstCell.fnNameBinding === true) {
+      if (frame.strict) throwConstAssignError();
+    } else if (firstCell.tdz === true && !firstCell.initialized) {
+      throwTdzError();
+    } else {
+      firstCell.value = next;
+      firstCell.initialized = true;
+    }
+    firstValue = firstCell.value;
+    const baseCell = env[baseSlot]!;
+    if (!baseCell.initialized) throwTdzError();
+    base = baseCell.value;
+  }
+  const prop = readPropertyChainConst(
+    frame,
+    base,
+    module,
+    getPrivateKeyFlags(module),
+    firstKeyIndex,
+    secondKeyIndex,
+  );
+  const holds = orEqual
+    ? (firstValue as number) <= (prop as number)
+    : (firstValue as number) < (prop as number);
+  if (holds) r.pos = jumpTo;
+}
+
+// 属性链两级常量键比较（短 / 长）：476–479。
+OP_HANDLERS[476] = (ctx) => {
+  cmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, false, true);
+};
+OP_HANDLERS[477] = (ctx) => {
+  cmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, false, false);
+};
+OP_HANDLERS[478] = (ctx) => {
+  cmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, true, true);
+};
+OP_HANDLERS[479] = (ctx) => {
+  cmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, true, false);
+};
+// 回边属性链比较（短 / 长）：480–483。
+OP_HANDLERS[480] = (ctx) => {
+  incCmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, false, true);
+};
+OP_HANDLERS[481] = (ctx) => {
+  incCmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, false, false);
+};
+OP_HANDLERS[482] = (ctx) => {
+  incCmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, true, true);
+};
+OP_HANDLERS[483] = (ctx) => {
+  incCmpLocalPropChain(ctx.frame, ctx.reader, ctx.module, true, false);
+};
+
+/** 动态键属性与 undefined 比较 + 为假跳转：`base[key] === undefined`。 */
+function cmpLocalDynamicUndefined(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  isShort: boolean,
+): void {
+  const baseSlot = r.readOperand();
+  const keySlot = r.readOperand();
+  const jumpTo = readBranchTarget(r, module, isShort);
+  const base = loadSlotValue(frame, baseSlot);
+  const key = loadSlotValue(frame, keySlot) as PropertyKey;
+  const prop = readIndexValue(frame, base, key);
+  // 条件 `prop === undefined` 为假时跳转（即 prop 不为 undefined）。
+  if (prop !== undefined) r.pos = jumpTo;
+}
+
+/** 动态键属性与局部槽严格不等比较 + 为假跳转：`base[key] !== other`。 */
+function cmpLocalDynamicLocal(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  isShort: boolean,
+): void {
+  const baseSlot = r.readOperand();
+  const keySlot = r.readOperand();
+  const otherSlot = r.readOperand();
+  const jumpTo = readBranchTarget(r, module, isShort);
+  const base = loadSlotValue(frame, baseSlot);
+  const key = loadSlotValue(frame, keySlot) as PropertyKey;
+  const prop = readIndexValue(frame, base, key);
+  const other = loadSlotValue(frame, otherSlot);
+  // 条件 `prop !== other` 为假时跳转（即两者严格相等）。
+  if (prop === other) r.pos = jumpTo;
+}
+
+// 动态键属性比较分支（短 / 长）：484–487。
+OP_HANDLERS[484] = (ctx) => {
+  cmpLocalDynamicUndefined(ctx.frame, ctx.reader, ctx.module, true);
+};
+OP_HANDLERS[485] = (ctx) => {
+  cmpLocalDynamicUndefined(ctx.frame, ctx.reader, ctx.module, false);
+};
+OP_HANDLERS[486] = (ctx) => {
+  cmpLocalDynamicLocal(ctx.frame, ctx.reader, ctx.module, true);
+};
+OP_HANDLERS[487] = (ctx) => {
+  cmpLocalDynamicLocal(ctx.frame, ctx.reader, ctx.module, false);
+};
+
+// GET_PROPERTY_LOCAL_CONST_INDEX：`base[key][index]`（base / index 为槽位）。
+OP_HANDLERS[488] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const baseSlot = reader.readOperand();
+  const indexSlot = reader.readOperand();
+  const keyIndex = reader.readOperand();
+  const base = loadSlotValue(frame, baseSlot);
+  const mid = readIndexValue(
+    frame,
+    base,
+    module.constants[keyIndex] as PropertyKey,
+    getPrivateKeyFlags(module)[keyIndex] === 1,
+  );
+  const index = loadSlotValue(frame, indexSlot);
+  stPush(frame, readIndexValue(frame, mid, index));
+};
+// GET_PROPERTY_CONST_INDEX：`[base] → [base[key][index]]`（index 为槽位）。
+OP_HANDLERS[489] = (ctx) => {
+  const { frame, reader, module } = ctx;
+  const indexSlot = reader.readOperand();
+  const keyIndex = reader.readOperand();
+  const base = stPop(frame);
+  const mid = readIndexValue(
+    frame,
+    base,
+    module.constants[keyIndex] as PropertyKey,
+    getPrivateKeyFlags(module)[keyIndex] === 1,
+  );
+  const index = loadSlotValue(frame, indexSlot);
+  stPush(frame, readIndexValue(frame, mid, index));
+};
+// GET_PROPERTY_LOCAL_DYNAMIC_INDEX：`base[key][index]`（三槽）。
+OP_HANDLERS[490] = (ctx) => {
+  const { frame, reader } = ctx;
+  const baseSlot = reader.readOperand();
+  const keySlot = reader.readOperand();
+  const indexSlot = reader.readOperand();
+  const base = loadSlotValue(frame, baseSlot);
+  const key = loadSlotValue(frame, keySlot) as PropertyKey;
+  const mid = readIndexValue(frame, base, key);
+  const index = loadSlotValue(frame, indexSlot);
+  stPush(frame, readIndexValue(frame, mid, index));
+};
+// GET_PROPERTY_LOCAL_INDEX_CHAIN：`base[keyBase[keyIndex]]`（三槽）。
+OP_HANDLERS[491] = (ctx) => {
+  const { frame, reader } = ctx;
+  const baseSlot = reader.readOperand();
+  const keyBaseSlot = reader.readOperand();
+  const keyIndexSlot = reader.readOperand();
+  const base = loadSlotValue(frame, baseSlot);
+  const keyBase = loadSlotValue(frame, keyBaseSlot);
+  const keyIndex = loadSlotValue(frame, keyIndexSlot);
+  const key = readIndexValue(frame, keyBase, keyIndex);
+  stPush(frame, readIndexValue(frame, base, key));
+};
+
+/** 累加结果写回目标槽（与 STORE_LOCAL 的写保护检查一致）。 */
+function writeAccumTargetCell(
+  frame: VMFrame,
+  cell: Cell,
+  next: Value,
+  push: boolean,
+): void {
+  if (cell.constant === true) throwConstAssignError();
+  if (cell.fnNameBinding === true) {
+    if (frame.strict) throwConstAssignError();
+    if (push) stPush(frame, next);
+    return;
+  }
+  if (cell.tdz === true && !cell.initialized) throwTdzError();
+  cell.value = next;
+  cell.initialized = true;
+  if (push) stPush(frame, next);
+}
+
+/** 属性累加：`target op= base[key]`。 */
+function runAccumLocalProp(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: ArithAccumLoopOp,
+  push: boolean,
+): void {
+  const targetSlot = r.readOperand();
+  const baseSlot = r.readOperand();
+  const keyIndex = r.readOperand();
+  const key = module.constants[keyIndex] as PropertyKey;
+  const isPrivate = getPrivateKeyFlags(module)[keyIndex] === 1;
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    const targetValue = slots[targetSlot]!;
+    const base = slots[baseSlot]!;
+    const prop = readIndexValue(frame, base, key, isPrivate);
+    const next = applyArithAccumLoop(operator, targetValue, prop);
+    slots[targetSlot] = next;
+    if (push) stPush(frame, next);
+    return;
+  }
+  const targetCell = env[targetSlot]!;
+  const baseCell = env[baseSlot]!;
+  if (!targetCell.initialized || !baseCell.initialized) throwTdzError();
+  const targetValue = targetCell.value;
+  const base = baseCell.value;
+  const prop = readIndexValue(frame, base, key, isPrivate);
+  const next = applyArithAccumLoop(operator, targetValue, prop);
+  writeAccumTargetCell(frame, targetCell, next, push);
+}
+
+/** 属性索引链累加：`target op= base[key][index]`。 */
+function runAccumLocalPropIndex(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: ArithAccumLoopOp,
+  push: boolean,
+): void {
+  const targetSlot = r.readOperand();
+  const baseSlot = r.readOperand();
+  const indexSlot = r.readOperand();
+  const keyIndex = r.readOperand();
+  const key = module.constants[keyIndex] as PropertyKey;
+  const isPrivate = getPrivateKeyFlags(module)[keyIndex] === 1;
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    const targetValue = slots[targetSlot]!;
+    const base = slots[baseSlot]!;
+    const mid = readIndexValue(frame, base, key, isPrivate);
+    const index = slots[indexSlot]!;
+    const prop = readIndexValue(frame, mid, index);
+    const next = applyArithAccumLoop(operator, targetValue, prop);
+    slots[targetSlot] = next;
+    if (push) stPush(frame, next);
+    return;
+  }
+  const targetCell = env[targetSlot]!;
+  const baseCell = env[baseSlot]!;
+  if (!targetCell.initialized || !baseCell.initialized) throwTdzError();
+  const targetValue = targetCell.value;
+  const base = baseCell.value;
+  const mid = readIndexValue(frame, base, key, isPrivate);
+  const indexCell = env[indexSlot]!;
+  if (!indexCell.initialized) throwTdzError();
+  const prop = readIndexValue(frame, mid, indexCell.value);
+  const next = applyArithAccumLoop(operator, targetValue, prop);
+  writeAccumTargetCell(frame, targetCell, next, push);
+}
+
+/** 双重索引累加：`target op= base[firstIndex][secondIndex]`。 */
+function runAccumLocalDoubleIndex(
+  frame: VMFrame,
+  r: BytecodeReader,
+  module: BytecodeModule,
+  operator: ArithAccumLoopOp,
+  push: boolean,
+): void {
+  const targetSlot = r.readOperand();
+  const baseSlot = r.readOperand();
+  const firstIndexSlot = r.readOperand();
+  const secondIndexSlot = r.readOperand();
+  const env = frame.environment;
+  if (env.constructor !== EnvironmentRecord) {
+    const slots = env as unknown as Value[];
+    const targetValue = slots[targetSlot]!;
+    const base = slots[baseSlot]!;
+    const firstIndex = slots[firstIndexSlot]!;
+    const mid = readIndexValue(frame, base, firstIndex);
+    const secondIndex = slots[secondIndexSlot]!;
+    const prop = readIndexValue(frame, mid, secondIndex);
+    const next = applyArithAccumLoop(operator, targetValue, prop);
+    slots[targetSlot] = next;
+    if (push) stPush(frame, next);
+    return;
+  }
+  const targetCell = env[targetSlot]!;
+  const baseCell = env[baseSlot]!;
+  if (!targetCell.initialized || !baseCell.initialized) throwTdzError();
+  const targetValue = targetCell.value;
+  const base = baseCell.value;
+  const firstIndexCell = env[firstIndexSlot]!;
+  if (!firstIndexCell.initialized) throwTdzError();
+  const mid = readIndexValue(frame, base, firstIndexCell.value);
+  const secondIndexCell = env[secondIndexSlot]!;
+  if (!secondIndexCell.initialized) throwTdzError();
+  const prop = readIndexValue(frame, mid, secondIndexCell.value);
+  const next = applyArithAccumLoop(operator, targetValue, prop);
+  writeAccumTargetCell(frame, targetCell, next, push);
+}
+
+// 属性累加（语句 / 值位置）：492–501。
+OP_HANDLERS[492] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "+", false);
+};
+OP_HANDLERS[493] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "-", false);
+};
+OP_HANDLERS[494] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "*", false);
+};
+OP_HANDLERS[495] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "/", false);
+};
+OP_HANDLERS[496] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "%", false);
+};
+OP_HANDLERS[497] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "+", true);
+};
+OP_HANDLERS[498] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "-", true);
+};
+OP_HANDLERS[499] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "*", true);
+};
+OP_HANDLERS[500] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "/", true);
+};
+OP_HANDLERS[501] = (ctx) => {
+  runAccumLocalProp(ctx.frame, ctx.reader, ctx.module, "%", true);
+};
+// 属性索引链累加（语句 / 值位置）：502–511。
+OP_HANDLERS[502] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "+", false);
+};
+OP_HANDLERS[503] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "-", false);
+};
+OP_HANDLERS[504] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "*", false);
+};
+OP_HANDLERS[505] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "/", false);
+};
+OP_HANDLERS[506] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "%", false);
+};
+OP_HANDLERS[507] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "+", true);
+};
+OP_HANDLERS[508] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "-", true);
+};
+OP_HANDLERS[509] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "*", true);
+};
+OP_HANDLERS[510] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "/", true);
+};
+OP_HANDLERS[511] = (ctx) => {
+  runAccumLocalPropIndex(ctx.frame, ctx.reader, ctx.module, "%", true);
+};
+// 双重索引累加（语句 / 值位置）：512–521。
+OP_HANDLERS[512] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "+", false);
+};
+OP_HANDLERS[513] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "-", false);
+};
+OP_HANDLERS[514] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "*", false);
+};
+OP_HANDLERS[515] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "/", false);
+};
+OP_HANDLERS[516] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "%", false);
+};
+OP_HANDLERS[517] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "+", true);
+};
+OP_HANDLERS[518] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "-", true);
+};
+OP_HANDLERS[519] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "*", true);
+};
+OP_HANDLERS[520] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "/", true);
+};
+OP_HANDLERS[521] = (ctx) => {
+  runAccumLocalDoubleIndex(ctx.frame, ctx.reader, ctx.module, "%", true);
+};
+
 type TopConstCompareOperator =
   "<" | "<=" | ">" | ">=" | "===" | "!==" | "==" | "!=";
 

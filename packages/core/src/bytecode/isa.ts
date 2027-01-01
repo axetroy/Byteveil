@@ -40,9 +40,13 @@ import {
   LAYOUT_SLOT2_CONST,
   LAYOUT_SLOT2_CONST_TARGET,
   LAYOUT_SLOT2_CONST_TARGET_I8,
+  LAYOUT_SLOT2_CONST2_TARGET,
+  LAYOUT_SLOT2_CONST2_TARGET_I8,
   LAYOUT_SLOT2_TARGET,
   LAYOUT_SLOT2_TARGET_I8,
   LAYOUT_SLOT3,
+  LAYOUT_SLOT3_TARGET,
+  LAYOUT_SLOT3_TARGET_I8,
   LAYOUT_SLOT3_CONST,
   LAYOUT_SLOT3_CONST_TARGET,
   LAYOUT_SLOT3_CONST_TARGET_I8,
@@ -1436,6 +1440,146 @@ export const OP = {
    * constant / fnNameBinding / TDZ 写保护检查顺序。
    */
   NULLISH_SELECT_LOCAL: 475,
+  /**
+   * 属性链两级常量键比较 + 为假短跳转：
+   * `[op][first][base][key1][key2][rel i8]`，求 `first < base[key1][key2]`。
+   *
+   * 由 `LOAD_LOCAL_PAIR; GET_PROPERTY_CONST; GET_PROPERTY_CONST; BINARY <;
+   * JUMP_IF_FALSE` 融合而来（`i < block.effects.length` 的循环条件）。读槽 TDZ →
+   * 两级属性读取（含 null 检查 / 私有键校验 / getter）→ 原生比较 → 为假跳转，
+   * 顺序与展开逐项一致。
+   */
+  CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT: 476,
+  CMP_LESS_THAN_LOCAL_PROP_CHAIN: 477,
+  CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT: 478,
+  CMP_LESS_EQUAL_LOCAL_PROP_CHAIN: 479,
+  /**
+   * 回边属性链比较（短跳转）：`[op][first][base][key1][key2][rel i8]`。
+   *
+   * 先对 first 槽自增（与 INCREMENT_LOCAL 一致），再按展开形态比较
+   * `first < base[key1][key2]`，为真时跳转（继续循环）。
+   */
+  INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT: 480,
+  INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN: 481,
+  INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT: 482,
+  INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN: 483,
+  /**
+   * 动态键属性与 undefined 严格相等比较 + 为假短跳转：
+   * `[op][base][key][rel i8]`，求 `base[key] === undefined`。
+   *
+   * 由 `GET_PROPERTY_LOCAL_DYNAMIC; PUSH_UNDEFINED; BINARY ===; JUMP_IF_FALSE`
+   * 融合而来：读两槽（TDZ）→ 属性读取（含 null 检查 / 私有键 / getter）→ 比较。
+   */
+  CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC_SHORT: 484,
+  CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC: 485,
+  /**
+   * 动态键属性与局部槽严格不等比较 + 为假短跳转：
+   * `[op][base][key][other][rel i8]`，求 `base[key] !== other`。
+   *
+   * 由 `GET_PROPERTY_LOCAL_DYNAMIC; LOAD_LOCAL other; BINARY !==; JUMP_IF_FALSE`
+   * 融合而来：读 base / key 槽（TDZ）→ 属性读取 → 读 other 槽（TDZ）→ 比较；
+   * 属性 getter 抛错时 other 的 TDZ 检查不会发生，与展开形态一致。
+   */
+  CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL_SHORT: 486,
+  CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL: 487,
+  /**
+   * 槽位属性链 + 索引读取：`[op][base][index][keyConst]`，栈 [] → [value]。
+   *
+   * 由 `GET_PROPERTY_LOCAL_CONST base key; LOAD_LOCAL index; GET_PROPERTY` 融合
+   * 而来（`block.next[target]` 的固定形状）：读 base 槽（TDZ）→ 读取 `base[key]`
+   * → 读 index 槽（TDZ）→ 读取 `[index]`。
+   */
+  GET_PROPERTY_LOCAL_CONST_INDEX: 488,
+  /**
+   * 栈顶属性链 + 索引读取：`[op][index][keyConst]`，栈 [base] → [value]。
+   *
+   * 由 `GET_PROPERTY_CONST key; LOAD_LOCAL index; GET_PROPERTY` 融合而来
+   * （`block.effects[i]` 的固定形状）：弹出 base → 读取 `base[key]` → 读 index
+   * 槽（TDZ）→ 读取 `[index]`。
+   */
+  GET_PROPERTY_CONST_INDEX: 489,
+  /**
+   * 双层动态键索引读取：`[op][base][key][index]`，栈 [] → [value]。
+   *
+   * 由 `GET_PROPERTY_LOCAL_DYNAMIC base key; LOAD_LOCAL index; GET_PROPERTY` 融合
+   * 而来（`m[i][j]` 的固定形状）：读 base / key 槽（TDZ）→ 读取 `base[key]` →
+   * 读 index 槽（TDZ）→ 读取 `[index]`。
+   */
+  GET_PROPERTY_LOCAL_DYNAMIC_INDEX: 490,
+  /**
+   * 索引链读取：`[op][base][keyBase][keyIndex]`，栈 [] → [value]。
+   *
+   * 由 `LOAD_LOCAL_PAIR base keyBase; LOAD_LOCAL keyIndex; GET_PROPERTY;
+   * GET_PROPERTY` 融合而来（`a[b[i]]` 的固定形状）：依次读三个槽（TDZ）→
+   * 读取 `keyBase[keyIndex]` → 读取 `base[中间值]`。
+   */
+  GET_PROPERTY_LOCAL_INDEX_CHAIN: 491,
+  /**
+   * 槽位属性累加（语句位置）：`[op][target][base][keyConst]`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL_PAIR target base; GET_PROPERTY_CONST key; BINARY op;
+   * STORE_LOCAL target` 融合而来（`s += o.x` 的固定形状）。运行时顺序照搬
+   * 展开：读 target / base 槽（TDZ）→ 属性读取 → 算术（可能 valueOf）→
+   * target 写保护检查 → 写回。
+   */
+  ADD_ACCUMULATE_LOCAL_PROP: 492,
+  SUB_ACCUMULATE_LOCAL_PROP: 493,
+  MUL_ACCUMULATE_LOCAL_PROP: 494,
+  DIV_ACCUMULATE_LOCAL_PROP: 495,
+  MOD_ACCUMULATE_LOCAL_PROP: 496,
+  /**
+   * 槽位属性累加（值位置）：`[op][target][base][keyConst]`，栈 [] → [result]。
+   *
+   * 与无 `_PUSH` 形态相同，另在写回后把结果压栈，对应展开形态里的
+   * `DUP; STORE_LOCAL target`（赋值表达式结果被后续使用）。
+   */
+  ADD_ACCUMULATE_LOCAL_PROP_PUSH: 497,
+  SUB_ACCUMULATE_LOCAL_PROP_PUSH: 498,
+  MUL_ACCUMULATE_LOCAL_PROP_PUSH: 499,
+  DIV_ACCUMULATE_LOCAL_PROP_PUSH: 500,
+  MOD_ACCUMULATE_LOCAL_PROP_PUSH: 501,
+  /**
+   * 属性索引链累加（语句位置）：`[op][target][base][index][keyConst]`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL_PAIR target base; GET_PROPERTY_CONST key; LOAD_LOCAL index;
+   * GET_PROPERTY; BINARY op; STORE_LOCAL target` 融合而来
+   * （`s += o.arr[i]` 的固定形状）。
+   */
+  ADD_ACCUMULATE_LOCAL_PROP_INDEX: 502,
+  SUB_ACCUMULATE_LOCAL_PROP_INDEX: 503,
+  MUL_ACCUMULATE_LOCAL_PROP_INDEX: 504,
+  DIV_ACCUMULATE_LOCAL_PROP_INDEX: 505,
+  MOD_ACCUMULATE_LOCAL_PROP_INDEX: 506,
+  /**
+   * 属性索引链累加（值位置）：`[op][target][base][index][keyConst]`，
+   * 栈 [] → [result]。对应展开形态末尾的 `DUP; STORE_LOCAL target`。
+   */
+  ADD_ACCUMULATE_LOCAL_PROP_INDEX_PUSH: 507,
+  SUB_ACCUMULATE_LOCAL_PROP_INDEX_PUSH: 508,
+  MUL_ACCUMULATE_LOCAL_PROP_INDEX_PUSH: 509,
+  DIV_ACCUMULATE_LOCAL_PROP_INDEX_PUSH: 510,
+  MOD_ACCUMULATE_LOCAL_PROP_INDEX_PUSH: 511,
+  /**
+   * 双重索引累加（语句位置）：`[op][target][base][index1][index2]`，无栈效应。
+   *
+   * 由 `LOAD_LOCAL_PAIR target base; LOAD_LOCAL index1; GET_PROPERTY;
+   * LOAD_LOCAL index2; GET_PROPERTY; BINARY op; STORE_LOCAL target` 融合而来
+   * （`s += m[i][j]` 的固定形状）。
+   */
+  ADD_ACCUMULATE_LOCAL_DOUBLE_INDEX: 512,
+  SUB_ACCUMULATE_LOCAL_DOUBLE_INDEX: 513,
+  MUL_ACCUMULATE_LOCAL_DOUBLE_INDEX: 514,
+  DIV_ACCUMULATE_LOCAL_DOUBLE_INDEX: 515,
+  MOD_ACCUMULATE_LOCAL_DOUBLE_INDEX: 516,
+  /**
+   * 双重索引累加（值位置）：`[op][target][base][index1][index2]`，
+   * 栈 [] → [result]。对应展开形态末尾的 `DUP; STORE_LOCAL target`。
+   */
+  ADD_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH: 517,
+  SUB_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH: 518,
+  MUL_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH: 519,
+  DIV_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH: 520,
+  MOD_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH: 521,
 } as const;
 
 export type Opcode = (typeof OP)[keyof typeof OP];
@@ -1517,6 +1661,14 @@ export function layoutLabel(layout: number): string {
       return "slot,const,const";
     case LAYOUT_CONST2:
       return "const,const";
+    case LAYOUT_SLOT2_CONST2_TARGET_I8:
+      return "slot,slot,const,const,target:i8";
+    case LAYOUT_SLOT2_CONST2_TARGET:
+      return "slot,slot,const,const,target";
+    case LAYOUT_SLOT3_TARGET_I8:
+      return "slot,slot,slot,target:i8";
+    case LAYOUT_SLOT3_TARGET:
+      return "slot,slot,slot,target";
     case LAYOUT_SLOT_CONST:
       return "slot,const";
     case LAYOUT_SLOT2_CONST:

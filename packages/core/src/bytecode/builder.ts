@@ -298,6 +298,53 @@ const FLAT_SAFE_OPCODES = new Set<number>([
   // 此时 MAKE_CLOSURE 传入的 parent 环境永不被解引用；SET_FUNCTION_NAME 只操作栈。
   OP.MAKE_CLOSURE,
   OP.SET_FUNCTION_NAME,
+  // 属性链比较 / 读取与属性累加超级指令：处理器同时覆盖 Cell 与裸值数组。
+  OP.CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT,
+  OP.CMP_LESS_THAN_LOCAL_PROP_CHAIN,
+  OP.CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT,
+  OP.CMP_LESS_EQUAL_LOCAL_PROP_CHAIN,
+  OP.INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT,
+  OP.INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN,
+  OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT,
+  OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN,
+  OP.CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC_SHORT,
+  OP.CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC,
+  OP.CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL_SHORT,
+  OP.CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL,
+  OP.GET_PROPERTY_LOCAL_CONST_INDEX,
+  OP.GET_PROPERTY_CONST_INDEX,
+  OP.GET_PROPERTY_LOCAL_DYNAMIC_INDEX,
+  OP.GET_PROPERTY_LOCAL_INDEX_CHAIN,
+  OP.ADD_ACCUMULATE_LOCAL_PROP,
+  OP.SUB_ACCUMULATE_LOCAL_PROP,
+  OP.MUL_ACCUMULATE_LOCAL_PROP,
+  OP.DIV_ACCUMULATE_LOCAL_PROP,
+  OP.MOD_ACCUMULATE_LOCAL_PROP,
+  OP.ADD_ACCUMULATE_LOCAL_PROP_PUSH,
+  OP.SUB_ACCUMULATE_LOCAL_PROP_PUSH,
+  OP.MUL_ACCUMULATE_LOCAL_PROP_PUSH,
+  OP.DIV_ACCUMULATE_LOCAL_PROP_PUSH,
+  OP.MOD_ACCUMULATE_LOCAL_PROP_PUSH,
+  OP.ADD_ACCUMULATE_LOCAL_PROP_INDEX,
+  OP.SUB_ACCUMULATE_LOCAL_PROP_INDEX,
+  OP.MUL_ACCUMULATE_LOCAL_PROP_INDEX,
+  OP.DIV_ACCUMULATE_LOCAL_PROP_INDEX,
+  OP.MOD_ACCUMULATE_LOCAL_PROP_INDEX,
+  OP.ADD_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  OP.SUB_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  OP.MUL_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  OP.DIV_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  OP.MOD_ACCUMULATE_LOCAL_PROP_INDEX_PUSH,
+  OP.ADD_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  OP.SUB_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  OP.MUL_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  OP.DIV_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  OP.MOD_ACCUMULATE_LOCAL_DOUBLE_INDEX,
+  OP.ADD_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+  OP.SUB_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+  OP.MUL_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+  OP.DIV_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
+  OP.MOD_ACCUMULATE_LOCAL_DOUBLE_INDEX_PUSH,
 ]);
 
 interface Fixup {
@@ -893,6 +940,164 @@ export class BytecodeBuilder {
     this.emitOperand(secondKeyIndex);
     return this;
   }
+  /** 槽位属性链 + 索引读取：`base[key][index]`，压入结果。 */
+  getPropLocalConstIndex(
+    baseSlot: number,
+    indexSlot: number,
+    keyIndex: number,
+  ): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_CONST_INDEX);
+    this.emitOperand(baseSlot);
+    this.emitOperand(indexSlot);
+    this.emitOperand(keyIndex);
+    return this;
+  }
+  /** 栈顶属性链 + 索引读取：`[base] → [base[key][index]]`。 */
+  getPropConstIndex(indexSlot: number, keyIndex: number): this {
+    this.emit(OP.GET_PROPERTY_CONST_INDEX);
+    this.emitOperand(indexSlot);
+    this.emitOperand(keyIndex);
+    return this;
+  }
+  /** 双层动态键索引读取：`base[key][index]`，压入结果。 */
+  getPropLocalDynamicIndex(
+    baseSlot: number,
+    keySlot: number,
+    indexSlot: number,
+  ): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_DYNAMIC_INDEX);
+    this.emitOperand(baseSlot);
+    this.emitOperand(keySlot);
+    this.emitOperand(indexSlot);
+    return this;
+  }
+  /** 索引链读取：`base[keyBase[keyIndex]]`，压入结果。 */
+  getPropLocalIndexChain(
+    baseSlot: number,
+    keyBaseSlot: number,
+    keyIndexSlot: number,
+  ): this {
+    this.emit(OP.GET_PROPERTY_LOCAL_INDEX_CHAIN);
+    this.emitOperand(baseSlot);
+    this.emitOperand(keyBaseSlot);
+    this.emitOperand(keyIndexSlot);
+    return this;
+  }
+  /** 属性链两级常量键比较 + 为假短跳转：`first < base[key1][key2]`（或 `<=`）。 */
+  cmpLocalPropChainShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    base: number,
+    firstKeyIndex: number,
+    secondKeyIndex: number,
+    label: string,
+  ): this {
+    return this.emitBranchSlot2Const2Short(
+      shortOp,
+      longOp,
+      first,
+      base,
+      firstKeyIndex,
+      secondKeyIndex,
+      label,
+    );
+  }
+  /** 回边属性链比较（自增 + 比较 + 为真短跳转）。 */
+  incCmpLocalPropChainShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    base: number,
+    firstKeyIndex: number,
+    secondKeyIndex: number,
+    label: string,
+  ): this {
+    return this.emitBranchSlot2Const2Short(
+      shortOp,
+      longOp,
+      first,
+      base,
+      firstKeyIndex,
+      secondKeyIndex,
+      label,
+    );
+  }
+  /** 动态键属性与 undefined 严格比较 + 为假短跳转。 */
+  cmpDynamicUndefinedShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    base: number,
+    key: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(base);
+    this.emitOperand(key);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /** 动态键属性与局部槽严格不等比较 + 为假短跳转。 */
+  cmpDynamicLocalShort(
+    shortOp: Opcode,
+    longOp: Opcode,
+    base: number,
+    key: number,
+    other: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(base);
+    this.emitOperand(key);
+    this.emitOperand(other);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
+  /** 两个槽位 + 两个常量键 + 短跳转的公共发射实现。 */
+  private emitBranchSlot2Const2Short(
+    shortOp: Opcode,
+    longOp: Opcode,
+    first: number,
+    second: number,
+    firstKeyIndex: number,
+    secondKeyIndex: number,
+    label: string,
+  ): this {
+    const opcodePos = this.fn().code.length;
+    this.emit(shortOp);
+    this.emitOperand(first);
+    this.emitOperand(second);
+    this.emitOperand(firstKeyIndex);
+    this.emitOperand(secondKeyIndex);
+    const fn = this.fn();
+    fn.fixups.push({
+      pos: fn.code.length,
+      label,
+      short: true,
+      longOp,
+      opcodePos,
+    });
+    fn.code.push(0);
+    return this;
+  }
   copyLocal(source: number, target: number): this {
     this.emit(OP.COPY_LOCAL);
     this.emitOperand(source);
@@ -1333,6 +1538,49 @@ export class BytecodeBuilder {
     this.emitOperand(target);
     this.emitOperand(base);
     this.emitOperand(index);
+    return this;
+  }
+  /** 属性累加：`target = target op base[key]`（两槽 + 常量键）。 */
+  accumLocalProp(
+    op: Opcode,
+    target: number,
+    base: number,
+    keyIndex: number,
+  ): this {
+    this.emit(op);
+    this.emitOperand(target);
+    this.emitOperand(base);
+    this.emitOperand(keyIndex);
+    return this;
+  }
+  /** 属性索引链累加：`target = target op base[key][index]`（三槽 + 常量键）。 */
+  accumLocalPropIndex(
+    op: Opcode,
+    target: number,
+    base: number,
+    index: number,
+    keyIndex: number,
+  ): this {
+    this.emit(op);
+    this.emitOperand(target);
+    this.emitOperand(base);
+    this.emitOperand(index);
+    this.emitOperand(keyIndex);
+    return this;
+  }
+  /** 双重索引累加：`target = target op base[index1][index2]`（四槽）。 */
+  accumLocalDoubleIndex(
+    op: Opcode,
+    target: number,
+    base: number,
+    firstIndex: number,
+    secondIndex: number,
+  ): this {
+    this.emit(op);
+    this.emitOperand(target);
+    this.emitOperand(base);
+    this.emitOperand(firstIndex);
+    this.emitOperand(secondIndex);
     return this;
   }
   /** 索引元素累加乘法：`target = target + first * second`（三槽操作数）。 */
