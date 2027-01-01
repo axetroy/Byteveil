@@ -42,10 +42,13 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
   LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ARRAY_FOR_OF_PROGRAM,
   LOOP_PLAN_FOR_IN,
   LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FAST_FOR_OF_PROGRAM,
   LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM,
   LOOP_PLAN_PROGRAM,
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_LOCAL,
@@ -1164,6 +1167,11 @@ function prescanNeedsWideOperands(
           case "prop-accum-const-local":
             add(instruction.rhs);
             break;
+          case "cmp-local-prop-chain-const":
+          case "inc-cmp-local-prop-chain-const":
+            add(instruction.firstKey);
+            add(instruction.secondKey);
+            break;
           default:
             break;
         }
@@ -1569,6 +1577,32 @@ function encodeLoopPlanPayload(
         n: instruction.bindings.map(slot),
         w: encodeLoopProgramPayload(instruction.program, slot),
       });
+    case "array-for-of-program":
+      return JSON.stringify({
+        k: LOOP_PLAN_ARRAY_FOR_OF_PROGRAM,
+        p: 0,
+        a: slot(instruction.arr),
+        i: slot(instruction.index),
+        g: slot(instruction.binding),
+        w: encodeLoopProgramPayload(instruction.program, slot),
+      });
+    case "iterator-for-of-program":
+      return JSON.stringify({
+        k: LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM,
+        p: 0,
+        a: slot(instruction.iterator),
+        f: slot(instruction.next),
+        g: slot(instruction.binding),
+        w: encodeLoopProgramPayload(instruction.program, slot),
+      });
+    case "iterator-fast-for-of-program":
+      return JSON.stringify({
+        k: LOOP_PLAN_ITERATOR_FAST_FOR_OF_PROGRAM,
+        p: 0,
+        a: slot(instruction.iterator),
+        g: slot(instruction.binding),
+        w: encodeLoopProgramPayload(instruction.program, slot),
+      });
     case "for-in":
       return JSON.stringify({
         k: LOOP_PLAN_FOR_IN,
@@ -1611,9 +1645,13 @@ function encodeLoopPlanPayload(
         payload.b = slot(instruction.bound.slot);
       } else if (instruction.bound.kind === "const") {
         payload.c = encodeLoopPlanConstant(instruction.bound.value);
-      } else {
+      } else if (instruction.bound.kind === "prop") {
         payload.a = slot(instruction.bound.base);
         payload.v = encodeLoopPlanConstant(instruction.bound.key);
+      } else {
+        payload.a = slot(instruction.bound.base);
+        payload.v = encodeLoopPlanConstant(instruction.bound.firstKey);
+        payload.y = encodeLoopPlanConstant(instruction.bound.secondKey);
       }
       payload.w = instruction.program.map((ins) => {
         switch (ins.op) {
@@ -2576,6 +2614,23 @@ function emitInstruction(
       );
       return;
     }
+    case "cmp-local-prop-chain-const": {
+      const isLess = instruction.operator === "<";
+      builder.cmpLocalPropChainShort(
+        isLess
+          ? OP.CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT
+          : OP.CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT,
+        isLess
+          ? OP.CMP_LESS_THAN_LOCAL_PROP_CHAIN
+          : OP.CMP_LESS_EQUAL_LOCAL_PROP_CHAIN,
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+        builder.addConstant(instruction.firstKey),
+        builder.addConstant(instruction.secondKey),
+        blockLabel(instruction.target),
+      );
+      return;
+    }
     case "inc-cmp-local": {
       const [shortOp, longOp] = INC_COMPARE_LOCALS_JUMP[instruction.operator];
       builder.cmpLocalsShort(
@@ -2595,6 +2650,23 @@ function emitInstruction(
         requireSlot(slotOf, instruction.first),
         requireSlot(slotOf, instruction.second),
         builder.addConstant(instruction.key),
+        blockLabel(instruction.target),
+      );
+      return;
+    }
+    case "inc-cmp-local-prop-chain-const": {
+      const isLess = instruction.operator === "<";
+      builder.incCmpLocalPropChainShort(
+        isLess
+          ? OP.INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN_SHORT
+          : OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN_SHORT,
+        isLess
+          ? OP.INC_CMP_LESS_THAN_LOCAL_PROP_CHAIN
+          : OP.INC_CMP_LESS_EQUAL_LOCAL_PROP_CHAIN,
+        requireSlot(slotOf, instruction.first),
+        requireSlot(slotOf, instruction.second),
+        builder.addConstant(instruction.firstKey),
+        builder.addConstant(instruction.secondKey),
         blockLabel(instruction.target),
       );
       return;

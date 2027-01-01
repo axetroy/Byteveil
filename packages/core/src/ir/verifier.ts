@@ -115,8 +115,10 @@ export function stackEffect(instruction: IRInstruction): number {
       return -1; // 弹出栈顶判别值后按下标跳转
     case "cmp-branch":
     case "cmp-local-prop-const":
+    case "cmp-local-prop-chain-const":
     case "cmp-local-const":
     case "inc-cmp-local-prop-const":
+    case "inc-cmp-local-prop-chain-const":
     case "inc-cmp-local":
       return 0; // 直接读槽位/属性/常量比较，不经过操作数栈
     case "declare-global-var":
@@ -279,7 +281,10 @@ export function stackEffect(instruction: IRInstruction): number {
         instruction.kind === "iterator-for-of" ||
         instruction.kind === "array-for-of-destructure" ||
         instruction.kind === "iterator-for-of-destructure" ||
-        instruction.kind === "iterator-fast-for-of-destructure"
+        instruction.kind === "iterator-fast-for-of-destructure" ||
+        instruction.kind === "array-for-of-program" ||
+        instruction.kind === "iterator-for-of-program" ||
+        instruction.kind === "iterator-fast-for-of-program"
         ? 1
         : 0;
     case "for-in-step":
@@ -494,6 +499,14 @@ export function verifyFunctionIR(ir: FunctionIR): void {
         assertBinding(instruction.second, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的属性条件跳转`);
       }
+      if (
+        instruction.op === "cmp-local-prop-chain-const" ||
+        instruction.op === "inc-cmp-local-prop-chain-const"
+      ) {
+        assertBinding(instruction.first, `块 ${block.id}`);
+        assertBinding(instruction.second, `块 ${block.id}`);
+        requireBlock(instruction.target, `块 ${block.id} 的属性链条件跳转`);
+      }
       if (instruction.op === "cmp-local-const") {
         assertBinding(instruction.first, `块 ${block.id}`);
         requireBlock(instruction.target, `块 ${block.id} 的常量条件跳转`);
@@ -654,6 +667,7 @@ export function verifyFunctionIR(ir: FunctionIR): void {
       last !== undefined &&
       (last.op === "cmp-branch" ||
         last.op === "cmp-local-prop-const" ||
+        last.op === "cmp-local-prop-chain-const" ||
         last.op === "cmp-local-const")
     ) {
       propagate(last.target, depth);
@@ -1029,6 +1043,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             break;
           case "cmp-branch":
           case "cmp-local-prop-const":
+          case "cmp-local-prop-chain-const":
             // 条件跳转同样是一次读取：两侧槽位都必须已定义。
             for (const binding of [ins.first, ins.second]) {
               if (!current.has(binding)) issues.push({ block: b.id, binding });
@@ -1041,6 +1056,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             }
             break;
           case "inc-cmp-local-prop-const":
+          case "inc-cmp-local-prop-chain-const":
           case "inc-cmp-local":
             // 自增槽位既读又写，比较基准只读。
             for (const binding of [ins.first, ins.second]) {
@@ -1127,7 +1143,11 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (ins.bound.kind === "local" && !current.has(ins.bound.slot)) {
                 issues.push({ block: b.id, binding: ins.bound.slot });
               }
-              if (ins.bound.kind === "prop" && !current.has(ins.bound.base)) {
+              if (
+                (ins.bound.kind === "prop" ||
+                  ins.bound.kind === "prop-chain") &&
+                !current.has(ins.bound.base)
+              ) {
                 issues.push({ block: b.id, binding: ins.bound.base });
               }
               checkProgram(b.id, ins.program, current);
@@ -1156,6 +1176,34 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               }
               const started = new Set<BindingId>(current);
               for (const binding of ins.bindings) started.add(binding);
+              checkProgram(b.id, ins.program, started);
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "array-for-of-program") {
+              for (const binding of [ins.arr, ins.index]) {
+                if (!current.has(binding)) {
+                  issues.push({ block: b.id, binding });
+                }
+              }
+              const started = new Set<BindingId>(current);
+              started.add(ins.binding);
+              checkProgram(b.id, ins.program, started);
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "iterator-for-of-program") {
+              for (const binding of [ins.iterator, ins.next]) {
+                if (!current.has(binding)) {
+                  issues.push({ block: b.id, binding });
+                }
+              }
+              const started = new Set<BindingId>(current);
+              started.add(ins.binding);
+              checkProgram(b.id, ins.program, started);
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "iterator-fast-for-of-program") {
+              if (!current.has(ins.iterator)) {
+                issues.push({ block: b.id, binding: ins.iterator });
+              }
+              const started = new Set<BindingId>(current);
+              started.add(ins.binding);
               checkProgram(b.id, ins.program, started);
               for (const binding of loopPlanWrites(ins)) current.add(binding);
             } else if (ins.kind === "for-in") {

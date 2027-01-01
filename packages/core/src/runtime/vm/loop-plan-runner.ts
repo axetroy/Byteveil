@@ -31,10 +31,13 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
   LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ARRAY_FOR_OF_PROGRAM,
   LOOP_PLAN_FOR_IN,
   LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FAST_FOR_OF_PROGRAM,
   LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM,
   LOOP_PLAN_PROGRAM,
   MINI_BIN_ADD,
   MINI_BIN_BIT_AND,
@@ -1259,8 +1262,17 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     const boundConst = plan.boundValue;
     const boundBase = plan.boundBase;
     const boundKey = plan.boundKey as PropertyKey;
+    const boundKey2 = plan.boundKey2 as PropertyKey;
     const boundPrivate =
-      boundKind === 2 && isPrivateKeyString(boundKey as Value);
+      (boundKind === 2 || boundKind === 3) &&
+      isPrivateKeyString(boundKey as Value);
+    const boundPrivate2 =
+      boundKind === 3 && isPrivateKeyString(boundKey2 as Value);
+    /** 两级属性链上界读取：先读 base[k1] 再读 [k2]（保持 getter 顺序）。 */
+    const readBoundChain = (frame: VMFrame, base: Value): Value => {
+      const mid = readProp(frame, base, boundKey, boundPrivate);
+      return readProp(frame, mid, boundKey2, boundPrivate2);
+    };
     // 预取每条指令用到的常量，热循环里少一层数组索引。
     const pcConst: Value[] = new Array<Value>(opCount);
     const pcKeyPrivate = new Uint8Array(opCount);
@@ -1319,13 +1331,15 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
       const slots = env as unknown as Value[];
       const st: Value[] = new Array<Value>(program.maxStack);
       if (precheck) {
+        const idxNow = slots[indexSlot]!;
         let boundNow: Value;
         if (boundKind === 0) boundNow = slots[boundSlot]!;
         else if (boundKind === 1) boundNow = boundConst;
-        else {
+        else if (boundKind === 2) {
           boundNow = readProp(frame, slots[boundBase]!, boundKey, boundPrivate);
+        } else {
+          boundNow = readBoundChain(frame, slots[boundBase]!);
         }
-        const idxNow = slots[indexSlot]!;
         let ok: boolean;
         switch (compare) {
           case LOOP_CMP_LT:
@@ -1614,13 +1628,15 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                 : num + step;
           }
         }
+        const idxNow = slots[indexSlot]!;
         let boundNow: Value;
         if (boundKind === 0) boundNow = slots[boundSlot]!;
         else if (boundKind === 1) boundNow = boundConst;
-        else {
+        else if (boundKind === 2) {
           boundNow = readProp(frame, slots[boundBase]!, boundKey, boundPrivate);
+        } else {
+          boundNow = readBoundChain(frame, slots[boundBase]!);
         }
-        const idxNow = slots[indexSlot]!;
         let ok: boolean;
         switch (compare) {
           case LOOP_CMP_LT:
@@ -1670,6 +1686,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         if (boundKind === 1) return boundConst;
         const baseCell = cells[boundBase]!;
         if (!baseCell.initialized) throwTdzError();
+        if (boundKind === 3) return readBoundChain(frame, baseCell.value);
         return readProp(frame, baseCell.value, boundKey, boundPrivate);
       };
       const indexValue = (): Value => {
@@ -2083,6 +2100,149 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         const value = arr[idx]!;
         try {
           destructureArrayPattern(value, bindings, frame, writeBindingCell);
+          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+        } catch (err) {
+          closeIteratorForThrow(iterator);
+          throw err;
+        }
+      }
+    };
+  }
+
+  if (
+    kind === LOOP_PLAN_ARRAY_FOR_OF_PROGRAM ||
+    kind === LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM ||
+    kind === LOOP_PLAN_ITERATOR_FAST_FOR_OF_PROGRAM
+  ) {
+    const program = plan.program!;
+    const arrSlot = plan.arr;
+    const indexSlot = plan.index;
+    const iteratorSlot = plan.base;
+    const nextSlot = plan.first;
+    const bindingSlot = plan.binding;
+    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    return (frame, env, isCellEnv) => {
+      if (!isCellEnv) {
+        const slots = env as unknown as Value[];
+        if (kind === LOOP_PLAN_ARRAY_FOR_OF_PROGRAM) {
+          for (;;) {
+            const arr = slots[arrSlot] as Value[];
+            const i = slots[indexSlot] as number;
+            if (!(i < (arr as any).length)) {
+              stPush(frame, undefined);
+              return;
+            }
+            slots[indexSlot] = i + 1;
+            slots[bindingSlot] = (arr as any)[i] as Value;
+            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+          }
+        }
+        if (kind === LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM) {
+          const iterator = slots[iteratorSlot]!;
+          const next = slots[nextSlot]!;
+          for (;;) {
+            const result = Reflect.apply(next as any, iterator, EMPTY_ARGS);
+            if (
+              result === null ||
+              (typeof result !== "object" && typeof result !== "function")
+            ) {
+              throw new TypeError("Iterator result is not an object");
+            }
+            const record = result as Record<string, Value>;
+            if (record.done) {
+              stPush(frame, undefined);
+              return;
+            }
+            const value = record.value;
+            slots[bindingSlot] = value;
+            try {
+              runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+            } catch (err) {
+              closeIteratorForThrow(iterator);
+              throw err;
+            }
+          }
+        }
+        const iterator = slots[iteratorSlot] as unknown as {
+          arr: Value[];
+          idx: number;
+        };
+        for (;;) {
+          const idx = iterator.idx++;
+          const arr = iterator.arr;
+          if (!(idx < arr.length)) {
+            stPush(frame, undefined);
+            return;
+          }
+          slots[bindingSlot] = arr[idx]!;
+          try {
+            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+          } catch (err) {
+            closeIteratorForThrow(iterator);
+            throw err;
+          }
+        }
+      }
+      const cells = env as unknown as EnvironmentRecord;
+      if (kind === LOOP_PLAN_ARRAY_FOR_OF_PROGRAM) {
+        for (;;) {
+          const arr = cells[arrSlot]!.value as Value[];
+          const indexCell = cells[indexSlot]!;
+          const i = indexCell.value as number;
+          if (!(i < (arr as any).length)) {
+            stPush(frame, undefined);
+            return;
+          }
+          indexCell.value = i + 1;
+          const bindingCell = cells[bindingSlot]!;
+          bindingCell.value = (arr as any)[i] as Value;
+          bindingCell.initialized = true;
+          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+        }
+      }
+      if (kind === LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM) {
+        for (;;) {
+          const iterator = cells[iteratorSlot]!.value;
+          const next = cells[nextSlot]!.value;
+          const result = Reflect.apply(next as any, iterator, EMPTY_ARGS);
+          if (
+            result === null ||
+            (typeof result !== "object" && typeof result !== "function")
+          ) {
+            throw new TypeError("Iterator result is not an object");
+          }
+          const record = result as Record<string, Value>;
+          if (record.done) {
+            stPush(frame, undefined);
+            return;
+          }
+          const value = record.value;
+          try {
+            const bindingCell = cells[bindingSlot]!;
+            bindingCell.value = value;
+            bindingCell.initialized = true;
+            runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+          } catch (err) {
+            closeIteratorForThrow(iterator);
+            throw err;
+          }
+        }
+      }
+      const iterator = cells[iteratorSlot]!.value as unknown as {
+        arr: Value[];
+        idx: number;
+      };
+      for (;;) {
+        const idx = iterator.idx++;
+        const arr = iterator.arr;
+        if (!(idx < arr.length)) {
+          stPush(frame, undefined);
+          return;
+        }
+        try {
+          const bindingCell = cells[bindingSlot]!;
+          bindingCell.value = arr[idx]!;
+          bindingCell.initialized = true;
           runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
         } catch (err) {
           closeIteratorForThrow(iterator);

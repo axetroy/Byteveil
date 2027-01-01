@@ -23,6 +23,9 @@ export const LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE = 9;
 export const LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE = 10;
 export const LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE = 11;
 export const LOOP_PLAN_FOR_IN = 12;
+export const LOOP_PLAN_ARRAY_FOR_OF_PROGRAM = 13;
+export const LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM = 14;
+export const LOOP_PLAN_ITERATOR_FAST_FOR_OF_PROGRAM = 15;
 
 /** 算术运算符编号：`+ - * / %`。 */
 export const LOOP_OP_ADD = 0;
@@ -237,6 +240,8 @@ export interface LoopPlanPayload {
   o?: number;
   /** 内联常量（编码后的值）。 */
   v?: unknown;
+  /** 程序计划：第二级属性键（仅在两级属性链上界时存在，编码后的值）。 */
+  y?: unknown;
   /** 程序计划：循环条件比较符编号。 */
   q?: number;
   /** 程序计划：隐式索引步进（1 / -1；缺省 0）。 */
@@ -282,12 +287,13 @@ export interface DecodedLoopPlan {
   readonly value: Constant;
   readonly step: number;
   readonly compare: number;
-  /** 上界来源：0 = 局部槽，1 = 常量，2 = 属性读取。 */
+  /** 上界来源：0 = 局部槽，1 = 常量，2 = 属性读取，3 = 两级属性链读取。 */
   readonly boundKind: number;
   readonly boundSlot: number;
   readonly boundValue: Constant;
   readonly boundBase: number;
   readonly boundKey: Constant;
+  readonly boundKey2: Constant;
   readonly program: DecodedLoopProgram | undefined;
   readonly pattern: readonly number[];
 }
@@ -576,6 +582,10 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     payload.k === LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE ||
     payload.k === LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE;
   const isForInPlan = payload.k === LOOP_PLAN_FOR_IN;
+  const isProgramForOf =
+    payload.k === LOOP_PLAN_ARRAY_FOR_OF_PROGRAM ||
+    payload.k === LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM ||
+    payload.k === LOOP_PLAN_ITERATOR_FAST_FOR_OF_PROGRAM;
   if (isPatternDestructure) {
     if (
       !Array.isArray(payload.n) ||
@@ -590,7 +600,9 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
       ? 0
       : payload.c !== undefined
         ? 1
-        : 2
+        : payload.y !== undefined
+          ? 3
+          : 2
     : 0;
   return {
     kind: payload.k,
@@ -614,8 +626,10 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     boundBase: payload.a ?? 0,
     boundKey:
       payload.v === undefined ? undefined : decodeLoopPlanConstant(payload.v),
+    boundKey2:
+      payload.y === undefined ? undefined : decodeLoopPlanConstant(payload.y),
     program:
-      isProgram || isPatternDestructure || isForInPlan
+      isProgram || isPatternDestructure || isForInPlan || isProgramForOf
         ? decodeLoopProgram(payload.w)
         : undefined,
     pattern: isPatternDestructure ? (payload.n as number[]) : [],

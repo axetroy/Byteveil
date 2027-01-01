@@ -247,6 +247,13 @@ export type LoopPlanBound =
       readonly kind: "prop";
       readonly base: BindingId;
       readonly key: Constant;
+    }
+  | {
+      /** 两级常量键属性链上界：`base[firstKey][secondKey]`（如 `o.arr.length`）。 */
+      readonly kind: "prop-chain";
+      readonly base: BindingId;
+      readonly firstKey: Constant;
+      readonly secondKey: Constant;
     };
 
 export type LoopPlanInstruction =
@@ -386,6 +393,46 @@ export type LoopPlanInstruction =
       readonly program: readonly LoopProgramOp[];
     }
   /**
+   * 数组 for-of 快路径的表达式体程序计划：外层按下标遍历数组，每轮把元素
+   * 写入循环变量绑定槽，再执行循环体 mini 程序（无解构，覆盖 `s += x*x`
+   * 等任意纯表达式体）。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "array-for-of-program";
+      readonly precheck: false;
+      readonly arr: BindingId;
+      readonly index: BindingId;
+      readonly binding: BindingId;
+      readonly program: readonly LoopProgramOp[];
+    }
+  /**
+   * 迭代器 for-of 慢路径的表达式体程序计划：外层调用缓存 next 取值，每轮把
+   * value 写入循环变量绑定槽并执行循环体 mini 程序，循环体抛错时按 throw
+   * 关闭迭代器（吞掉关闭错误，保留原异常）。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "iterator-for-of-program";
+      readonly precheck: false;
+      readonly iterator: BindingId;
+      readonly next: BindingId;
+      readonly binding: BindingId;
+      readonly program: readonly LoopProgramOp[];
+    }
+  /**
+   * 迭代器 for-of 快迭代器分支的表达式体程序计划：内部快速数组迭代器直接
+   * 按下标取值，写入循环变量绑定槽后执行循环体 mini 程序。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "iterator-fast-for-of-program";
+      readonly precheck: false;
+      readonly iterator: BindingId;
+      readonly binding: BindingId;
+      readonly program: readonly LoopProgramOp[];
+    }
+  /**
    * for-in 循环程序计划：外层按快照键数组扫描，每轮把当前键写入 key，
    * 再执行循环体 mini 程序。
    */
@@ -498,7 +545,9 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
       const reads = new Set<BindingId>();
       reads.add(plan.index);
       if (plan.bound.kind === "local") reads.add(plan.bound.slot);
-      if (plan.bound.kind === "prop") reads.add(plan.bound.base);
+      if (plan.bound.kind === "prop" || plan.bound.kind === "prop-chain") {
+        reads.add(plan.bound.base);
+      }
       for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
       return [...reads];
     }
@@ -533,6 +582,25 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
     case "iterator-fast-for-of-destructure": {
       const reads = new Set<BindingId>([plan.iterator]);
       for (const id of plan.bindings) reads.add(id);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
+    case "array-for-of-program": {
+      const reads = new Set<BindingId>([plan.arr, plan.index, plan.binding]);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
+    case "iterator-for-of-program": {
+      const reads = new Set<BindingId>([
+        plan.iterator,
+        plan.next,
+        plan.binding,
+      ]);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
+    case "iterator-fast-for-of-program": {
+      const reads = new Set<BindingId>([plan.iterator, plan.binding]);
       for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
       return [...reads];
     }
@@ -580,6 +648,27 @@ export function loopPlanWrites(plan: LoopPlanInstruction): BindingId[] {
       const writes = new Set<BindingId>();
       for (const id of plan.bindings) writes.add(id);
       for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
+      return [...writes];
+    }
+    case "array-for-of-program": {
+      const writes = new Set<BindingId>([plan.index, plan.binding]);
+      for (const id of loopProgramAccesses(plan.program).writes) {
+        writes.add(id);
+      }
+      return [...writes];
+    }
+    case "iterator-for-of-program": {
+      const writes = new Set<BindingId>([plan.binding]);
+      for (const id of loopProgramAccesses(plan.program).writes) {
+        writes.add(id);
+      }
+      return [...writes];
+    }
+    case "iterator-fast-for-of-program": {
+      const writes = new Set<BindingId>([plan.binding]);
+      for (const id of loopProgramAccesses(plan.program).writes) {
+        writes.add(id);
+      }
       return [...writes];
     }
     case "for-in": {
@@ -668,7 +757,7 @@ export function remapLoopPlan(
         bound:
           plan.bound.kind === "local"
             ? { kind: "local", slot: map(plan.bound.slot) }
-            : plan.bound.kind === "prop"
+            : plan.bound.kind === "prop" || plan.bound.kind === "prop-chain"
               ? { ...plan.bound, base: map(plan.bound.base) }
               : plan.bound,
         program: plan.program.map((ins) => {
@@ -848,6 +937,29 @@ export function remapLoopPlan(
         ...plan,
         iterator: map(plan.iterator),
         bindings: plan.bindings.map(map),
+        program: remapLoopProgram(plan.program, map),
+      };
+    case "array-for-of-program":
+      return {
+        ...plan,
+        arr: map(plan.arr),
+        index: map(plan.index),
+        binding: map(plan.binding),
+        program: remapLoopProgram(plan.program, map),
+      };
+    case "iterator-for-of-program":
+      return {
+        ...plan,
+        iterator: map(plan.iterator),
+        next: map(plan.next),
+        binding: map(plan.binding),
+        program: remapLoopProgram(plan.program, map),
+      };
+    case "iterator-fast-for-of-program":
+      return {
+        ...plan,
+        iterator: map(plan.iterator),
+        binding: map(plan.binding),
         program: remapLoopProgram(plan.program, map),
       };
     case "for-in":

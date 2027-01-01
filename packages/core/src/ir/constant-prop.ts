@@ -116,6 +116,7 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.target;
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
+    case "inc-cmp-local-prop-chain-const":
       return instruction.first;
     case "accum-local-mul":
     case "accum-local-mul-const":
@@ -125,6 +126,9 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
         instruction.kind === "array-for-of-destructure" ||
         instruction.kind === "iterator-for-of-destructure" ||
         instruction.kind === "iterator-fast-for-of-destructure" ||
+        instruction.kind === "array-for-of-program" ||
+        instruction.kind === "iterator-for-of-program" ||
+        instruction.kind === "iterator-fast-for-of-program" ||
         instruction.kind === "for-in"
         ? undefined
         : instruction.target;
@@ -619,8 +623,10 @@ function readTemps(blocks: readonly BasicBlock[]): Set<BindingId> {
         case "accum-local":
         case "cmp-branch":
         case "cmp-local-prop-const":
+        case "cmp-local-prop-chain-const":
         case "inc-cmp-local":
         case "inc-cmp-local-prop-const":
+        case "inc-cmp-local-prop-chain-const":
           if (isTemp(instruction.first)) reads.add(instruction.first);
           if (isTemp(instruction.second)) reads.add(instruction.second);
           break;

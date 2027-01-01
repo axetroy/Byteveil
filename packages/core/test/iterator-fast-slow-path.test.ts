@@ -23,7 +23,7 @@ function asmFor(source: string): string {
 describe("for-of 快/慢双路径", () => {
   it("一次类型判定 + 两条专用迭代步，且循环内不再有 isFastIterator 检查", () => {
     const asm = asmFor(
-      `function f(arr) { let s = 0; for (const x of arr) s += x * 2; return s; }`,
+      `function f(arr) { let s = 0; for (const x of arr) s += Math.abs(x) * 2; return s; }`,
     );
     expect(asm).toContain("ITERATOR_IS_FAST");
     expect(asm).toContain("ITERATOR_NEXT_FAST_BRANCH");
@@ -67,7 +67,7 @@ describe("for-of 快/慢双路径", () => {
       `function f(a) {
         const old = Array.prototype[Symbol.iterator];
         Array.prototype[Symbol.iterator] = function () { let i = 0; return { next() { return i < this.length ? { value: this[i++] * 2, done: false } : { value: undefined, done: true }; } }; };
-        try { let s = 0; for (const x of a) s += x * 2; return s; } finally { Array.prototype[Symbol.iterator] = old; }
+        try { let s = 0; for (const x of a) s += Math.abs(x) * 2; return s; } finally { Array.prototype[Symbol.iterator] = old; }
       }`,
     );
     expect(asm).toContain("ITERATOR_IS_FAST");
@@ -76,7 +76,7 @@ describe("for-of 快/慢双路径", () => {
       `function f(a) {
         const old = Array.prototype[Symbol.iterator];
         Array.prototype[Symbol.iterator] = function () { let i = 0; return { next() { return i < this.length ? { value: this[i++] * 2, done: false } : { value: undefined, done: true }; } }; };
-        try { let s = 0; for (const x of a) s += x * 2; return s; } finally { Array.prototype[Symbol.iterator] = old; }
+        try { let s = 0; for (const x of a) s += Math.abs(x) * 2; return s; } finally { Array.prototype[Symbol.iterator] = old; }
       }`,
       "f",
       [[1, 2, 3]],

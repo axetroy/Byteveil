@@ -387,6 +387,23 @@ export type IRInstruction =
       readonly target: BlockId;
     }
   /**
+   * 局部槽位与「两级常量键属性链」比较 + 「为假则跳转」。
+   *
+   * 由 `load-local2 i o; get-property-const k1; get-property-const k2;
+   * binary < / <=` + `branch` 融合而来（`i < o.arr.length` 的对象字段数组
+   * 循环条件）。求 `first op second[k1][k2]`，为假时跳 `target`；求值顺序与
+   * 展开一致（先读两个槽，再依次读取两级属性，可能触发 getter）。
+   */
+  | {
+      readonly op: "cmp-local-prop-chain-const";
+      readonly operator: "<" | "<=";
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly firstKey: Constant;
+      readonly secondKey: Constant;
+      readonly target: BlockId;
+    }
+  /**
    * 槽位与常量比较 + 「为假则跳转」：`first operator value` 为假时跳到
    * `target`，为真时落到终结符指定的块。
    *
@@ -434,6 +451,15 @@ export type IRInstruction =
       readonly first: BindingId;
       readonly second: BindingId;
       readonly key: Constant;
+      readonly target: BlockId;
+    }
+  | {
+      readonly op: "inc-cmp-local-prop-chain-const";
+      readonly operator: "<" | "<=";
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly firstKey: Constant;
+      readonly secondKey: Constant;
       readonly target: BlockId;
     }
   | {

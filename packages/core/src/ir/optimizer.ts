@@ -1452,6 +1452,51 @@ function fuseComparePropertyBranch(blocks: BasicBlock[]): BasicBlock[] {
 }
 
 /**
+ * `load-local2 a b; get-property-const k1; get-property-const k2; binary < / <=`
+ * + `branch` → `cmp-local-prop-chain-const` + `jump then`。
+ *
+ * `i < o.arr.length` 这类对象字段数组循环条件：读两级属性（可能触发 getter）
+ * 后按原生比较语义与局部槽比较，为假跳转。求值顺序与展开逐项一致。
+ */
+function fuseComparePropertyChainBranch(blocks: BasicBlock[]): BasicBlock[] {
+  return blocks.map((block) => {
+    const term = block.terminator;
+    if (term.op !== "branch") return block;
+    const count = block.instructions.length;
+    if (count < 4) return block;
+    const compare = block.instructions[count - 1];
+    const secondProp = block.instructions[count - 2];
+    const firstProp = block.instructions[count - 3];
+    const loads = block.instructions[count - 4];
+    if (
+      compare?.op !== "binary" ||
+      (compare.operator !== "<" && compare.operator !== "<=") ||
+      secondProp?.op !== "get-property-const" ||
+      firstProp?.op !== "get-property-const" ||
+      loads?.op !== "load-local2"
+    ) {
+      return block;
+    }
+    return {
+      ...block,
+      instructions: [
+        ...block.instructions.slice(0, count - 4),
+        {
+          op: "cmp-local-prop-chain-const",
+          operator: compare.operator,
+          first: loads.first,
+          second: loads.second,
+          firstKey: firstProp.key,
+          secondKey: secondProp.key,
+          target: term.else,
+        },
+      ],
+      terminator: { op: "jump", target: term.then },
+    };
+  });
+}
+
+/**
  * 回边融合：`inc-local` + 紧接块内单条属性比较 → 一条 inc-cmp 指令。
  *
  * `for (let i = 0; i < arr.length; i++)` 的 IR 是「块 A: inc-local; jump B」
@@ -1469,7 +1514,12 @@ function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
     const cond = byId.get(term.target);
     if (!cond || cond.instructions.length !== 1) return block;
     const cmp = cond.instructions[0]!;
-    if (cmp.op !== "cmp-local-prop-const") return block;
+    if (
+      cmp.op !== "cmp-local-prop-const" &&
+      cmp.op !== "cmp-local-prop-chain-const"
+    ) {
+      return block;
+    }
     if (
       cmp.operator !== "<" &&
       cmp.operator !== "<=" &&
@@ -1485,6 +1535,26 @@ function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
     const last = block.instructions[block.instructions.length - 1];
     if (last?.op !== "inc-local" || last.delta !== 1) return block;
     if (last.binding !== cmp.first) return block;
+    // 回边指令自带「比较为真则跳转」：目标直接指向循环体（继续下一轮），
+    // 终结符跳向循环出口。这样热循环里不再跟一条无条件回跳。
+    if (cmp.op === "cmp-local-prop-chain-const") {
+      return {
+        ...block,
+        instructions: [
+          ...block.instructions.slice(0, -1),
+          {
+            op: "inc-cmp-local-prop-chain-const",
+            operator: cmp.operator,
+            first: cmp.first,
+            second: cmp.second,
+            firstKey: cmp.firstKey,
+            secondKey: cmp.secondKey,
+            target: cond.terminator.target,
+          },
+        ],
+        terminator: { op: "jump", target: cmp.target },
+      };
+    }
     return {
       ...block,
       instructions: [
@@ -1495,8 +1565,6 @@ function fuseLoopBackEdge(blocks: BasicBlock[]): BasicBlock[] {
           first: cmp.first,
           second: cmp.second,
           key: cmp.key,
-          // 回边指令自带「比较为真则跳转」：目标直接指向循环体（继续下一轮），
-          // 终结符跳向循环出口。这样热循环里不再跟一条无条件回跳。
           target: cond.terminator.target,
         },
       ],
@@ -1886,6 +1954,26 @@ function fuseArrayIterLoopStep(blocks: BasicBlock[]): BasicBlock[] {
 function sameLoopPlanConstant(a: Constant, b: Constant): boolean {
   if (typeof a === "object" || typeof b === "object") return false;
   return Object.is(a, b);
+}
+
+/** 两个循环计划上界是否等价（按来源与键值逐项比较）。 */
+function sameLoopPlanBound(a: LoopPlanBound, b: LoopPlanBound): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "local" && b.kind === "local") return a.slot === b.slot;
+  if (a.kind === "const" && b.kind === "const") {
+    return sameLoopPlanConstant(a.value, b.value);
+  }
+  if (a.kind === "prop" && b.kind === "prop") {
+    return a.base === b.base && sameLoopPlanConstant(a.key, b.key);
+  }
+  if (a.kind === "prop-chain" && b.kind === "prop-chain") {
+    return (
+      a.base === b.base &&
+      sameLoopPlanConstant(a.firstKey, b.firstKey) &&
+      sameLoopPlanConstant(a.secondKey, b.secondKey)
+    );
+  }
+  return false;
 }
 
 /** 把单条循环步指令转成循环计划（precheck 表示是否带循环头前置条件检查）。 */
@@ -2337,6 +2425,14 @@ function fuseForOfDestructurePlans(
     let obj: BindingId | undefined;
     let keys: BindingId | undefined;
     let key: BindingId | undefined;
+    let simple:
+      | {
+          readonly binding: BindingId;
+          readonly bodyId: BlockId;
+          readonly bodyBlock: BasicBlock;
+          readonly patternBlocks: readonly BlockId[];
+        }
+      | undefined;
 
     if (step.op === "array-index-step-branch") {
       mode = "array";
@@ -2440,11 +2536,62 @@ function fuseForOfDestructurePlans(
     } else {
       continue;
     }
-    if (mode !== "for-in" && !match) continue;
+    // 非解构的简单循环变量：循环体首条为 `init-binding`（数组快路径）或
+    // `init-local-binding`（迭代器路径，值来自临时槽）。剥离该条后把剩余
+    // 指令/块布局成 mini 程序，循环变量由执行器每轮写入。
+    if (mode !== "for-in" && match === undefined) {
+      const bodyId = mode === "array" ? step.target : patternInitId;
+      const block = byId.get(bodyId);
+      const first = block?.instructions[0];
+      const entryPred = mode === "array" ? head.id : step.target;
+      if (
+        block &&
+        bodyId !== head.id &&
+        bodyId !== entryPred &&
+        !consumed.has(bodyId) &&
+        !replacements.has(bodyId) &&
+        block.handler === outerBodyHandler &&
+        block.finallyHandler === undefined &&
+        block.terminator.op === "jump" &&
+        (mode !== "array" || block.terminator.target === head.id) &&
+        (controlPreds.get(bodyId) ?? []).every((p) => p === entryPred) &&
+        ((mode === "array" && first?.op === "init-binding") ||
+          (mode !== "array" &&
+            first?.op === "init-local-binding" &&
+            first.source === valueTemp))
+      ) {
+        const simpleFirst = first!;
+        const binding =
+          simpleFirst.op === "init-binding"
+            ? simpleFirst.binding
+            : simpleFirst.target;
+        const rest = block.instructions.slice(1);
+        // 保留既有 `s += x` 累加特化计划（更紧凑的执行器），只把其余表达式体
+        // 交给通用 mini 程序。
+        const legacyAccum =
+          rest.length === 1 &&
+          rest[0]!.op === "accum-local" &&
+          rest[0]!.operator === "+" &&
+          rest[0]!.second === binding;
+        if (!legacyAccum) {
+          simple = {
+            binding,
+            bodyId,
+            bodyBlock: { ...block, instructions: rest },
+            // 只消费迭代步临时槽块；异常关闭处理器块可能被快/慢两条路径共享，
+            // 留给后续可达性分析统一回收，避免慢路径因共享块被提前消费而失配。
+            patternBlocks: mode === "array" ? [] : [step.target],
+          };
+        }
+      }
+    }
+    if (mode !== "for-in" && !match && !simple) continue;
     const patternBlockSet =
       mode === "for-in"
         ? new Set<BlockId>()
-        : new Set<BlockId>([...match!.patternBlocks, ...patternBlocksExtra]);
+        : match
+          ? new Set<BlockId>([...match.patternBlocks, ...patternBlocksExtra])
+          : new Set<BlockId>(simple!.patternBlocks);
     let conflict = false;
     for (const id of patternBlockSet) {
       if (consumed.has(id) || replacements.has(id)) {
@@ -2464,22 +2611,68 @@ function fuseForOfDestructurePlans(
             ...(index === undefined ? [] : [index]),
             ...(iterator === undefined ? [] : [iterator]),
             ...(next === undefined ? [] : [next]),
-            match!.innerIterator,
-            match!.innerDone,
+            ...(match ? [match.innerIterator, match.innerDone] : []),
             ...(valueTemp === undefined ? [] : [valueTemp]),
           ]);
+    let originalSimpleBlock: BasicBlock | undefined;
+    if (simple) {
+      originalSimpleBlock = byId.get(simple.bodyId);
+      (byId as Map<BlockId, BasicBlock>).set(simple.bodyId, simple.bodyBlock);
+    }
     const laid = layoutBody(
-      mode === "for-in" ? patternInitId : match!.bodyId,
-      mode === "for-in" ? head.id : match!.closeId,
+      mode === "for-in" ? patternInitId : match ? match.bodyId : simple!.bodyId,
+      mode === "for-in"
+        ? head.id
+        : match
+          ? match.closeId
+          : mode === "array"
+            ? head.id
+            : step.target,
       head.id,
       patternBlockSet,
       outerBodyHandler,
       reserved,
     );
-    if (!laid) continue;
+    if (!laid) {
+      if (simple && originalSimpleBlock) {
+        (byId as Map<BlockId, BasicBlock>).set(
+          simple.bodyId,
+          originalSimpleBlock,
+        );
+      }
+      continue;
+    }
     const program = laid.program;
-    const plan: LoopPlanInstruction =
-      mode === "for-in"
+    const plan: LoopPlanInstruction = simple
+      ? mode === "array"
+        ? {
+            op: "loop-plan",
+            kind: "array-for-of-program",
+            precheck: false,
+            arr: arr!,
+            index: index!,
+            binding: simple.binding,
+            program: program,
+          }
+        : mode === "slow"
+          ? {
+              op: "loop-plan",
+              kind: "iterator-for-of-program",
+              precheck: false,
+              iterator: iterator!,
+              next: next!,
+              binding: simple.binding,
+              program: program,
+            }
+          : {
+              op: "loop-plan",
+              kind: "iterator-fast-for-of-program",
+              precheck: false,
+              iterator: iterator!,
+              binding: simple.binding,
+              program: program,
+            }
+      : mode === "for-in"
         ? {
             op: "loop-plan",
             kind: "for-in",
@@ -3352,7 +3545,8 @@ function mergeOptionalChainBlocks(blocks: BasicBlock[]): BasicBlock[] {
           (ins) =>
             ins.op === "inc-local" ||
             ins.op === "inc-cmp-local" ||
-            ins.op === "inc-cmp-local-prop-const",
+            ins.op === "inc-cmp-local-prop-const" ||
+            ins.op === "inc-cmp-local-prop-chain-const",
         )
       ) {
         continue;
@@ -3698,14 +3892,27 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
   const boundFromIncCmp = (
     s: Extract<
       IRInstruction,
-      { op: "inc-cmp-local" | "inc-cmp-local-prop-const" }
+      | { op: "inc-cmp-local" }
+      | { op: "inc-cmp-local-prop-const" }
+      | { op: "inc-cmp-local-prop-chain-const" }
     >,
   ): LoopPlanBound | undefined => {
     if (s.op === "inc-cmp-local") {
       return { kind: "local", slot: s.second };
     }
-    if (!isProgramConstant(s.key)) return undefined;
-    return { kind: "prop", base: s.second, key: s.key };
+    if (s.op === "inc-cmp-local-prop-const") {
+      if (!isProgramConstant(s.key)) return undefined;
+      return { kind: "prop", base: s.second, key: s.key };
+    }
+    if (!isProgramConstant(s.firstKey) || !isProgramConstant(s.secondKey)) {
+      return undefined;
+    }
+    return {
+      kind: "prop-chain",
+      base: s.second,
+      firstKey: s.firstKey,
+      secondKey: s.secondKey,
+    };
   };
 
   // 形状一：头块条件 + 循环体 CFG（+ 可选回边块）。
@@ -3732,6 +3939,21 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       compare = cond.operator;
       index = cond.first;
       bound = { kind: "prop", base: cond.second, key: cond.key };
+    } else if (cond.op === "cmp-local-prop-chain-const") {
+      if (
+        !isProgramConstant(cond.firstKey) ||
+        !isProgramConstant(cond.secondKey)
+      ) {
+        continue;
+      }
+      compare = cond.operator;
+      index = cond.first;
+      bound = {
+        kind: "prop-chain",
+        base: cond.second,
+        firstKey: cond.firstKey,
+        secondKey: cond.secondKey,
+      };
     } else {
       continue;
     }
@@ -3791,7 +4013,9 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       if (step.terminator.target !== exitId) return false;
       const s = step.instructions[0]!;
       if (
-        (s.op !== "inc-cmp-local" && s.op !== "inc-cmp-local-prop-const") ||
+        (s.op !== "inc-cmp-local" &&
+          s.op !== "inc-cmp-local-prop-const" &&
+          s.op !== "inc-cmp-local-prop-chain-const") ||
         s.operator !== compare ||
         s.first !== index ||
         s.target !== bodyId
@@ -3799,16 +4023,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
         return false;
       }
       const stepBound = boundFromIncCmp(s);
-      return (
-        stepBound !== undefined &&
-        bound.kind === stepBound.kind &&
-        (bound.kind === "local" && stepBound.kind === "local"
-          ? bound.slot === stepBound.slot
-          : bound.kind === "prop" && stepBound.kind === "prop"
-            ? bound.base === stepBound.base &&
-              sameLoopPlanConstant(bound.key, stepBound.key)
-            : false)
-      );
+      return stepBound !== undefined && sameLoopPlanBound(bound, stepBound);
     };
 
     // 探索循环体区域：从体入口出发，允许纯运算块与简单条件分支块，
@@ -3973,6 +4188,21 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       compare = cond.operator;
       index = cond.first;
       bound = { kind: "prop", base: cond.second, key: cond.key };
+    } else if (cond.op === "cmp-local-prop-chain-const") {
+      if (
+        !isProgramConstant(cond.firstKey) ||
+        !isProgramConstant(cond.secondKey)
+      ) {
+        continue;
+      }
+      compare = cond.operator;
+      index = cond.first;
+      bound = {
+        kind: "prop-chain",
+        base: cond.second,
+        firstKey: cond.firstKey,
+        secondKey: cond.secondKey,
+      };
     } else {
       continue;
     }
@@ -4102,7 +4332,9 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     }
     const s = step.instructions[0]!;
     if (
-      (s.op !== "inc-cmp-local" && s.op !== "inc-cmp-local-prop-const") ||
+      (s.op !== "inc-cmp-local" &&
+        s.op !== "inc-cmp-local-prop-const" &&
+        s.op !== "inc-cmp-local-prop-chain-const") ||
       s.operator !== compare ||
       s.first !== index ||
       s.target !== bodyId ||
@@ -4112,14 +4344,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     }
     const stepBound = boundFromIncCmp(s);
     const boundMatches =
-      stepBound !== undefined &&
-      bound.kind === stepBound.kind &&
-      (bound.kind === "local" && stepBound.kind === "local"
-        ? bound.slot === stepBound.slot
-        : bound.kind === "prop" && stepBound.kind === "prop"
-          ? bound.base === stepBound.base &&
-            sameLoopPlanConstant(bound.key, stepBound.key)
-          : false);
+      stepBound !== undefined && sameLoopPlanBound(bound, stepBound);
     if (!boundMatches) continue;
     const bodyPreds = controlPreds.get(bodyId) ?? [];
     if (!bodyPreds.every((p) => p === head.id || p === stepId)) continue;
@@ -4180,7 +4405,9 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     // 回边 inc-cmp-* 已融合在体块末尾。
     const last = block.instructions[block.instructions.length - 1]!;
     if (
-      (last.op === "inc-cmp-local" || last.op === "inc-cmp-local-prop-const") &&
+      (last.op === "inc-cmp-local" ||
+        last.op === "inc-cmp-local-prop-const" ||
+        last.op === "inc-cmp-local-prop-chain-const") &&
       last.target === block.id &&
       block.terminator.op === "jump"
     ) {
@@ -4226,7 +4453,9 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     }
     const s = step.instructions[0]!;
     if (
-      (s.op !== "inc-cmp-local" && s.op !== "inc-cmp-local-prop-const") ||
+      (s.op !== "inc-cmp-local" &&
+        s.op !== "inc-cmp-local-prop-const" &&
+        s.op !== "inc-cmp-local-prop-chain-const") ||
       s.target !== block.id
     ) {
       continue;
@@ -4409,6 +4638,7 @@ function writtenBinding(instruction: IRInstruction): BindingId | undefined {
     case "accum-local-mul-const":
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
+    case "inc-cmp-local-prop-chain-const":
       return "binding" in instruction ? instruction.binding : instruction.first;
     case "copy-local":
       return instruction.target;
@@ -4461,6 +4691,9 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
       instruction.kind === "array-for-of-destructure" ||
       instruction.kind === "iterator-for-of-destructure" ||
       instruction.kind === "iterator-fast-for-of-destructure" ||
+      instruction.kind === "array-for-of-program" ||
+      instruction.kind === "iterator-for-of-program" ||
+      instruction.kind === "iterator-fast-for-of-program" ||
       instruction.kind === "for-in"
     ) {
       return loopPlanWrites(instruction);
@@ -5017,9 +5250,11 @@ function remapInstructionTargets(
   switch (instruction.op) {
     case "cmp-branch":
     case "cmp-local-prop-const":
+    case "cmp-local-prop-chain-const":
     case "cmp-local-const":
     case "inc-cmp-local":
-    case "inc-cmp-local-prop-const": {
+    case "inc-cmp-local-prop-const":
+    case "inc-cmp-local-prop-chain-const": {
       const target = map.get(instruction.target);
       return target === undefined ? instruction : { ...instruction, target };
     }
@@ -5919,6 +6154,7 @@ export function optimizeFunctionIR(
   blocks = fuseCompareBranch(blocks);
   blocks = fuseCompareConstBranch(blocks);
   blocks = fuseComparePropertyBranch(blocks);
+  blocks = fuseComparePropertyChainBranch(blocks);
   const optionalFused = fuseOptionalChain(blocks);
   if (optionalFused !== blocks) {
     blocks = removeUnreachableBlocks(optionalFused, ir.entry);

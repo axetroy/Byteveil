@@ -44,12 +44,12 @@ describe("数组 for-of 快路径循环步融合", () => {
     expectVMMatchesNative(paramSource, "f", [[10, 20], 5]);
   });
 
-  it("循环体不是单条累加时保留原迭代步", () => {
+  it("循环体含调用等非纯运算时保留原迭代步", () => {
     const sources = [
-      `function f(a) { let s = 0; for (const x of a) s += x * 2; return s; }`,
-      `function f(a) { let s = 0; for (const x of a) { s += x; s += 1; } return s; }`,
-      `function f(a) { let s = 0; for (const x of a) { if (x > 1) s += x; } return s; }`,
-      `function f(a) { let s = 0; for (const x of a) s -= x; return s; }`,
+      `function f(a, g) { let s = 0; for (const x of a) s += g(x); return s; }`,
+      `function f(a, g) { let s = 0; for (const x of a) { s += x; g(x); } return s; }`,
+      `function f(a, g) { let s = 0; for (const x of a) { if (x > 1) g(x); } return s; }`,
+      `function f(a, g) { let s = 0; for (const x of a) s -= g(x); return s; }`,
     ];
     for (const source of sources) {
       expect(irOps(source)).not.toContain("loop-plan");

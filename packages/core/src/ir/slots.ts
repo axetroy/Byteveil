@@ -239,6 +239,7 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
     case "mod-locals":
     case "cmp-branch":
     case "cmp-local-prop-const":
+    case "cmp-local-prop-chain-const":
       return {
         defs: [],
         uses: [instruction.first, instruction.second],
@@ -249,6 +250,7 @@ export function slotAccess(instruction: IRInstruction): SlotAccess | undefined {
       return { defs: [], uses: [] };
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
+    case "inc-cmp-local-prop-chain-const":
       // first 先自增（读改写），再与 second 比较（只读）。
       return {
         defs: [instruction.first],
@@ -537,8 +539,10 @@ function rewriteInstruction(
     case "accum-local":
     case "cmp-branch":
     case "cmp-local-prop-const":
+    case "cmp-local-prop-chain-const":
     case "inc-cmp-local":
     case "inc-cmp-local-prop-const":
+    case "inc-cmp-local-prop-chain-const":
       return {
         ...instruction,
         first: remap(instruction.first),
