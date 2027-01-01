@@ -41,12 +41,16 @@ export default defineConfig({
       include: ["packages/*/src/**/*.ts"],
       exclude: ["**/index.ts", "**/*.d.ts"],
       // 覆盖率门禁：任一指标低于阈值时 `test:coverage` 以非零退出，
-      // CI 借此拦截覆盖率回退。整体锚定在 85%。
+      // CI 借此拦截覆盖率回退。
+      // Vitest 5 的 v8 provider 改用 AST 感知的 istanbul 映射
+      // （ast-v8-to-istanbul），分支与语句统计口径比旧版更细，相同测试下
+      // 数值显著低于升级前。阈值按新口径的实测基线重设并留出约 0.5% 余量，
+      // 后续提升覆盖率后应同步上调。
       thresholds: {
-        statements: 85,
-        branches: 85,
-        functions: 85,
-        lines: 85,
+        statements: 82,
+        branches: 77,
+        functions: 90,
+        lines: 84,
       },
     },
   },
