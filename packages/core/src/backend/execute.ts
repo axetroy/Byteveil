@@ -53,6 +53,8 @@ export interface ExecuteOptions {
   importMeta?: object;
   /** 宿主提供的动态 import 实现（缺省抛「未配置」）。 */
   importFn?: ImportFn;
+  /** 单次执行允许的字节码指令步数上限（缺省不限制）。 */
+  maxSteps?: number;
 }
 
 /** 缺省 importFn：未注入宿主实现时抛出明确错误。 */
@@ -85,6 +87,7 @@ export function createExecutor(
     globals: options.globalObject ?? (globalThis as object),
     importMeta: options.importMeta ?? {},
     importFn: options.importFn ?? defaultImportFn,
+    maxSteps: options.maxSteps,
   });
   return {
     call: (functionId, args = [], thisValue) =>

@@ -323,6 +323,8 @@ export class Runtime {
   privMaps: WeakMap<object, Record<number, PrivateSlot>>[] = [];
   privStatic: Value[] = [];
   featureHandlers?: Record<number, OpcodeHandler>;
+  /** 单次执行允许的字节码指令步数上限；Infinity 表示不限制。 */
+  maxSteps: number = Infinity;
   /**
    * 调用方是否注入过自定义特性处理器。编译期折叠的 using 快路径会跳过
    * USING / DISPOSE 指令，有自定义覆盖时必须回退完整字节码路径以尊重覆盖。
@@ -348,8 +350,10 @@ export class Runtime {
     importMeta: object,
     importFn?: ImportFn,
     featureHandlers?: Record<number, OpcodeHandler>,
+    maxSteps?: number,
   ) {
     this.module = module;
+    this.maxSteps = maxSteps ?? Infinity;
     this.globals =
       globals || (typeof globalThis !== "undefined" ? globalThis : {});
     let receiver: object = this.globals;
@@ -918,6 +922,7 @@ const ByteveilRuntime = {
       value: unknown,
       write: boolean,
     ) => unknown,
+    maxSteps?: number,
   ) {
     // 输入可以是容器字节，也可以是产物中的 base64 字符串。
     // 加载期预解码：把 u8 操作数展开为 u16，短跳转保持相对形态并在越界时整体
@@ -937,7 +942,14 @@ const ByteveilRuntime = {
         }
       }
     }
-    const rt = new Runtime(m, globals, importMeta, importFn, featureHandlers);
+    const rt = new Runtime(
+      m,
+      globals,
+      importMeta,
+      importFn,
+      featureHandlers,
+      maxSteps,
+    );
     rt.hostLexicalBridge = hostLexicalBridge;
     return {
       call: function (fid: number, argv: Value[], thisArg: Value) {
@@ -985,5 +997,6 @@ export function createRuntime(
     options.featureHandlers,
     options.supportedOpcodes,
     options.hostLexicalBridge,
+    options.maxSteps,
   );
 }

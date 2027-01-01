@@ -253,6 +253,12 @@ export interface CreateRuntimeOptions {
    * 缺省时退化为 defineProperties 构造的等价对象。
    */
   sloppyArgumentsFactory?: (...args: Value[]) => Value;
+  /**
+   * 单次执行允许的字节码指令步数上限，超过时抛错终止。
+   * 缺省不限制：规范语义下合法程序可以执行任意多步。注入受限沙箱（如
+   * 模糊测试）可显式传入一个预算，防止死循环拖死进程。
+   */
+  maxSteps?: number;
 }
 
 /** 供 Cell 复用的类型（环境单元）。 */

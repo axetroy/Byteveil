@@ -26,6 +26,9 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** 单条用例 VM 执行超时（毫秒），防止死循环拖死整个 fuzz 进程。 */
 const VM_TIMEOUT_MS = 5000;
 
+/** 单条用例 VM 指令步数预算，防止同步死循环卡死事件循环（超时定时器无法抢占）。 */
+const VM_MAX_STEPS = 1_000_000;
+
 /** 带超时的 Promise 执行，超时后抛出 TimeoutError。 */
 function withTimeout(promise, ms) {
   let timer;
@@ -81,7 +84,10 @@ async function checkCase(source, inputsSets, compiled) {
     const nativeOutcome = await runNative(source, inputs);
     let vmOutcome;
     try {
-      vmOutcome = await withTimeout(runVM(module, inputs), VM_TIMEOUT_MS);
+      vmOutcome = await withTimeout(
+        runVM(module, inputs, { maxSteps: VM_MAX_STEPS }),
+        VM_TIMEOUT_MS,
+      );
     } catch (error) {
       return {
         kind: "timeout",

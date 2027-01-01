@@ -149,7 +149,7 @@ export async function runNative(source, inputs) {
  * VM 执行：globals 派生自 globalThis（可访问 Math / Promise / Symbol 等内建），
  * 仅额外注入 `log`；其余全局解析语义与产物一致。
  */
-export async function runVM(module, inputs) {
+export async function runVM(module, inputs, options = {}) {
   const logs = [];
   const log = (...args) => {
     logs.push(args.map((arg) => snapshot(arg)));
@@ -161,6 +161,7 @@ export async function runVM(module, inputs) {
     let result = executeFunction(module, 0, {
       args,
       globalObject: globals,
+      maxSteps: options.maxSteps,
     });
     if (isThenable(result)) result = await result;
     return {
