@@ -1,5 +1,218 @@
 # byteveil
 
+## 0.8.0
+
+### Minor Changes
+
+- e0a0a39: 增强编译期中端优化，减少不必要的字节码与运行时保护检查
+  
+  - 常量传播现在覆盖复合赋值（`+=`、`&=` 等）、自增/自减与已融合的算术指令，纯常量计算链可在编译期折叠；字符串自增等仍按 ToNumeric 语义执行。
+  - 判别式为编译期常量的 `switch` 跳转表会折叠为直接跳转，不可达 case 与死分支常量不再进入产物。
+  - 常量传播与窥孔融合改为迭代到收敛，不再固定两轮。
+  - 编译期已证明不存在 TDZ / const 写入保护的函数不再发射 `mark-tdz` / `mark-const` 指令，减少解释器分发与槽位状态写入。
+- 83a2895: 新增 `commonjs` 输出格式
+  
+  - `obfuscate()` 与 CLI 的 `format` / `--format` 新增 `"commonjs"`：运行时通过 `require` 引入，源码中的 `import` / `export` 会转成 CommonJS。
+  - Playground 的输出格式选项新增 `commonjs`。
+- d6e79a9: 常量池扰动默认开启
+  
+  - `obfuscation.constantPoolShuffle` 默认值由 `false` 改为 `true`，常量池默认按 `seed` 打乱；显式传 `false` 可关闭。
+  - CLI 新增 `--no-constant-pool-shuffle`，用于关闭常量池扰动。
+  - 显式传入 `seed: 0` 时按 0 执行，不再套用混淆默认种子。
+
+### Patch Changes
+
+- 6f139cd: AOT 高级语法优化（二）：静态键对象字面量、常量键值写入与循环程序嵌套累加
+  
+  - 新增 `MAKE_OBJECT_KEYS`（472）：全静态键对象字面量直接把键列表（JSON 常量，运行时按模块 + 常量池下标缓存）随指令编码，只压入属性值；属性仍按 CreateDataProperty 语义依序定义，重复键 / 数字键 / 属性顺序 / `__proto__` 与计算键等回退路径保持原语义，标量替换同步支持新指令。
+  - 新增 `SET_PROPERTY_CONST2_LOCAL`（473，`slot,const,const`）：融合 `store-const-local key; store-const-local value; set-property-local`（`this.label = "sq"` / `o.n = 0` 形态），键与值常量直接随指令编码；严格帧快路径、私有键校验与空值 / 原始值接收者语义不变。
+  - 程序计划新增寄存器式 mini 指令 `assign`、`binary-local`、`binary-const-local`、`accum-nested`、`accum-nested-const`、`accum-nested3`：循环体翻译后做精确形状窥孔压缩，把 `s += a + b`、`s += a + b + c`、`s = s + (i + 1)`、`s = a & i` 等栈机小序列合成单条指令，读槽 / 运算 / 写槽顺序、TDZ / const 写保护与字符串 / BigInt / valueOf 求值顺序保持不变。
+  - 新增指令追加在末尾，不改变既有编号与解码兼容性。
+- cc3e39e: AOT 高级语法优化（三）：可选链 / 空值合并超级指令、迭代器 for-of 累加计划与 for-in / 类构造优化
+  
+  - 新增 `OPTIONAL_GET_PROPERTY_CONST`（474，`slot,slot,const`）与 `NULLISH_SELECT_LOCAL`（475，`slot,const`）：把 `?.` / `??` 的判空菱形（`cmp-local-const == null` + 空值块 + 属性读取 / 常量回退块）在 IR 层折成超级指令，省去每步条件跳转与分支块内指令分发；`a?.b?.c` 链式访问逐步融合，基值 nullish 时不读取属性，保留 getter 次数、Proxy、私有键校验、valueOf 不转换与 TDZ / const 写保护顺序。
+  - 程序计划新增 mini 指令 `get-property`、`optional-get`、`nullish-select`，循环体内链式可选访问 + 空值合并整段编成单条 `LOOP_PLAN`；为保持其他程序计划场景的代码布局，新 mini 指令放在程序执行器的稀疏辅助分派中。
+  - `LOOP_PLAN` 新增 kind 8（迭代器协议 for-of 累加计划）：把慢路径 `iterator-next-slow-branch` + 写循环变量 + `init-binding` / `accum-local` 整段循环融合成一条计划，保留 next getter 只读一次、done / value 求值顺序、next / 结果对象异常不触发 IteratorClose、循环体累加抛错时按 throw 完成关闭迭代器并吞掉关闭错误的语义。
+  - `for-in` 键快照改用原生 `for...in` 收集，枚举顺序、原型链遮蔽与 Proxy 陷阱与规范一致且省去逐键描述符对象与 Set 分配。
+  - 仅以 `super()` 构造调用使用父类的派生类可跳过品牌（静态 `super.prop` 仍保留动态基对象刷新所需品牌）；`CALL_METHOD_CONST` / `DUP_GET_PROPERTY_CONST` 增加非私有键直接读取快路径，`addBrand` 先判可扩展性再查品牌私有元素。
+  - 新增 `optional-chain-fusion.test.ts` 与 `iterator-for-of-plan.test.ts`，并更新相关循环计划 / 迭代器 / 无品牌类 / for-in 测试。
+- 7770440: AOT 高级语法优化：常量键属性写入融合、switch 整数表累加程序计划与构造快路径
+  
+  - 新增 `SET_PROPERTY_CONST_LOCAL`（471）超级指令，融合 `store-const-local key; copy-local value; set-property-local obj keySlot valueSlot`（`this.x = x` / `o.a = v` 的固定形状），键常量直接随指令编码；`copy-local` 仅在值槽无其它读取时一并消除，赋值表达式结果等后续读取保持原语义。属性写入的严格帧非空对象路径改为直接赋值（与 `Reflect.set` 的 `[[Set]]` 语义一致），私有键校验与 `null` / 原始值 receiver 行为不变。
+  - `LOOP_PLAN` 程序计划新增 `switch-accum` mini 指令：`for (...) { switch (x) { case 0: acc += a; ... default: acc += z; } }` 的连续整数表分派 + 同槽同运算符常量累加整段编成一次分发，匹配规则与 `SWITCH_INT_TABLE` 完全一致（仅 number、范围/整数检查，非数字与 NaN / Infinity / 越界走默认分支），保留 TDZ / const / BigInt / 字符串 / 平坦帧与 Cell 帧语义。
+  - `MAKE_OBJECT` 对 0–4 对键值的内联对象字面量快路径；迭代器慢路径用普通属性访问读取结果对象字段并共享空实参表。
+  - 新增指令追加在末尾，不改变既有编号与解码兼容性。
+- 5d27cda: 把动态键属性写入的多余临时槽搬运折叠进 `SET_PROPERTY_LOCAL`
+  
+  - `a[i] = v` / `depths[target] = depth` 这类语句原本先做三次 `copy-local` 搬到临时槽再写入，现在直接引用原槽位，四次分发降为一次
+  - 临时槽还有其他读取（如赋值表达式结果）时不折叠，求值顺序、TDZ 检查与私有键写入语义保持不变
+- 208b127: AOT 循环计划支持 for-in 循环
+  
+  - 新增 `LOOP_PLAN` kind 12（`for-in`），将简单 `for-in` 循环（快照键数组扫描 + 键绑定初始化 + 循环体）融合为单条计划，循环体支持简单条件分支。
+  - 运行时保持 for-in 键快照、删除键、原型链、TDZ、`const` 写保护与 throw 顺序语义；复杂循环体（调用、属性写入、break/continue 等）继续走展开路径。
+  - for-in 基准场景独立进程 A/B 无稳定回退。
+- b7c8335: AOT 解构循环计划覆盖迭代器快路径
+  
+  - 新增 `LOOP_PLAN` kind 11，将 for-of 迭代器快路径（内部快速数组迭代器分支）的简单数组解构循环也融合为单条计划，覆盖检查守卫失败但迭代器仍为内部快速迭代器的边界路径。
+  - 保持数组式下标读取、迭代结果占位、解构协议与外层 `IteratorClose` 语义，复杂模式继续走展开路径。
+- 5e65533: AOT 循环计划支持 for-of / 迭代器解构循环
+  
+  - 新增 `LOOP_PLAN` kind 9 / 10，将「数组 for-of 快路径」与「迭代器慢路径」中的简单数组解构循环（每轮取值 + `const/let [a, b, ...]` 解构 + 循环体）融合为单条计划，循环体支持简单条件分支。
+  - 解构运行时保持迭代器协议、内层与外层 `IteratorClose` 的 throw / 正常完成顺序、`next()` / `done` / `value` 读取错误、TDZ 与 `const` 写保护等语义；复杂模式（默认值、rest、嵌套、非声明目标、捕获刷新）继续走展开路径。
+  - 修复加载期预解码在短跳升格为长跳后仍保留旧紧凑 opcode 映射的问题，避免预解码后的模块无法重新序列化。
+  - `for-of-destructure` 基准场景独立进程 A/B 中位数约提升 28%，其余场景无稳定回退。
+- 4da9242: 放宽 AOT 词法保护检查静态化证明：可证明的 `try/catch/finally` 与仅捕获非受保护绑定的嵌套函数也省略 `mark-tdz` / `mark-const`；标量替换支持稠密数组字面量的 `.length` 折叠。
+- a724699: AOT 新增循环计划执行、版本化循环不变量外提与自递归小函数内联
+  
+  - 简单计数循环（`for` / `do…while` / 数组 `for…of` 快路径）整段编成常量池计划（新增 `LOOP_PLAN` 指令），运行时一次分发在紧凑循环里跑完全部迭代，并保留 valueOf / getter / TDZ / const / BigInt / 数组空洞等边界语义。
+  - 循环内不变的数值算术表达式外提为带 `typeof === "number"` 守卫的快慢双版本循环，非 number 操作数走原路径逐轮求值。
+  - 入口函数体内的直接自递归调用做一层内联（新增 `GUARD_SELF_CALLEE` 守卫），实参全为常量时直接写常量槽并由常量传播折叠被内联体的常量分支；被调用者被全局词法遮蔽时回退普通调用。
+  - 移除已不可达的旧 `accum-prop-*` 规则与指令（编号保留空洞），属性复合赋值统一走 `prop-accum-*`。
+  - 新增指令追加在末尾，不改变既有编号与解码兼容性。
+- 82ba250: AOT 循环计划扩展：对象字段数组计数循环与 for-of 表达式体
+  
+  - 新增 IR 条件 / 回边指令 `cmp-local-prop-chain-const`、`inc-cmp-local-prop-chain-const`，把 `i < o.arr.length` 的两级属性链条件与回边各压成单条；`LOOP_PLAN` 程序计划上界新增 `prop-chain` 来源（`base[firstKey][secondKey]`），`i < o.arr.length` / `s += o.arr[i]` 计数循环整段进入循环计划
+  - 新增 for-of 表达式体程序计划（kind 13–15：数组快路径 / 迭代器慢路径 / 快迭代器分支）：`for (const x of arr) s += x * x`、`s += x + 1`、`s -= x` 等纯表达式循环体由 mini 程序一次分发执行，保留 `s += x` 既有累加特化计划、闭包与 IteratorClose 语义
+  - 循环计划执行器读取上界时先快照索引再读属性链，getter 改写循环变量的语义与原生一致；新增 `loop-plan-object-field.test.ts` 差分回归测试
+- d7aab98: AOT 循环程序计划支持简单条件分支
+  
+  - 程序计划（`LOOP_PLAN` kind 7）的循环体融合从单块扩展到无环 CFG，支持循环体内 `if` / `if-else` / `else-if` / `continue` / 嵌套分支与 `while` 体，新增 `jump`、`branch-if-false`、`branch-cmp`、`branch-cmp-const` 等 mini 指令，保持计数循环步进与外层条件重查语义。
+  - 新增 `get-property-dynamic`、`get-property-const`、`get-property-local-const`、`accum-index-local` mini 指令，使带数组索引读取与累加的简单分支循环也能融合，并保留 getter / valueOf / 抛错 / TDZ / const / BigInt 行为。
+  - 新增分支/属性 mini 指令独立成执行器分支，既有程序计划的热路径保持原布局。
+- fdce5b8: AOT 循环体程序计划、字符串累加特化与方法调用融合
+  
+  - 新增 `LOOP_PLAN` 程序计划（kind 7）：把直线型循环体（算术 / 位运算 / 幂 / 字符串拼接 / 数组展开 / 多语句累加）与计数循环头、回边（`inc-cmp-*`、`inc-local`、纯程序步进、`do…while`、`<=` / 递减 / 常量上界 / 属性上界）合并成一条计划指令，运行时一次分发内按原顺序执行 mini 程序，覆盖平坦帧与 Cell 帧并保留 valueOf / 抛错 / BigInt / TDZ / const / 迭代器篡改语义。
+  - 字符串常量累加 `s += "x"` 在 `s` 为字符串、索引与上界为安全整数时走 `repeat` 快路径，超长或类型不符回退通用路径。
+  - 新增 `DUP_GET_PROPERTY_CONST` 与 `CALL_METHOD_CONST` 超级指令，分别融合 `dup; get-property-const` 与零实参方法调用 `dup; get-property-const; call 0`。
+  - 线性递归（单调用点）自递归内联允许沿克隆体继续展开；槽位复用不再把带 `mark-tdz` / `mark-const` 等状态标志的临时槽与其他临时槽共槽，避免 const / TDZ 状态串扰。
+  - 新增指令追加在末尾，不改变既有编号与解码兼容性。
+- d5411bf: AOT 循环程序计划：超级指令压缩、属性写入与 break 支持
+  
+  - 对象展开 / 模板字符串 / 常量左叶赋值等循环体进一步压缩成单条 mini 指令（`accum-nested-deep`、`accum-nested-left-const`、`binary-const-left-local`），仅在临时槽的全部读取都落在匹配窗口内时省略临时槽写回；对象展开与模板字符串累加循环的产物字节数分别减少约 9% / 8%，VM 耗时分别下降约 45% / 20%
+  - 程序计划支持属性写入与属性复合赋值（`obj[key] = v`、`o.x = v`、`o.x += v` 等），以及 `?.` 判空读取临时槽直通，循环写对象 / 数组的计数循环与 for-of 循环体可进入单条 `LOOP_PLAN` 执行
+  - 程序计划支持计数循环体内的 `break`：条件为真时直接跳出整段循环，不执行隐式索引步进、不再读取循环上界，外层索引与异常语义与原生一致
+  - 新增 `loop-program-superops.test.ts` 覆盖新指令形状、valueOf / getter / setter / TDZ / 严格模式抛错顺序、迭代器篡改、Cell 帧、常量池扰动与序列化往返
+  - 修复布局阶段裁掉末尾多余跳转后遗留的悬空标签：条件跳转目标正确落到程序末尾，不再产生空目标导致 for-in 程序计划无限循环；IR 验证器新增程序内跳转目标合法性检查
+- 323697c: AOT 构造器内联与非逃逸 `new` 标量替换
+  
+  - 对只被常量属性读取 / 可内联方法消费的 `new` 结果，展开构造器（含派生类 `super(...)` 递归展开），去掉对象分配与构造帧，把字段写入与读取落到字段临时槽；支持循环携带绑定与同一绑定的多个构造点
+  - 方法虚调用内联支持解析深度为 1 的 `load-up` 与 `construct` 方法体，并沿单次定义的临时槽别名继续内联；类句柄归属改由栈模拟扫描，类表达式等形态一并覆盖
+  - 保守回退：实例逃逸、构造器含控制流 / 私有成员 / 访问器 / 动态键 / 无法证明未逃逸，或函数内出现原型改写相关操作时保留原 IR；同时修复 setter 内联与含写入区间的内联栈平衡问题
+  - 基准套件中 `class-basic`、`class-inherit` 的 VM 耗时分别下降约 84% / 85%（约 6 倍），产物字节数增加约 2%；新增 `scalarize-new.test.ts` 覆盖字段读写、派生类、闭包 Cell 帧、抛错时机、逃逸回退、原型污染回退与常量池扰动往返
+  - 补齐空体方法 / 空 getter / 显式 `return;` 内联后的 `undefined` 返回值（方法虚调用、通用小函数与自递归内联），避免调用点操作数栈下溢；新增 fuzz 场景回归测试
+- 646bfb2: 增强 AOT 窥孔融合与死存储删除，减少热点循环与属性访问的指令数
+  
+  - 循环步融合扩展到常量累加、`for-of` 数组快路径与乘法累加形态；循环体内常见的累加语句进一步合并为单条超级指令。
+  - 新增属性写入与复合赋值融合（`set-property-local` / `prop-accum-*`），写入路径不再经过操作数栈。
+  - 新增局部槽真值分支、栈顶值与常量比较分支、值位置局部槽比较，以及属性链两级常量键读取的融合指令。
+  - 常量传播会把属性链中的已知常量键替换为字面量以参与融合；普通局部绑定在确定不再被读取时删除死存储。
+  - 字节码新增若干融合指令（追加在末尾，不改变既有编号与解码兼容性）。
+- 7292908: AOT 属性 / 索引链超级指令与分支融合
+  
+  - 新增属性索引链读取指令（`GET_PROPERTY_LOCAL_CONST_INDEX`、`GET_PROPERTY_CONST_INDEX`、`GET_PROPERTY_LOCAL_DYNAMIC_INDEX`、`GET_PROPERTY_LOCAL_INDEX_CHAIN`）：把 `block.effects[i]`、`m[i][j]`、`a[b[i]]` 等读取融合成单条指令，省去中间值压栈与多次分发
+  - 新增属性累加指令（`*_ACCUMULATE_LOCAL_PROP*`、`*_ACCUMULATE_LOCAL_PROP_INDEX*`、`*_ACCUMULATE_LOCAL_DOUBLE_INDEX*`，共 30 条）：把 `s += o.x`、`s += o.arr[i]`、`s += m[i][j]` 等语句与值位置复合赋值融合成单条指令，getter / valueOf 求值顺序、TDZ 与 const 写保护保持一致
+  - 新增对象字段数组长度循环条件与回边指令（`CMP_*_LOCAL_PROP_CHAIN(_SHORT)`、`INC_CMP_*_LOCAL_PROP_CHAIN(_SHORT)`）及动态键比较分支指令（`CMP_STRICT_EQUAL_UNDEFINED_LOCAL_DYNAMIC(_SHORT)`、`CMP_STRICT_NOT_EQUAL_LOCAL_DYNAMIC_LOCAL(_SHORT)`），`i < block.effects.length`、`depths[target] === undefined`、`depths[target] !== depth` 单条分发完成
+  - 新指令同时支持 Cell 帧与平坦帧、常量池扰动、宽操作数与短跳升格后长形态；新增 `property-index-chain-fusion.test.ts` 差分回归测试
+  - `ir-stack-flow` 基准产物字节数 987 → 947，VM 耗时约下降 11%
+- 0b49d86: perf(core): deepen branching recursion inlining
+  
+  Raises the inlining site limit for branching (multi-call-site) recursion
+  from 3 to 6, guarded by MAX_TOTAL_BLOCKS to prevent code explosion.
+  Exposes more constant-branch folding in recursive functions like fib.
+  Semantics unchanged.
+- b642329: 编译期位宽预扫描减少重复发射
+  
+  编译前先统计槽位下标与必然入池的常量数量；确定需要 u16 操作数时直接跳过 u8 候选。发射过程中遇到操作数或跳转目标溢出后，按错误类型剪掉不可能成功的后续候选，避免最多 4 次全量重编。
+- 50fe742: 聚合模块中安全直连模块顶层函数名
+  
+  多目标聚合产物在以下条件同时成立时，把模块顶层函数声明根的 `load-global` 解析直接落到模块内函数句柄（运行时 `nameToFunc`），跳过宿主桥接包装器的调用往返：
+  
+  - 输出为 module / IIFE 且源码为 ES module，目标为顶层函数声明；
+  - 该名字在整份源码中从未被写入、不是 import，宿主代码不含 eval / Function / with。
+  
+  任一条件不满足时保持原有 `LOAD_GLOBAL` 桥接路径；函数名写入、自递归与全局词法遮蔽语义与原生一致。
+- 7249698: 修复 `@virtualize` / `@native` 与 JSDoc 注释组合时的归属判定：紧邻函数的连续注释（中间只有空白或 `export`）现在视为同一组，无论指令写在 JSDoc 上方、下方还是 JSDoc 内部都能生效；多个指令同时出现时以最靠近函数的为准。
+- 3a840b6: 修正 arguments 对象的性能回退
+  
+  - 对只读取 arguments 属性的函数使用轻量等价对象，避免每次调用构造完整描述符对象
+  - 其余场景的纯 JS 回退对象也改用定长字面量与复用描述符构造
+  - 不使用 `eval` / `new Function`，不依赖 Node.js 或浏览器 API；严格 CSP 下语义不变
+  - 无行为变化：arguments 的属性、映射、严格模式毒丸访问器与宿主桥接语义保持不变
+- bc227ed: 修复真实 npm 包回归测试发现的两个语义问题：嵌套对象字面量里的 `__proto__` 属性不再污染操作数栈导致外层对象构造错位；对象剩余解构排除属性超过 4 个时不再把内部裸数组直接交给 `Set` 构造器。
+- 0987b40: 重新启用 `obj[key]` 动态键属性读取融合（`GET_PROPERTY_LOCAL_DYNAMIC`）
+  
+  - `load-local obj; load-local key; get-property` 合为一条指令，少两次分发且中间值不入栈
+  - 支持平坦帧（裸值数组）路径；`typeof base[key] === constant` 与二维索引比较等块尾融合保持原有形态
+  - 语义与原生一致（含 getter、键转换顺序、TDZ、私有键与异常）
+- 2aa8651: perf(core): hoist frame.strict into a local in the program-plan cell runner
+  
+  Avoids repeated property reads on the frame in the MINI_OP_STORE and
+  MINI_OP_INC hot paths of the program-plan cell-env runner. Semantics
+  unchanged; Test262 and differential tests pass without regression.
+- 786d0c1: 预解码在短跳转越界时升格为长跳转
+  
+  加载期把操作数从 u8 展开为 u16 时，若短跳转的相对偏移超出 i8 范围，不再放弃整个模块的预解码，而是把该条短跳转升格为对应的长跳转并重算目标。只有没有长跳变体的 PLAIN 短跳越界时才回退原始字节码。
+- 06fd032: perf(core): deepen single-call-site recursion inlining
+  
+  Raises the chain-inlining limit for linear (single call site) recursion
+  from 4 to 6 levels, exposing more constant-branch folding and loop fusion
+  opportunities in recursive functions. Branching recursion limits are
+  unchanged. Semantics unchanged.
+- c5cdace: feat(core): eliminate tail-recursive self-calls into loops
+  
+  Tail-position self-calls (`return f(...)` where the call is the entire
+  return value) are now converted into a jump back to the function entry,
+  turning tail recursion into a loop and avoiding per-level frame creation.
+  Non-tail recursion is unaffected and keeps the existing guarded inlining
+  path. Semantics (argument evaluation order, TDZ/const checks, exception
+  timing) are preserved.
+- 3ab7b27: 模板对象缓存由 Map 改为按站点常量索引的裸数组
+  
+  `LOAD_TEMPLATE_CACHE` / `STORE_TEMPLATE_CACHE` 直接读写数组下标，去掉 Map 哈希查找；使用裸数组避免触发 `Object.prototype` 上的数字 setter。模板对象跨调用共享与 `raw` 语义不变。
+- b1334e5: 在程序计划（LOOP_PLAN）中支持 try-finally 循环：当 finally 体为纯累加（如 `s += 1`）时，将 finally 折叠进正常与异常两条路径，使 try-finally 循环也能进入 LOOP_PLAN 加速路径。语义与原生一致，Test262 无回退。
+- 3026894: VM 指令步数上限改为可选配置
+  
+  - 移除写死的 1,000,000 步默认上限：合法程序可以执行任意多步，不再把长时间运行的循环或 100,000 次尾调用误判为死循环（修复 8 个 Test262 TCO 用例回退）
+  - 新增 `maxSteps` 选项（`ExecuteOptions` / `CreateRuntimeOptions`）：宿主可显式传入指令预算，超过时抛错终止；fuzz runner 仍传入 1,000,000 步预算保持死循环防护
+- Updated dependencies [6f139cd]
+- Updated dependencies [cc3e39e]
+- Updated dependencies [7770440]
+- Updated dependencies [5d27cda]
+- Updated dependencies [5c965eb]
+- Updated dependencies [e0a0a39]
+- Updated dependencies [208b127]
+- Updated dependencies [b7c8335]
+- Updated dependencies [5e65533]
+- Updated dependencies [4da9242]
+- Updated dependencies [2234eb3]
+- Updated dependencies [a724699]
+- Updated dependencies [82ba250]
+- Updated dependencies [d7aab98]
+- Updated dependencies [fdce5b8]
+- Updated dependencies [d5411bf]
+- Updated dependencies [323697c]
+- Updated dependencies [646bfb2]
+- Updated dependencies [7292908]
+- Updated dependencies [0b49d86]
+- Updated dependencies [38be301]
+- Updated dependencies [38be301]
+- Updated dependencies [83a2895]
+- Updated dependencies [b642329]
+- Updated dependencies [d6e79a9]
+- Updated dependencies [50fe742]
+- Updated dependencies [7249698]
+- Updated dependencies [3a840b6]
+- Updated dependencies [bc227ed]
+- Updated dependencies [0987b40]
+- Updated dependencies [2aa8651]
+- Updated dependencies [786d0c1]
+- Updated dependencies [06fd032]
+- Updated dependencies [c5cdace]
+- Updated dependencies [3ab7b27]
+- Updated dependencies [b1334e5]
+- Updated dependencies [3026894]
+  - @byteveil/core@0.8.0
+
 ## 0.7.0
 
 ### Minor Changes
