@@ -42,6 +42,7 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
   LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_PROGRAM,
@@ -1288,6 +1289,14 @@ function encodeLoopPlanPayload(
         p: 0,
         a: slot(instruction.iterator),
         f: slot(instruction.next),
+        n: instruction.bindings.map(slot),
+        w: encodeLoopProgramPayload(instruction.program, slot),
+      });
+    case "iterator-fast-for-of-destructure":
+      return JSON.stringify({
+        k: LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
+        p: 0,
+        a: slot(instruction.iterator),
         n: instruction.bindings.map(slot),
         w: encodeLoopProgramPayload(instruction.program, slot),
       });

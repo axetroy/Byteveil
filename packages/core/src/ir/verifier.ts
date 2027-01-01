@@ -278,7 +278,8 @@ export function stackEffect(instruction: IRInstruction): number {
       return instruction.kind === "array-for-of" ||
         instruction.kind === "iterator-for-of" ||
         instruction.kind === "array-for-of-destructure" ||
-        instruction.kind === "iterator-for-of-destructure"
+        instruction.kind === "iterator-for-of-destructure" ||
+        instruction.kind === "iterator-fast-for-of-destructure"
         ? 1
         : 0;
     case "for-in-step":
@@ -1144,6 +1145,14 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               for (const binding of [ins.iterator, ins.next]) {
                 if (!current.has(binding))
                   issues.push({ block: b.id, binding });
+              }
+              const started = new Set<BindingId>(current);
+              for (const binding of ins.bindings) started.add(binding);
+              checkProgram(b.id, ins.program, started);
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "iterator-fast-for-of-destructure") {
+              if (!current.has(ins.iterator)) {
+                issues.push({ block: b.id, binding: ins.iterator });
               }
               const started = new Set<BindingId>(current);
               for (const binding of ins.bindings) started.add(binding);

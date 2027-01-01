@@ -2293,7 +2293,7 @@ function fuseForOfDestructurePlans(
       continue;
     }
     const step = head.instructions[0]!;
-    let mode: "fast" | "slow";
+    let mode: "array" | "slow" | "iterator-fast";
     let match: ForOfPatternMatch | undefined;
     let valueTemp: BindingId | undefined;
     let patternInitId: BlockId;
@@ -2305,7 +2305,7 @@ function fuseForOfDestructurePlans(
     let next: BindingId | undefined;
 
     if (step.op === "array-index-step-branch") {
-      mode = "fast";
+      mode = "array";
       arr = step.arr;
       index = step.index;
       patternInitId = step.target;
@@ -2319,10 +2319,14 @@ function fuseForOfDestructurePlans(
         [arr, index],
         undefined,
       );
-    } else if (step.op === "iterator-next-slow-branch") {
-      mode = "slow";
+    } else if (
+      step.op === "iterator-next-slow-branch" ||
+      step.op === "iterator-next-fast-branch"
+    ) {
+      const slow = step.op === "iterator-next-slow-branch";
+      mode = slow ? "slow" : "iterator-fast";
       iterator = step.iterator;
-      next = step.next;
+      if (slow) next = step.next;
       const storeId = step.target;
       const store = byId.get(storeId);
       if (
@@ -2364,7 +2368,7 @@ function fuseForOfDestructurePlans(
         controlPreds,
         storeId,
         closeHandlerId,
-        [iterator, next, valueTemp],
+        slow ? [iterator, next!, valueTemp] : [iterator, valueTemp],
         valueTemp,
       );
     } else {
@@ -2402,7 +2406,7 @@ function fuseForOfDestructurePlans(
     );
     if (!laid) continue;
     const plan: LoopPlanInstruction =
-      mode === "fast"
+      mode === "array"
         ? {
             op: "loop-plan",
             kind: "array-for-of-destructure",
@@ -2412,15 +2416,24 @@ function fuseForOfDestructurePlans(
             bindings: match.bindings,
             program: laid.program,
           }
-        : {
-            op: "loop-plan",
-            kind: "iterator-for-of-destructure",
-            precheck: false,
-            iterator: iterator!,
-            next: next!,
-            bindings: match.bindings,
-            program: laid.program,
-          };
+        : mode === "slow"
+          ? {
+              op: "loop-plan",
+              kind: "iterator-for-of-destructure",
+              precheck: false,
+              iterator: iterator!,
+              next: next!,
+              bindings: match.bindings,
+              program: laid.program,
+            }
+          : {
+              op: "loop-plan",
+              kind: "iterator-fast-for-of-destructure",
+              precheck: false,
+              iterator: iterator!,
+              bindings: match.bindings,
+              program: laid.program,
+            };
     for (const id of patternBlockSet) consumed.add(id);
     for (const id of laid.region.keys()) consumed.add(id);
     replacements.set(head.id, {
@@ -4259,7 +4272,8 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
     if (
       instruction.kind === "program" ||
       instruction.kind === "array-for-of-destructure" ||
-      instruction.kind === "iterator-for-of-destructure"
+      instruction.kind === "iterator-for-of-destructure" ||
+      instruction.kind === "iterator-fast-for-of-destructure"
     ) {
       return loopPlanWrites(instruction);
     }

@@ -21,6 +21,7 @@ import {
 } from "@byteveil/core";
 import {
   LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
   collectUsedOpcodes,
   executeFunction,
@@ -50,9 +51,10 @@ describe("for-of 解构程序计划", () => {
       sourceType: "script",
     });
     expect(irOps(PAIRS_SOURCE)).toContain("loop-plan");
-    expect(loopPlanKinds(module)).toEqual([
+    expect(loopPlanKinds(module).sort((a, b) => a - b)).toEqual([
       LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
       LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
+      LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
     ]);
     const used = collectUsedOpcodes(module);
     expect(used.has(OP.LOOP_PLAN)).toBe(true);
@@ -303,9 +305,10 @@ describe("for-of 解构程序计划", () => {
       functionName: "f",
       sourceType: "script",
     });
-    expect(loopPlanKinds(module)).toEqual([
+    expect(loopPlanKinds(module).sort((a, b) => a - b)).toEqual([
       LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
       LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
+      LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
     ]);
     expectVMMatchesNative(source, "f", [
       [
@@ -313,6 +316,45 @@ describe("for-of 解构程序计划", () => {
         [3, 4],
       ],
     ]);
+  });
+
+  it("迭代器快路径融合为 LOOP_PLAN kind 11", () => {
+    const source = `function f() {
+      const target = [[1, 2], [3, 4]];
+      let reads = 0;
+      Object.defineProperty(target, Symbol.iterator, {
+        configurable: true,
+        get() {
+          reads++;
+          if (reads === 1) {
+            return function () {
+              let i = 0;
+              return {
+                next() {
+                  return i < target.length
+                    ? { value: target[i++], done: false }
+                    : { value: undefined, done: true };
+                },
+                return() { return {}; },
+              };
+            };
+          }
+          return Array.prototype[Symbol.iterator];
+        },
+      });
+      let s = 0;
+      for (const [a, b] of target) s += a * b;
+      return s;
+    }`;
+    const { module } = compile(source, {
+      functionName: "f",
+      sourceType: "script",
+    });
+    expect(loopPlanKinds(module)).toContain(
+      LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
+    );
+    expect(irOps(source)).not.toContain("iterator-next-fast-branch");
+    expectVMMatchesNative(source, "f", []);
   });
 
   it("复杂模式不融合但语义一致", () => {
@@ -361,9 +403,10 @@ describe("for-of 解构程序计划", () => {
         [5, 6],
       ],
     ];
-    expect(loopPlanKinds(module)).toEqual([
+    expect(loopPlanKinds(module).sort((a, b) => a - b)).toEqual([
       LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
       LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
+      LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
     ]);
     const permuted = permuteConstantPool(module, 31);
     const decoded = decode(serialize(permuted));

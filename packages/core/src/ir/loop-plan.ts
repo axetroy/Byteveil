@@ -372,6 +372,18 @@ export type LoopPlanInstruction =
       readonly next: BindingId;
       readonly bindings: readonly BindingId[];
       readonly program: readonly LoopProgramOp[];
+    }
+  /**
+   * 迭代器 for-of 快迭代器分支的解构循环程序计划：外层迭代器是内部快速
+   * 数组迭代器，直接按下标逐轮取值，其余解构与循环体语义同上。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "iterator-fast-for-of-destructure";
+      readonly precheck: false;
+      readonly iterator: BindingId;
+      readonly bindings: readonly BindingId[];
+      readonly program: readonly LoopProgramOp[];
     };
 
 /** 程序计划中按顺序读写到的绑定（含程序内部临时槽）。 */
@@ -504,6 +516,12 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
       for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
       return [...reads];
     }
+    case "iterator-fast-for-of-destructure": {
+      const reads = new Set<BindingId>([plan.iterator]);
+      for (const id of plan.bindings) reads.add(id);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
   }
 }
 
@@ -534,6 +552,12 @@ export function loopPlanWrites(plan: LoopPlanInstruction): BindingId[] {
       return [...writes];
     }
     case "iterator-for-of-destructure": {
+      const writes = new Set<BindingId>();
+      for (const id of plan.bindings) writes.add(id);
+      for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
+      return [...writes];
+    }
+    case "iterator-fast-for-of-destructure": {
       const writes = new Set<BindingId>();
       for (const id of plan.bindings) writes.add(id);
       for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
@@ -792,6 +816,13 @@ export function remapLoopPlan(
         ...plan,
         iterator: map(plan.iterator),
         next: map(plan.next),
+        bindings: plan.bindings.map(map),
+        program: remapLoopProgram(plan.program, map),
+      };
+    case "iterator-fast-for-of-destructure":
+      return {
+        ...plan,
+        iterator: map(plan.iterator),
         bindings: plan.bindings.map(map),
         program: remapLoopProgram(plan.program, map),
       };

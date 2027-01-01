@@ -31,6 +31,7 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
   LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
+  LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_PROGRAM,
@@ -2018,6 +2019,66 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           return;
         }
         const value = record.value;
+        try {
+          destructureArrayPattern(value, bindings, frame, writeBindingCell);
+          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+        } catch (err) {
+          closeIteratorForThrow(iterator);
+          throw err;
+        }
+      }
+    };
+  }
+
+  if (kind === LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE) {
+    const program = plan.program!;
+    const bindings = plan.pattern;
+    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    return (frame, env, isCellEnv) => {
+      if (!isCellEnv) {
+        const slots = env as unknown as Value[];
+        const writeBinding = (slot: number, value: Value): void => {
+          slots[slot] = value;
+        };
+        const iterator = slots[plan.base] as unknown as {
+          arr: Value[];
+          idx: number;
+        };
+        for (;;) {
+          const idx = iterator.idx++;
+          const arr = iterator.arr;
+          if (!(idx < arr.length)) {
+            stPush(frame, undefined);
+            return;
+          }
+          const value = arr[idx]!;
+          try {
+            destructureArrayPattern(value, bindings, frame, writeBinding);
+            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+          } catch (err) {
+            closeIteratorForThrow(iterator);
+            throw err;
+          }
+        }
+      }
+      const cells = env as EnvironmentRecord;
+      const writeBindingCell = (slot: number, value: Value): void => {
+        const cell = cells[slot]!;
+        cell.value = value;
+        cell.initialized = true;
+      };
+      const iterator = cells[plan.base]!.value as unknown as {
+        arr: Value[];
+        idx: number;
+      };
+      for (;;) {
+        const idx = iterator.idx++;
+        const arr = iterator.arr;
+        if (!(idx < arr.length)) {
+          stPush(frame, undefined);
+          return;
+        }
+        const value = arr[idx]!;
         try {
           destructureArrayPattern(value, bindings, frame, writeBindingCell);
           runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
