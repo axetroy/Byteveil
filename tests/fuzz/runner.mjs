@@ -30,7 +30,10 @@ const VM_TIMEOUT_MS = 5000;
 function withTimeout(promise, ms) {
   let timer;
   const timeout = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`VM execution timeout after ${ms}ms`)), ms);
+    timer = setTimeout(
+      () => reject(new Error(`VM execution timeout after ${ms}ms`)),
+      ms,
+    );
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
@@ -194,7 +197,9 @@ for (let index = 0; index < iterations; index++) {
   } else if (failure.kind === "timeout") {
     console.error("--- vm timeout ---");
     console.error(failure.message);
-    console.error(`--- input #${failure.inputIndex}: ${JSON.stringify(failure.inputs)} ---`);
+    console.error(
+      `--- input #${failure.inputIndex}: ${JSON.stringify(failure.inputs)} ---`,
+    );
   } else {
     console.error(
       `--- input #${failure.inputIndex}: ${JSON.stringify(failure.inputs)} ---`,
