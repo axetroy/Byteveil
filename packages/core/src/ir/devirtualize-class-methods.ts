@@ -17,10 +17,12 @@ import {
   type IRInstruction,
 } from "./nodes.js";
 import { instructionBindings, remapInstruction } from "./relocate.js";
+import { slotAccess } from "./slots.js";
 import { stackEffect } from "./verifier.js";
 import {
   buildClassMethodTable,
   lookupClassMethod,
+  scanClassBindings,
 } from "./class-method-table.js";
 import {
   findGetterSite,
@@ -71,17 +73,33 @@ function isInlineableMethod(ir: FunctionIR): boolean {
       return false;
     if (
       ins.op === "load-arguments" ||
-      ins.op === "load-up" ||
       ins.op === "store-up" ||
       ins.op === "make-closure" ||
       ins.op === "make-class" ||
       ins.op === "make-derived-class" ||
-      ins.op === "make-method" ||
-      ins.op === "construct"
+      ins.op === "make-method"
     )
       return false;
   }
   if (block.instructions.length > MAX_BODY_INSTRUCTIONS) return false;
+  return true;
+}
+
+/**
+ * 方法体内的 `load-up` 在展开到调用者后要改成 `load-local`，只有深度为 1
+ * 且对应绑定确实属于调用者本帧时才可解析，否则保留原调用。
+ */
+function methodResolvableIn(methodIr: FunctionIR, caller: FunctionIR): boolean {
+  const block = methodIr.blocks[0]!;
+  for (const ins of block.instructions) {
+    if (ins.op !== "load-up") continue;
+    if (ins.depth !== 1) return false;
+    if (
+      !caller.locals.includes(ins.binding) &&
+      !caller.params.includes(ins.binding)
+    )
+      return false;
+  }
   return true;
 }
 
@@ -184,7 +202,11 @@ function findSite(
               );
               if (methodFnId !== undefined) {
                 const methodIr = byId.get(methodFnId);
-                if (methodIr && isInlineableMethod(methodIr)) {
+                if (
+                  methodIr &&
+                  isInlineableMethod(methodIr) &&
+                  methodResolvableIn(methodIr, ir)
+                ) {
                   dev = {
                     receiverBinding: objSlot.binding,
                     methodName: keyStr,
@@ -215,6 +237,39 @@ function findSite(
             // find argStart: the instruction after the get-property that created calleeSlot
             // We stored calleeSlot.index = get-property index. args start at get-property index + 1.
             const argStart = calleeSlot.index + 1;
+            // 内联会丢弃 [receiverLoadIndex, argStart) 区间；若其中含写入绑定等有副作用的
+            // 指令（例如接收者副本被前面的 store-local 保存），直接内联会误删它，
+            // 从而留下对未初始化临时槽的读取。遇到这种形状保守跳过该调用点。
+            let droppable = true;
+            for (let k = dev.receiverLoadIndex + 1; k < argStart; k++) {
+              const dropped = list[k];
+              if (!dropped) {
+                droppable = false;
+                break;
+              }
+              if (
+                dropped.op === "dup" ||
+                dropped.op === "pop" ||
+                dropped.op === "push-const"
+              ) {
+                continue;
+              }
+              if (
+                (dropped.op === "get-property" ||
+                  dropped.op === "get-property-const") &&
+                k === calleeSlot.index
+              ) {
+                continue;
+              }
+              droppable = false;
+              break;
+            }
+            if (!droppable) {
+              // 继续扫描后续指令，让栈状态自然推进。
+              stack.length = Math.max(0, stack.length - argc);
+              if (stack.length > 0) stack[stack.length - 1] = { index: i };
+              continue;
+            }
             return {
               receiverBinding: dev.receiverBinding,
               methodName: dev.methodName,
@@ -276,51 +331,7 @@ export function devirtualizeClassMethods(
   for (const f of allIrs) byId.set(f.id, f);
 
   // 1. class binding -> ctor id
-  const classBindingToCtor = new Map<BindingId, number>();
-  for (const f of allIrs) {
-    for (const block of f.blocks) {
-      const list = block.instructions;
-      for (let i = 0; i < list.length; i++) {
-        const ins = list[i]!;
-        if (ins.op !== "make-class" && ins.op !== "make-derived-class")
-          continue;
-        const ctor = ins.ctor;
-        // 记录 make-class 结果直接或间接写入的所有绑定（temp / 外部绑定）。
-        for (let j = i + 1; j < list.length; j++) {
-          const s = list[j]!;
-          if (
-            s.op === "mark-tdz" ||
-            s.op === "mark-const" ||
-            s.op === "refresh-binding" ||
-            s.op === "prologue-end" ||
-            s.op === "set-function-name" ||
-            s.op === "set-function-name-key" ||
-            s.op === "dup" ||
-            s.op === "pop" ||
-            s.op === "store-local" ||
-            s.op === "store-const-local" ||
-            s.op === "load-local" ||
-            s.op === "load-local2"
-          ) {
-            // store-local 也记录其目标绑定。
-            if (s.op === "store-local" || s.op === "store-const-local") {
-              classBindingToCtor.set(s.binding, ctor);
-            }
-            continue;
-          }
-          let b: BindingId | undefined;
-          if (s.op === "init-binding" || s.op === "init-const-binding")
-            b = s.binding;
-          else if (s.op === "init-local-binding") b = s.target;
-          if (b !== undefined) {
-            classBindingToCtor.set(b, ctor);
-            continue;
-          }
-          break;
-        }
-      }
-    }
-  }
+  const classBindingToCtor = scanClassBindings(allIrs).bindingToCtor;
 
   // super map from methods
   const superTable = new Map<number, number>();
@@ -349,6 +360,16 @@ export function devirtualizeClassMethods(
     changed = false;
 
     // compute instance map for current
+    const defCounts = new Map<BindingId, number>();
+    for (const block of current.blocks) {
+      for (const ins of block.instructions) {
+        const access = slotAccess(ins);
+        if (!access) continue;
+        for (const def of access.defs) {
+          defCounts.set(def, (defCounts.get(def) ?? 0) + 1);
+        }
+      }
+    }
     const instanceBindingToClassBinding = new Map<BindingId, BindingId>();
     for (const block of current.blocks) {
       const list = block.instructions;
@@ -406,6 +427,33 @@ export function devirtualizeClassMethods(
           stack.length = Math.max(0, stack.length - (argc + 1));
           stack.push({ binding: undefined });
           continue;
+        }
+        if (ins.op === "copy-local") {
+          // 内联后的方法体会先把接收者搬到临时槽再使用；单次定义的临时槽
+          // 仍是同一实例的别名，继续参与虚调用解析。
+          const aliased = instanceBindingToClassBinding.get(ins.source);
+          if (
+            aliased !== undefined &&
+            ins.target >= TEMP_BINDING_BASE &&
+            (defCounts.get(ins.target) ?? 0) === 1
+          ) {
+            instanceBindingToClassBinding.set(ins.target, aliased);
+          }
+        } else if (ins.op === "store-local" || ins.op === "init-binding") {
+          if (ins.binding >= TEMP_BINDING_BASE) {
+            const top =
+              stack.length > 0 ? stack[stack.length - 1]!.binding : undefined;
+            const aliased =
+              top !== undefined
+                ? instanceBindingToClassBinding.get(top)
+                : undefined;
+            if (
+              aliased !== undefined &&
+              (defCounts.get(ins.binding) ?? 0) === 1
+            ) {
+              instanceBindingToClassBinding.set(ins.binding, aliased);
+            }
+          }
         }
         const isStore =
           ins.op === "store-local" ||
@@ -569,10 +617,14 @@ export function devirtualizeClassMethods(
       // bodyIns 已生成，需重新生成以使用新映射。
     }
     // 重新生成 bodyIns 以反映 bindingMap 最终状态。
-    const finalBodyIns: IRInstruction[] = calleeBlock.instructions.map(
-      (ins) => {
+    const rewriteBodyIns = (): IRInstruction[] =>
+      calleeBlock.instructions.map((ins) => {
         if (ins.op === "load-this") {
           return { op: "load-local", binding: receiverBinding };
+        }
+        if (ins.op === "load-up") {
+          // 已由 methodResolvableIn 保证 depth === 1 且绑定属于调用者。
+          return { op: "load-local", binding: ins.binding };
         }
         return remapInstruction(
           ins,
@@ -580,8 +632,19 @@ export function devirtualizeClassMethods(
           (fn) => fn,
           (priv) => priv,
         );
-      },
-    );
+      });
+    const finalBodyIns: IRInstruction[] = rewriteBodyIns();
+    // setter 展开后原调用点（set-property-* / set-property）栈净效应为 0；
+    // 隐式返回 undefined 的构造器体净效应 0，显式返回值时净效应 1，需要 pop 丢弃。
+    const setterPop = (
+      body: readonly IRInstruction[],
+    ): IRInstruction[] | undefined => {
+      let effect = 0;
+      for (const ins of body) effect += stackEffect(ins);
+      if (effect === 0) return [];
+      if (effect === 1) return [{ op: "pop" }];
+      return undefined;
+    };
 
     let newInstructions: IRInstruction[];
     const blockIndex = site.blockIndex ?? gs.blockIndex;
@@ -683,66 +746,48 @@ export function devirtualizeClassMethods(
         if (methodIr.params.length > 0 && gs.valueBinding !== undefined) {
           bindingMap.set(methodIr.params[0]!, gs.valueBinding);
         }
-        const finalBody2: IRInstruction[] = calleeBlock.instructions.map(
-          (ins) => {
-            if (ins.op === "load-this")
-              return { op: "load-local", binding: receiverBinding };
-            return remapInstruction(
-              ins,
-              mapBinding,
-              (fn) => fn,
-              (priv) => priv,
-            );
-          },
-        );
+        const finalBody2: IRInstruction[] = rewriteBodyIns();
+        const popIns = setterPop(finalBody2);
+        if (!popIns) {
+          changed = false;
+          break;
+        }
         const i = gs.index!;
         newInstructions = [
           ...list.slice(0, i),
           ...finalBody2,
-          { op: "pop" },
+          ...popIns,
           ...list.slice(i + 1),
         ];
       } else if (v === "sp-const-local") {
         const valueTemp = allocateTemp();
         if (methodIr.params.length > 0)
           bindingMap.set(methodIr.params[0]!, valueTemp);
-        const finalBody2: IRInstruction[] = calleeBlock.instructions.map(
-          (ins) => {
-            if (ins.op === "load-this")
-              return { op: "load-local", binding: receiverBinding };
-            return remapInstruction(
-              ins,
-              mapBinding,
-              (fn) => fn,
-              (priv) => priv,
-            );
-          },
-        );
+        const finalBody2: IRInstruction[] = rewriteBodyIns();
+        const popIns = setterPop(finalBody2);
+        if (!popIns) {
+          changed = false;
+          break;
+        }
         const i = gs.index!;
         newInstructions = [
           ...list.slice(0, i),
           { op: "push-const", value: gs.valueConst },
           { op: "store-local", binding: valueTemp },
           ...finalBody2,
-          { op: "pop" },
+          ...popIns,
           ...list.slice(i + 1),
         ];
       } else if (v === "sp-stack") {
         if (methodIr.params.length > 0 && gs.valueBinding !== undefined) {
           bindingMap.set(methodIr.params[0]!, gs.valueBinding);
         }
-        const finalBody2: IRInstruction[] = calleeBlock.instructions.map(
-          (ins) => {
-            if (ins.op === "load-this")
-              return { op: "load-local", binding: receiverBinding };
-            return remapInstruction(
-              ins,
-              mapBinding,
-              (fn) => fn,
-              (priv) => priv,
-            );
-          },
-        );
+        const finalBody2: IRInstruction[] = rewriteBodyIns();
+        const popIns = setterPop(finalBody2);
+        if (!popIns) {
+          changed = false;
+          break;
+        }
         const i = gs.index!;
         const rli = gs.receiverLoadIndex!;
         if (i - rli !== 3) {
@@ -753,7 +798,7 @@ export function devirtualizeClassMethods(
         newInstructions = [
           ...prefix,
           ...finalBody2,
-          { op: "pop" },
+          ...popIns,
           ...list.slice(i + 1),
         ];
       } else {

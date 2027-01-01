@@ -18,6 +18,7 @@ import { inlineSelfCalls, eliminateTailSelfCalls } from "./ir/self-inline.js";
 import { inlineTrivialFunctions } from "./ir/trivial-inline.js";
 import { devirtualizeClassMethods } from "./ir/devirtualize-class-methods.js";
 import { scalarizeLocalAggregates } from "./ir/aggregate.js";
+import { scalarizeNewInstances } from "./ir/scalarize-new.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
 import { pruneUnreachableFunctions } from "./ir/prune.js";
 import { proveIteratorNextSlots, shareLocalSlots } from "./ir/slots.js";
@@ -240,7 +241,10 @@ function lowerFunction(
     const devirted = optimized.map((ir) =>
       devirtualizeClassMethods(ir, optimized, captured),
     );
-    const refolded = devirted.map((ir) => optimizeToFixedPoint(ir, captured));
+    const scalarized = devirted.map((ir) =>
+      scalarizeNewInstances(ir, devirted, captured),
+    );
+    const refolded = scalarized.map((ir) => optimizeToFixedPoint(ir, captured));
     if (refolded.every((ir, i) => irEqual(ir, before[i]))) break;
     optimized = refolded;
   }
