@@ -28,12 +28,12 @@ describe("循环超级指令与块尾融合", () => {
       }
       return n;
     }`;
-    expect(irOps(source)).toContain("for-in-step");
+    expect(irOps(source)).toContain("loop-plan");
     const { module } = compile(source, {
       functionName: "f",
       sourceType: "script",
     });
-    expect(collectUsedOpcodes(module).has(OP.FOR_IN_STEP_SHORT)).toBe(true);
+    expect(collectUsedOpcodes(module).has(OP.LOOP_PLAN)).toBe(true);
 
     // 原始值字符串：规范要求 ToObject 后枚举索引键，不再抛 TypeError。
     const primitiveSource = `function f(s) { let n = 0; for (const k in s) n += 1; return n; }`;
