@@ -31,7 +31,6 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
   LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
-  LOOP_PLAN_FOR_IN,
   LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF,
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
@@ -2087,87 +2086,6 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           closeIteratorForThrow(iterator);
           throw err;
         }
-      }
-    };
-  }
-
-  if (kind === LOOP_PLAN_FOR_IN) {
-    const program = plan.program!;
-    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
-    return (frame, env, isCellEnv) => {
-      if (!isCellEnv) {
-        const slots = env as unknown as Value[];
-        const objSlot = plan.arr;
-        const keysSlot = plan.first;
-        const indexSlot = plan.index;
-        const keySlot = plan.binding;
-        for (;;) {
-          const keys = slots[keysSlot] as Value[];
-          let i = slots[indexSlot] as number;
-          const len = keys.length;
-          const objValue = slots[objSlot];
-          const targetObj =
-            objValue === null || objValue === undefined
-              ? undefined
-              : Object(objValue);
-          let hit = false;
-          while (i < len) {
-            const k = keys[i++]!;
-            if (k in (targetObj as object)) {
-              slots[indexSlot] = i;
-              slots[keySlot] = k;
-              hit = true;
-              break;
-            }
-          }
-          if (!hit) {
-            if (i >= len) slots[indexSlot] = i;
-            return;
-          }
-          runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
-        }
-      }
-      const cells = env as EnvironmentRecord;
-      const objSlot = plan.arr;
-      const keysSlot = plan.first;
-      const indexSlot = plan.index;
-      const keySlot = plan.binding;
-      for (;;) {
-        const objCell = cells[objSlot]!;
-        if (!objCell.initialized) throwTdzError();
-        const keysCell = cells[keysSlot]!;
-        if (!keysCell.initialized) throwTdzError();
-        const indexCell = cells[indexSlot]!;
-        if (!indexCell.initialized) throwTdzError();
-        const keys = keysCell.value as Value[];
-        let i = indexCell.value as number;
-        const len = keys.length;
-        const objValue = objCell.value;
-        const targetObj =
-          objValue === null || objValue === undefined
-            ? undefined
-            : Object(objValue);
-        let hit = false;
-        while (i < len) {
-          const k = keys[i++]!;
-          if (k in (targetObj as object)) {
-            indexCell.value = i;
-            indexCell.initialized = true;
-            const keyCell = cells[keySlot]!;
-            keyCell.value = k;
-            keyCell.initialized = true;
-            hit = true;
-            break;
-          }
-        }
-        if (!hit) {
-          if (i >= len) {
-            indexCell.value = i;
-            indexCell.initialized = true;
-          }
-          return;
-        }
-        runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
       }
     };
   }

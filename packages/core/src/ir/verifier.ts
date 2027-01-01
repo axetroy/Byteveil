@@ -1158,15 +1158,6 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               for (const binding of ins.bindings) started.add(binding);
               checkProgram(b.id, ins.program, started);
               for (const binding of loopPlanWrites(ins)) current.add(binding);
-            } else if (ins.kind === "for-in") {
-              for (const binding of [ins.obj, ins.keys, ins.index]) {
-                if (!current.has(binding))
-                  issues.push({ block: b.id, binding });
-              }
-              const started = new Set<BindingId>(current);
-              started.add(ins.key);
-              checkProgram(b.id, ins.program, started);
-              for (const binding of loopPlanWrites(ins)) current.add(binding);
             } else if (ins.kind === "array-for-of") {
               for (const binding of [ins.arr, ins.index]) {
                 if (!current.has(binding))

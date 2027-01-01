@@ -2293,7 +2293,7 @@ function fuseForOfDestructurePlans(
       continue;
     }
     const step = head.instructions[0]!;
-    let mode: "array" | "slow" | "iterator-fast" | "for-in";
+    let mode: "array" | "slow" | "iterator-fast";
     let match: ForOfPatternMatch | undefined;
     let valueTemp: BindingId | undefined;
     let patternInitId: BlockId;
@@ -2303,9 +2303,6 @@ function fuseForOfDestructurePlans(
     let index: BindingId | undefined;
     let iterator: BindingId | undefined;
     let next: BindingId | undefined;
-    let obj: BindingId | undefined;
-    let keys: BindingId | undefined;
-    let key: BindingId | undefined;
 
     if (step.op === "array-index-step-branch") {
       mode = "array";
@@ -2374,46 +2371,14 @@ function fuseForOfDestructurePlans(
         slow ? [iterator, next!, valueTemp] : [iterator, valueTemp],
         valueTemp,
       );
-    } else if (step.op === "for-in-step") {
-      mode = "for-in";
-      obj = step.obj;
-      keys = step.keys;
-      index = step.index;
-      key = step.key;
-      const assignId = step.target;
-      const assign = byId.get(assignId);
-      if (
-        !assign ||
-        consumed.has(assignId) ||
-        replacements.has(assignId) ||
-        handlerTargets.has(assignId) ||
-        assign.handler !== head.handler ||
-        assign.finallyHandler !== undefined ||
-        !(controlPreds.get(assignId) ?? []).every((p) => p === head.id)
-      ) {
-        continue;
-      }
-      patternInitId = assignId;
-      outerBodyHandler = head.handler;
-      const firstIns = assign.instructions[0];
-      if (firstIns?.op === "init-local-binding") {
-        key = firstIns.target;
-        (byId as Map<BlockId, BasicBlock>).set(assignId, {
-          ...assign,
-          instructions: assign.instructions.slice(1),
-        });
-      } else {
-        key = step.key;
-      }
-      match = undefined;
     } else {
       continue;
     }
-    if (mode !== "for-in" && !match) continue;
-    const patternBlockSet =
-      mode === "for-in"
-        ? new Set<BlockId>()
-        : new Set<BlockId>([...match!.patternBlocks, ...patternBlocksExtra]);
+    if (!match) continue;
+    const patternBlockSet = new Set<BlockId>([
+      ...match.patternBlocks,
+      ...patternBlocksExtra,
+    ]);
     let conflict = false;
     for (const id of patternBlockSet) {
       if (consumed.has(id) || replacements.has(id)) {
@@ -2422,71 +2387,53 @@ function fuseForOfDestructurePlans(
       }
     }
     if (conflict) continue;
-    const reserved =
-      mode === "for-in"
-        ? new Set<BindingId>([
-            ...(keys === undefined ? [] : [keys]),
-            ...(index === undefined ? [] : [index]),
-          ])
-        : new Set<BindingId>([
-            ...(arr === undefined ? [] : [arr]),
-            ...(index === undefined ? [] : [index]),
-            ...(iterator === undefined ? [] : [iterator]),
-            ...(next === undefined ? [] : [next]),
-            match!.innerIterator,
-            match!.innerDone,
-            ...(valueTemp === undefined ? [] : [valueTemp]),
-          ]);
+    const reserved = new Set<BindingId>([
+      ...(arr === undefined ? [] : [arr]),
+      ...(index === undefined ? [] : [index]),
+      ...(iterator === undefined ? [] : [iterator]),
+      ...(next === undefined ? [] : [next]),
+      match.innerIterator,
+      match.innerDone,
+      ...(valueTemp === undefined ? [] : [valueTemp]),
+    ]);
     const laid = layoutBody(
-      mode === "for-in" ? patternInitId : match!.bodyId,
-      mode === "for-in" ? head.id : match!.closeId,
+      match.bodyId,
+      match.closeId,
       head.id,
       patternBlockSet,
       outerBodyHandler,
       reserved,
     );
     if (!laid) continue;
-    const program = laid.program;
     const plan: LoopPlanInstruction =
-      mode === "for-in"
+      mode === "array"
         ? {
             op: "loop-plan",
-            kind: "for-in",
+            kind: "array-for-of-destructure",
             precheck: false,
-            obj: obj!,
-            keys: keys!,
+            arr: arr!,
             index: index!,
-            key: key!,
-            program: program,
+            bindings: match.bindings,
+            program: laid.program,
           }
-        : mode === "array"
+        : mode === "slow"
           ? {
               op: "loop-plan",
-              kind: "array-for-of-destructure",
+              kind: "iterator-for-of-destructure",
               precheck: false,
-              arr: arr!,
-              index: index!,
-              bindings: match!.bindings,
-              program: program,
+              iterator: iterator!,
+              next: next!,
+              bindings: match.bindings,
+              program: laid.program,
             }
-          : mode === "slow"
-            ? {
-                op: "loop-plan",
-                kind: "iterator-for-of-destructure",
-                precheck: false,
-                iterator: iterator!,
-                next: next!,
-                bindings: match!.bindings,
-                program: program,
-              }
-            : {
-                op: "loop-plan",
-                kind: "iterator-fast-for-of-destructure",
-                precheck: false,
-                iterator: iterator!,
-                bindings: match!.bindings,
-                program: program,
-              };
+          : {
+              op: "loop-plan",
+              kind: "iterator-fast-for-of-destructure",
+              precheck: false,
+              iterator: iterator!,
+              bindings: match.bindings,
+              program: laid.program,
+            };
     for (const id of patternBlockSet) consumed.add(id);
     for (const id of laid.region.keys()) consumed.add(id);
     replacements.set(head.id, {
@@ -2789,7 +2736,6 @@ function translateLoopProgram(
         program.push({ op: "store", slot: ins.binding });
         break;
       case "copy-local":
-      case "init-local-binding":
         program.push({ op: "load", slot: ins.source });
         program.push({ op: "store", slot: ins.target });
         break;
@@ -4327,8 +4273,7 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
       instruction.kind === "program" ||
       instruction.kind === "array-for-of-destructure" ||
       instruction.kind === "iterator-for-of-destructure" ||
-      instruction.kind === "iterator-fast-for-of-destructure" ||
-      instruction.kind === "for-in"
+      instruction.kind === "iterator-fast-for-of-destructure"
     ) {
       return loopPlanWrites(instruction);
     }

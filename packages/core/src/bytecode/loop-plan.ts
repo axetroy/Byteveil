@@ -22,7 +22,6 @@ export const LOOP_PLAN_ITERATOR_FOR_OF = 8;
 export const LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE = 9;
 export const LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE = 10;
 export const LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE = 11;
-export const LOOP_PLAN_FOR_IN = 12;
 
 /** 算术运算符编号：`+ - * / %`。 */
 export const LOOP_OP_ADD = 0;
@@ -575,7 +574,6 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     payload.k === LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE ||
     payload.k === LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE ||
     payload.k === LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE;
-  const isForInPlan = payload.k === LOOP_PLAN_FOR_IN;
   if (isPatternDestructure) {
     if (
       !Array.isArray(payload.n) ||
@@ -615,7 +613,7 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     boundKey:
       payload.v === undefined ? undefined : decodeLoopPlanConstant(payload.v),
     program:
-      isProgram || isPatternDestructure || isForInPlan
+      isProgram || isPatternDestructure
         ? decodeLoopProgram(payload.w)
         : undefined,
     pattern: isPatternDestructure ? (payload.n as number[]) : [],

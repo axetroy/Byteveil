@@ -384,20 +384,6 @@ export type LoopPlanInstruction =
       readonly iterator: BindingId;
       readonly bindings: readonly BindingId[];
       readonly program: readonly LoopProgramOp[];
-    }
-  /**
-   * for-in 循环程序计划：外层按快照键数组扫描，每轮把当前键写入 key，
-   * 再执行循环体 mini 程序。
-   */
-  | {
-      readonly op: "loop-plan";
-      readonly kind: "for-in";
-      readonly precheck: false;
-      readonly obj: BindingId;
-      readonly keys: BindingId;
-      readonly index: BindingId;
-      readonly key: BindingId;
-      readonly program: readonly LoopProgramOp[];
     };
 
 /** 程序计划中按顺序读写到的绑定（含程序内部临时槽）。 */
@@ -536,11 +522,6 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
       for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
       return [...reads];
     }
-    case "for-in": {
-      const reads = new Set<BindingId>([plan.obj, plan.keys, plan.index]);
-      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
-      return [...reads];
-    }
   }
 }
 
@@ -579,11 +560,6 @@ export function loopPlanWrites(plan: LoopPlanInstruction): BindingId[] {
     case "iterator-fast-for-of-destructure": {
       const writes = new Set<BindingId>();
       for (const id of plan.bindings) writes.add(id);
-      for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
-      return [...writes];
-    }
-    case "for-in": {
-      const writes = new Set<BindingId>([plan.index, plan.key]);
       for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
       return [...writes];
     }
@@ -848,15 +824,6 @@ export function remapLoopPlan(
         ...plan,
         iterator: map(plan.iterator),
         bindings: plan.bindings.map(map),
-        program: remapLoopProgram(plan.program, map),
-      };
-    case "for-in":
-      return {
-        ...plan,
-        obj: map(plan.obj),
-        keys: map(plan.keys),
-        index: map(plan.index),
-        key: map(plan.key),
         program: remapLoopProgram(plan.program, map),
       };
   }
