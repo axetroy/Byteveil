@@ -1,5 +1,7 @@
 # 编程式 API
 
+安装、包入口与运行时引入方式见 [API 参考（npm 包与入口）](./api-reference.md)。本文聚焦 `byteveil` 的编程式 API。
+
 `byteveil` 重新导出了 `@byteveil/core` 的全部公共 API。
 
 ```ts

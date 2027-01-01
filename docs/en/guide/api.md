@@ -1,5 +1,7 @@
 # Programmatic API
 
+For installation, package entry points and runtime imports, see [API Reference (npm Packages & Entry Points)](./api-reference.md). This page focuses on the `byteveil` programmatic API.
+
 `byteveil` re-exports the full public API of `@byteveil/core`.
 
 ```ts
