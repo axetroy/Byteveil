@@ -608,7 +608,7 @@ function simplifyBlock(
         continue;
       }
 
-      // `copy-local value -> valueSlot; set-property-local-const obj valueSlot key`
+      // `copy-local source -> valueSlot; set-property-local-const obj valueSlot key`
       // → `set-property-local-const obj value key`（valueSlot 只被这次写入读取）。
       if (
         current.op === "copy-local" &&
@@ -622,6 +622,37 @@ function simplifyBlock(
           obj: next.obj,
           value: current.source,
           key: next.key,
+        });
+        i += 1;
+        changed = true;
+        continue;
+      }
+
+      // `copy-local source -> tmp; set-property-local obj key value`
+      // → 把 tmp 替换回 source 并删除这次搬运（tmp 只被这次写入读取）。
+      //
+      // 动态键赋值 `a[i] = v` / `depths[target] = depth` 的固定形状是三条
+      // copy-local 把对象 / 键 / 值搬到临时槽再写入；逐条折叠后四次分发降为
+      // 一次。COPY_LOCAL 与 SET_PROPERTY_LOCAL 都在读源槽时做 TDZ 检查，替换
+      // 后读槽顺序（obj → key → value）不变，语义逐项一致。
+      if (
+        current.op === "copy-local" &&
+        next?.op === "set-property-local" &&
+        current.target >= TEMP_BINDING_BASE &&
+        (next.obj === current.target ||
+          next.key === current.target ||
+          next.value === current.target) &&
+        Number(next.obj === current.target) +
+          Number(next.key === current.target) +
+          Number(next.value === current.target) ===
+          1 &&
+        (tempUses.get(current.target) ?? 0) === 1
+      ) {
+        output.push({
+          op: "set-property-local",
+          obj: next.obj === current.target ? current.source : next.obj,
+          key: next.key === current.target ? current.source : next.key,
+          value: next.value === current.target ? current.source : next.value,
         });
         i += 1;
         changed = true;

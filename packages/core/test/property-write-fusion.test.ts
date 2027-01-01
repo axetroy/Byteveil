@@ -65,6 +65,139 @@ describe("属性写入 / 复合赋值融合", () => {
     }
   });
 
+  it("动态键写入的 copy-local 折叠进 set-property-local 且保持求值顺序", () => {
+    const TEMP_BINDING_BASE = 0x40000000;
+    // 语句位置：三条 copy-local 全部被吃掉，写入直接引用原槽位。
+    {
+      const { ir } = compile(
+        `function f(i, v) { const a = [0, 0]; a[i] = v; return a.join(","); }`,
+        { functionName: "f", sourceType: "script" },
+      );
+      const instructions = ir.blocks.flatMap((block) => block.instructions);
+      const write = instructions.find(
+        (instruction) => instruction.op === "set-property-local",
+      );
+      expect(write).toBeDefined();
+      expect(
+        instructions.some((instruction) => instruction.op === "copy-local"),
+      ).toBe(false);
+      if (write?.op === "set-property-local") {
+        for (const binding of [write.obj, write.key, write.value]) {
+          expect(binding).toBeLessThan(TEMP_BINDING_BASE);
+        }
+      }
+    }
+    // 值位置：值临时槽还有其他读取时不折叠值拷贝，对象 / 键可折叠时仍保持语义。
+    {
+      const { ir } = compile(
+        `function f(i, v) { const a = []; return (a[i] = v); }`,
+        { functionName: "f", sourceType: "script" },
+      );
+      const instructions = ir.blocks.flatMap((block) => block.instructions);
+      expect(
+        instructions.some(
+          (instruction) => instruction.op === "set-property-local",
+        ),
+      ).toBe(true);
+    }
+    const cases: [string, unknown[]][] = [
+      // 键与值来自同一槽位。
+      [`function f(a, i) { a[i] = i; return a; }`, [[0, 0], 1]],
+      // 赋值表达式返回值。
+      [`function f(i, v) { const a = []; return (a[i] = v); }`, [1, 5]],
+      [
+        `function f(i, v) { const a = []; const r = (a[i] = v); return [r, a]; }`,
+        [1, 5],
+      ],
+      // 赋值表达式链式使用。
+      [
+        `function f(i, v) { const a = []; let b = (a[i] = v) + 1; return [b, a]; }`,
+        [0, 2],
+      ],
+      // 键转换与 RHS 求值顺序。
+      [
+        `function f() {
+          const log = [];
+          const target = new Proxy({}, {
+            set(t, k, v, r) {
+              log.push("set:" + k + ":" + v + ":" + (r === target));
+              t[k] = v;
+              return true;
+            },
+          });
+          const key = { toString() { log.push("key"); return "a"; } };
+          target[key] = (log.push("rhs"), 3);
+          return log.join(",");
+        }`,
+        [],
+      ],
+      // 对象槽 TDZ。
+      [
+        `function f(i) {
+          const keep = () => a;
+          try { a[i] = 1; } catch (e) {
+            return e.constructor.name + ":" + typeof keep;
+          }
+          let a = [];
+          return "ok";
+        }`,
+        [0],
+      ],
+      // 值槽 TDZ。
+      [
+        `function f(i) {
+          const keep = () => v;
+          const a = [];
+          try { a[i] = v; } catch (e) {
+            return e.constructor.name + ":" + typeof keep;
+          }
+          let v = 1;
+          return "ok";
+        }`,
+        [0],
+      ],
+      // 严格模式下写入冻结对象抛 TypeError。
+      [
+        `function f(i, v) {
+          "use strict";
+          const a = Object.freeze([1]);
+          try { a[i] = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [0, 2],
+      ],
+      // 原始值与 null / undefined 基对象。
+      [
+        `function f(k, v) {
+          "use strict";
+          let s = 1;
+          try { s[k] = v; } catch (e) { return e.constructor.name; }
+        }`,
+        ["a", 2],
+      ],
+      [
+        `function f(o, k, v) {
+          try { o[k] = v; } catch (e) { return e.constructor.name; }
+        }`,
+        [null, "a", 2],
+      ],
+    ];
+    for (const [source, args] of cases) {
+      expect(irOps(source)).toContain("set-property-local");
+      expectVMMatchesNative(source, "f", args);
+    }
+    // 平坦帧下同样折叠且语义一致。
+    {
+      const source = `function f(i, v) { var a = [0, 0]; a[i] = v; return a; }`;
+      const { module } = compile(source, {
+        functionName: "f",
+        sourceType: "script",
+      });
+      expect(module.functions[0]!.flags & 1024).toBe(1024);
+      expect(collectUsedOpcodes(module).has(OP.SET_PROPERTY_LOCAL)).toBe(true);
+      expectVMMatchesNative(source, "f", [1, 7]);
+    }
+  });
+
   it("复合赋值融合成 prop-accum-local / prop-accum-const-local 及对应 opcode", () => {
     const localCases: [string, number][] = [
       [
