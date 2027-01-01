@@ -23,6 +23,18 @@ import { generateCase } from "./generator.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
+/** 单条用例 VM 执行超时（毫秒），防止死循环拖死整个 fuzz 进程。 */
+const VM_TIMEOUT_MS = 5000;
+
+/** 带超时的 Promise 执行，超时后抛出 TimeoutError。 */
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`VM execution timeout after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 function option(name, fallback) {
   const index = process.argv.indexOf(`--${name}`);
   if (index >= 0 && process.argv[index + 1] !== undefined) {
@@ -64,7 +76,20 @@ async function checkCase(source, inputsSets, compiled) {
   for (let inputIndex = 0; inputIndex < inputsSets.length; inputIndex++) {
     const inputs = inputsSets[inputIndex];
     const nativeOutcome = await runNative(source, inputs);
-    const vmOutcome = await runVM(module, inputs);
+    let vmOutcome;
+    try {
+      vmOutcome = await withTimeout(runVM(module, inputs), VM_TIMEOUT_MS);
+    } catch (error) {
+      return {
+        kind: "timeout",
+        message: error instanceof Error ? error.message : String(error),
+        inputIndex,
+        source,
+        inputsSets,
+        inputs,
+        native: nativeOutcome,
+      };
+    }
     if (!outcomesEqual(nativeOutcome, vmOutcome)) {
       return {
         kind: "mismatch",
@@ -166,6 +191,10 @@ for (let index = 0; index < iterations; index++) {
   if (failure.kind === "compile") {
     console.error("--- compile error ---");
     console.error(failure.message);
+  } else if (failure.kind === "timeout") {
+    console.error("--- vm timeout ---");
+    console.error(failure.message);
+    console.error(`--- input #${failure.inputIndex}: ${JSON.stringify(failure.inputs)} ---`);
   } else {
     console.error(
       `--- input #${failure.inputIndex}: ${JSON.stringify(failure.inputs)} ---`,

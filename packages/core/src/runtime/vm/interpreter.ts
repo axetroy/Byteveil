@@ -4585,7 +4585,15 @@ function step(vm: ExecState): boolean {
   let r = frame.reader;
   /** 累加器：JS 局部变量，V8 可将其寄存器化；仅在帧边界与挂起点落入 frame.acc。 */
   let acc: Value = 0;
+  /** 指令计数：防止死循环（如 while(true)）拖死整个进程。 */
+  let stepCount = 0;
+  const MAX_STEPS = 1_000_000;
   while (frames.length > 0) {
+    if (++stepCount > MAX_STEPS) {
+      throw new Error(
+        `Byteveil VM: execution exceeded ${MAX_STEPS} instructions (possible infinite loop)`,
+      );
+    }
     if (frames[frames.length - 1] !== frame) {
       frame = frames[frames.length - 1]!;
       r = frame.reader;
