@@ -220,7 +220,7 @@ describe("自递归内联", () => {
   it("单调用点线性递归沿克隆体继续展开", () => {
     const source =
       "function f(n) { if (n <= 0) return 0; return 1 + f(n - 1); }";
-    expect(guardCount(source)).toBe(4);
+    expect(guardCount(source)).toBe(6);
     for (const n of [0, 1, 5, 40]) {
       expectVMMatchesNative(source, "f", [n]);
     }

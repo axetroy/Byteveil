@@ -145,7 +145,7 @@ const MAX_BLOCKS = 12;
 const MAX_INSTRUCTIONS = 64;
 const MAX_INLINE_SITES = 3;
 /** 单调用点（线性递归）允许沿克隆体继续展开的层数。 */
-const MAX_CHAIN_INLINE_SITES = 4;
+const MAX_CHAIN_INLINE_SITES = 6;
 /** 内联后块数上限：允许在克隆体内继续展开，但避免指数级代码膨胀。 */
 const MAX_TOTAL_BLOCKS = 40;
 
