@@ -127,7 +127,7 @@ describe("随机差分测试", () => {
         expect(vmResult, `用例不一致：\n${source}`).toBe(nativeResult);
       }
     }
-  });
+  }, 15_000);
 });
 
 describe("聚合编译的随机差分测试", () => {

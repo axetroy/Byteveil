@@ -575,7 +575,9 @@ async function main() {
   try {
     snapshot = JSON.parse(readFileSync(SNAPSHOT_FILE, "utf8"));
   } catch (error) {
-    throw new Error(`无法读取 ${SNAPSHOT_FILE}: ${String(error)}`);
+    throw new Error(`无法读取 ${SNAPSHOT_FILE}: ${String(error)}`, {
+      cause: error,
+    });
   }
   let packages = Array.isArray(snapshot?.packages) ? snapshot.packages : [];
   if (selectedPackages.length > 0) {

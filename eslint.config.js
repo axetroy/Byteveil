@@ -37,6 +37,9 @@ export default tseslint.config(
         "error",
         { prefer: "type-imports", fixStyle: "inline-type-imports" },
       ],
+      // ESLint 10 新增规则：编译器中大量使用「循环开头复位 changed=false、
+      // 末尾按条件置 true」的迭代模式，以及分配块 ID 后自增，均会误报。
+      "no-useless-assignment": "off",
     },
   },
   {
