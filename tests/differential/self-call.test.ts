@@ -95,12 +95,14 @@ describe("差分：入口函数自递归调用专化", () => {
   });
 
   it("多实参自调用保留通用 CALL_SELF", () => {
-    const source = `function f(n, acc) { if (n <= 0) return acc; return f(n - 1, acc); }`;
+    // 必须写成非尾调用：尾位置的 `return f(...)` 会被尾递归消除改成循环，
+    // 不再发射 CALL_SELF，这里要覆盖的是通用多实参自调用路径。
+    const source = `function f(n, acc) { if (n <= 0) return acc; return 1 + f(n - 1, acc); }`;
     const { module } = compile(source, { functionName: "f" });
     const asm = disassemble(module);
     expect(asm).toContain("LOAD_ENTRY_FUNC");
     expect(asm).toContain("CALL_SELF 2");
-    expect(executeFunction(module, 0, { args: [4, 7] })).toBe(7);
+    expect(executeFunction(module, 0, { args: [4, 7] })).toBe(11);
     expectMatchesNative(source, "f", [4, 7]);
   });
 
