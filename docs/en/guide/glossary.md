@@ -44,6 +44,10 @@ Source Code → IR → Bytecode is the middle step. IR is an abstract, machine-i
 
 In Byteveil, source code is first converted to IR, optimized, then compiled to bytecode. IR lets the compiler check and optimize code at separate stages without dealing with complex bytecode directly.
 
+### Basic Block / CFG
+
+IR splits a function into **basic blocks**: straight-line instruction sequences with no jumps entering or leaving in the middle, ending in a terminator such as a jump, branch, return, or throw. Blocks form a control-flow graph (CFG) that includes not only normal edges but also exception-handler and `finally` cleanup edges, which data-flow analyses and optimization passes traverse.
+
 ### Scope Analysis
 
 Analyzing where variables are defined and their visibility range. For example, knowing that `let x` is declared inside which curly braces `{}`, and which code can access that `x`.
@@ -64,6 +68,10 @@ Determining whether a function can be safely virtualized. Not all JavaScript cod
 - `with` statement: changes scope, hard to analyze statically
 
 Eligibility analysis rejects syntax that can't be proven safe, or falls back to native execution.
+
+### Runtime Guard
+
+The second line of defense against dynamic code: compile-time checks first reject statically visible `eval` / `Function` references. If an entry point is only obtained dynamically at runtime (for example `globalThis["ev" + "al"]`), the VM intercepts the call by built-in function identity and throws an `EvalError`. The guard covers common reflection paths identifiable by identity and is not a guarantee against every possible bypass.
 
 ### Annotation Directives
 
@@ -98,6 +106,38 @@ With `aggregate: "module"`, multiple target functions in the same file are compi
 Merging multiple simple bytecode instructions into one complex instruction, to reduce bytecode size and execution overhead.
 
 For example, merging "load constant 1", "load constant 2", "add" into a single "load constant 3" instruction.
+
+### Peephole Optimization
+
+Local equivalence rewrites over a small window of adjacent instructions, such as merging `load-local a; store-local b` into a copy instruction, or `push-const k; return` into `RETURN_CONST`. Compared with instruction fusion: fusion is the general idea of combining several simple instructions into one complex instruction, while peephole optimization specifically refers to this kind of local window matching. It runs both on IR and during bytecode emission.
+
+### Constant Folding
+
+Evaluating constant operations at compile time and replacing several instructions with a single `push-const`. For example, `push-const 1; push-const 2; add` folds into `push-const 3`. Folding happens only when JavaScript semantics can be reproduced exactly; operations involving object identity, possible throws, or user code are skipped.
+
+### Constant Propagation
+
+A forward data-flow analysis across basic blocks that tracks whether a slot holds the same literal value on every reaching path, providing facts for constant folding and dead store elimination. Captured bindings, parameters of functions with mapped `arguments` in sloppy mode, object constants with identity, and exception-handler entries are never treated as constants.
+
+### Dead Store Elimination
+
+Removing writes to a slot whose value is never read afterwards (turning `store-local` into a stack-only `pop`), usually paired with constant propagation to clean up redundant writes left after folding.
+
+### Scalar Replacement
+
+When compile-time analysis proves a local object or array literal cannot escape (not captured by a closure, only read through fixed constant properties or indices), its allocation is removed and its fields are placed directly into separate temporary slots. Array spreads such as `[...[...]]` also keep a runtime guard in case built-in iterators have been tampered with.
+
+### Function Inlining
+
+Expanding a small callee's body directly at the call site, saving call overhead and allowing optimizations like constant propagation to continue across function boundaries. Besides ordinary small functions, this includes one-level self-recursive expansion with constant-argument specialization.
+
+### Loop-Invariant Code Motion (LICM)
+
+Moving pure expressions whose results do not change across iterations out of a loop into its preheader, avoiding repeated computation. Only shapes whose semantics—including throw timing—can be proven unchanged are hoisted, using versioned guards when necessary.
+
+### Loop Plan (`LOOP_PLAN`)
+
+Whole-loop fusion for simple counted loops (`for`, `do...while`, fast-path array `for...of`, etc.): at compile time, the loop header condition and step are encoded as a plan string in the constant pool. At runtime, a single opcode dispatch enters a tight JS `while` loop that runs all iterations without per-iteration dispatch or operand decoding. Straight-line loop bodies are further encoded as a **program plan** made of mini instructions. A plan stores only physical slot numbers and inlined constants, never constant-pool indices, so constant pool shuffle cannot invalidate it; execution still uses ordinary JS code and does not rely on `eval` / `new Function`.
 
 ### Constant Pool
 
@@ -213,6 +253,10 @@ let x = 1;
 
 Byteveil marks bindings with a `tdz` flag, and the runtime throws a `ReferenceError` when reading an uninitialized slot, keeping semantics consistent with native JavaScript.
 
+### Protection Flags / Guards
+
+Runtime markers that check whether a binding is still in TDZ or is `const` (corresponding to the `MARK_TEMPORAL_DEAD_ZONE` / `MARK_CONSTANT_BINDING` instructions), keeping read/write timing consistent with native semantics. When compile-time analysis proves a handler path cannot touch an uninitialized or read-only binding, these markers can be omitted to reduce overhead.
+
 ### Brand (Private Brand)
 
 An internal marker used for private field (`#x`) access control. When a class defines private fields, the VM stamps instances with the class's "brand". Accessing a private field checks whether the target object carries the corresponding brand. If not (e.g., accessing `#x` on a non-instance object), a `TypeError` is thrown, preventing private members from leaking to objects outside the class.
@@ -228,6 +272,18 @@ A combination of a function and its referenced outer variable environment. When 
 ### VM Frame
 
 The execution context created by the VM when executing a function. A frame contains the operand stack, local slots, instruction pointer (ip), `this` value, environment record, etc. When a function is called, a new frame is pushed; when it returns, the frame is popped. Nested calls form a call stack of frames.
+
+### Exception Table
+
+A table in the bytecode container mapping code ranges `[start, end)` within a function to their exception-handler entries. Handlers are divided into `catch` (normal exceptions) and `finally` (which also receives completion signals). `try/catch/finally`, `using` resource disposal, and iterator closing are all expressed at the bytecode level through this table.
+
+### Completion Signal
+
+An internal VM signal representing an abrupt completion that JS `catch` blocks cannot intercept, typically from a generator's `.return()`. It propagates along the exception table, skips `catch` blocks, triggers only cleanup handlers such as `finally` and iterator closing, and is finally converted by the driver into `{ value, done: true }`.
+
+### Iterator Close
+
+When `for...of` or destructuring exits early (`break`, `return`, `throw`), the specification requires calling `.return()` on an iterator that is not yet exhausted to release resources. Byteveil inserts the corresponding cleanup handlers in IR and bytecode rather than relying on the host engine's unwinding.
 
 ### Test262
 
