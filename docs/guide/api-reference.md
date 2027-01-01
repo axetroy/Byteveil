@@ -4,13 +4,13 @@ Byteveil 发布三个 npm 包，均为 ESM（`"type": "module"`），要求 Node
 
 ## 包与入口总览
 
-| 包名               | 用途                                                 | 导出入口                                                              | 主要导出                                                                |
-| ------------------ | ---------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `byteveil`         | 对外主包：CLI + 再导出 `@byteveil/core` 全部公共 API | `byteveil`、`byteveil/runtime`                                        | `obfuscate`、`compile`、`disassemble`、`createRuntime`；命令 `byteveil` |
-| `@byteveil/core`   | 编译器流水线、字节码容器与 VM 运行时核心             | `@byteveil/core`、`@byteveil/core/runtime`、`@byteveil/core/advanced` | 同上，以及 `serialize`、`decode`、`AcornParserAdapter`、诊断工具        |
-| `@byteveil/plugin` | Vite / Rollup / Webpack 构建插件                     | `@byteveil/plugin`、`@byteveil/plugin/loader`                         | `byteveilPlugin`、`ByteveilWebpackPlugin`、`ByteveilPluginOptions`      |
+| 包名               | 用途                                                       | 导出入口                                                              | 主要导出                                                                                                            |
+| ------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `byteveil`         | 对外主包：CLI + 再导出 `@byteveil/core` 全部公共 API       | `byteveil`、`byteveil/runtime`                                        | `obfuscate`、`compile`、`disassemble`、`createRuntime`；命令 `byteveil`                                             |
+| `@byteveil/core`   | 编译器流水线、字节码容器与 VM 运行时核心                   | `@byteveil/core`、`@byteveil/core/runtime`、`@byteveil/core/advanced` | 同上，以及 `serialize`、`decode`、`AcornParserAdapter`、诊断工具                                                    |
+| `@byteveil/plugin` | Vite / Rollup / Rolldown / Webpack / Rspack / esbuild 插件 | `@byteveil/plugin`、`@byteveil/plugin/loader`                         | `byteveilPlugin`、`ByteveilWebpackPlugin`、`ByteveilRspackPlugin`、`byteveilEsbuildPlugin`、`ByteveilPluginOptions` |
 
-> `@byteveil/plugin/loader` 是 Webpack 插件自动注册的内部 loader，通常不需要手动导入。
+> `@byteveil/plugin/loader` 是 Webpack / Rspack 插件自动注册的内部 loader，通常不需要手动导入。`byteveilEsbuildPlugin` 处理 TS / JSX 时会按需动态导入 esbuild（可选 peer dependency）。
 
 ## 安装
 
@@ -19,7 +19,7 @@ Byteveil 发布三个 npm 包，均为 ESM（`"type": "module"`），要求 Node
 ```bash
 pnpm add byteveil            # 使用 CLI、编程式 API 与 byteveil/runtime
 pnpm add @byteveil/core      # 只需要编译器 / VM 核心时
-pnpm add -D @byteveil/plugin # 在 Vite / Rollup / Webpack 构建时虚拟化
+pnpm add -D @byteveil/plugin # 在 Vite / Rollup / Rolldown / Webpack / Rspack / esbuild 构建时虚拟化
 ```
 
 使用 npm 或 yarn 时把 `pnpm add` 换成 `npm install` / `yarn add` 即可。
@@ -73,7 +73,7 @@ console.log(disassemble(module));
 
 ## `@byteveil/plugin`（构建插件）
 
-Vite / Rollup 使用插件函数，Webpack 使用插件类；两者共享 `ByteveilPluginOptions` 配置。
+Vite / Rollup / Rolldown 使用 `byteveilPlugin()`，Webpack / Rspack 使用 `ByteveilWebpackPlugin` / `ByteveilRspackPlugin`，esbuild 使用 `byteveilEsbuildPlugin()`；它们共享 `ByteveilPluginOptions` 配置，详见 [构建插件](./plugin.md)。
 
 ```ts
 // vite.config.ts / rollup.config.mjs

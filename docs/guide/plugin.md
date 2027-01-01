@@ -1,6 +1,6 @@
 # 构建插件
 
-`@byteveil/plugin` 提供 Vite / Rollup 插件函数与 Webpack 插件类。插件只负责对匹配的文件调用 `obfuscate()`，并自动注入运行时 import。
+`@byteveil/plugin` 支持 Vite / Rollup / Rolldown、Webpack / Rspack 与 esbuild，提供对应插件入口。插件只负责对匹配的文件调用 `obfuscate()`，并自动注入运行时 import。
 
 ## 安装
 
@@ -55,6 +55,50 @@ export default {
 ```
 
 Webpack 插件会自动注册 `@byteveil/plugin/loader`，在模块进入依赖图之前完成虚拟化，因此注入的运行时 import 会被 webpack 正常解析并打包。源模块应为 ES 模块；CommonJS 模块请先转换为 ESM。
+
+## Rolldown
+
+`byteveilPlugin()` 同样适用于 Rolldown（Vite 8 的底层打包器），放在 `plugins` 数组末尾即可：
+
+```js
+// rolldown.config.mjs
+import { byteveilPlugin } from "@byteveil/plugin";
+
+export default {
+  input: "src/index.js",
+  plugins: [byteveilPlugin({ seed: 2026 })],
+};
+```
+
+## Rspack
+
+`ByteveilRspackPlugin` 复用 Webpack 插件实现，自动注册 `@byteveil/plugin/loader`：
+
+```js
+// rspack.config.mjs
+import { ByteveilRspackPlugin } from "@byteveil/plugin";
+
+export default {
+  plugins: [new ByteveilRspackPlugin({ seed: 2026 })],
+};
+```
+
+## esbuild
+
+`byteveilEsbuildPlugin()` 在 `onLoad` 阶段完成虚拟化。esbuild 的 `onLoad` 早于其自身的 TS / JSX 转译，因此遇到 `.ts` / `.tsx` / `.jsx` / `.mts` / `.cts` 时，插件会按需动态导入 esbuild 先转成 ESM JS；esbuild 因此是**可选 peer dependency**（仅处理这些变体文件时才需要加载）。`include` 正则会作为 RE2 过滤器传给 esbuild，建议使用 RE2 兼容写法。转译会剥离注释，变体文件请使用默认 `includeMode: "whole-file"`。warning / error 诊断通过 `onEnd` 写入 `result.warnings`。
+
+```js
+// build.mjs
+import { build } from "esbuild";
+import { byteveilEsbuildPlugin } from "@byteveil/plugin";
+
+await build({
+  entryPoints: ["src/index.js"],
+  bundle: true,
+  format: "esm",
+  plugins: [byteveilEsbuildPlugin({ seed: 2026, include: [/\.js$/] })],
+});
+```
 
 ## 文件选择
 
@@ -178,10 +222,11 @@ export function helper(value) {
 
 插件以「后置」方式接入构建流程，确保拿到的是已转译完成的 ESM 代码：
 
-- Vite / Rollup：插件对象带 `enforce: "post"`，`transform` 排在 esbuild 等其它插件的转换之后。
-- Webpack：注册的 module rule 带 `enforce: "post"`，loader 在 babel / ts-loader 等普通 loader 之后执行，并且声明了 `cacheable`，源码未变时不会重复编译。
+- Vite / Rollup / Rolldown：插件对象带 `enforce: "post"`，`transform` 排在 esbuild 等其它插件的转换之后；直接使用 Rollup / Rolldown 时请把插件放在 `plugins` 数组末尾。
+- Webpack / Rspack：注册的 module rule 带 `enforce: "post"`，loader 在 babel / ts-loader 等普通 loader 之后执行，并且声明了 `cacheable`，源码未变时不会重复编译。
+- esbuild：`onLoad` 在 esbuild 自身 TS / JSX 转译之前运行，因此插件内部先按需转译变体文件再虚拟化。
 
-因此前置 loader 需要保持 ESM 输出（例如 babel 的 `modules: false`）；如果前置 loader 已经把模块转成 CommonJS，注入的运行时 `import` 会变成非法语法。直接使用 Rollup 时，请把插件放在 `plugins` 数组末尾。
+因此前置 loader 需要保持 ESM 输出（例如 babel 的 `modules: false`）；如果前置 loader 已经把模块转成 CommonJS，注入的运行时 `import` 会变成非法语法。
 
 ## 注意
 

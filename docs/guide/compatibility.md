@@ -65,7 +65,7 @@ Polyfill 补**标准库 API**，Babel / SWC / esbuild 等转译器补**语法降
 | `commonjs` | `require("byteveil/runtime")`                      | Node.js CommonJS / Webpack         |
 | `iife`     | 自由变量 `createRuntime`，由调用方在作用域中提供   | `<script>` 标签、单文件分发        |
 
-`@byteveil/plugin` 同时提供 Vite / Rollup 插件（`byteveilPlugin`）与 Webpack 插件（`ByteveilWebpackPlugin`），在转译之后以 `enforce: "post"` 执行。前置转译器需保持 ESM 输出（例如 Babel 设置 `modules: false`），否则注入的运行时 `import` 会成为非法语法。Rollup 中应把插件放在 `plugins` 数组末尾。插件默认以 `import` 方式注入运行时；当前版本的 `runtimeMode: "inline"` 会抛错，需要自包含产物请直接调用 `obfuscate()` 并传入已打包的运行时源码。详见 [构建插件](./plugin.md) 与 [API 参考](./api-reference.md)。
+`@byteveil/plugin` 提供 `byteveilPlugin`（Vite / Rollup / Rolldown）、`ByteveilWebpackPlugin` / `ByteveilRspackPlugin` 与 `byteveilEsbuildPlugin`。前两类在转译之后以 `enforce: "post"` 执行；前置转译器需保持 ESM 输出（例如 Babel 设置 `modules: false`），否则注入的运行时 `import` 会成为非法语法。直接使用 Rollup / Rolldown 时应把插件放在 `plugins` 数组末尾。esbuild 的 `onLoad` 早于自身 TS / JSX 转译，插件内部会按需先转译再虚拟化（esbuild 为可选 peer dependency）。插件默认以 `import` 方式注入运行时；当前版本的 `runtimeMode: "inline"` 会抛错，需要自包含产物请直接调用 `obfuscate()` 并传入已打包的运行时源码。详见 [构建插件](./plugin.md) 与 [API 参考](./api-reference.md)。
 
 ## 内容安全策略（CSP）兼容性
 

@@ -4,13 +4,13 @@ Byteveil publishes three npm packages, all ESM (`"type": "module"`) and requirin
 
 ## Packages and Entry Points
 
-| Package            | Purpose                                                            | Exported Entry Points                                                 | Main Exports                                                                 |
-| ------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `byteveil`         | Main package: CLI + re-exports all public APIs of `@byteveil/core` | `byteveil`, `byteveil/runtime`                                        | `obfuscate`, `compile`, `disassemble`, `createRuntime`; `byteveil` bin       |
-| `@byteveil/core`   | Compiler pipeline, bytecode container and VM runtime core          | `@byteveil/core`, `@byteveil/core/runtime`, `@byteveil/core/advanced` | Same as above, plus `serialize`, `decode`, `AcornParserAdapter`, diagnostics |
-| `@byteveil/plugin` | Vite / Rollup / Webpack build plugins                              | `@byteveil/plugin`, `@byteveil/plugin/loader`                         | `byteveilPlugin`, `ByteveilWebpackPlugin`, `ByteveilPluginOptions`           |
+| Package            | Purpose                                                            | Exported Entry Points                                                 | Main Exports                                                                                                        |
+| ------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `byteveil`         | Main package: CLI + re-exports all public APIs of `@byteveil/core` | `byteveil`, `byteveil/runtime`                                        | `obfuscate`, `compile`, `disassemble`, `createRuntime`; `byteveil` bin                                              |
+| `@byteveil/core`   | Compiler pipeline, bytecode container and VM runtime core          | `@byteveil/core`, `@byteveil/core/runtime`, `@byteveil/core/advanced` | Same as above, plus `serialize`, `decode`, `AcornParserAdapter`, diagnostics                                        |
+| `@byteveil/plugin` | Vite / Rollup / Rolldown / Webpack / Rspack / esbuild plugins      | `@byteveil/plugin`, `@byteveil/plugin/loader`                         | `byteveilPlugin`, `ByteveilWebpackPlugin`, `ByteveilRspackPlugin`, `byteveilEsbuildPlugin`, `ByteveilPluginOptions` |
 
-> `@byteveil/plugin/loader` is an internal loader registered automatically by the Webpack plugin; you normally do not import it directly.
+> `@byteveil/plugin/loader` is an internal loader registered automatically by the Webpack / Rspack plugin; you normally do not import it directly. `byteveilEsbuildPlugin` dynamically imports esbuild on demand when handling TS / JSX (optional peer dependency).
 
 ## Installation
 
@@ -19,7 +19,7 @@ Install whichever combination fits your workflow:
 ```bash
 pnpm add byteveil            # CLI, programmatic API, and byteveil/runtime
 pnpm add @byteveil/core      # only the compiler / VM runtime core
-pnpm add -D @byteveil/plugin # virtualization during Vite / Rollup / Webpack builds
+pnpm add -D @byteveil/plugin # virtualization during Vite / Rollup / Rolldown / Webpack / Rspack / esbuild builds
 ```
 
 With npm or yarn, replace `pnpm add` with `npm install` / `yarn add`.
@@ -73,7 +73,7 @@ console.log(disassemble(module));
 
 ## `@byteveil/plugin` (Build Plugins)
 
-Vite / Rollup use a plugin function; Webpack uses a plugin class. Both share `ByteveilPluginOptions`.
+Vite / Rollup / Rolldown use `byteveilPlugin()`, Webpack / Rspack use `ByteveilWebpackPlugin` / `ByteveilRspackPlugin`, and esbuild uses `byteveilEsbuildPlugin()`. They share `ByteveilPluginOptions`; see [Build Plugins](./plugin.md).
 
 ```ts
 // vite.config.ts / rollup.config.mjs

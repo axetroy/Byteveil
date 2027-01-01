@@ -1,6 +1,6 @@
 # Build Plugins
 
-`@byteveil/plugin` provides a Vite / Rollup plugin function and a Webpack plugin class. The plugins only call `obfuscate()` for matching files and inject the runtime import.
+`@byteveil/plugin` supports Vite / Rollup / Rolldown, Webpack / Rspack, and esbuild through dedicated plugin entries. The plugins only call `obfuscate()` for matching files and inject the runtime import.
 
 ## Install
 
@@ -55,6 +55,50 @@ export default {
 ```
 
 The Webpack plugin registers `@byteveil/plugin/loader` automatically and virtualizes modules before they enter the dependency graph, so the injected runtime import is resolved and bundled by webpack. Source modules should be ES modules; convert CommonJS modules to ESM first.
+
+## Rolldown
+
+`byteveilPlugin()` also works with Rolldown (the bundler behind Vite 8); put it at the end of `plugins`:
+
+```js
+// rolldown.config.mjs
+import { byteveilPlugin } from "@byteveil/plugin";
+
+export default {
+  input: "src/index.js",
+  plugins: [byteveilPlugin({ seed: 2026 })],
+};
+```
+
+## Rspack
+
+`ByteveilRspackPlugin` reuses the Webpack plugin implementation and registers `@byteveil/plugin/loader` automatically:
+
+```js
+// rspack.config.mjs
+import { ByteveilRspackPlugin } from "@byteveil/plugin";
+
+export default {
+  plugins: [new ByteveilRspackPlugin({ seed: 2026 })],
+};
+```
+
+## esbuild
+
+`byteveilEsbuildPlugin()` virtualizes modules in an `onLoad` hook. esbuild's `onLoad` runs **before** its own TS / JSX transpilation, so for `.ts` / `.tsx` / `.jsx` / `.mts` / `.cts` the plugin dynamically imports esbuild on demand to convert the file to ESM JS first. esbuild is therefore an **optional peer dependency** (loaded only when handling those variant files). `include` regexes become a RE2 filter passed to esbuild—prefer RE2-compatible patterns. Transpilation strips comments, so use the default `includeMode: "whole-file"` for variant files. Warning / error diagnostics are appended to `result.warnings` in `onEnd`.
+
+```js
+// build.mjs
+import { build } from "esbuild";
+import { byteveilEsbuildPlugin } from "@byteveil/plugin";
+
+await build({
+  entryPoints: ["src/index.js"],
+  bundle: true,
+  format: "esm",
+  plugins: [byteveilEsbuildPlugin({ seed: 2026, include: [/\.js$/] })],
+});
+```
 
 ## File selection
 
@@ -178,10 +222,11 @@ The plugin always injects the complete `byteveil/runtime`: the core interpreter 
 
 The plugin joins the build pipeline late, so it always sees transpiled ES module code:
 
-- Vite / Rollup: the plugin object carries `enforce: "post"`, so `transform` runs after esbuild and other plugins.
-- Webpack: the registered module rule carries `enforce: "post"`, so the loader runs after normal loaders such as babel / ts-loader; it also declares `cacheable`, so unchanged sources are not recompiled.
+- Vite / Rollup / Rolldown: the plugin object carries `enforce: "post"`, so `transform` runs after esbuild and other plugins; when using Rollup / Rolldown directly, put the plugin last in the `plugins` array.
+- Webpack / Rspack: the registered module rule carries `enforce: "post"`, so the loader runs after normal loaders such as babel / ts-loader; it also declares `cacheable`, so unchanged sources are not recompiled.
+- esbuild: `onLoad` runs before esbuild's own TS / JSX transpilation, so the plugin transpiles variant files internally before virtualizing them.
 
-Preceding loaders must therefore keep their output as ESM (for example babel's `modules: false`). If a loader has already converted the module to CommonJS, the injected runtime `import` becomes invalid syntax. When using Rollup directly, put the plugin last in the `plugins` array.
+Preceding loaders must therefore keep their output as ESM (for example babel's `modules: false`). If a loader has already converted the module to CommonJS, the injected runtime `import` becomes invalid syntax.
 
 ## Notes
 

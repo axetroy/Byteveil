@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { nodeResolve } from "@rollup/plugin-node-resolve";
+import { rspack } from "@rspack/core";
 import vuePlugin from "@vitejs/plugin-vue";
-import { transformSync } from "esbuild";
+import { build as esbuildBuild, transformSync } from "esbuild";
+import { rolldown } from "rolldown";
 import { rollup } from "rollup";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build as viteBuild, type PluginOption } from "vite";
@@ -13,10 +15,15 @@ import { compileScript, parse } from "vue/compiler-sfc";
 
 import { PRODUCT_MARKER, RUNTIME_MARKER } from "byteveil";
 
+import {
+  ByteveilRspackPlugin,
+  ByteveilWebpackPlugin,
+  byteveilEsbuildPlugin,
+  byteveilPlugin,
+} from "../src/index.js";
+
 /** 字节码容器的魔数 `BVBC` + 版本号经 base64 编码后的稳定前缀。 */
 const BYTECODE_PREFIX = /"QlZCQx8/;
-
-import { ByteveilWebpackPlugin, byteveilPlugin } from "../src/index.js";
 
 /**
  * 真实打包器集成测试：用 Vite / Rollup / Webpack 各自的 JS API 构建同一份
@@ -77,6 +84,32 @@ export function* gen(log) {
   } finally {
     log.push("gen-finally");
   }
+}
+`;
+
+/** TypeScript 用例源码，供 Vite 与 esbuild 两条真实构建链路复用。 */
+const TS_SOURCE = `interface Input {
+  items: number[];
+  boom?: boolean;
+}
+
+export function nativeAdd(a: number, b: number): number {
+  return a + b;
+}
+
+export function run(input: Input, log: string[]): { total: number; add: number } {
+  let total = 0;
+  try {
+    log.push("try");
+    if (input.boom) throw new Error("boom");
+    for (const x of input.items) total += x;
+  } catch (e) {
+    log.push("catch:" + (e as Error).message);
+    total = -1;
+  } finally {
+    log.push("finally");
+  }
+  return { total, add: nativeAdd(total, 2) };
 }
 `;
 
@@ -340,36 +373,12 @@ describe("@byteveil/plugin 真实构建集成", () => {
 
   it("TypeScript（.ts）：Vite 转译后整文件虚拟化，执行结果与原生一致", async () => {
     // Vite 的 esbuild 转译会剥掉 `/* @virtualize */` 注释，因此用 include 走整文件虚拟化。
-    const tsSource = `interface Input {
-  items: number[];
-  boom?: boolean;
-}
-
-export function nativeAdd(a: number, b: number): number {
-  return a + b;
-}
-
-export function run(input: Input, log: string[]): { total: number; add: number } {
-  let total = 0;
-  try {
-    log.push("try");
-    if (input.boom) throw new Error("boom");
-    for (const x of input.items) total += x;
-  } catch (e) {
-    log.push("catch:" + (e as Error).message);
-    total = -1;
-  } finally {
-    log.push("finally");
-  }
-  return { total, add: nativeAdd(total, 2) };
-}
-`;
     const tsPath = join(dir, "calc.ts");
     const nativePath = join(dir, "calc.native.mjs");
-    await writeFile(tsPath, tsSource, "utf8");
+    await writeFile(tsPath, TS_SOURCE, "utf8");
     await writeFile(
       nativePath,
-      transformSync(tsSource, {
+      transformSync(TS_SOURCE, {
         loader: "ts",
         format: "esm",
         target: "es2022",
@@ -478,5 +487,120 @@ export function compute(input, log) {
     expect(BYTECODE_PREFIX.test(code), "字节码载荷").toBe(true);
     expect(code.includes('log.push("try")'), "函数体已虚拟化").toBe(false);
     expect(runVariant(outPath, "vue")).toBe(runVariant(nativePath, "vue"));
+  }, 60_000);
+
+  it("Rolldown：产物含字节码与运行时导入，执行结果与原生一致", async () => {
+    const outPath = join(dir, "rolldown-out.mjs");
+    const bundle = await rolldown({
+      input: srcPath,
+      external: ["byteveil/runtime"],
+      plugins: [byteveilPlugin({ seed: 2026 })],
+      logLevel: "silent",
+    });
+    try {
+      await bundle.write({ file: outPath, format: "es" });
+    } finally {
+      await bundle.close();
+    }
+
+    const code = await readFile(outPath, "utf8");
+    // Rolldown 会剥掉非 legal 注释，以字节码载荷与运行时导入为锚点。
+    expect(/from ["']byteveil\/runtime["']/.test(code), "运行时导入").toBe(
+      true,
+    );
+    expect(BYTECODE_PREFIX.test(code), "字节码载荷").toBe(true);
+    expect(code.includes('log.push("try")'), "函数体已虚拟化").toBe(false);
+    expect(run(outPath)).toBe(nativeOutput);
+  }, 60_000);
+
+  it("Rspack：运行时被打包进产物，执行结果与原生一致", async () => {
+    const outDir = join(dir, "dist-rspack");
+    await new Promise<void>((resolve, reject) => {
+      rspack(
+        {
+          mode: "development",
+          devtool: false,
+          target: "node",
+          entry: srcPath,
+          output: {
+            path: outDir,
+            filename: "rspack-out.cjs",
+            library: { type: "commonjs2" },
+          },
+          plugins: [new ByteveilRspackPlugin({ seed: 2026 })],
+          infrastructureLogging: { level: "error" },
+        },
+        (err, stats) => {
+          if (err) return reject(err);
+          if (stats?.hasErrors()) {
+            return reject(
+              new Error(stats.toString({ all: false, errors: true })),
+            );
+          }
+          resolve();
+        },
+      );
+    });
+
+    const outPath = join(outDir, "rspack-out.cjs");
+    const code = await readFile(outPath, "utf8");
+    expect(code.includes(PRODUCT_MARKER), "产物标记").toBe(true);
+    expect(code.includes("function createRuntime("), "运行时已打包").toBe(true);
+    expect(BYTECODE_PREFIX.test(code), "字节码载荷").toBe(true);
+    expect(code.includes('log.push("try")'), "函数体已虚拟化").toBe(false);
+    expect(run(outPath)).toBe(nativeOutput);
+  }, 120_000);
+
+  it("esbuild（.js）：产物含字节码与运行时导入，执行结果与原生一致", async () => {
+    const outPath = join(dir, "esbuild-out.mjs");
+    await esbuildBuild({
+      entryPoints: [srcPath],
+      bundle: true,
+      format: "esm",
+      target: "es2022",
+      outfile: outPath,
+      external: ["byteveil/runtime"],
+      logLevel: "silent",
+      plugins: [byteveilEsbuildPlugin({ seed: 2026, include: [/\.js$/] })],
+    });
+
+    const code = await readFile(outPath, "utf8");
+    expect(code.includes('from "byteveil/runtime"'), "运行时导入").toBe(true);
+    expect(BYTECODE_PREFIX.test(code), "字节码载荷").toBe(true);
+    expect(code.includes('log.push("try")'), "函数体已虚拟化").toBe(false);
+    expect(run(outPath)).toBe(nativeOutput);
+  }, 60_000);
+
+  it("esbuild（.ts）：onLoad 内先转译 TS 再虚拟化，执行结果与原生一致", async () => {
+    const tsPath = join(dir, "esbuild-calc.ts");
+    const nativePath = join(dir, "esbuild-calc.native.mjs");
+    const outPath = join(dir, "esbuild-calc.mjs");
+    await writeFile(tsPath, TS_SOURCE, "utf8");
+    await writeFile(
+      nativePath,
+      transformSync(TS_SOURCE, {
+        loader: "ts",
+        format: "esm",
+        target: "es2022",
+      }).code,
+      "utf8",
+    );
+
+    await esbuildBuild({
+      entryPoints: [tsPath],
+      bundle: true,
+      format: "esm",
+      target: "es2022",
+      outfile: outPath,
+      external: ["byteveil/runtime"],
+      logLevel: "silent",
+      plugins: [byteveilEsbuildPlugin({ seed: 2026, include: [/\.ts$/] })],
+    });
+
+    const code = await readFile(outPath, "utf8");
+    expect(code.includes('from "byteveil/runtime"'), "运行时导入").toBe(true);
+    expect(BYTECODE_PREFIX.test(code), "字节码载荷").toBe(true);
+    expect(code.includes('log.push("try")'), "函数体已虚拟化").toBe(false);
+    expect(runVariant(outPath, "ts")).toBe(runVariant(nativePath, "ts"));
   }, 60_000);
 });
