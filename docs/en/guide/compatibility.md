@@ -20,14 +20,38 @@ Virtualized output runs in browsers or Node.js. The host should meet at least th
 | **Safari**  | 13.1+           | ES2020+ and `Symbol.asyncIterator`       |
 | **Edge**    | 80+             | ES2020+ and `Symbol.asyncIterator`       |
 
-- **Syntax that cannot be polyfilled but can be transpiled**: the VM's main loop is a generator (`function*` / `yield`), and async driving relies on `async function` / `await`. They cannot be polyfilled, but Babel / SWC can downlevel them with helper runtimes; see below.
-- **Capabilities the host must support natively**: iteration / private members rely on `Symbol`, `Symbol.iterator`, `Symbol.asyncIterator`, and `Symbol.for`, and mapped non-strict `arguments` relies on native `Proxy` traps. Neither polyfills nor transpilers can reproduce these equivalently.
-- **Standard library APIs that can be polyfilled**: `Promise`, `WeakMap`, `Object.setPrototypeOf`, `Reflect.*`, `globalThis`. See the "Runtime Host Requirements" section of [Getting Started](./getting-started.md) for per-feature usage and replacement notes.
-- **Built-ins shimmed by the runtime itself**: `Symbol.dispose`, `Symbol.asyncDispose`, and `SuppressedError` are installed on demand by `createRuntime()` (registered via `Symbol.for`); the host does not need to polyfill them manually.
+#### Capabilities That Cannot Be Polyfilled
+
+The runtime itself depends on the following language-level primitives. Generators and async functions can be downleveled by Babel / SWC (see below), whereas `Proxy` and the `Symbol` primitive must be supported natively by the host:
+
+| Feature                              | Version | Runtime Usage                                                                                                                                | Boundary                                                  |
+| ------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| **`function*` / `yield` / `yield*`** | ES2015  | VM interpreter is itself a generator; bytecode instructions suspend via `yield` and resume via `gen.next()` / `gen.throw()` / `gen.return()` | Downlevelable with helper runtimes                        |
+| **`async function` / `await`**       | ES2017  | Suspend/resume and task scheduling for async generators (`async function*`)                                                                  | Downlevelable with helper runtimes                        |
+| **`Proxy`**                          | ES2015  | Cell synchronization for mapped `arguments` in non-strict functions                                                                          | Traps cannot be reproduced by a JS polyfill or transpiler |
+| **`Symbol` / `Symbol.iterator`**     | ES2015  | Iteration protocol (for-of, spread, destructuring, `IteratorClose`)                                                                          | Symbol is a primitive type; ES5 cannot create it          |
+| **`Symbol.asyncIterator`**           | ES2018  | Async iteration protocol (`for await...of`)                                                                                                  | Same as above                                             |
+| **`Symbol.for`**                     | ES2015  | Cross-module/instance global symbol registry (e.g., generator `.return()` completion signal)                                                 | Language-level symbol registry                            |
+
+`Symbol.dispose` / `Symbol.asyncDispose` and `SuppressedError` (needed by `using` / `await using`) are installed on demand by `createRuntime()` (registered via `Symbol.for`); the host does not need to polyfill them manually.
+
+#### Standard Library APIs That Can Be Polyfilled
+
+If the target environment lacks these host APIs, they can be supplied via polyfill:
+
+| Feature                                                                          | Version | Runtime Usage                                                                   | Polyfill Notes                                                                                                                               |
+| -------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`Promise`**                                                                    | ES2015  | Async generator driving (`spawn()` returns a `Promise` for the host to `await`) | Many mature community polyfills                                                                                                              |
+| **`WeakMap`**                                                                    | ES2015  | Private brand system (`#x` private fields/methods → brand map)                  | Requires `Object.seal`/`Object.freeze`; privacy not as strong as native                                                                      |
+| **`Object.setPrototypeOf`**                                                      | ES2015  | Prototype chain operations (class inheritance, method handle prototypes)        | Non-standard `__proto__` fallback possible, but unstable cross-platform                                                                      |
+| **`Reflect.get` / `set` / `deleteProperty` / `construct` / `apply` / `ownKeys`** | ES2015  | Property read/write, construct, delete, method calls                            | Partially replaceable via `Function.prototype.call`, `delete`, etc.; `Reflect.construct` (with `newTarget`) is hard to polyfill equivalently |
+| **`globalThis`**                                                                 | ES2020  | Runtime access to host global object                                            | Replaceable with `window` (browser) or `global` (Node.js), but cross-platform requires detection                                             |
+
+`atob` / `btoa` decode base64 bytecode outside browsers; both Node.js and browsers provide them natively. Baseline ES5+ features such as `Object.defineProperty`, `Array.prototype.push`, `arguments`, and `try/catch/finally` need no extra handling.
 
 ## Compatibility After Polyfilling and Transpiling
 
-Polyfills supply **standard library APIs**; transpilers such as Babel / SWC / esbuild supply **syntax downleveling** (including lowering generators and `async/await` to ES5-equivalent code with injected helpers such as `regeneratorRuntime` / `asyncToGenerator`). Used together they extend compatibility downwards, but a hard boundary remains:
+Polyfills supply the **standard library APIs** listed above; transpilers such as Babel / SWC / esbuild supply **syntax downleveling** (including lowering generators and `async/await` to ES5-equivalent code with injected helpers such as `regeneratorRuntime` / `asyncToGenerator`). Used together they extend compatibility downwards, but a hard boundary remains:
 
 ### What Can Be Downleveled
 
@@ -42,13 +66,7 @@ Downleveling generators and `async/await` requires an extra helper runtime such 
 
 ### What Neither Transpilation Nor Polyfills Can Supply
 
-- The `Symbol` primitive type and `Symbol.iterator` / `Symbol.asyncIterator` / `Symbol.for`: core-js's `Symbol` is an object-based simulation, not a primitive, so semantics such as `Object.getOwnPropertySymbols` differ.
-- `Proxy` traps: cannot be implemented equivalently in pure JS; mapped non-strict `arguments` depends on them.
-- A few built-in behaviors such as `Reflect.construct` with `newTarget` are also hard to reproduce exactly.
-
-### Which APIs to Polyfill
-
-Only when the host lacks them: `Promise`, `WeakMap`, `Object.setPrototypeOf`, `Reflect.*`, `globalThis`, and `atob` / `btoa` (used to decode base64 bytecode outside browsers; built into Node.js and browsers). `Symbol.dispose` / `Symbol.asyncDispose` and `SuppressedError` are shimmed automatically by the runtime and need no manual polyfill.
+The table above lists the hard `Symbol` / `Proxy` boundaries: core-js's `Symbol` is an object-based simulation rather than a primitive, so semantics such as `Object.getOwnPropertySymbols` differ. A few built-in behaviors such as `Reflect.construct` with `newTarget` are also hard to reproduce exactly.
 
 | Target Environment                                                  | Required Handling                                              | Compatibility                   |
 | ------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------- |
@@ -96,7 +114,7 @@ A version mismatch causes the runtime to throw `BytecodeFormatError`. When upgra
 
 ## Related Links
 
-- [Getting Started](./getting-started.md) - environment requirements and detailed host requirements
+- [Getting Started](./getting-started.md) - installation and the first virtualized output
 - [API Reference (npm Packages & Entry Points)](./api-reference.md) - package entries and runtime imports
 - [Supported Syntax](./supported-syntax.md) - support matrix by ECMAScript version
 - [Build Plugins](./plugin.md) - Vite / Rollup / Webpack integration details

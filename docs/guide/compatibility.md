@@ -20,14 +20,38 @@
 | **Safari**  | 13.1+    | 支持 ES2020+ 及 `Symbol.asyncIterator`   |
 | **Edge**    | 80+      | 支持 ES2020+ 及 `Symbol.asyncIterator`   |
 
-- **无法 Polyfill 但可转译的语法**：VM 解释器主循环是生成器（`function*` / `yield`），异步驱动依赖 `async function` / `await`。它们不能靠 Polyfill 补齐，但可用 Babel / SWC 等转译器降级（需注入辅助运行时），详见下节。
-- **宿主必须原生支持的能力**：迭代与私有成员依赖 `Symbol`、`Symbol.iterator`、`Symbol.asyncIterator`、`Symbol.for`，非严格映射 `arguments` 依赖原生 `Proxy` 陷阱。这些属于引擎执行模型，Polyfill 与转译器都无法等价补齐。
-- **可通过 Polyfill 补齐的标准库**：`Promise`、`WeakMap`、`Object.setPrototypeOf`、`Reflect.*`、`globalThis`。逐项用途与替代说明见 [快速开始](./getting-started.md) 的「运行时宿主要求」。
-- **运行时自动补齐的内建**：`Symbol.dispose`、`Symbol.asyncDispose` 与 `SuppressedError` 由 `createRuntime()` 在目标 realm 中按需补齐（以 `Symbol.for` 注册），宿主无需手动 Polyfill。
+#### 无法通过 Polyfill 补齐的能力
+
+运行时代码本身依赖以下语言层面原语；其中生成器与 async 可用 Babel / SWC 转译降级（见下节），`Proxy` 与 `Symbol` 原始类型必须宿主原生支持：
+
+| 特性                                 | 版本   | 运行时用途                                                                                                  | 边界说明                                          |
+| ------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| **`function*` / `yield` / `yield*`** | ES2015 | VM 解释器本身是生成器，字节码指令通过 `yield` 挂起、通过 `gen.next()` / `gen.throw()` / `gen.return()` 恢复 | 语言层面的挂起/恢复原语，可转译降级，需辅助运行时 |
+| **`async function` / `await`**       | ES2017 | 异步生成器（`async function*`）的暂停/恢复与任务调度                                                        | 需配合生成器与 Promise，可转译降级，需辅助运行时  |
+| **`Proxy`**                          | ES2015 | 非严格映射 `arguments` 的单元格双向联动                                                                     | 陷阱无法用 JS Polyfill 或转译器等价模拟           |
+| **`Symbol` / `Symbol.iterator`**     | ES2015 | 迭代协议（for-of、展开、解构、`IteratorClose`）                                                             | Symbol 是原始类型，ES5 无法创建                   |
+| **`Symbol.asyncIterator`**           | ES2018 | 异步迭代协议（`for await...of`）                                                                            | 同上                                              |
+| **`Symbol.for`**                     | ES2015 | 跨模块/实例的全局符号注册（如生成器 `.return()` 完成信号）                                                  | 符号注册表是语言层面能力                          |
+
+`Symbol.dispose` / `Symbol.asyncDispose` 与 `SuppressedError`（`using` / `await using` 所需）由 `createRuntime()` 在目标 realm 中按需补齐（以 `Symbol.for` 注册），宿主无需手动 Polyfill。
+
+#### 可通过 Polyfill 补齐的标准库
+
+以下宿主 API 属于标准库扩展，若目标环境缺失，可通过 Polyfill 引入：
+
+| 特性                                                                             | 版本   | 运行时用途                                               | Polyfill 备注                                                                                             |
+| -------------------------------------------------------------------------------- | ------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **`Promise`**                                                                    | ES2015 | 异步生成器驱动（`spawn()` 返回 Promise，供宿主 `await`） | 社区成熟 Polyfill 众多                                                                                    |
+| **`WeakMap`**                                                                    | ES2015 | 私有品牌系统（`#x` 私有字段/方法的实例 → 品牌映射）      | 需配合 `Object.seal`/`Object.freeze`，私有性不如原生强                                                    |
+| **`Object.setPrototypeOf`**                                                      | ES2015 | 原型链操作（类继承、方法句柄原型）                       | 可用非标准 `__proto__` 替代，但跨平台不稳定                                                               |
+| **`Reflect.get` / `set` / `deleteProperty` / `construct` / `apply` / `ownKeys`** | ES2015 | 属性读写、构造、删除、方法调用                           | 部分可用 `Function.prototype.call`、`delete` 等替代，但 `Reflect.construct`（带 `newTarget`）较难等价替代 |
+| **`globalThis`**                                                                 | ES2020 | 运行时获取宿主全局对象                                   | 可用 `window`（浏览器）或 `global`（Node.js）替代，但跨平台需判断                                         |
+
+`atob` / `btoa` 用于非浏览器环境解码 base64 字节码；Node.js 与浏览器均已内置。ES5 及之后主流环境中的 `Object.defineProperty` / `Object.create` / `Array.prototype.push` / `arguments` / `try...catch...finally` 等基础能力无需额外处理。
 
 ## 使用 Polyfill 与转译器之后的兼容性
 
-Polyfill 补**标准库 API**，Babel / SWC / esbuild 等转译器补**语法降级**（包括把生成器和 `async/await` 降级为 ES5 等价代码，需注入 `regeneratorRuntime` / `asyncToGenerator` 等辅助运行时）。两者结合能把兼容范围向下延伸，但仍有硬边界：
+Polyfill 补**标准库 API**（按上表补齐），Babel / SWC / esbuild 等转译器补**语法降级**（包括把生成器和 `async/await` 降级为 ES5 等价代码，需注入 `regeneratorRuntime` / `asyncToGenerator` 等辅助运行时）。两者结合能把兼容范围向下延伸，但仍有硬边界：
 
 ### 可以转译降级的部分
 
@@ -42,13 +66,7 @@ Polyfill 补**标准库 API**，Babel / SWC / esbuild 等转译器补**语法降
 
 ### 转译与 Polyfill 都无法补齐的部分
 
-- `Symbol` 原始类型与 `Symbol.iterator` / `Symbol.asyncIterator` / `Symbol.for`：core-js 的 `Symbol` 是对象模拟，不是原始类型，`Object.getOwnPropertySymbols` 等语义不等价。
-- `Proxy` 陷阱：无法用纯 JS 实现等价拦截，非严格映射 `arguments` 等语义依赖它。
-- `Reflect.construct` 的 `newTarget` 等少数内建行为也难以完全等价替代。
-
-### 需要补哪些 API
-
-仅在宿主缺失时补 `Promise`、`WeakMap`、`Object.setPrototypeOf`、`Reflect.*`、`globalThis`、`atob` / `btoa`（非浏览器环境解码 base64 字节码时使用；Node.js 与浏览器均内置）。`Symbol.dispose` / `Symbol.asyncDispose` 与 `SuppressedError` 运行时会自动补齐，无需手动 Polyfill。
+上表已列出 `Symbol` / `Proxy` 的硬边界：core-js 的 `Symbol` 是对象模拟，不是原始类型，`Object.getOwnPropertySymbols` 等语义不等价；`Reflect.construct` 的 `newTarget` 等少数内建行为也难以完全等价替代。
 
 | 目标环境                                                       | 需要的处理                                               | 兼容性                    |
 | -------------------------------------------------------------- | -------------------------------------------------------- | ------------------------- |
@@ -96,7 +114,7 @@ VM Runtime 与虚拟化产物**不依赖 `eval` / `new Function`**，可在禁�
 
 ## 相关链接
 
-- [快速开始](./getting-started.md) - 环境要求与运行时宿主要求明细
+- [快速开始](./getting-started.md) - 安装与第一个虚拟化产物
 - [API 参考（npm 包与入口）](./api-reference.md) - 包入口与运行时引入方式
 - [语法支持](./supported-syntax.md) - 按 ECMAScript 版本列出的支持矩阵
 - [构建插件](./plugin.md) - Vite / Rollup / Webpack 接入细节
