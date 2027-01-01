@@ -33,11 +33,19 @@ module.exports = function byteveilLoader(source) {
         // null：未标注或已处理过，原样透传源码。
         if (!result) return callback(null, source, null);
 
-        for (const diagnostic of result.diagnostics) {
-          if (diagnostic.severity === "info") continue;
-          this.emitWarning?.(
-            new Error(`[${diagnostic.code}] ${diagnostic.message}`),
-          );
+        // 用户自定义的 onDiagnostic 优先：所有诊断（含 info）都通过回调发出。
+        if (options.onDiagnostic) {
+          for (const diagnostic of result.diagnostics) {
+            options.onDiagnostic(diagnostic);
+          }
+        } else {
+          // 未配置时，warning 级别诊断转成 webpack warning。
+          for (const diagnostic of result.diagnostics) {
+            if (diagnostic.severity === "info") continue;
+            this.emitWarning?.(
+              new Error(`[${diagnostic.code}] ${diagnostic.message}`),
+            );
+          }
         }
 
         callback(null, result.code, result.map);

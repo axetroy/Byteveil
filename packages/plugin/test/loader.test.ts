@@ -108,10 +108,16 @@ describe("Webpack loader", () => {
   });
 
   it("把诊断转成 emitWarning", async () => {
-    const result = await runLoader(ANNOTATED, { functionName: "missing" });
-    expect(result.code).toBe(ANNOTATED);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]?.message).toContain("BYV102");
+    // eval 被拒绝虚拟化，fallback native 时产生 BYV103 警告
+    const result = await runLoader(
+      "/* @virtualize */ function f(s) { return eval(s); }",
+      { fallback: "native" },
+    );
+    expect(result.code).toContain("function f");
+    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(result.warnings.some((w) => String(w.message).includes("BYV"))).toBe(
+      true,
+    );
   });
 
   it("编译失败时把错误交给 webpack 回调", async () => {

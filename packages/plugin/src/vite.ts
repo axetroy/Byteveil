@@ -52,20 +52,24 @@ export function byteveilPlugin(options: ByteveilPluginOptions = {}) {
       const result = transformSource(code, options, id);
       if (!result) return null;
 
-      // 不声明 `this` 形参：TS 会拿接收者类型去校验它，插件对象上并没有
-      // `warn`，调用点会报 TS2559。这里按需取值即可。
-      const warn = (
-        this as unknown as { warn?: (warning: unknown) => void } | undefined
-      )?.warn;
-
-      // info 只是统计（BYV100），只有 warning 需要出现在构建日志里。
-      for (const diagnostic of result.diagnostics) {
-        if (diagnostic.severity === "info") continue;
-        warn?.call(this, {
-          code: diagnostic.code,
-          message: diagnostic.message,
-          id,
-        });
+      // 用户自定义的 onDiagnostic 优先：所有诊断（含 info）都通过回调发出。
+      if (options.onDiagnostic) {
+        for (const diagnostic of result.diagnostics) {
+          options.onDiagnostic(diagnostic);
+        }
+      } else {
+        // 未配置时，warning 级别诊断转成打包器 warning；info 仅作统计。
+        const warn = (
+          this as unknown as { warn?: (warning: unknown) => void } | undefined
+        )?.warn;
+        for (const diagnostic of result.diagnostics) {
+          if (diagnostic.severity === "info") continue;
+          warn?.call(this, {
+            code: diagnostic.code,
+            message: diagnostic.message,
+            id,
+          });
+        }
       }
 
       if (result.code === code) return null;

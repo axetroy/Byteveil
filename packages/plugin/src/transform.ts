@@ -11,46 +11,50 @@ import {
   MISSING_RUNTIME_MARKER,
   obfuscate,
   type Diagnostic,
-  type ObfuscateOptions,
+  type ParseOptions,
 } from "byteveil";
 
 /**
- * 插件接管或不适用的选项：从配置类型中剔除，避免「传了但静默无效」。
+ * 运行时输出方式。
  *
- * - `runtime`：构建插件默认写成 `import`，可用 `runtimeMode` 切换为 `inline`；
- * - `bytecode` / `functionId` / `globalCode`：属于编程式调用与测试运行器场景，
- *   构建插件只处理源码模块。
+ * - `"import"`：产物写入 `import { createRuntime } from "byteveel/runtime"`（或自定义 `specifier`），交给打包器解析；
+ * - `"inline"`：把运行时源码直接内联到产物头部，生成自包含文件，无需外部依赖。`source` 为已打包、含 `createRuntime` 的脚本字符串。
  */
-type PluginManagedOption = "runtime" | "bytecode" | "functionId" | "globalCode";
-
-/** 运行时输出模式：`import`（默认）或 `inline`（自包含单文件场景）。 */
-export type RuntimeMode = "import" | "inline";
+export type RuntimeOutput =
+  | {
+      readonly mode: "import";
+      readonly specifier?: string;
+    }
+  | {
+      readonly mode: "inline";
+      readonly source: string;
+    };
 
 /**
- * 构建插件配置，继承 `ObfuscateOptions`（已剔除由插件接管的字段）。
+ * 构建插件配置。
  *
- * 插件层的默认值与直接调用 `obfuscate()` 不同，以下为生效值：
+ * 构建插件只处理源码模块，与编程式调用的 `obfuscate()` 选项不同：
+ * 只保留打包场景下有意义的字段，剔除 `format` / `sourceType` / `selection` /
+ * `aggregate` / `moduleBody` / `functionName` 等在插件内部固定或不适用的字段。
+ *
+ * 插件层的生效默认值：
  *
  * | 选项 | 插件默认值 | 说明 |
  * | --- | --- | --- |
- * | `format` | `"module"` | 打包器只接受 ES 模块产物 |
- * | `sourceType` | `"module"` | 源模块按 ES 模块解析 |
- * | `ecmaVersion` | `"latest"` | 跟随内置 acorn |
+ * | `include` | 未配置 | 只有带 `@virtualize` / `@virtualize-file` 标注的文件才会进入编译 |
+ * | `exclude` | `[/node_modules/]` | 任一条匹配即跳过，此外还会跳过打包器内部虚拟模块与 Byteveil 运行时自身 |
+ * | `includeMode` | `"whole-file"` | `"whole-file"` 整文件虚拟化；`"annotated"` 只虚拟化标注函数 |
+ * | `seed` | `0` | 混淆种子，同一构建产出稳定字节码 |
  * | `fallback` | `"error"` | 标注了但编译失败会中断构建 |
- * | `seed` | `undefined`（等价于 0） | 同一构建产出稳定字节码 |
- * | `compression` | `false` | 载荷不压缩 |
  * | `hostBindings` | `"bridge"` | 引用模块顶层绑定时生成 accessor 活桥接 |
- * | `moduleBody` | `false` | 显式开启整模块虚拟化；是否生效还取决于文件选择（见 {@link includeMode}） |
- * | `runtimeMode` | `"import"` | 运行时输出方式：`import` 写 import 语句，`inline` 内联运行时源码 |
+ * | `compression` | `false` | 载荷不压缩 |
  * | `obfuscation` | `{ constantPoolShuffle: true }` | 常量池扰动默认开启 |
- *
- * `runtime`、`bytecode`、`functionId`、`globalCode` 不在本类型中：插件默认把
- * 运行时写成 `import`，或这些字段只用于编程式调用，传入会得到类型错误而不是静默忽略。
+ * | `runtime` | `{ mode: "import" }` | 运行时输出方式 |
+ * | `cache` | `true` | 是否启用 transform 结果缓存 |
+ * | `maxCacheSize` | `256` | 缓存最大条目数，超出按 LRU 剔除 |
+ * | `onDiagnostic` | 未配置 | 编译诊断回调，默认转成打包器 warning |
  */
-export interface ByteveilPluginOptions extends Omit<
-  ObfuscateOptions,
-  PluginManagedOption
-> {
+export interface ByteveilPluginOptions {
   /**
    * 参与虚拟化的模块 id 正则。命中后是否整文件虚拟化由 {@link includeMode} 决定。
    * 不配置时，文件只有在带 `@virtualize-file` 或函数级 `@virtualize` 标注时
@@ -58,6 +62,13 @@ export interface ByteveilPluginOptions extends Omit<
    * @default undefined
    */
   include?: RegExp[];
+  /**
+   * 排除的模块 id 正则，任一条匹配即跳过。
+   * 默认排除 `node_modules`；此外引擎总会跳过 Rollup 内部 `\0` 虚拟模块与
+   * Byteveil 运行时自身目录，避免重复虚拟化。
+   * @default [/node_modules/]
+   */
+  exclude?: RegExp[];
   /**
    * 命中 `include` 的文件如何虚拟化：
    * - `"whole-file"`（默认）：整文件虚拟化，不需要任何注释。适合「一整类文件
@@ -70,29 +81,73 @@ export interface ByteveilPluginOptions extends Omit<
    */
   includeMode?: "whole-file" | "annotated";
   /**
-   * 排除的模块 id 正则，任一条匹配即跳过。
-   * 默认排除 `node_modules`；此外引擎总会跳过 Rollup 内部 `\0` 虚拟模块与
-   * Byteveil 运行时自身目录，避免重复虚拟化。
-   * @default [/node_modules/]
+   * 混淆种子：决定 opcode 物理编号与常量池置换，同一种子可复现同一份字节码。
+   * 省略时等价于 `0`。
+   * @default 0
    */
-  exclude?: RegExp[];
+  seed?: number;
   /**
-   * 运行时模块标识符，插件据此写入 `import { createRuntime } from …`。
-   * @default "byteveil/runtime"
+   * 候选函数无法编译时的回退策略。
+   * - `"error"`：立即抛错中断构建；
+   * - `"native"`：跳过该函数、保留原生实现，并给出 `BYV101` 诊断。
+   * @default "error"
    */
-  runtimeSpecifier?: string;
+  fallback?: "native" | "error";
   /**
-   * 运行时输出模式。
-   * - `"import"`（默认）：产物写入 `import { createRuntime } from "byteveil/runtime"`；
-   * - `"inline"`：把运行时源码直接内联到产物头部，生成自包含文件，无需外部依赖。
-   *   适合单文件场景或不想引入运行时依赖的场景。内联模式下 `runtimeSpecifier` 无效。
+   * 虚拟化函数引用宿主作用域绑定时如何处理。
    *
-   * 当前版本 `inline` 尚未内置已 bundle 的运行时源码，选 `"inline"` 会抛错，
-   * 提示使用 `"import"` 或直接调用 `@byteveil/core` 的 `obfuscate()` 并自行
-   * 传入运行时源码。后续版本会按需补全内联能力。
-   * @default "import"
+   * - `"bridge"`：为这些名字生成 getter / setter 活桥接，读写直达原绑定；
+   * - `"off"`：不生成桥接，产物保持旧行为（只能读到全局对象上的同名属性，
+   *   宿主局部绑定会在运行期抛 `ReferenceError`）；
+   * - `"error"`：检测到宿主绑定引用就中断构建，适合不允许产物依赖宿主作用域的场景。
+   *
+   * 目前只桥接模块顶层声明；外层函数里的局部绑定会给出 `BYV107` 警告。
+   * @default "bridge"
    */
-  runtimeMode?: RuntimeMode;
+  hostBindings?: "bridge" | "off" | "error";
+  /**
+   * 对字节码容器载荷使用 LZSS 压缩，仅在确实变小时采用。
+   * @default false
+   */
+  compression?: boolean;
+  /**
+   * 字节码层的可选混淆项。
+   * @default { constantPoolShuffle: true }
+   */
+  obfuscation?: {
+    /**
+     * 打乱常量池顺序。默认开启；传 `false` 可关闭。
+     * 置换序列由 {@link seed} 决定，相同种子可复现。
+     * @default true
+     */
+    constantPoolShuffle?: boolean;
+  };
+  /**
+   * 运行时输出方式。
+   * - `{ mode: "import" }`（默认）：产物写入 `import { createRuntime } from "byteveel/runtime"`（或自定义 `specifier`）；
+   * - `{ mode: "inline", source }`：把运行时源码直接内联到产物头部，生成自包含文件，无需外部依赖。
+   *   `source` 为已打包、含 `createRuntime` 的脚本字符串，可用 `scripts/bundle-runtime.mjs` 生成。
+   * @default { mode: "import" }
+   */
+  runtime?: RuntimeOutput;
+  /**
+   * 是否启用 transform 结果缓存。缓存以「源码 + 生效选项」的内容哈希为 key，
+   * 命中时直接复用上次结果，跳过 acorn 解析与 obfuscate 编译。
+   * @default true
+   */
+  cache?: boolean;
+  /**
+   * 缓存最大条目数，超出按 LRU 剔除最旧条目。
+   * @default 256
+   */
+  maxCacheSize?: number;
+  /**
+   * 编译诊断回调。不配置时，warning / error 会转成打包器 warning；
+   * 配置后，所有诊断（包括 info）都会通过本回调发出，调用方可自行决定
+   * 是否写入构建日志、转成 error 或静默忽略。
+   * @default undefined
+   */
+  onDiagnostic?: (diagnostic: Diagnostic) => void;
 }
 
 /**
@@ -239,19 +294,12 @@ function cacheKey(
 ): string {
   const stable = {
     path,
-    sourceType: options.sourceType ?? "module",
-    ecmaVersion: options.ecmaVersion,
-    format: options.format ?? "module",
     seed: options.seed,
-    functionName: options.functionName,
     fallback: options.fallback,
     hostBindings: options.hostBindings,
-    moduleBody: options.moduleBody,
     compression: options.compression,
-    aggregate: options.aggregate,
     obfuscation: options.obfuscation,
-    runtimeSpecifier: options.runtimeSpecifier,
-    runtimeMode: options.runtimeMode ?? "import",
+    runtime: options.runtime,
     include: stableRegExpList(options.include),
     exclude: stableRegExpList(options.exclude),
     includeMode: options.includeMode,
@@ -280,22 +328,26 @@ function cachedTransform(
     readonly shouldCache: boolean;
   },
 ): TransformResult | null {
-  const key = cacheKey(code, options, path);
-  const cached = transformCache.get(key);
-  if (cached !== undefined) {
-    // 命中后重新插入，维持最近使用顺序，避免热模块被新条目挤出缓存。
-    transformCache.delete(key);
-    transformCache.set(key, cached);
-    return cached;
+  if (options.cache !== false) {
+    const key = cacheKey(code, options, path);
+    const cached = transformCache.get(key);
+    if (cached !== undefined) {
+      // 命中后重新插入，维持最近使用顺序，避免热模块被新条目挤出缓存。
+      transformCache.delete(key);
+      transformCache.set(key, cached);
+      return cached;
+    }
   }
 
   const { result, shouldCache } = compute();
 
-  if (shouldCache) {
-    if (transformCache.size >= MAX_CACHE_SIZE) {
+  if (shouldCache && options.cache !== false) {
+    const maxSize = options.maxCacheSize ?? MAX_CACHE_SIZE;
+    if (transformCache.size >= maxSize) {
       const oldest = transformCache.keys().next().value;
       if (oldest !== undefined) transformCache.delete(oldest);
     }
+    const key = cacheKey(code, options, path);
     transformCache.set(key, result);
   }
   return result;
@@ -413,9 +465,35 @@ export function createMatcher(
  * {@link transformSource}。`include` / `exclude` 必须随配置传递：Webpack 的
  * rule `test` 只做路径预筛，真正的范围判断在 loader 里完成。
  */
-export type LoaderOptions = ObfuscateOptions & {
-  /** 运行时 import 使用的模块标识符，随配置透传给 core 写入。 */
-  readonly runtimeSpecifier?: string;
+export type LoaderOptions = {
+  /** 源码解析类型，构建插件固定为 `"module"`。 */
+  readonly sourceType: "module";
+  /** ECMAScript 解析版本，跟随内置 acorn。 */
+  readonly ecmaVersion?: ParseOptions["ecmaVersion"];
+  /** 产物模块格式，构建插件固定为 `"module"`。 */
+  readonly format: "module";
+  /** 混淆种子。 */
+  readonly seed: number;
+  /** 候选函数无法编译时的回退策略。 */
+  readonly fallback: "native" | "error";
+  /** 虚拟化函数引用宿主作用域绑定时如何处理。 */
+  readonly hostBindings: "bridge" | "off" | "error";
+  /** 是否启用 LZSS 压缩。 */
+  readonly compression: boolean;
+  /** 字节码层的可选混淆项。 */
+  readonly obfuscation?: {
+    readonly constantPoolShuffle?: boolean;
+  };
+  /** 运行时输出方式。 */
+  readonly runtime:
+    | {
+        readonly mode: "import";
+        readonly specifier?: string;
+      }
+    | {
+        readonly mode: "inline";
+        readonly source: string;
+      };
   /** 参与虚拟化的模块 id 正则，任一条命中即视为显式选中。 */
   readonly include?: RegExp[];
   /** 命中 `include` 的文件如何虚拟化，见 {@link ByteveilPluginOptions.includeMode}。 */
@@ -427,9 +505,9 @@ export type LoaderOptions = ObfuscateOptions & {
 /**
  * 把插件配置收敛成 `obfuscate()` 的入参。
  *
- * 只挑选插件真正支持的字段，并为打包场景写入更安全的默认值：`format` →
- * `"module"`。运行时写入方式不在这里决定，由 {@link transformSource} 统一
- * 固定为 `import`。
+ * 只挑选插件真正支持的字段，并为打包场景写入更安全的默认值：
+ * `format` → `"module"`、`selection` → `"annotated"`、`moduleBody` → 由
+ * `includeMode` 决定。
  *
  * @param options 插件配置
  * @returns 传给 `obfuscate()` 的选项对象
@@ -437,19 +515,20 @@ export type LoaderOptions = ObfuscateOptions & {
 export function toObfuscateOptions(
   options: ByteveilPluginOptions,
 ): LoaderOptions {
+  const runtime: RuntimeOutput = options.runtime ?? { mode: "import" };
   return {
-    sourceType: options.sourceType ?? "module",
-    ecmaVersion: options.ecmaVersion,
-    format: options.format ?? "module",
-    seed: options.seed,
-    functionName: options.functionName,
-    fallback: options.fallback,
-    hostBindings: options.hostBindings,
-    moduleBody: options.moduleBody,
-    compression: options.compression,
-    aggregate: options.aggregate,
-    obfuscation: options.obfuscation,
-    runtimeSpecifier: options.runtimeSpecifier,
+    sourceType: "module",
+    ecmaVersion: "latest",
+    format: "module",
+    seed: options.seed ?? 0,
+    fallback: options.fallback ?? "error",
+    hostBindings: options.hostBindings ?? "bridge",
+    compression: options.compression ?? false,
+    obfuscation: options.obfuscation ?? { constantPoolShuffle: true },
+    runtime:
+      runtime.mode === "inline"
+        ? { mode: "inline", source: runtime.source }
+        : { mode: "import", specifier: runtime.specifier },
   };
 }
 
@@ -494,11 +573,11 @@ export interface TransformResult {
  * 标注，或已由本插件处理过）。命中 `include` 或带 `@virtualize-file` 时整文件
  * 虚拟化；否则只虚拟化带 `@virtualize` 的函数。
  *
- * @param code 模块源码（应为 ES 模块，与 {@link ByteveilPluginOptions.format} 匹配）
- * @param options 插件配置；`format` 默认 `"module"`，运行时固定写成 `import`
+ * @param code 模块源码（应为 ES 模块）
+ * @param options 插件配置
  * @param id 模块路径，仅用于报错定位
  * @returns 改写后的源码与诊断；无需进入编译时为 `null`
- * @throws 当 `format` 不是 `"module"`、被标注函数编译失败（`fallback: "error"`），
+ * @throws 被标注函数编译失败（`fallback: "error"`），
  *   或模块自带 `createRuntime` 绑定导致运行时无法初始化时抛出
  */
 export function transformSource(
@@ -506,13 +585,6 @@ export function transformSource(
   options: ByteveilPluginOptions,
   id = "<unknown>",
 ): TransformResult | null {
-  const format = options.format ?? "module";
-  if (format !== "module") {
-    throw new Error(
-      `byteveil: @byteveil/plugin only supports format "module" (received "${format}")`,
-    );
-  }
-
   // 仅由 id 决定的硬排除：不进内容缓存，直接返回（同一源码在不同 id 上排除规则可能不同）。
   if (isHardExcluded(id)) return null;
 
@@ -545,21 +617,9 @@ export function transformSource(
 
     let result;
     try {
-      const runtimeMode = options.runtimeMode ?? "import";
-      if (runtimeMode === "inline") {
-        throw new Error(
-          `byteveil: runtimeMode "inline" requires a bundled runtime source string; ` +
-            `the plugin does not bundle the runtime yet. Use the default "import" mode, ` +
-            `or call \`obfuscate()\` from @byteveil/core directly with a bundled runtime source.`,
-        );
-      }
-      const runtime: { readonly mode: "import"; readonly specifier?: string } =
-        {
-          mode: "import",
-          specifier: options.runtimeSpecifier,
-        };
+      const runtime: RuntimeOutput = options.runtime ?? { mode: "import" };
 
-      // 运行时 `import` 交给 core 写入：它知道源码里哪些名字被引用 / 声明，
+      // 运行时 `import` / `inline` 交给 core 写入：它知道源码里哪些名字被引用 / 声明，
       // 能在必要时改用别名，插件不必再解析产物文本。
       result = obfuscate(code, {
         ...toObfuscateOptions(options),
@@ -567,7 +627,7 @@ export function transformSource(
         // 标注函数时，不能让 core 的 auto 退化成全量候选。
         selection: "annotated",
         // 命中的文件总是整模块虚拟化；moduleBody 模式会忽略 selection。
-        moduleBody: selection.wholeFile ? true : options.moduleBody,
+        moduleBody: selection.wholeFile,
         runtime,
       });
     } catch (cause) {
@@ -586,8 +646,14 @@ export function transformSource(
       );
     }
 
+    // 诊断回调：优先交给用户自定义处理，未配置时转成打包器 warning。
+    const diagnostics = result.diagnostics;
+    if (options.onDiagnostic) {
+      for (const d of diagnostics) options.onDiagnostic(d);
+    }
+
     return {
-      result: { code: result.code, map: null, diagnostics: result.diagnostics },
+      result: { code: result.code, map: null, diagnostics },
       shouldCache: true,
     };
   });

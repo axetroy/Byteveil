@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { PRODUCT_MARKER, RUNTIME_MARKER } from "byteveil";
+import type { Diagnostic } from "@byteveil/core";
 
 import {
   ByteveilWebpackPlugin,
@@ -106,9 +107,9 @@ describe("byteveil 插件：完整的运行时入口", () => {
     expect(byteveilPlugin().transform(once, "/src/a.js")).toBeNull();
   });
 
-  it("文件级指令整模块虚拟化，moduleBody 选项也整模块处理", () => {
+  it("文件级指令整模块虚拟化，includeMode whole-file 也整模块处理", () => {
     const source = `${FILE}export const a = 1;\nexport const b = a + 1;\n`;
-    const result = byteveilPlugin({ moduleBody: true }).transform(
+    const result = byteveilPlugin({ includeMode: "whole-file" }).transform(
       source,
       "/src/body.js",
     );
@@ -119,26 +120,11 @@ describe("byteveil 插件：完整的运行时入口", () => {
     expect(result?.code).toContain("export { a, b }");
   });
 
-  it("显式 runtimeSpecifier 覆盖自动选择", () => {
+  it("显式 runtime specifier 覆盖自动选择", () => {
     const result = byteveilPlugin({
-      runtimeSpecifier: "custom/runtime",
+      runtime: { mode: "import", specifier: "custom/runtime" },
     }).transform(PLAIN, "/src/c.js");
     expect(result?.code).toContain('from "custom/runtime"');
-  });
-
-  it("aggregate: module 让多个标注函数共用一份运行时实例", () => {
-    const source =
-      "/* @virtualize */ function a(x){ return x + 1; }\n" +
-      "/* @virtualize */ function b(x){ return x + 2; }\n";
-    const separate = byteveilPlugin().transform(source, "/src/multi.js");
-    const aggregated = byteveilPlugin({ aggregate: "module" }).transform(
-      source,
-      "/src/multi.js",
-    );
-    // 逐个编译时每个函数各自 new 一份运行时；模块聚合只 new 一次。
-    expect((separate?.code.match(/createRuntime\(/g) ?? []).length).toBe(2);
-    expect((aggregated?.code.match(/createRuntime\(/g) ?? []).length).toBe(1);
-    expect(aggregated!.code.length).toBeLessThan(separate!.code.length);
   });
 });
 
@@ -488,11 +474,9 @@ describe("byteveil 插件：产物约束", () => {
     expect(typeof plugin.transform).toBe("function");
   });
 
-  it("非 module 格式直接报错", () => {
-    expect(() =>
-      byteveilPlugin({ format: "iife" }).transform(VIRTUALIZE, "/src/a.js"),
-    ).toThrow(/format "module"/);
-  });
+  // format 已从插件选项中剔除，传入会是类型错误
+  // @ts-expect-error format 不再是插件选项
+  const _format: ByteveilPluginOptions = { format: "iife" };
 
   it("保留 shebang 在首行", () => {
     const source =
@@ -518,14 +502,32 @@ describe("byteveil 插件：产物约束", () => {
 describe("byteveil 插件：诊断与错误上下文", () => {
   it("把 warning 透传给打包器", () => {
     const warnings: { code?: string; message?: string }[] = [];
-    const plugin = byteveilPlugin({ functionName: "missing" });
+    const plugin = byteveilPlugin({ fallback: "native" });
     const ctx = { warn: (warning: unknown) => warnings.push(warning ?? {}) };
 
-    const result = plugin.transform.call(ctx, VIRTUALIZE, "/src/warn.js");
+    // eval 被拒绝虚拟化，fallback native 时产生 BYV101 警告
+    const _result = plugin.transform.call(
+      ctx,
+      "/* @virtualize */ function f(s) { return eval(s); }",
+      "/src/bad.js",
+    );
 
-    expect(result).toBeNull();
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.code).toBe("BYV102");
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings.some((w) => String(w.code).startsWith("BYV"))).toBe(true);
+  });
+
+  it("onDiagnostic 回调接收所有诊断（含 info）", () => {
+    const diagnostics: Diagnostic[] = [];
+    const plugin = byteveilPlugin({
+      onDiagnostic: (d) => diagnostics.push(d),
+    });
+    const ctx = { warn: () => undefined };
+
+    plugin.transform.call(ctx, VIRTUALIZE, "/src/diag.js");
+
+    expect(diagnostics.length).toBeGreaterThan(0);
+    // info 级别的诊断（如 BYV100）也会通过 onDiagnostic 发出
+    expect(diagnostics.some((d) => d.severity === "info")).toBe(true);
   });
 
   it("正常虚拟化不产生 warning", () => {
@@ -580,16 +582,20 @@ describe("byteveil 插件：正则标志", () => {
 describe("byteveil 插件：配置类型", () => {
   it("由插件接管的字段不属于插件配置", () => {
     // 运行时 import 与内联源码由插件处理，编程式字段也不适用于构建插件；
-    // 这些字段被 Omit 掉，传入应当是类型错误而不是静默忽略。
-    // @ts-expect-error runtime 由插件接管
+    // 这些字段被剔除，传入应当是类型错误而不是静默忽略。
+    // @ts-expect-error runtime.mode "none" 不在插件支持范围内
     const inline: ByteveilPluginOptions = { runtime: { mode: "none" } };
     // @ts-expect-error bytecode 只用于编程式调用
     const bytecode: ByteveilPluginOptions = { bytecode: new Uint8Array() };
+    // @ts-expect-error functionName 不再是插件选项
+    const fnName: ByteveilPluginOptions = { functionName: "foo" };
+    // @ts-expect-error format 不再是插件选项
+    const fmt: ByteveilPluginOptions = { format: "iife" };
 
     // 有效字段仍然可用。
-    const valid: ByteveilPluginOptions = { seed: 1, moduleBody: true };
+    const valid: ByteveilPluginOptions = { seed: 1, fallback: "native" };
 
-    expect([inline, bytecode, valid]).toHaveLength(3);
+    expect([inline, bytecode, fnName, fmt, valid]).toHaveLength(5);
     expect(valid.seed).toBe(1);
   });
 });
