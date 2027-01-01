@@ -20,8 +20,42 @@
 | **Safari**  | 13.1+    | 支持 ES2020+ 及 `Symbol.asyncIterator`   |
 | **Edge**    | 80+      | 支持 ES2020+ 及 `Symbol.asyncIterator`   |
 
-- **无法 Polyfill 的语言原语**：VM 解释器主循环是生成器（`function*` / `yield`），异步驱动依赖 `async function` / `await`，迭代与私有成员依赖 `Symbol`、`Symbol.iterator`、`Symbol.asyncIterator`、`Symbol.dispose`、`Symbol.for`。宿主必须原生支持这些能力。
+- **无法 Polyfill 但可转译的语法**：VM 解释器主循环是生成器（`function*` / `yield`），异步驱动依赖 `async function` / `await`。它们不能靠 Polyfill 补齐，但可用 Babel / SWC 等转译器降级（需注入辅助运行时），详见下节。
+- **宿主必须原生支持的能力**：迭代与私有成员依赖 `Symbol`、`Symbol.iterator`、`Symbol.asyncIterator`、`Symbol.for`，非严格映射 `arguments` 依赖原生 `Proxy` 陷阱。这些属于引擎执行模型，Polyfill 与转译器都无法等价补齐。
 - **可通过 Polyfill 补齐的标准库**：`Promise`、`WeakMap`、`Object.setPrototypeOf`、`Reflect.*`、`globalThis`。逐项用途与替代说明见 [快速开始](./getting-started.md) 的「运行时宿主要求」。
+- **运行时自动补齐的内建**：`Symbol.dispose`、`Symbol.asyncDispose` 与 `SuppressedError` 由 `createRuntime()` 在目标 realm 中按需补齐（以 `Symbol.for` 注册），宿主无需手动 Polyfill。
+
+## 使用 Polyfill 与转译器之后的兼容性
+
+Polyfill 补**标准库 API**，Babel / SWC / esbuild 等转译器补**语法降级**（包括把生成器和 `async/await` 降级为 ES5 等价代码，需注入 `regeneratorRuntime` / `asyncToGenerator` 等辅助运行时）。两者结合能把兼容范围向下延伸，但仍有硬边界：
+
+### 可以转译降级的部分
+
+`@byteveil/core` 以 `target: "ES2022"` 构建，发布的 `byteveil/runtime` 本身含 `class`、`?.`、`??`、`??=`、`async/await`、`function*` 等语法。若要运行在比 ES2020 更老的引擎上，需要让**运行时源码与虚拟化产物经过同一套转译目标**：
+
+- **Vite**：配置 `build.target` 与 `optimizeDeps.esbuildOptions.target`，并确保 `byteveil/runtime` 不被排除在依赖优化 / 转译之外。
+- **Rollup**：在 `plugins` 末尾使用 `@rollup/plugin-babel`，`include` 覆盖 `byteveil/runtime` 与产物模块。
+- **Webpack**：`babel-loader` 的 `include` 覆盖 `byteveil/runtime`，且保持 `enforce: "post"` 的 Byteveil loader 在转译之后运行。
+- **自定义加载**：也可将转译后的运行时源码通过 `runtime: { mode: "inline", source }` 注入产物。
+
+转译生成器和 `async/await` 需额外引入 `regenerator-runtime` 等辅助运行时；由于 VM 解释器主循环本身就是生成器，降级后解释开销会明显增加。这条路径 Byteveil **未做官方测试**，语义与性能均不承诺，上线前请用差分测试验证。
+
+### 转译与 Polyfill 都无法补齐的部分
+
+- `Symbol` 原始类型与 `Symbol.iterator` / `Symbol.asyncIterator` / `Symbol.for`：core-js 的 `Symbol` 是对象模拟，不是原始类型，`Object.getOwnPropertySymbols` 等语义不等价。
+- `Proxy` 陷阱：无法用纯 JS 实现等价拦截，非严格映射 `arguments` 等语义依赖它。
+- `Reflect.construct` 的 `newTarget` 等少数内建行为也难以完全等价替代。
+
+### 需要补哪些 API
+
+仅在宿主缺失时补 `Promise`、`WeakMap`、`Object.setPrototypeOf`、`Reflect.*`、`globalThis`、`atob` / `btoa`（非浏览器环境解码 base64 字节码时使用；Node.js 与浏览器均内置）。`Symbol.dispose` / `Symbol.asyncDispose` 与 `SuppressedError` 运行时会自动补齐，无需手动 Polyfill。
+
+| 目标环境                                                       | 需要的处理                                               | 兼容性                    |
+| -------------------------------------------------------------- | -------------------------------------------------------- | ------------------------- |
+| Node.js 20+、Chrome 80+、Firefox 78+、Safari 13.1+、Edge 80+   | 无需额外处理（资源管理内建由运行时自动补齐）             | ✅ 官方支持               |
+| ES2020+ 但缺少部分标准库（裁剪版环境 / 旧 Node 等）            | 补 `Promise` / `WeakMap` / `Reflect.*` / `globalThis` 等 | ✅ 可行                   |
+| ES2015–ES2019 引擎（Chrome 49–79、Safari 10–13、Node 6–12 等） | 转译运行时与产物 + 补齐上述 API                          | ⚠️ 理论可行，未做官方验证 |
+| 无原生 `Symbol` 或 `Proxy` 的引擎（如 IE11）                   | 转译与 Polyfill 均无法等价补齐                           | ❌ 不支持                 |
 
 ## 输出格式与构建工具兼容性
 

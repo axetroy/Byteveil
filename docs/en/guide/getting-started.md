@@ -25,23 +25,26 @@ Byteveil's output depends on the host (browser or Node.js) providing the followi
 
 Browsers below these versions may lack `Symbol.asyncIterator`, `globalThis`, `Promise.allSettled`, and other features, causing the VM runtime to malfunction.
 
-#### Must Be Native (Cannot Be Polyfilled)
+#### Cannot Be Polyfilled
 
-**The runtime code itself depends on the following language-level primitives, so the host must support them natively:**
+**The runtime code itself depends on the following language-level primitives, which no polyfill can supply:**
 
-- **Generator (`function*` / `yield`)**: The VM interpreter's main loop `run()` is a generator function; bytecode instruction suspension and resumption are implemented via `yield`.
-- **Async Function (`async function` / `await`)**: Async function/generator driving uses `async function` and `Promise` cooperation, for handling `await` suspension/resumption and microtask scheduling.
+- **Generator (`function*` / `yield`)**: The VM interpreter's main loop `run()` is a generator function; bytecode instruction suspension and resumption are implemented via `yield`. Babel / SWC can downlevel it with helper runtimes such as `regeneratorRuntime`; see [Compatibility](./compatibility.md).
+- **Async Function (`async function` / `await`)**: Async function/generator driving uses `async function` and `Promise` cooperation, for handling `await` suspension/resumption and microtask scheduling. Also downlevelable with helper runtimes.
+- **Proxy**: Mapped `arguments` in non-strict functions relies on native `Proxy` traps to synchronize cells; neither polyfills nor transpilers can reproduce them equivalently, so the host must support it natively.
+- **The `Symbol` primitive**: iteration and private members rely on native `Symbol` and its well-known symbols; core-js's object-based simulation is not equivalent, so the host must support it natively.
 
 The following features are part of the language specification or engine execution model; the runtime depends on them directly and polyfilling is not recommended:
 
-| Feature                                      | Version | Runtime Usage                                                                                                                                | Why Polyfill Is Not Recommended                                            |
-| -------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **`function*` / `yield` / `yield*`**         | ES2015  | VM interpreter is itself a generator; bytecode instructions suspend via `yield` and resume via `gen.next()` / `gen.throw()` / `gen.return()` | Generators are language-level suspend/resume primitives; no ES5 equivalent |
-| **`async function` / `await`**               | ES2017  | Suspend/resume and task scheduling for async generators (`async function*`)                                                                  | Requires generators + Promise; not polyfillable to ES5                     |
-| **`Symbol` / `Symbol.iterator`**             | ES2015  | Iteration protocol (for-of, spread, destructuring, `IteratorClose`)                                                                          | Symbol is a primitive type; ES5 cannot create it                           |
-| **`Symbol.asyncIterator`**                   | ES2018  | Async iteration protocol (`for await...of`)                                                                                                  | Same as above                                                              |
-| **`Symbol.dispose` / `Symbol.asyncDispose`** | ES2022  | Explicit resource management (`using` / `await using`)                                                                                       | Same as above                                                              |
-| **`Symbol.for`**                             | ES2015  | Cross-module/instance global symbol registry (e.g., generator `.return()` completion signal)                                                 | Language-level symbol registry                                             |
+| Feature                              | Version | Runtime Usage                                                                                                                                | Why Polyfill Is Not Recommended                                            |
+| ------------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **`function*` / `yield` / `yield*`** | ES2015  | VM interpreter is itself a generator; bytecode instructions suspend via `yield` and resume via `gen.next()` / `gen.throw()` / `gen.return()` | Generators are language-level suspend/resume primitives; no ES5 equivalent |
+| **`async function` / `await`**       | ES2017  | Suspend/resume and task scheduling for async generators (`async function*`)                                                                  | Requires generators + Promise; not polyfillable to ES5                     |
+| **`Symbol` / `Symbol.iterator`**     | ES2015  | Iteration protocol (for-of, spread, destructuring, `IteratorClose`)                                                                          | Symbol is a primitive type; ES5 cannot create it                           |
+| **`Symbol.asyncIterator`**           | ES2018  | Async iteration protocol (`for await...of`)                                                                                                  | Same as above                                                              |
+| **`Symbol.for`**                     | ES2015  | Cross-module/instance global symbol registry (e.g., generator `.return()` completion signal)                                                 | Language-level symbol registry                                             |
+
+`Symbol.dispose` / `Symbol.asyncDispose` and `SuppressedError` (needed by `using` / `await using`) are installed on demand by the Byteveil runtime on creation (registered via `Symbol.for`); the host does not need to polyfill them manually.
 
 #### Polyfillable
 
@@ -64,9 +67,9 @@ The following features are natively supported in ES5+ mainstream environments, n
 - `arguments` object
 - `try/catch/finally` / `switch` / regular expressions
 
-#### Syntax Not Recommended for Polyfill
+#### Syntax-Level Compatibility
 
-`class`, `let`/`const`, arrow functions, template literals, destructuring, default parameters, and other **syntax-level** features are handled at compile time by the compiler's downleveling; the runtime itself does not depend on these syntaxes, so they are not listed in the runtime host requirements.
+`class`, `let`/`const`, arrow functions, template literals, destructuring, default parameters, and other syntax in **virtualized source** are lowered to bytecode by the compiler, so the host need not support them. However, the published runtime JS is built with an ES2022 target (including `class`, `?.`, `??`), so the host engine must be able to parse it. To support older engines, transpile the runtime together with the output and add API polyfills—see [Compatibility](./compatibility.md).
 
 ## Install
 

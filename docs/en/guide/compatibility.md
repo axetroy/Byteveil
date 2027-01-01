@@ -20,8 +20,42 @@ Virtualized output runs in browsers or Node.js. The host should meet at least th
 | **Safari**  | 13.1+           | ES2020+ and `Symbol.asyncIterator`       |
 | **Edge**    | 80+             | ES2020+ and `Symbol.asyncIterator`       |
 
-- **Language primitives that cannot be polyfilled**: the VM's main loop is a generator (`function*` / `yield`), async driving relies on `async function` / `await`, and iteration / private members rely on `Symbol`, `Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.dispose`, and `Symbol.for`. The host must support these natively.
+- **Syntax that cannot be polyfilled but can be transpiled**: the VM's main loop is a generator (`function*` / `yield`), and async driving relies on `async function` / `await`. They cannot be polyfilled, but Babel / SWC can downlevel them with helper runtimes; see below.
+- **Capabilities the host must support natively**: iteration / private members rely on `Symbol`, `Symbol.iterator`, `Symbol.asyncIterator`, and `Symbol.for`, and mapped non-strict `arguments` relies on native `Proxy` traps. Neither polyfills nor transpilers can reproduce these equivalently.
 - **Standard library APIs that can be polyfilled**: `Promise`, `WeakMap`, `Object.setPrototypeOf`, `Reflect.*`, `globalThis`. See the "Runtime Host Requirements" section of [Getting Started](./getting-started.md) for per-feature usage and replacement notes.
+- **Built-ins shimmed by the runtime itself**: `Symbol.dispose`, `Symbol.asyncDispose`, and `SuppressedError` are installed on demand by `createRuntime()` (registered via `Symbol.for`); the host does not need to polyfill them manually.
+
+## Compatibility After Polyfilling and Transpiling
+
+Polyfills supply **standard library APIs**; transpilers such as Babel / SWC / esbuild supply **syntax downleveling** (including lowering generators and `async/await` to ES5-equivalent code with injected helpers such as `regeneratorRuntime` / `asyncToGenerator`). Used together they extend compatibility downwards, but a hard boundary remains:
+
+### What Can Be Downleveled
+
+`@byteveil/core` is built with `target: "ES2022"`, so the published `byteveil/runtime` itself contains `class`, `?.`, `??`, `??=`, `async/await`, `function*`, etc. To run on engines older than ES2020, make **the runtime source and the virtualized output go through the same transpilation target**:
+
+- **Vite**: set `build.target` and `optimizeDeps.esbuildOptions.target`, and make sure `byteveil/runtime` is not excluded from dependency optimization / transpilation.
+- **Rollup**: use `@rollup/plugin-babel` at the end of `plugins` with `include` covering `byteveil/runtime` and output modules.
+- **Webpack**: include `byteveil/runtime` in `babel-loader`'s `include`, while keeping Byteveil's `enforce: "post"` loader after transpilation.
+- **Custom loading**: alternatively pass transpiled runtime source via `runtime: { mode: "inline", source }`.
+
+Downleveling generators and `async/await` requires an extra helper runtime such as `regenerator-runtime`. Because the VM interpreter's main loop is itself a generator, downleveling noticeably increases interpretation overhead. This path is **not officially tested** by Byteveil—no semantic or performance guarantee is made; validate with differential tests before shipping.
+
+### What Neither Transpilation Nor Polyfills Can Supply
+
+- The `Symbol` primitive type and `Symbol.iterator` / `Symbol.asyncIterator` / `Symbol.for`: core-js's `Symbol` is an object-based simulation, not a primitive, so semantics such as `Object.getOwnPropertySymbols` differ.
+- `Proxy` traps: cannot be implemented equivalently in pure JS; mapped non-strict `arguments` depends on them.
+- A few built-in behaviors such as `Reflect.construct` with `newTarget` are also hard to reproduce exactly.
+
+### Which APIs to Polyfill
+
+Only when the host lacks them: `Promise`, `WeakMap`, `Object.setPrototypeOf`, `Reflect.*`, `globalThis`, and `atob` / `btoa` (used to decode base64 bytecode outside browsers; built into Node.js and browsers). `Symbol.dispose` / `Symbol.asyncDispose` and `SuppressedError` are shimmed automatically by the runtime and need no manual polyfill.
+
+| Target Environment                                                  | Required Handling                                              | Compatibility                   |
+| ------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------- |
+| Node.js 20+, Chrome 80+, Firefox 78+, Safari 13.1+, Edge 80+        | None (resource-management built-ins are shimmed automatically) | ✅ Officially supported         |
+| ES2020+ with missing standard library APIs (trimmed / older Node)   | Polyfill `Promise` / `WeakMap` / `Reflect.*` / `globalThis`    | ✅ Feasible                     |
+| ES2015–ES2019 engines (Chrome 49–79, Safari 10–13, Node 6–12, etc.) | Transpile runtime + output, and polyfill the APIs above        | ⚠️ Possible in theory, untested |
+| Engines without native `Symbol` or `Proxy` (e.g. IE11)              | Cannot be reproduced by transpilation or polyfills             | ❌ Unsupported                  |
 
 ## Output Formats and Build Tool Compatibility
 

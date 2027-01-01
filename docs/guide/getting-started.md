@@ -25,23 +25,26 @@ Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAS
 
 低于上述版本的浏览器可能缺少 `Symbol.asyncIterator`、`globalThis`、`Promise.allSettled` 等特性，导致 VM 运行时无法正确工作。
 
-#### 必须原生支持（无法通过 Polyfill 补齐）
+#### 无法通过 Polyfill 补齐的能力
 
-**运行时代码本身依赖以下语言层面原语，因此宿主必须原生支持它们：**
+**运行时代码本身依赖以下语言层面原语，无法通过 Polyfill 补齐：**
 
-- **Generator（`function*` / `yield`）**：VM 解释器的主循环 `run()` 是一个生成器函数，字节码指令的挂起与恢复通过 `yield` 实现。
-- **Async Function（`async function` / `await`）**：异步函数/生成器的驱动使用 `async function` 和 `Promise` 协作，用于处理 `await` 的挂起恢复与微任务调度。
+- **Generator（`function*` / `yield`）**：VM 解释器的主循环 `run()` 是一个生成器函数，字节码指令的挂起与恢复通过 `yield` 实现。可用 Babel / SWC 转译降级（需注入 `regeneratorRuntime` 等辅助运行时），详见 [兼容性](./compatibility.md)。
+- **Async Function（`async function` / `await`）**：异步函数/生成器的驱动使用 `async function` 和 `Promise` 协作，用于处理 `await` 的挂起恢复与微任务调度。同样可转译降级，但需注入辅助运行时。
+- **Proxy**：非严格函数的映射 `arguments` 依赖原生 `Proxy` 陷阱实现单元格双向联动，无法用 JS Polyfill 或转译器等价模拟，宿主必须原生支持。
+- **Symbol 原始类型**：迭代协议与私有成员依赖原生 `Symbol` 及其 well-known 符号，core-js 的对象模拟不等价，宿主必须原生支持。
 
 以下特性是语言层面或引擎执行模型的一部分，运行时直接依赖，不建议通过 Polyfill 替代：
 
-| 特性                                         | 版本   | 运行时用途                                                                                                  | 无法 Polyfill 的原因                              |
-| -------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **`function*` / `yield` / `yield*`**         | ES2015 | VM 解释器本身是生成器，字节码指令通过 `yield` 挂起、通过 `gen.next()` / `gen.throw()` / `gen.return()` 恢复 | 生成器是语言层面的挂起/恢复原语，ES5 没有等价机制 |
-| **`async function` / `await`**               | ES2017 | 异步生成器（`async function*`）的暂停/恢复与任务调度                                                        | 需配合生成器与 Promise，ES5 无法等价模拟          |
-| **`Symbol` / `Symbol.iterator`**             | ES2015 | 迭代协议（for-of、展开、解构、`IteratorClose`）                                                             | Symbol 是原始类型，ES5 无法创建                   |
-| **`Symbol.asyncIterator`**                   | ES2018 | 异步迭代协议（`for await...of`）                                                                            | 同上                                              |
-| **`Symbol.dispose` / `Symbol.asyncDispose`** | ES2022 | 显式资源管理（`using` / `await using`）                                                                     | 同上                                              |
-| **`Symbol.for`**                             | ES2015 | 跨模块/实例的全局符号注册（如生成器 `.return()` 完成信号）                                                  | 符号注册表是语言层面能力                          |
+| 特性                                 | 版本   | 运行时用途                                                                                                  | 无法 Polyfill 的原因                              |
+| ------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| **`function*` / `yield` / `yield*`** | ES2015 | VM 解释器本身是生成器，字节码指令通过 `yield` 挂起、通过 `gen.next()` / `gen.throw()` / `gen.return()` 恢复 | 生成器是语言层面的挂起/恢复原语，ES5 没有等价机制 |
+| **`async function` / `await`**       | ES2017 | 异步生成器（`async function*`）的暂停/恢复与任务调度                                                        | 需配合生成器与 Promise，ES5 无法等价模拟          |
+| **`Symbol` / `Symbol.iterator`**     | ES2015 | 迭代协议（for-of、展开、解构、`IteratorClose`）                                                             | Symbol 是原始类型，ES5 无法创建                   |
+| **`Symbol.asyncIterator`**           | ES2018 | 异步迭代协议（`for await...of`）                                                                            | 同上                                              |
+| **`Symbol.for`**                     | ES2015 | 跨模块/实例的全局符号注册（如生成器 `.return()` 完成信号）                                                  | 符号注册表是语言层面能力                          |
+
+`Symbol.dispose` / `Symbol.asyncDispose` 与 `SuppressedError`（`using` / `await using` 所需）由 Byteveil 运行时在创建时按需补齐（通过 `Symbol.for` 注册），宿主无需手动 Polyfill。
 
 #### 可通过 Polyfill 补齐
 
@@ -64,9 +67,9 @@ Byteveil 生成的产物依赖宿主（浏览器或 Node.js）提供以下 ECMAS
 - `arguments` 对象
 - `try/catch/finally` / `switch` / 正则表达式
 
-#### 不建议 Polyfill 的语法
+#### 语法层面的兼容性
 
-`class`、`let`/`const`、箭头函数、模板字符串、解构、默认参数等**语法层面**特性，属于源码层面，由编译器在编译期降级处理；运行时本身不直接依赖这些语法，因此不在运行时宿主要求中列出。
+被虚拟化源码中的 `class`、`let`/`const`、箭头函数、模板字符串、解构、默认参数等语法由编译器降级为字节码，宿主无需支持它们。但发布的运行时 JS 本身以 ES2022 为目标构建（含 `class`、`?.`、`??` 等语法），宿主引擎需能解析运行时代码；要支持更老引擎，需连同运行时一起转译并配合 API Polyfill，详见 [兼容性](./compatibility.md)。
 
 ## 安装
 
