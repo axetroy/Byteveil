@@ -1,6 +1,12 @@
 name: Docs
 
 on:
+  # 直接触发：docs/ 目录变更时立即构建文档，不依赖 CI 工作流
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".vitepress/**"
   # 等 CI 完成（含基准数据发布到 bench-data）后再构建，避免读到旧数据
   workflow_run:
     workflows: ["CI"]
@@ -20,9 +26,10 @@ concurrency:
 jobs:
   build:
     name: Build documentation
-    # 仅 main push 的 CI 成功或手动触发时构建，PR 的 CI 不触发文档部署
+    # 仅 main push 的 CI 成功、docs/ 目录直接推送或手动触发时构建，PR 的 CI 不触发文档部署
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
@@ -76,4 +83,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5.0.1
+        uses: actions/deploy-pages@v5.0.0
