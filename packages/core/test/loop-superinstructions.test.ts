@@ -58,7 +58,7 @@ describe("循环超级指令与块尾融合", () => {
   it("for-of 解构使用 iterator-init / step-binding / close-if-not-done", () => {
     const source = `function f(pairs) {
       let s = 0;
-      for (const [a, b] of pairs) s += a * b;
+      for (const [a, b = 1] of pairs) s += a * b;
       return s;
     }`;
     const list = irOps(source);

@@ -264,8 +264,11 @@ export function predecodeModule(module: BytecodeModule): BytecodeModule {
     constants[index] = raw.slice(0, sep + 1) + mapped.join(",");
   }
 
+  // 展开后短跳可能升格为长跳，opcode 集合可能变化；旧的紧凑映射表只对应
+  // 原始字节码，不能再用于重新序列化，清掉让序列化器按新代码重算。
+  const { opcodeOrder: _staleOpcodeOrder, ...rest } = module;
   return {
-    ...module,
+    ...rest,
     operandWidth: 2,
     constants: constants ?? module.constants,
     functions,

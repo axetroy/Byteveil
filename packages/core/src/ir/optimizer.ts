@@ -44,6 +44,7 @@ import {
 import { slotAccess } from "./slots.js";
 import {
   loopPlanWrites,
+  loopProgramAccesses,
   type LoopPlanBound,
   type LoopPlanCompare,
   type LoopProgramAccumOperator,
@@ -1998,6 +1999,437 @@ function loopStepToPlan(
   }
 }
 
+/** 匹配 for-of 简单数组解构循环的固定块形状，并返回解构绑定与循环体入口。 */
+interface ForOfPatternMatch {
+  readonly bindings: readonly BindingId[];
+  readonly patternBlocks: readonly BlockId[];
+  readonly bodyId: BlockId;
+  readonly closeId: BlockId;
+  readonly innerIterator: BindingId;
+  readonly innerDone: BindingId;
+}
+
+/**
+ * 识别 `for (const [a, b, ...] of iterable) body` 简单数组解构生成的块：
+ * `iterator-init` → 每项 `iterator-step-value + init-binding` → 可选关闭检查，
+ * 以及内层迭代器的 IteratorClose(throw) 处理链。复杂模式（默认值 / rest /
+ * 嵌套 / 非声明目标）不匹配，保持展开路径。
+ */
+function matchForOfArrayPattern(
+  initId: BlockId,
+  byId: ReadonlyMap<BlockId, BasicBlock>,
+  controlPreds: ReadonlyMap<BlockId, BlockId[]>,
+  expectedInitPred: BlockId,
+  outerHandler: number | undefined,
+  outerSlots: readonly BindingId[],
+  valueTemp: BindingId | undefined,
+): ForOfPatternMatch | undefined {
+  const pInit = byId.get(initId);
+  if (
+    !pInit ||
+    pInit.handler !== outerHandler ||
+    pInit.finallyHandler !== undefined ||
+    pInit.terminator.op !== "jump" ||
+    !(controlPreds.get(initId) ?? []).every((p) => p === expectedInitPred)
+  ) {
+    return undefined;
+  }
+  let initInstr: IRInstruction | undefined;
+  if (pInit.instructions.length === 1) {
+    initInstr = pInit.instructions[0]!;
+  } else if (
+    pInit.instructions.length === 2 &&
+    valueTemp !== undefined &&
+    pInit.instructions[0]!.op === "load-local" &&
+    pInit.instructions[0]!.binding === valueTemp
+  ) {
+    initInstr = pInit.instructions[1]!;
+  }
+  if (initInstr === undefined || initInstr.op !== "iterator-init") {
+    return undefined;
+  }
+  const innerIterator = initInstr.iterator;
+  const innerDone = initInstr.done;
+  if (innerIterator === innerDone) return undefined;
+
+  const stepsId = pInit.terminator.target;
+  const steps = byId.get(stepsId);
+  if (
+    !steps ||
+    steps.id === initId ||
+    steps.handler === undefined ||
+    steps.finallyHandler !== undefined ||
+    steps.terminator.op !== "jump" ||
+    steps.instructions.length < 2 ||
+    steps.instructions.length % 2 !== 0 ||
+    !(controlPreds.get(stepsId) ?? []).every((p) => p === initId)
+  ) {
+    return undefined;
+  }
+  const bindings: BindingId[] = [];
+  for (let i = 0; i < steps.instructions.length; i += 2) {
+    const step = steps.instructions[i]!;
+    const init = steps.instructions[i + 1]!;
+    if (
+      step.op !== "iterator-step-value" ||
+      step.iterator !== innerIterator ||
+      step.done !== innerDone ||
+      init.op !== "init-binding"
+    ) {
+      return undefined;
+    }
+    bindings.push(init.binding);
+  }
+  if (bindings.length === 0 || bindings.length > 16) return undefined;
+  const reserved = new Set<BindingId>([
+    innerIterator,
+    innerDone,
+    ...outerSlots,
+    ...(valueTemp === undefined ? [] : [valueTemp]),
+  ]);
+  for (const b of bindings) {
+    if (reserved.has(b)) return undefined;
+    reserved.add(b);
+  }
+
+  const closeId = steps.terminator.target;
+  const close = byId.get(closeId);
+  if (
+    !close ||
+    close.id === stepsId ||
+    close.id === initId ||
+    close.handler !== outerHandler ||
+    close.finallyHandler !== undefined ||
+    close.instructions.length !== 1 ||
+    close.instructions[0]!.op !== "iterator-close-if-not-done" ||
+    close.instructions[0]!.iterator !== innerIterator ||
+    close.instructions[0]!.done !== innerDone ||
+    close.terminator.op !== "jump" ||
+    !(controlPreds.get(closeId) ?? []).every((p) => p === stepsId)
+  ) {
+    return undefined;
+  }
+  const innerCloseId = steps.handler;
+  if (innerCloseId === stepsId || innerCloseId === closeId) return undefined;
+  const innerClose = byId.get(innerCloseId);
+  if (
+    !innerClose ||
+    innerClose.handler !== outerHandler ||
+    innerClose.finallyHandler !== undefined ||
+    innerClose.instructions.length !== 1 ||
+    innerClose.instructions[0]!.op !== "load-local" ||
+    innerClose.instructions[0]!.binding !== innerDone ||
+    innerClose.terminator.op !== "branch"
+  ) {
+    return undefined;
+  }
+  const rethrow = byId.get(innerClose.terminator.then);
+  const closeThrow = byId.get(innerClose.terminator.else);
+  if (
+    !rethrow ||
+    !closeThrow ||
+    rethrow.instructions.length !== 0 ||
+    rethrow.terminator.op !== "throw" ||
+    closeThrow.instructions.length !== 2 ||
+    closeThrow.instructions[0]!.op !== "load-local" ||
+    closeThrow.instructions[0]!.binding !== innerIterator ||
+    closeThrow.instructions[1]!.op !== "iterator-close-throw" ||
+    closeThrow.terminator.op !== "throw"
+  ) {
+    return undefined;
+  }
+  const bodyId = close.terminator.target;
+  if (
+    bodyId === closeId ||
+    bodyId === stepsId ||
+    bodyId === initId ||
+    (controlPreds.get(bodyId) ?? []).length === 0 ||
+    !(controlPreds.get(bodyId) ?? []).every((p) => p === closeId)
+  ) {
+    return undefined;
+  }
+  return {
+    bindings,
+    patternBlocks: [
+      initId,
+      stepsId,
+      closeId,
+      innerCloseId,
+      rethrow.id,
+      closeThrow.id,
+    ],
+    bodyId,
+    closeId,
+    innerIterator,
+    innerDone,
+  };
+}
+
+/**
+ * for-of / 迭代器解构程序计划融合：把数组快路径与迭代器慢路径中
+ * 「取值 → 简单数组模式解构 → 循环体回边」整段编成计划，解构仍按协议执行。
+ */
+function fuseForOfDestructurePlans(
+  blocks: BasicBlock[],
+  byId: ReadonlyMap<BlockId, BasicBlock>,
+  consumed: Set<BlockId>,
+  replacements: Map<
+    BlockId,
+    { instructions: IRInstruction[]; terminator: Terminator }
+  >,
+): void {
+  const controlPreds = new Map<BlockId, BlockId[]>();
+  for (const b of blocks) {
+    for (const next of controlSuccessors(b)) {
+      const list = controlPreds.get(next);
+      if (list) list.push(b.id);
+      else controlPreds.set(next, [b.id]);
+    }
+  }
+  const handlerTargets = new Set<BlockId>();
+  for (const b of blocks) {
+    if (b.handler !== undefined) handlerTargets.add(b.handler);
+    if (b.finallyHandler !== undefined) handlerTargets.add(b.finallyHandler);
+  }
+
+  const layoutBody = (
+    bodyId: BlockId,
+    entryPred: BlockId,
+    headId: BlockId,
+    patternBlocks: ReadonlySet<BlockId>,
+    bodyHandler: number | undefined,
+    reserved: ReadonlySet<BindingId>,
+  ):
+    | {
+        program: LoopProgramOp[];
+        region: ReadonlyMap<BlockId, LoopProgramBodyInfo>;
+      }
+    | undefined => {
+    const region = new Map<BlockId, LoopProgramBodyInfo>();
+    const pending: BlockId[] = [bodyId];
+    let ok = true;
+    while (pending.length > 0 && ok) {
+      const id = pending.pop()!;
+      if (id === headId) continue;
+      if (patternBlocks.has(id)) {
+        ok = false;
+        break;
+      }
+      if (region.has(id)) continue;
+      if (consumed.has(id) || replacements.has(id) || handlerTargets.has(id)) {
+        ok = false;
+        break;
+      }
+      const block = byId.get(id);
+      if (
+        !block ||
+        block.handler !== bodyHandler ||
+        block.finallyHandler !== undefined
+      ) {
+        ok = false;
+        break;
+      }
+      const info = classifyLoopProgramBodyBlock(block);
+      if (!info) {
+        ok = false;
+        break;
+      }
+      region.set(id, info);
+      if (info.kind === "linear") pending.push(info.nextId!);
+      else pending.push(info.thenId!, info.elseId!);
+    }
+    if (!ok || !region.has(bodyId)) return undefined;
+    // 区域内的边只能回到循环头或在区域内部，不允许跳出循环。
+    for (const [id, info] of region) {
+      const succ =
+        info.kind === "linear" ? [info.nextId!] : [info.thenId!, info.elseId!];
+      for (const target of succ) {
+        if (target !== headId && !region.has(target)) return undefined;
+      }
+      const preds = controlPreds.get(id) ?? [];
+      if (id === bodyId) {
+        if (!preds.every((p) => p === entryPred)) return undefined;
+      } else if (!preds.every((p) => region.has(p) || p === headId)) {
+        return undefined;
+      }
+    }
+    // 区域内部不能成环（内层未融合循环无法线性化）。
+    const marks = new Map<BlockId, number>();
+    let hasCycle = false;
+    const visit = (id: BlockId): void => {
+      if (!region.has(id)) return;
+      const mark = marks.get(id) ?? 0;
+      if (mark === 1) {
+        hasCycle = true;
+        return;
+      }
+      if (mark === 2) return;
+      marks.set(id, 1);
+      const info = region.get(id)!;
+      if (info.kind === "linear") visit(info.nextId!);
+      else {
+        visit(info.thenId!);
+        visit(info.elseId!);
+      }
+      marks.set(id, 2);
+    };
+    visit(bodyId);
+    if (hasCycle) return undefined;
+    const program = layoutLoopProgramBody(region, bodyId, headId, undefined);
+    if (!program) return undefined;
+    const accesses = loopProgramAccesses(program);
+    for (const binding of accesses.reads) {
+      if (reserved.has(binding)) return undefined;
+    }
+    for (const binding of accesses.writes) {
+      if (reserved.has(binding)) return undefined;
+    }
+    return { program, region };
+  };
+
+  for (const head of blocks) {
+    if (consumed.has(head.id) || replacements.has(head.id)) continue;
+    if (head.instructions.length !== 1 || head.terminator.op !== "jump") {
+      continue;
+    }
+    const step = head.instructions[0]!;
+    let mode: "fast" | "slow";
+    let match: ForOfPatternMatch | undefined;
+    let valueTemp: BindingId | undefined;
+    let patternInitId: BlockId;
+    let patternBlocksExtra: BlockId[] = [];
+    let outerBodyHandler: number | undefined;
+    let arr: BindingId | undefined;
+    let index: BindingId | undefined;
+    let iterator: BindingId | undefined;
+    let next: BindingId | undefined;
+
+    if (step.op === "array-index-step-branch") {
+      mode = "fast";
+      arr = step.arr;
+      index = step.index;
+      patternInitId = step.target;
+      outerBodyHandler = head.handler;
+      match = matchForOfArrayPattern(
+        patternInitId,
+        byId,
+        controlPreds,
+        head.id,
+        head.handler,
+        [arr, index],
+        undefined,
+      );
+    } else if (step.op === "iterator-next-slow-branch") {
+      mode = "slow";
+      iterator = step.iterator;
+      next = step.next;
+      const storeId = step.target;
+      const store = byId.get(storeId);
+      if (
+        !store ||
+        consumed.has(storeId) ||
+        replacements.has(storeId) ||
+        handlerTargets.has(storeId) ||
+        store.handler !== head.handler ||
+        store.finallyHandler !== undefined ||
+        store.instructions.length !== 1 ||
+        store.instructions[0]!.op !== "store-local" ||
+        store.terminator.op !== "jump" ||
+        !(controlPreds.get(storeId) ?? []).every((p) => p === head.id)
+      ) {
+        continue;
+      }
+      valueTemp = store.instructions[0]!.binding;
+      patternInitId = store.terminator.target;
+      const closeHandlerId = byId.get(patternInitId)?.handler;
+      const closeHandler =
+        closeHandlerId === undefined ? undefined : byId.get(closeHandlerId);
+      if (
+        !closeHandler ||
+        closeHandler.instructions.length !== 2 ||
+        closeHandler.instructions[0]!.op !== "load-local" ||
+        closeHandler.instructions[0]!.binding !== iterator ||
+        closeHandler.instructions[1]!.op !== "iterator-close-throw" ||
+        closeHandler.terminator.op !== "throw" ||
+        closeHandler.handler !== head.handler ||
+        closeHandler.finallyHandler !== undefined
+      ) {
+        continue;
+      }
+      outerBodyHandler = closeHandlerId;
+      patternBlocksExtra = [storeId, closeHandlerId!];
+      match = matchForOfArrayPattern(
+        patternInitId,
+        byId,
+        controlPreds,
+        storeId,
+        closeHandlerId,
+        [iterator, next, valueTemp],
+        valueTemp,
+      );
+    } else {
+      continue;
+    }
+    if (!match) continue;
+    const patternBlockSet = new Set<BlockId>([
+      ...match.patternBlocks,
+      ...patternBlocksExtra,
+    ]);
+    let conflict = false;
+    for (const id of patternBlockSet) {
+      if (consumed.has(id) || replacements.has(id)) {
+        conflict = true;
+        break;
+      }
+    }
+    if (conflict) continue;
+    const reserved = new Set<BindingId>([
+      ...(arr === undefined ? [] : [arr]),
+      ...(index === undefined ? [] : [index]),
+      ...(iterator === undefined ? [] : [iterator]),
+      ...(next === undefined ? [] : [next]),
+      match.innerIterator,
+      match.innerDone,
+      ...(valueTemp === undefined ? [] : [valueTemp]),
+    ]);
+    const laid = layoutBody(
+      match.bodyId,
+      match.closeId,
+      head.id,
+      patternBlockSet,
+      outerBodyHandler,
+      reserved,
+    );
+    if (!laid) continue;
+    const plan: LoopPlanInstruction =
+      mode === "fast"
+        ? {
+            op: "loop-plan",
+            kind: "array-for-of-destructure",
+            precheck: false,
+            arr: arr!,
+            index: index!,
+            bindings: match.bindings,
+            program: laid.program,
+          }
+        : {
+            op: "loop-plan",
+            kind: "iterator-for-of-destructure",
+            precheck: false,
+            iterator: iterator!,
+            next: next!,
+            bindings: match.bindings,
+            program: laid.program,
+          };
+    for (const id of patternBlockSet) consumed.add(id);
+    for (const id of laid.region.keys()) consumed.add(id);
+    replacements.set(head.id, {
+      instructions: [plan],
+      terminator: head.terminator,
+    });
+  }
+}
+
 /**
  * 循环计划融合：把整段简单计数循环压成一条 `loop-plan`。
  *
@@ -2031,6 +2463,9 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
     BlockId,
     { instructions: IRInstruction[]; terminator: Terminator }
   >();
+
+  // 先融合 for-of 解构循环，避免被后续计数循环形状误匹配。
+  fuseForOfDestructurePlans(blocks, byId, consumed, replacements);
 
   for (const block of blocks) {
     if (block.instructions.length !== 1 || block.terminator.op !== "jump") {
@@ -2341,6 +2776,16 @@ function translateLoopProgram(
           target: ins.target,
           first: ins.first,
           value: ins.value,
+        });
+        break;
+      case "accum-local-mul":
+        program.push({
+          op: "accum-nested",
+          dst: ins.target,
+          a: ins.first,
+          b: ins.second,
+          inner: "*",
+          outer: "+",
         });
         break;
       case "inc-local":
@@ -3811,7 +4256,13 @@ function writtenBindings(instruction: IRInstruction): readonly BindingId[] {
     return [instruction.index, instruction.binding, instruction.target];
   }
   if (instruction.op === "loop-plan") {
-    if (instruction.kind === "program") return loopPlanWrites(instruction);
+    if (
+      instruction.kind === "program" ||
+      instruction.kind === "array-for-of-destructure" ||
+      instruction.kind === "iterator-for-of-destructure"
+    ) {
+      return loopPlanWrites(instruction);
+    }
     switch (instruction.kind) {
       case "array-for-of":
         return [instruction.index, instruction.binding, instruction.target];

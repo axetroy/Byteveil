@@ -30,7 +30,9 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF,
+  LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_PROGRAM,
   MINI_BIN_ADD,
   MINI_BIN_BIT_AND,
@@ -87,12 +89,16 @@ import {
   MINI_UNARY_TYPEOF,
   MINI_UNARY_VOID,
   type DecodedLoopPlan,
+  type DecodedLoopProgram,
 } from "../../bytecode/loop-plan.js";
 import type { Cell, EnvironmentRecord } from "../frame.js";
 import { throwConstAssignError, throwTdzError } from "./errors.js";
 import {
   hasDefaultArrayIterator,
+  isFastIterator,
   isPrivateKeyString,
+  isUntamperedArrayIterator,
+  makeFastIterator,
   readIndexValue,
   stPush,
   toNumeric,
@@ -595,6 +601,624 @@ function execProgramModernCell(
     }
     default:
       throw new Error("loop plan: unknown mini op");
+  }
+}
+
+/** 打开一个内层解构迭代器：内建未篡改数组走快速迭代器，其余走协议。 */
+function openPatternIterator(value: Value): Value {
+  if (isUntamperedArrayIterator(value)) {
+    return makeFastIterator(value as unknown as Value[]);
+  }
+  const method = Reflect.get(Object(value), Symbol.iterator);
+  return Reflect.apply(method, value, EMPTY_ARGS);
+}
+
+/** 正常完成时的 IteratorClose：调用 return()，错误向上传播。 */
+function closePatternIterator(iterator: Value): void {
+  const method = Reflect.get(Object(iterator), "return");
+  if (method === undefined || method === null) return;
+  if (typeof method !== "function") {
+    throw new TypeError("Byteveil VM: iterator return method is not callable");
+  }
+  const result = Reflect.apply(method, iterator, EMPTY_ARGS);
+  if (
+    result === null ||
+    (typeof result !== "object" && typeof result !== "function")
+  ) {
+    throw new TypeError(
+      "Byteveil VM: iterator return method did not return an object",
+    );
+  }
+}
+
+/**
+ * 按简单数组模式逐项解构：与展开的 iterator-init / iterator-step-value /
+ * iterator-close-if-not-done 及 throw 处理器链保持相同的关闭顺序。next()
+ * 调用自身抛错时不关闭内层迭代器；其余解构错误以 throw 完成关闭内层迭代器
+ * 并吞掉关闭错误；正常完成时若未耗尽则调用 return() 且传播其错误。
+ */
+function destructureArrayPattern(
+  value: Value,
+  bindings: readonly number[],
+  frame: VMFrame,
+  write: (slot: number, value: Value) => void,
+): void {
+  let inner: Value | undefined;
+  let innerDone: Value = false;
+  let skipClose = false;
+  try {
+    inner = openPatternIterator(value);
+    for (let k = 0; k < bindings.length; k++) {
+      let done: Value;
+      let item: Value;
+      if (isFastIterator(inner)) {
+        const idx = inner.idx++;
+        if (idx < inner.arr.length) {
+          item = inner.arr[idx];
+          done = false;
+        } else {
+          item = undefined;
+          done = true;
+        }
+      } else {
+        const next = Reflect.get(Object(inner), "next");
+        skipClose = true;
+        const result = Reflect.apply(next as any, inner, EMPTY_ARGS);
+        skipClose = false;
+        done = readIndexValue(frame, result, "done");
+        item = done ? undefined : readIndexValue(frame, result, "value");
+      }
+      innerDone = done;
+      write(bindings[k]!, item);
+    }
+  } catch (err) {
+    if (inner !== undefined && !skipClose) closeIteratorForThrow(inner);
+    throw err;
+  }
+  if (!innerDone) closePatternIterator(inner);
+}
+
+/** 预取程序计划每条指令用到的常量与私有键标志。 */
+function prepareProgramConstants(program: DecodedLoopProgram): {
+  pcConst: Value[];
+  pcKeyPrivate: Uint8Array;
+} {
+  const { ops, a: A, b: B, c: C, consts } = program;
+  const opCount = ops.length;
+  const pcConst: Value[] = new Array<Value>(opCount);
+  const pcKeyPrivate = new Uint8Array(opCount);
+  for (let pc = 0; pc < opCount; pc++) {
+    switch (ops[pc]!) {
+      case MINI_OP_PUSH:
+        pcConst[pc] = consts[A[pc]!]!;
+        break;
+      case MINI_OP_BINARY_CONST:
+        pcConst[pc] = consts[B[pc]!]!;
+        break;
+      case MINI_OP_BINARY_CONST_LOCAL:
+      case MINI_OP_ACCUM_NESTED_CONST:
+        pcConst[pc] = consts[C[pc]!]!;
+        break;
+      case MINI_OP_OPTIONAL_GET: {
+        const keyValue = consts[C[pc]!]!;
+        pcConst[pc] = keyValue;
+        pcKeyPrivate[pc] =
+          typeof keyValue === "string" && isPrivateKeyString(keyValue) ? 1 : 0;
+        break;
+      }
+      case MINI_OP_NULLISH_SELECT:
+        pcConst[pc] = consts[B[pc]!]!;
+        break;
+      case MINI_OP_BRANCH_CMP_CONST:
+        pcConst[pc] = consts[C[pc]!]!;
+        break;
+      case MINI_OP_GET_PROPERTY_CONST:
+      case MINI_OP_GET_PROPERTY_LOCAL_CONST: {
+        const keyValue = consts[B[pc]!]!;
+        pcConst[pc] = keyValue;
+        pcKeyPrivate[pc] =
+          typeof keyValue === "string" && isPrivateKeyString(keyValue) ? 1 : 0;
+        break;
+      }
+      case MINI_OP_ACCUM_CONST:
+      case MINI_OP_ACCUM_MUL_CONST:
+        pcConst[pc] = consts[C[pc]!]!;
+        break;
+      default:
+        break;
+    }
+  }
+  return { pcConst, pcKeyPrivate };
+}
+
+/** 执行一次 for-of 解构循环体 mini 程序（平坦帧）。 */
+function runForOfBodyFlat(
+  program: DecodedLoopProgram,
+  pcConst: Value[],
+  pcKeyPrivate: Uint8Array,
+  frame: VMFrame,
+  slots: Value[],
+): void {
+  const ops = program.ops;
+  const A = program.a;
+  const B = program.b;
+  const C = program.c;
+  const D = program.d;
+  const E = program.e;
+  const tables = program.tables;
+  const opCount = ops.length;
+  const st: Value[] = new Array<Value>(program.maxStack);
+  let sp = 0;
+  for (let pc = 0; pc < opCount; pc++) {
+    switch (ops[pc]!) {
+      case MINI_OP_LOAD:
+        st[sp++] = slots[A[pc]!]!;
+        break;
+      case MINI_OP_LOAD2:
+        st[sp++] = slots[A[pc]!]!;
+        st[sp++] = slots[B[pc]!]!;
+        break;
+      case MINI_OP_PUSH:
+        st[sp++] = pcConst[pc]!;
+        break;
+      case MINI_OP_STORE:
+        slots[A[pc]!] = st[--sp]!;
+        break;
+      case MINI_OP_BINARY: {
+        const r = st[--sp]!;
+        const l = st[--sp]!;
+        switch (A[pc]!) {
+          case MINI_BIN_ADD:
+            st[sp++] = (l as any) + (r as any);
+            break;
+          case MINI_BIN_SUB:
+            st[sp++] = (l as any) - (r as any);
+            break;
+          case MINI_BIN_MUL:
+            st[sp++] = (l as any) * (r as any);
+            break;
+          case MINI_BIN_DIV:
+            st[sp++] = (l as any) / (r as any);
+            break;
+          case MINI_BIN_MOD:
+            st[sp++] = (l as any) % (r as any);
+            break;
+          case MINI_BIN_POW:
+            st[sp++] = (l as any) ** (r as any);
+            break;
+          case MINI_BIN_BIT_AND:
+            st[sp++] = (l as any) & (r as any);
+            break;
+          case MINI_BIN_BIT_OR:
+            st[sp++] = (l as any) | (r as any);
+            break;
+          case MINI_BIN_BIT_XOR:
+            st[sp++] = (l as any) ^ (r as any);
+            break;
+          case MINI_BIN_SHL:
+            st[sp++] = (l as any) << (r as any);
+            break;
+          case MINI_BIN_SHR:
+            st[sp++] = (l as any) >> (r as any);
+            break;
+          case MINI_BIN_USHR:
+            st[sp++] = (l as any) >>> (r as any);
+            break;
+          default:
+            st[sp++] = applyMiniBinary(A[pc]!, l, r);
+            break;
+        }
+        break;
+      }
+      case MINI_OP_BINARY_CONST: {
+        const l = st[--sp]!;
+        const r = pcConst[pc]!;
+        switch (A[pc]!) {
+          case MINI_BIN_ADD:
+            st[sp++] = (l as any) + (r as any);
+            break;
+          case MINI_BIN_SUB:
+            st[sp++] = (l as any) - (r as any);
+            break;
+          case MINI_BIN_MUL:
+            st[sp++] = (l as any) * (r as any);
+            break;
+          case MINI_BIN_DIV:
+            st[sp++] = (l as any) / (r as any);
+            break;
+          case MINI_BIN_MOD:
+            st[sp++] = (l as any) % (r as any);
+            break;
+          case MINI_BIN_POW:
+            st[sp++] = (l as any) ** (r as any);
+            break;
+          case MINI_BIN_BIT_AND:
+            st[sp++] = (l as any) & (r as any);
+            break;
+          case MINI_BIN_BIT_OR:
+            st[sp++] = (l as any) | (r as any);
+            break;
+          case MINI_BIN_BIT_XOR:
+            st[sp++] = (l as any) ^ (r as any);
+            break;
+          case MINI_BIN_SHL:
+            st[sp++] = (l as any) << (r as any);
+            break;
+          case MINI_BIN_SHR:
+            st[sp++] = (l as any) >> (r as any);
+            break;
+          case MINI_BIN_USHR:
+            st[sp++] = (l as any) >>> (r as any);
+            break;
+          default:
+            st[sp++] = applyMiniBinary(A[pc]!, l, r);
+            break;
+        }
+        break;
+      }
+      case MINI_OP_UNARY:
+        st[sp - 1] = applyMiniUnary(A[pc]!, st[sp - 1]!);
+        break;
+      case MINI_OP_ACCUM_LOCAL: {
+        const a = A[pc]!;
+        const b = B[pc]!;
+        slots[a] = applyMiniBinary(C[pc]!, slots[a]!, slots[b]!);
+        break;
+      }
+      case MINI_OP_ACCUM_CONST: {
+        const a = A[pc]!;
+        slots[a] = applyMiniBinary(B[pc]!, slots[a]!, pcConst[pc]!);
+        break;
+      }
+      case MINI_OP_ACCUM_MUL_CONST: {
+        const a = A[pc]!;
+        const b = B[pc]!;
+        slots[a] = (slots[a] as any) + (slots[b] as any) * (pcConst[pc] as any);
+        break;
+      }
+      case MINI_OP_INC: {
+        const a = A[pc]!;
+        const delta = B[pc]!;
+        const cur = slots[a]!;
+        if (typeof cur === "number") {
+          slots[a] = cur + delta;
+        } else {
+          const num = toNumeric(cur);
+          slots[a] =
+            typeof num === "bigint"
+              ? num + (delta === 1 ? 1n : -1n)
+              : num + delta;
+        }
+        break;
+      }
+      case MINI_OP_RESOLVE_SPREAD: {
+        const count = A[pc]!;
+        if (!hasDefaultArrayIterator()) {
+          const start = sp - count;
+          const values = st.slice(start, sp);
+          const spread = [...values];
+          for (let k = 0; k < count; k++) st[start + k] = spread[k]!;
+        }
+        break;
+      }
+      case MINI_OP_SWITCH_ACCUM: {
+        const table = tables![C[pc]!]!;
+        const discriminant = st[--sp]!;
+        let delta: Value;
+        let matched = false;
+        if (typeof discriminant === "number" && discriminant >= table.min) {
+          const idx = discriminant - table.min;
+          if (idx < table.values.length && idx === (idx | 0)) {
+            delta = table.values[idx] as Value;
+            matched = true;
+          }
+        }
+        if (!matched) delta = table.defaultValue as Value;
+        const a = A[pc]!;
+        slots[a] = applyMiniBinary(B[pc]!, slots[a]!, delta);
+        break;
+      }
+      case MINI_OP_ACCUM_NESTED: {
+        const d = slots[A[pc]!]!;
+        const a = slots[B[pc]!]!;
+        const b = slots[C[pc]!]!;
+        const inner = applyMiniBinary(D[pc]!, a, b);
+        slots[A[pc]!] = applyMiniBinary(E[pc]!, d, inner);
+        break;
+      }
+      case MINI_OP_ACCUM_NESTED_CONST: {
+        const d = slots[A[pc]!]!;
+        const a = slots[B[pc]!]!;
+        const inner = applyMiniBinary(D[pc]!, a, pcConst[pc]!);
+        slots[A[pc]!] = applyMiniBinary(E[pc]!, d, inner);
+        break;
+      }
+      case MINI_OP_ACCUM_NESTED3: {
+        const d = slots[A[pc]!]!;
+        const a = slots[B[pc]!]!;
+        const b = slots[C[pc]!]!;
+        const packed = E[pc]!;
+        const inner = applyMiniBinary(packed & 31, a, b);
+        const c = slots[D[pc]!]!;
+        const mid = applyMiniBinary((packed >> 5) & 31, inner, c);
+        slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, mid);
+        break;
+      }
+      default: {
+        const op = ops[pc]!;
+        if (op >= MINI_OP_JUMP) {
+          const res = execProgramModernFlat(
+            op,
+            pc,
+            A,
+            B,
+            C,
+            D,
+            E,
+            pcConst,
+            slots,
+            st,
+            sp,
+            frame,
+            pcKeyPrivate,
+          );
+          if (res >= 0) {
+            sp = res;
+          } else {
+            const encoded = -res - 1;
+            sp = encoded >> 7;
+            pc = (encoded & 127) - 1;
+          }
+        } else {
+          sp = execProgramExtraFlat(
+            op,
+            pc,
+            A,
+            B,
+            C,
+            D,
+            E,
+            pcConst,
+            slots,
+            st,
+            sp,
+            frame,
+            pcKeyPrivate,
+          );
+        }
+        break;
+      }
+    }
+  }
+}
+
+/** 执行一次 for-of 解构循环体 mini 程序（Cell 帧）。 */
+function runForOfBodyCell(
+  program: DecodedLoopProgram,
+  pcConst: Value[],
+  pcKeyPrivate: Uint8Array,
+  frame: VMFrame,
+  cells: EnvironmentRecord,
+): void {
+  const ops = program.ops;
+  const A = program.a;
+  const B = program.b;
+  const C = program.c;
+  const D = program.d;
+  const E = program.e;
+  const tables = program.tables;
+  const opCount = ops.length;
+  const st: Value[] = new Array<Value>(program.maxStack);
+  let sp = 0;
+  for (let pc = 0; pc < opCount; pc++) {
+    switch (ops[pc]!) {
+      case MINI_OP_LOAD: {
+        const c = cells[A[pc]!]!;
+        if (!c.initialized) throwTdzError();
+        st[sp++] = c.value;
+        break;
+      }
+      case MINI_OP_LOAD2: {
+        const c1 = cells[A[pc]!]!;
+        const c2 = cells[B[pc]!]!;
+        if (!c1.initialized || !c2.initialized) throwTdzError();
+        st[sp++] = c1.value;
+        st[sp++] = c2.value;
+        break;
+      }
+      case MINI_OP_PUSH:
+        st[sp++] = pcConst[pc]!;
+        break;
+      case MINI_OP_STORE: {
+        const value = st[--sp]!;
+        const c = cells[A[pc]!]!;
+        if (c.constant === true) throwConstAssignError();
+        if (c.fnNameBinding === true) {
+          if (frame.strict) throwConstAssignError();
+        } else {
+          if (c.tdz === true && !c.initialized) throwTdzError();
+          c.value = value;
+          c.initialized = true;
+        }
+        break;
+      }
+      case MINI_OP_BINARY: {
+        const r = st[--sp]!;
+        const l = st[--sp]!;
+        st[sp++] = applyMiniBinary(A[pc]!, l, r);
+        break;
+      }
+      case MINI_OP_BINARY_CONST: {
+        const l = st[--sp]!;
+        st[sp++] = applyMiniBinary(A[pc]!, l, pcConst[pc]!);
+        break;
+      }
+      case MINI_OP_UNARY:
+        st[sp - 1] = applyMiniUnary(A[pc]!, st[sp - 1]!);
+        break;
+      case MINI_OP_ACCUM_LOCAL: {
+        const ca = cells[A[pc]!]!;
+        const cb = cells[B[pc]!]!;
+        if (!ca.initialized || !cb.initialized) throwTdzError();
+        const next = applyMiniBinary(C[pc]!, ca.value, cb.value);
+        writeAccumCell(frame, ca, next);
+        break;
+      }
+      case MINI_OP_ACCUM_CONST: {
+        const c = cells[A[pc]!]!;
+        if (!c.initialized) throwTdzError();
+        const next = applyMiniBinary(B[pc]!, c.value, pcConst[pc]!);
+        writeAccumCell(frame, c, next);
+        break;
+      }
+      case MINI_OP_ACCUM_MUL_CONST: {
+        const ct = cells[A[pc]!]!;
+        const cf = cells[B[pc]!]!;
+        if (!ct.initialized || !cf.initialized) throwTdzError();
+        const next =
+          (ct.value as any) + (cf.value as any) * (pcConst[pc] as any);
+        writeAccumCell(frame, ct, next);
+        break;
+      }
+      case MINI_OP_INC: {
+        const c = cells[A[pc]!]!;
+        if (!c.initialized) throwTdzError();
+        const num = toNumeric(c.value);
+        if (c.constant === true) throwConstAssignError();
+        if (c.fnNameBinding === true) {
+          if (frame.strict) throwConstAssignError();
+        } else if (c.tdz === true && !c.initialized) {
+          throwTdzError();
+        } else {
+          const delta = B[pc]!;
+          c.value =
+            typeof num === "bigint"
+              ? num + (delta === 1 ? 1n : -1n)
+              : num + delta;
+          c.initialized = true;
+        }
+        break;
+      }
+      case MINI_OP_RESOLVE_SPREAD: {
+        const count = A[pc]!;
+        if (!hasDefaultArrayIterator()) {
+          const start = sp - count;
+          const values = st.slice(start, sp);
+          const spread = [...values];
+          for (let k = 0; k < count; k++) st[start + k] = spread[k]!;
+        }
+        break;
+      }
+      case MINI_OP_SWITCH_ACCUM: {
+        const table = tables![C[pc]!]!;
+        const discriminant = st[--sp]!;
+        let delta: Value;
+        let matched = false;
+        if (typeof discriminant === "number" && discriminant >= table.min) {
+          const idx = discriminant - table.min;
+          if (idx < table.values.length && idx === (idx | 0)) {
+            delta = table.values[idx] as Value;
+            matched = true;
+          }
+        }
+        if (!matched) delta = table.defaultValue as Value;
+        const c = cells[A[pc]!]!;
+        if (!c.initialized) throwTdzError();
+        const next = applyMiniBinary(B[pc]!, c.value, delta);
+        writeAccumCell(frame, c, next);
+        break;
+      }
+      case MINI_OP_ACCUM_NESTED: {
+        const cd = cells[A[pc]!]!;
+        const ca = cells[B[pc]!]!;
+        const cb = cells[C[pc]!]!;
+        if (!cd.initialized || !ca.initialized || !cb.initialized) {
+          throwTdzError();
+        }
+        const d = cd.value;
+        const a = ca.value;
+        const b = cb.value;
+        const inner = applyMiniBinary(D[pc]!, a, b);
+        const next = applyMiniBinary(E[pc]!, d, inner);
+        storeCellValue(frame, cd, next);
+        break;
+      }
+      case MINI_OP_ACCUM_NESTED_CONST: {
+        const cd = cells[A[pc]!]!;
+        const ca = cells[B[pc]!]!;
+        if (!cd.initialized || !ca.initialized) throwTdzError();
+        const d = cd.value;
+        const a = ca.value;
+        const inner = applyMiniBinary(D[pc]!, a, pcConst[pc]!);
+        const next = applyMiniBinary(E[pc]!, d, inner);
+        storeCellValue(frame, cd, next);
+        break;
+      }
+      case MINI_OP_ACCUM_NESTED3: {
+        const cd = cells[A[pc]!]!;
+        const ca = cells[B[pc]!]!;
+        const cb = cells[C[pc]!]!;
+        if (!cd.initialized || !ca.initialized || !cb.initialized) {
+          throwTdzError();
+        }
+        const d = cd.value;
+        const a = ca.value;
+        const b = cb.value;
+        const packed = E[pc]!;
+        const inner = applyMiniBinary(packed & 31, a, b);
+        const cc = cells[D[pc]!]!;
+        if (!cc.initialized) throwTdzError();
+        const cVal = cc.value;
+        const mid = applyMiniBinary((packed >> 5) & 31, inner, cVal);
+        const next = applyMiniBinary((packed >> 10) & 31, d, mid);
+        storeCellValue(frame, cd, next);
+        break;
+      }
+      default: {
+        const op = ops[pc]!;
+        if (op >= MINI_OP_JUMP) {
+          const res = execProgramModernCell(
+            op,
+            pc,
+            frame,
+            A,
+            B,
+            C,
+            D,
+            E,
+            pcConst,
+            cells,
+            st,
+            sp,
+            pcKeyPrivate,
+          );
+          if (res >= 0) {
+            sp = res;
+          } else {
+            const encoded = -res - 1;
+            sp = encoded >> 7;
+            pc = (encoded & 127) - 1;
+          }
+        } else {
+          sp = execProgramExtraCell(
+            op,
+            pc,
+            frame,
+            A,
+            B,
+            C,
+            D,
+            E,
+            pcConst,
+            cells,
+            st,
+            sp,
+            pcKeyPrivate,
+          );
+        }
+        break;
+      }
+    }
   }
 }
 
@@ -1293,6 +1917,115 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     return (frame, env, isCellEnv) => {
       if (isCellEnv) runCell(frame, env, isCellEnv);
       else runFlat(frame, env, isCellEnv);
+    };
+  }
+
+  if (
+    kind === LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE ||
+    kind === LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE
+  ) {
+    const program = plan.program!;
+    const bindings = plan.pattern;
+    const fastLoop = kind === LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE;
+    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    return (frame, env, isCellEnv) => {
+      if (!isCellEnv) {
+        const slots = env as unknown as Value[];
+        const writeBinding = (slot: number, value: Value): void => {
+          slots[slot] = value;
+        };
+        if (fastLoop) {
+          const arrSlot = plan.arr;
+          const indexSlot = plan.index;
+          for (;;) {
+            const arr = slots[arrSlot] as Value[];
+            const i = slots[indexSlot] as number;
+            if (!(i < (arr as any).length)) {
+              stPush(frame, undefined);
+              return;
+            }
+            slots[indexSlot] = i + 1;
+            const value = (arr as any)[i] as Value;
+            destructureArrayPattern(value, bindings, frame, writeBinding);
+            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+          }
+        }
+        const iteratorSlot = plan.base;
+        const nextSlot = plan.first;
+        const iterator = slots[iteratorSlot]!;
+        const next = slots[nextSlot]!;
+        for (;;) {
+          const result = Reflect.apply(next as any, iterator, EMPTY_ARGS);
+          if (
+            result === null ||
+            (typeof result !== "object" && typeof result !== "function")
+          ) {
+            throw new TypeError("Iterator result is not an object");
+          }
+          const record = result as Record<string, Value>;
+          if (record.done) {
+            stPush(frame, undefined);
+            return;
+          }
+          const value = record.value;
+          try {
+            destructureArrayPattern(value, bindings, frame, writeBinding);
+            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+          } catch (err) {
+            closeIteratorForThrow(iterator);
+            throw err;
+          }
+        }
+      }
+      const cells = env as EnvironmentRecord;
+      const writeBindingCell = (slot: number, value: Value): void => {
+        const cell = cells[slot]!;
+        cell.value = value;
+        cell.initialized = true;
+      };
+      if (fastLoop) {
+        const arrSlot = plan.arr;
+        const indexSlot = plan.index;
+        for (;;) {
+          const arr = cells[arrSlot]!.value as Value[];
+          const indexCell = cells[indexSlot]!;
+          const i = indexCell.value as number;
+          if (!(i < (arr as any).length)) {
+            stPush(frame, undefined);
+            return;
+          }
+          indexCell.value = i + 1;
+          const value = (arr as any)[i] as Value;
+          destructureArrayPattern(value, bindings, frame, writeBindingCell);
+          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+        }
+      }
+      const iteratorSlot = plan.base;
+      const nextSlot = plan.first;
+      for (;;) {
+        const iterator = cells[iteratorSlot]!.value;
+        const next = cells[nextSlot]!.value;
+        const result = Reflect.apply(next as any, iterator, EMPTY_ARGS);
+        if (
+          result === null ||
+          (typeof result !== "object" && typeof result !== "function")
+        ) {
+          throw new TypeError("Iterator result is not an object");
+        }
+        const record = result as Record<string, Value>;
+        if (record.done) {
+          stPush(frame, undefined);
+          return;
+        }
+        const value = record.value;
+        try {
+          destructureArrayPattern(value, bindings, frame, writeBindingCell);
+          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+        } catch (err) {
+          closeIteratorForThrow(iterator);
+          throw err;
+        }
+      }
     };
   }
 

@@ -20,6 +20,7 @@ import {
   type Terminator,
   type UnaryOperator,
 } from "../ir/nodes.js";
+import type { LoopProgramOp } from "../ir/loop-plan.js";
 import {
   BytecodeBuilder,
   JumpTargetOverflowError,
@@ -40,7 +41,9 @@ import {
   LOOP_PLAN_ACCUM_LOCAL_CONST,
   LOOP_PLAN_ACCUM_LOCAL_MUL_CONST,
   LOOP_PLAN_ARRAY_FOR_OF,
+  LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF,
+  LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_PROGRAM,
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_LOCAL,
@@ -1010,6 +1013,183 @@ const LOOP_PLAN_OP_CODE: Record<"+" | "-" | "*" | "/" | "%", number> = {
   "%": LOOP_OP_MOD,
 };
 
+/** 把程序计划的 mini 指令序列编码为嵌套数组。 */
+function encodeLoopProgramPayload(
+  program: readonly LoopProgramOp[],
+  slot: (binding: BindingId) => number,
+): unknown[] {
+  const binCode = (op: string): number => {
+    const code = miniBinaryCode(op);
+    if (code === undefined) {
+      throw new Error(`loop plan: unsupported binary operator ${op}`);
+    }
+    return code;
+  };
+  const unaryCode = (op: string): number => {
+    const code = miniUnaryCode(op);
+    if (code === undefined) {
+      throw new Error(`loop plan: unsupported unary operator ${op}`);
+    }
+    return code;
+  };
+  return program.map((ins): unknown[] => {
+    switch (ins.op) {
+      case "load":
+        return [MINI_OP_LOAD, slot(ins.slot)];
+      case "load2":
+        return [MINI_OP_LOAD2, slot(ins.first), slot(ins.second)];
+      case "push":
+        return [MINI_OP_PUSH, encodeLoopPlanConstant(ins.value)];
+      case "store":
+        return [MINI_OP_STORE, slot(ins.slot)];
+      case "binary":
+        return [MINI_OP_BINARY, binCode(ins.operator)];
+      case "binary-const":
+        return [
+          MINI_OP_BINARY_CONST,
+          binCode(ins.operator),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "unary":
+        return [MINI_OP_UNARY, unaryCode(ins.operator)];
+      case "accum-local":
+        return [
+          MINI_OP_ACCUM_LOCAL,
+          slot(ins.first),
+          slot(ins.second),
+          binCode(ins.operator),
+        ];
+      case "accum-const":
+        return [
+          MINI_OP_ACCUM_CONST,
+          slot(ins.slot),
+          binCode(ins.operator),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "accum-mul-const":
+        return [
+          MINI_OP_ACCUM_MUL_CONST,
+          slot(ins.target),
+          slot(ins.first),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "inc":
+        return [MINI_OP_INC, slot(ins.slot), ins.delta];
+      case "resolve-array-spread":
+        return [MINI_OP_RESOLVE_SPREAD, ins.count];
+      case "switch-accum":
+        return [
+          MINI_OP_SWITCH_ACCUM,
+          slot(ins.slot),
+          binCode(ins.operator),
+          ins.min,
+          encodeLoopPlanConstant(ins.defaultValue),
+          ins.values.map((value) => encodeLoopPlanConstant(value)),
+        ];
+      case "assign":
+        return [MINI_OP_ASSIGN, slot(ins.dst), slot(ins.src)];
+      case "binary-local":
+        return [
+          MINI_OP_BINARY_LOCAL,
+          slot(ins.dst),
+          slot(ins.left),
+          slot(ins.right),
+          binCode(ins.operator),
+        ];
+      case "binary-const-local":
+        return [
+          MINI_OP_BINARY_CONST_LOCAL,
+          slot(ins.dst),
+          slot(ins.src),
+          binCode(ins.operator),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "accum-nested":
+        return [
+          MINI_OP_ACCUM_NESTED,
+          slot(ins.dst),
+          slot(ins.a),
+          slot(ins.b),
+          binCode(ins.inner),
+          binCode(ins.outer),
+        ];
+      case "accum-nested-const":
+        return [
+          MINI_OP_ACCUM_NESTED_CONST,
+          slot(ins.dst),
+          slot(ins.a),
+          binCode(ins.inner),
+          encodeLoopPlanConstant(ins.value),
+          binCode(ins.outer),
+        ];
+      case "accum-nested3":
+        return [
+          MINI_OP_ACCUM_NESTED3,
+          slot(ins.dst),
+          slot(ins.a),
+          slot(ins.b),
+          slot(ins.c),
+          binCode(ins.p1),
+          binCode(ins.p2),
+          binCode(ins.outer),
+        ];
+      case "get-property":
+        return [MINI_OP_GET_PROPERTY];
+      case "optional-get":
+        return [
+          MINI_OP_OPTIONAL_GET,
+          slot(ins.target),
+          slot(ins.source),
+          encodeLoopPlanConstant(ins.key),
+        ];
+      case "nullish-select":
+        return [
+          MINI_OP_NULLISH_SELECT,
+          slot(ins.slot),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "jump":
+        return [MINI_OP_JUMP, ins.target];
+      case "branch-if-false":
+        return [MINI_OP_BRANCH_IF_FALSE, ins.target];
+      case "branch-cmp":
+        return [
+          MINI_OP_BRANCH_CMP,
+          slot(ins.first),
+          slot(ins.second),
+          binCode(ins.operator),
+          ins.target,
+        ];
+      case "branch-cmp-const":
+        return [
+          MINI_OP_BRANCH_CMP_CONST,
+          slot(ins.slot),
+          binCode(ins.operator),
+          encodeLoopPlanConstant(ins.value),
+          ins.target,
+        ];
+      case "get-property-dynamic":
+        return [MINI_OP_GET_PROPERTY_DYNAMIC, slot(ins.base), slot(ins.key)];
+      case "accum-index-local":
+        return [
+          MINI_OP_ACCUM_INDEX_LOCAL,
+          slot(ins.target),
+          slot(ins.base),
+          slot(ins.index),
+          binCode(ins.operator),
+        ];
+      case "get-property-const":
+        return [MINI_OP_GET_PROPERTY_CONST, encodeLoopPlanConstant(ins.key)];
+      case "get-property-local-const":
+        return [
+          MINI_OP_GET_PROPERTY_LOCAL_CONST,
+          slot(ins.slot),
+          encodeLoopPlanConstant(ins.key),
+        ];
+    }
+  });
+}
+
 /** 把 `loop-plan` IR 指令编成常量池里的计划 JSON 字符串。 */
 function encodeLoopPlanPayload(
   instruction: LoopPlanInstruction,
@@ -1092,6 +1272,24 @@ function encodeLoopPlanPayload(
         f: slot(instruction.next),
         g: slot(instruction.binding),
         t: slot(instruction.target),
+      });
+    case "array-for-of-destructure":
+      return JSON.stringify({
+        k: LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE,
+        p: 0,
+        a: slot(instruction.arr),
+        i: slot(instruction.index),
+        n: instruction.bindings.map(slot),
+        w: encodeLoopProgramPayload(instruction.program, slot),
+      });
+    case "iterator-for-of-destructure":
+      return JSON.stringify({
+        k: LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
+        p: 0,
+        a: slot(instruction.iterator),
+        f: slot(instruction.next),
+        n: instruction.bindings.map(slot),
+        w: encodeLoopProgramPayload(instruction.program, slot),
       });
     case "program": {
       const binCode = (op: string): number => {

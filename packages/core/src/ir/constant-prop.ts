@@ -121,7 +121,11 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
     case "accum-local-mul-const":
       return instruction.target;
     case "loop-plan":
-      return instruction.kind === "program" ? undefined : instruction.target;
+      return instruction.kind === "program" ||
+        instruction.kind === "array-for-of-destructure" ||
+        instruction.kind === "iterator-for-of-destructure"
+        ? undefined
+        : instruction.target;
     case "array-index-step-branch":
       return instruction.index;
     case "for-in-step":

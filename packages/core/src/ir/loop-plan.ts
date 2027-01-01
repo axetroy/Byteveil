@@ -344,6 +344,34 @@ export type LoopPlanInstruction =
       readonly next: BindingId;
       readonly binding: BindingId;
       readonly target: BindingId;
+    }
+  /**
+   * 数组 for-of 快路径的解构循环程序计划：外层按下标遍历数组，每轮把元素
+   * 按简单数组模式 `[id1, id2, ...]` 解构到绑定槽，再执行循环体 mini 程序。
+   * 解构仍按迭代器协议逐项取值并在未耗尽时关闭内层迭代器。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "array-for-of-destructure";
+      readonly precheck: false;
+      readonly arr: BindingId;
+      readonly index: BindingId;
+      readonly bindings: readonly BindingId[];
+      readonly program: readonly LoopProgramOp[];
+    }
+  /**
+   * 迭代器 for-of 慢路径的解构循环程序计划：外层调用缓存的 next 取值，
+   * 每轮按简单数组模式解构并执行循环体 mini 程序；循环体或解构抛错时按
+   * throw 完成关闭外层迭代器（吞掉关闭错误，保留原异常）。
+   */
+  | {
+      readonly op: "loop-plan";
+      readonly kind: "iterator-for-of-destructure";
+      readonly precheck: false;
+      readonly iterator: BindingId;
+      readonly next: BindingId;
+      readonly bindings: readonly BindingId[];
+      readonly program: readonly LoopProgramOp[];
     };
 
 /** 程序计划中按顺序读写到的绑定（含程序内部临时槽）。 */
@@ -464,6 +492,18 @@ export function loopPlanReads(plan: LoopPlanInstruction): BindingId[] {
       return [plan.arr, plan.index, plan.binding, plan.target];
     case "iterator-for-of":
       return [plan.iterator, plan.next, plan.binding, plan.target];
+    case "array-for-of-destructure": {
+      const reads = new Set<BindingId>([plan.arr, plan.index]);
+      for (const id of plan.bindings) reads.add(id);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
+    case "iterator-for-of-destructure": {
+      const reads = new Set<BindingId>([plan.iterator, plan.next]);
+      for (const id of plan.bindings) reads.add(id);
+      for (const id of loopProgramAccesses(plan.program).reads) reads.add(id);
+      return [...reads];
+    }
   }
 }
 
@@ -487,7 +527,84 @@ export function loopPlanWrites(plan: LoopPlanInstruction): BindingId[] {
       return [plan.index, plan.binding, plan.target];
     case "iterator-for-of":
       return [plan.binding, plan.target];
+    case "array-for-of-destructure": {
+      const writes = new Set<BindingId>([plan.index]);
+      for (const id of plan.bindings) writes.add(id);
+      for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
+      return [...writes];
+    }
+    case "iterator-for-of-destructure": {
+      const writes = new Set<BindingId>();
+      for (const id of plan.bindings) writes.add(id);
+      for (const id of loopProgramAccesses(plan.program).writes) writes.add(id);
+      return [...writes];
+    }
   }
+}
+
+/** 重写程序计划内全部槽位（供循环计划重映射复用）。 */
+function remapLoopProgram(
+  program: readonly LoopProgramOp[],
+  map: (binding: BindingId) => BindingId,
+): readonly LoopProgramOp[] {
+  return program.map((ins) => {
+    switch (ins.op) {
+      case "load":
+      case "store":
+        return { ...ins, slot: map(ins.slot) };
+      case "load2":
+        return { ...ins, first: map(ins.first), second: map(ins.second) };
+      case "accum-local":
+        return { ...ins, first: map(ins.first), second: map(ins.second) };
+      case "accum-const":
+      case "inc":
+      case "switch-accum":
+      case "nullish-select":
+      case "branch-cmp-const":
+      case "get-property-local-const":
+        return { ...ins, slot: map(ins.slot) };
+      case "accum-mul-const":
+        return { ...ins, target: map(ins.target), first: map(ins.first) };
+      case "optional-get":
+        return { ...ins, source: map(ins.source), target: map(ins.target) };
+      case "assign":
+        return { ...ins, dst: map(ins.dst), src: map(ins.src) };
+      case "binary-local":
+        return {
+          ...ins,
+          dst: map(ins.dst),
+          left: map(ins.left),
+          right: map(ins.right),
+        };
+      case "binary-const-local":
+        return { ...ins, dst: map(ins.dst), src: map(ins.src) };
+      case "accum-nested":
+        return { ...ins, dst: map(ins.dst), a: map(ins.a), b: map(ins.b) };
+      case "accum-nested-const":
+        return { ...ins, dst: map(ins.dst), a: map(ins.a) };
+      case "accum-nested3":
+        return {
+          ...ins,
+          dst: map(ins.dst),
+          a: map(ins.a),
+          b: map(ins.b),
+          c: map(ins.c),
+        };
+      case "branch-cmp":
+        return { ...ins, first: map(ins.first), second: map(ins.second) };
+      case "get-property-dynamic":
+        return { ...ins, base: map(ins.base), key: map(ins.key) };
+      case "accum-index-local":
+        return {
+          ...ins,
+          target: map(ins.target),
+          base: map(ins.base),
+          index: map(ins.index),
+        };
+      default:
+        return ins;
+    }
+  });
 }
 
 /** 按绑定映射重写计划中的全部槽位（槽位复用与重定位共用）。 */
@@ -661,6 +778,22 @@ export function remapLoopPlan(
         next: map(plan.next),
         binding: map(plan.binding),
         target: map(plan.target),
+      };
+    case "array-for-of-destructure":
+      return {
+        ...plan,
+        arr: map(plan.arr),
+        index: map(plan.index),
+        bindings: plan.bindings.map(map),
+        program: remapLoopProgram(plan.program, map),
+      };
+    case "iterator-for-of-destructure":
+      return {
+        ...plan,
+        iterator: map(plan.iterator),
+        next: map(plan.next),
+        bindings: plan.bindings.map(map),
+        program: remapLoopProgram(plan.program, map),
       };
   }
 }

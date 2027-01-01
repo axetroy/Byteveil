@@ -8,6 +8,7 @@
 
 import type { BindingId } from "../analysis/binding.js";
 import type { FunctionIR, IRInstruction } from "./nodes.js";
+import type { LoopProgramOp } from "./loop-plan.js";
 import { loopPlanReads, loopPlanWrites } from "./loop-plan.js";
 import { controlSuccessors } from "./successors.js";
 
@@ -275,7 +276,9 @@ export function stackEffect(instruction: IRInstruction): number {
     case "loop-plan":
       // 数组 for-of 计划在落空路径压入 undefined 占位，其余计划不碰栈。
       return instruction.kind === "array-for-of" ||
-        instruction.kind === "iterator-for-of"
+        instruction.kind === "iterator-for-of" ||
+        instruction.kind === "array-for-of-destructure" ||
+        instruction.kind === "iterator-for-of-destructure"
         ? 1
         : 0;
     case "for-in-step":
@@ -746,6 +749,113 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
   }
 
   const issues: UninitializedRead[] = [];
+  const checkProgram = (
+    blockId: number,
+    program: readonly LoopProgramOp[],
+    start: ReadonlySet<BindingId>,
+  ): void => {
+    const defined = new Set<BindingId>(start);
+    const require = (binding: BindingId): void => {
+      if (!defined.has(binding)) issues.push({ block: blockId, binding });
+    };
+    for (const op of program) {
+      switch (op.op) {
+        case "load":
+          require(op.slot);
+          break;
+        case "load2":
+          require(op.first);
+          require(op.second);
+          break;
+        case "store":
+          defined.add(op.slot);
+          break;
+        case "accum-local":
+          require(op.first);
+          require(op.second);
+          defined.add(op.first);
+          break;
+        case "accum-const":
+          require(op.slot);
+          defined.add(op.slot);
+          break;
+        case "accum-mul-const":
+          require(op.target);
+          require(op.first);
+          defined.add(op.target);
+          break;
+        case "inc":
+          require(op.slot);
+          defined.add(op.slot);
+          break;
+        case "switch-accum":
+          require(op.slot);
+          defined.add(op.slot);
+          break;
+        case "optional-get":
+          require(op.source);
+          defined.add(op.target);
+          break;
+        case "nullish-select":
+          require(op.slot);
+          defined.add(op.slot);
+          break;
+        case "get-property":
+          break;
+        case "assign":
+          require(op.src);
+          defined.add(op.dst);
+          break;
+        case "binary-local":
+          require(op.left);
+          require(op.right);
+          defined.add(op.dst);
+          break;
+        case "binary-const-local":
+          require(op.src);
+          defined.add(op.dst);
+          break;
+        case "accum-nested":
+          require(op.dst);
+          require(op.a);
+          require(op.b);
+          defined.add(op.dst);
+          break;
+        case "accum-nested-const":
+          require(op.dst);
+          require(op.a);
+          defined.add(op.dst);
+          break;
+        case "accum-nested3":
+          require(op.dst);
+          require(op.a);
+          require(op.b);
+          require(op.c);
+          defined.add(op.dst);
+          break;
+        case "branch-cmp":
+          require(op.first);
+          require(op.second);
+          break;
+        case "branch-cmp-const":
+        case "get-property-local-const":
+          require(op.slot);
+          break;
+        case "get-property-dynamic":
+          require(op.base);
+          require(op.key);
+          break;
+        case "accum-index-local":
+          require(op.target);
+          require(op.base);
+          require(op.index);
+          defined.add(op.target);
+          break;
+        default:
+          break;
+      }
+    }
+  };
   let changed = true;
   let rounds = 0;
   while (changed && rounds++ < 100) {
@@ -1007,7 +1117,7 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
             current.add(ins.target);
             current.add(ins.index);
             break;
-          case "loop-plan":
+          case "loop-plan": {
             if (ins.kind === "program") {
               // 进入计划前必须已定义：索引槽、上界槽（局部 / 基对象）。
               if (!current.has(ins.index)) {
@@ -1019,110 +1129,25 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               if (ins.bound.kind === "prop" && !current.has(ins.bound.base)) {
                 issues.push({ block: b.id, binding: ins.bound.base });
               }
-              // 程序内按顺序模拟：先写后读的临时槽不算未定义。
-              const defined = new Set<BindingId>(current);
-              const requireDefined = (binding: BindingId): void => {
-                if (!defined.has(binding)) {
+              checkProgram(b.id, ins.program, current);
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "array-for-of-destructure") {
+              for (const binding of [ins.arr, ins.index]) {
+                if (!current.has(binding))
                   issues.push({ block: b.id, binding });
-                }
-              };
-              for (const op of ins.program) {
-                switch (op.op) {
-                  case "load":
-                    requireDefined(op.slot);
-                    break;
-                  case "load2":
-                    requireDefined(op.first);
-                    requireDefined(op.second);
-                    break;
-                  case "store":
-                    defined.add(op.slot);
-                    break;
-                  case "accum-local":
-                    requireDefined(op.first);
-                    requireDefined(op.second);
-                    defined.add(op.first);
-                    break;
-                  case "accum-const":
-                    requireDefined(op.slot);
-                    defined.add(op.slot);
-                    break;
-                  case "accum-mul-const":
-                    requireDefined(op.target);
-                    requireDefined(op.first);
-                    defined.add(op.target);
-                    break;
-                  case "inc":
-                    requireDefined(op.slot);
-                    defined.add(op.slot);
-                    break;
-                  case "switch-accum":
-                    requireDefined(op.slot);
-                    defined.add(op.slot);
-                    break;
-                  case "optional-get":
-                    requireDefined(op.source);
-                    defined.add(op.target);
-                    break;
-                  case "nullish-select":
-                    requireDefined(op.slot);
-                    defined.add(op.slot);
-                    break;
-                  case "get-property":
-                    break;
-                  case "assign":
-                    requireDefined(op.src);
-                    defined.add(op.dst);
-                    break;
-                  case "binary-local":
-                    requireDefined(op.left);
-                    requireDefined(op.right);
-                    defined.add(op.dst);
-                    break;
-                  case "binary-const-local":
-                    requireDefined(op.src);
-                    defined.add(op.dst);
-                    break;
-                  case "accum-nested":
-                    requireDefined(op.dst);
-                    requireDefined(op.a);
-                    requireDefined(op.b);
-                    defined.add(op.dst);
-                    break;
-                  case "accum-nested-const":
-                    requireDefined(op.dst);
-                    requireDefined(op.a);
-                    defined.add(op.dst);
-                    break;
-                  case "accum-nested3":
-                    requireDefined(op.dst);
-                    requireDefined(op.a);
-                    requireDefined(op.b);
-                    requireDefined(op.c);
-                    defined.add(op.dst);
-                    break;
-                  case "branch-cmp":
-                    requireDefined(op.first);
-                    requireDefined(op.second);
-                    break;
-                  case "branch-cmp-const":
-                  case "get-property-local-const":
-                    requireDefined(op.slot);
-                    break;
-                  case "get-property-dynamic":
-                    requireDefined(op.base);
-                    requireDefined(op.key);
-                    break;
-                  case "accum-index-local":
-                    requireDefined(op.target);
-                    requireDefined(op.base);
-                    requireDefined(op.index);
-                    defined.add(op.target);
-                    break;
-                  default:
-                    break;
-                }
               }
+              const started = new Set<BindingId>(current);
+              for (const binding of ins.bindings) started.add(binding);
+              checkProgram(b.id, ins.program, started);
+              for (const binding of loopPlanWrites(ins)) current.add(binding);
+            } else if (ins.kind === "iterator-for-of-destructure") {
+              for (const binding of [ins.iterator, ins.next]) {
+                if (!current.has(binding))
+                  issues.push({ block: b.id, binding });
+              }
+              const started = new Set<BindingId>(current);
+              for (const binding of ins.bindings) started.add(binding);
+              checkProgram(b.id, ins.program, started);
               for (const binding of loopPlanWrites(ins)) current.add(binding);
             } else if (ins.kind === "array-for-of") {
               for (const binding of [ins.arr, ins.index]) {
@@ -1137,19 +1162,22 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
               current.add(ins.target);
             } else if (ins.kind === "iterator-for-of") {
               for (const binding of [ins.iterator, ins.next, ins.target]) {
-                if (!current.has(binding))
+                if (!current.has(binding)) {
                   issues.push({ block: b.id, binding });
+                }
               }
               current.add(ins.binding);
               current.add(ins.target);
             } else {
               for (const binding of loopPlanReads(ins)) {
-                if (!current.has(binding))
+                if (!current.has(binding)) {
                   issues.push({ block: b.id, binding });
+                }
               }
               for (const binding of loopPlanWrites(ins)) current.add(binding);
             }
             break;
+          }
           case "accum-local-arith-loop-step":
             // target 累加写、index 先读后自增写、first / bound 只读。
             for (const binding of [

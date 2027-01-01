@@ -19,6 +19,8 @@ export const LOOP_PLAN_ACCUM_INDEX = 5;
 export const LOOP_PLAN_ARRAY_FOR_OF = 6;
 export const LOOP_PLAN_PROGRAM = 7;
 export const LOOP_PLAN_ITERATOR_FOR_OF = 8;
+export const LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE = 9;
+export const LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE = 10;
 
 /** 算术运算符编号：`+ - * / %`。 */
 export const LOOP_OP_ADD = 0;
@@ -227,6 +229,8 @@ export interface LoopPlanPayload {
   a?: number;
   /** 循环变量槽（数组 for-of）。 */
   g?: number;
+  /** 解构模式绑定槽列表（for-of 解构计划）。 */
+  n?: number[];
   /** 运算符编号。 */
   o?: number;
   /** 内联常量（编码后的值）。 */
@@ -283,6 +287,7 @@ export interface DecodedLoopPlan {
   readonly boundBase: number;
   readonly boundKey: Constant;
   readonly program: DecodedLoopProgram | undefined;
+  readonly pattern: readonly number[];
 }
 
 /** 把常量值编码为可 JSON 化的带标签数组。 */
@@ -564,6 +569,18 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     throw new Error("loop plan: invalid payload");
   }
   const isProgram = payload.k === LOOP_PLAN_PROGRAM;
+  const isPatternDestructure =
+    payload.k === LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE ||
+    payload.k === LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE;
+  if (isPatternDestructure) {
+    if (
+      !Array.isArray(payload.n) ||
+      payload.n.length === 0 ||
+      !payload.n.every((slot) => Number.isSafeInteger(slot) && slot >= 0)
+    ) {
+      throw new Error("loop plan: invalid destructure bindings");
+    }
+  }
   const boundKind = isProgram
     ? payload.b !== undefined
       ? 0
@@ -593,6 +610,10 @@ export function decodeLoopPlan(encoded: string): DecodedLoopPlan {
     boundBase: payload.a ?? 0,
     boundKey:
       payload.v === undefined ? undefined : decodeLoopPlanConstant(payload.v),
-    program: isProgram ? decodeLoopProgram(payload.w) : undefined,
+    program:
+      isProgram || isPatternDestructure
+        ? decodeLoopProgram(payload.w)
+        : undefined,
+    pattern: isPatternDestructure ? (payload.n as number[]) : [],
   };
 }
