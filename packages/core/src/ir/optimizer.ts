@@ -3609,6 +3609,7 @@ function layoutLoopProgramBody(
 function isPureAccumulatorFinally(
   handlerId: number,
   byId: Map<BlockId, BasicBlock>,
+  accumBinding?: number,
 ): boolean {
   const h = byId.get(handlerId as BlockId);
   if (!h || h.instructions.length !== 1) return false;
@@ -3621,6 +3622,14 @@ function isPureAccumulatorFinally(
   if (f.instructions[0]!.op !== "accum-const-local") return false;
   if (f.instructions[1]!.op !== "load-local") return false;
   if (f.terminator.op !== "throw") return false;
+  // 加强：finally 累加的绑定必须与 try 体的累加器绑定一致，
+  // 否则 finally 修改的是别的变量，不能折叠进程序计划。
+  if (
+    accumBinding !== undefined &&
+    (f.instructions[0] as { binding?: number }).binding !== accumBinding
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -3709,12 +3718,27 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     // 纯累加（accum-const-local + load + throw）才允许进入程序计划；其它情况回退。
     const bodyHandler = byId.get(bodyId)!.handler;
     const bodyHandlerKind = byId.get(bodyId)!.handlerKind;
+    // 提取 try 体的累加器绑定，用于 finally 纯度校验。
+    const bodyFirst = byId.get(bodyId)!.instructions[0];
+    let accumBinding: number | undefined;
+    if (bodyFirst) {
+      if (
+        bodyFirst.op === "accum-local" ||
+        bodyFirst.op === "accum-local-mul"
+      ) {
+        accumBinding = (bodyFirst as { first?: number }).first;
+      } else if (bodyFirst.op === "accum-const-local") {
+        accumBinding = (bodyFirst as { binding?: number }).binding;
+      } else if (bodyFirst.op === "accum-local-mul-const") {
+        accumBinding = (bodyFirst as { first?: number }).first;
+      }
+    }
     // 仅当体入口受 finally 处理器保护时，才要求 finally 体为纯累加；
     // 普通 catch 处理器保持原有行为（允许融合）。
     if (
       bodyHandler !== undefined &&
       bodyHandlerKind === "finally" &&
-      !isPureAccumulatorFinally(bodyHandler, byId)
+      !isPureAccumulatorFinally(bodyHandler, byId, accumBinding)
     ) {
       continue;
     }
