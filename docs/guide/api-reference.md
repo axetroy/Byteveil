@@ -109,6 +109,7 @@ export default {
 
 ## 相关链接
 
+- [兼容性](./compatibility.md) - 运行环境、构建工具、CSP 与版本边界
 - [编程式 API](./api.md) - `obfuscate()` 完整选项与返回值
 - [命令行（CLI）](./cli.md) - `byteveil` 命令用法
 - [构建插件](./plugin.md) - 文件选择、框架变体与插件配置

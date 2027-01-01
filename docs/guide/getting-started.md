@@ -148,5 +148,6 @@ console.log(code);
 - [命令行（CLI）](/guide/cli)：所有命令与参数
 - [编程式 API](/guide/api)：`obfuscate()` 的完整选项
 - [构建插件](/guide/plugin)：接入 Vite / Rollup / Webpack
+- [兼容性](/guide/compatibility)：运行环境、构建工具、CSP 与版本兼容边界
 - [语法支持](/guide/supported-syntax)：哪些语法可以虚拟化
 - [Test262 无回退门禁](https://github.com/axetroy/Byteveil/blob/main/tests/test262/README.md)：CI 中的语法兼容性回退检查机制

@@ -109,6 +109,7 @@ By default the plugin only processes files with `@virtualize` / `@virtualize-fil
 
 ## Related Links
 
+- [Compatibility](./compatibility.md) - runtime, build tool, CSP and version boundaries
 - [Programmatic API](./api.md) - full `obfuscate()` options and return value
 - [Command Line (CLI)](./cli.md) - `byteveil` command usage
 - [Build Plugins](./plugin.md) - file selection, framework variants and plugin options

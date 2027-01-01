@@ -148,5 +148,6 @@ Open the [Playground](/en/playground) to edit a function, generate virtualized o
 - [CLI](/en/guide/cli): every command and flag
 - [Programmatic API](/en/guide/api): the full `obfuscate()` options
 - [Build plugins](/en/guide/plugin): Vite / Rollup / Webpack
+- [Compatibility](/en/guide/compatibility): runtime, build tool, CSP and version compatibility
 - [Supported syntax](/en/guide/supported-syntax): what can be virtualized
 - [Test262 no-regression gate](https://github.com/axetroy/Byteveil/blob/main/tests/test262/README.md): CI syntax compatibility regression check mechanism
