@@ -18,6 +18,7 @@ import {
 } from "./nodes.js";
 import { instructionBindings, remapInstruction } from "./relocate.js";
 import { slotAccess } from "./slots.js";
+import { linearStackResult } from "./stack-flow.js";
 import { stackEffect } from "./verifier.js";
 import {
   buildClassMethodTable,
@@ -646,6 +647,13 @@ export function devirtualizeClassMethods(
       return undefined;
     };
 
+    // 单块方法体的返回值可能留在栈上（显式 return 表达式），也可能不压栈
+    // （`return;` 或隐式结束的 void 方法）。内联到表达式位置时必须补齐
+    // undefined，否则调用点少一个栈值，后续运算会栈下溢。
+    const bodyResultEffect = linearStackResult(finalBodyIns);
+    const resultIns: IRInstruction[] =
+      bodyResultEffect === 0 ? [{ op: "push-undefined" }] : [];
+
     let newInstructions: IRInstruction[];
     const blockIndex = site.blockIndex ?? gs.blockIndex;
     const list = current.blocks[blockIndex]!.instructions;
@@ -665,6 +673,10 @@ export function devirtualizeClassMethods(
     };
 
     if (chosen.kind === "method") {
+      if (bodyResultEffect === undefined) {
+        changed = false;
+        break;
+      }
       const argIns = list.slice(gs.argStart, gs.callIndex);
       const paramStores: IRInstruction[] = [];
       for (let k = methodIr.params.length - 1; k >= 0; k--) {
@@ -688,15 +700,21 @@ export function devirtualizeClassMethods(
         ...argIns,
         ...paramStores,
         ...finalBodyIns,
+        ...resultIns,
         ...suffix,
       ];
     } else if (chosen.kind === "getter") {
+      if (bodyResultEffect === undefined) {
+        changed = false;
+        break;
+      }
       const v = gs.variant;
       if (v === "gp-local-const") {
         const i = gs.index!;
         newInstructions = [
           ...list.slice(0, i),
           ...finalBodyIns,
+          ...resultIns,
           ...list.slice(i + 1),
         ];
       } else if (v === "gp-local-const-store") {
@@ -704,6 +722,7 @@ export function devirtualizeClassMethods(
         newInstructions = [
           ...list.slice(0, i),
           ...finalBodyIns,
+          ...resultIns,
           { op: "store-local", binding: gs.targetBinding! },
           ...list.slice(i + 1),
         ];
@@ -714,6 +733,7 @@ export function devirtualizeClassMethods(
         newInstructions = [
           ...prefix,
           ...finalBodyIns,
+          ...resultIns,
           { op: "store-local", binding: gs.targetBinding! },
           ...list.slice(i + 1),
         ];
@@ -721,7 +741,12 @@ export function devirtualizeClassMethods(
         const i = gs.index!;
         const rli = gs.receiverLoadIndex!;
         const prefix = splitReceiver(rli);
-        newInstructions = [...prefix, ...finalBodyIns, ...list.slice(i + 1)];
+        newInstructions = [
+          ...prefix,
+          ...finalBodyIns,
+          ...resultIns,
+          ...list.slice(i + 1),
+        ];
       } else if (v === "gp-stack") {
         const i = gs.index!;
         const rli = gs.receiverLoadIndex!;
@@ -733,7 +758,12 @@ export function devirtualizeClassMethods(
           break;
         }
         const prefix = splitReceiver(rli);
-        newInstructions = [...prefix, ...finalBodyIns, ...list.slice(i + 1)];
+        newInstructions = [
+          ...prefix,
+          ...finalBodyIns,
+          ...resultIns,
+          ...list.slice(i + 1),
+        ];
       } else {
         changed = false;
         break;

@@ -78,3 +78,23 @@ export function stackPopsPushes(ins: IRInstruction): {
   if (TOP_TRANSFORM_OPS.has(ins.op)) return { pops: 1, pushes: 1 };
   return { pops: 0, pushes: 0 };
 }
+
+/**
+ * 从空栈执行一段线性指令后的栈结果（0 或 1 个返回值）；中途下溢或
+ * 结束遗留多于一个值时返回 undefined。
+ *
+ * 内联一个小函数 / 方法体时用它判断体是否把返回值留在栈上：
+ * `return expr` 留下 1 个值，`return;` 与隐式结束留下 0 个值。
+ */
+export function linearStackResult(
+  instructions: readonly IRInstruction[],
+): 0 | 1 | undefined {
+  let depth = 0;
+  for (const ins of instructions) {
+    depth += stackEffect(ins);
+    if (depth < 0) return undefined;
+  }
+  if (depth === 0) return 0;
+  if (depth === 1) return 1;
+  return undefined;
+}

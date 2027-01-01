@@ -4141,6 +4141,8 @@ function layoutLoopProgramBody(
       invalid = true;
       return total;
     }
+    // 末尾多余跳转被裁掉后，指向它的标签落到程序末尾（本轮直接结束）。
+    if (itemIndex >= items.length) return total;
     return itemPc[itemIndex]!;
   };
   const program: LoopProgramOp[] = [];

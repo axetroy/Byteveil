@@ -9,7 +9,11 @@
 import type { BindingId } from "../analysis/binding.js";
 import type { FunctionIR, IRInstruction } from "./nodes.js";
 import type { LoopProgramOp } from "./loop-plan.js";
-import { loopPlanReads, loopPlanWrites } from "./loop-plan.js";
+import {
+  LOOP_PROGRAM_BREAK_TARGET,
+  loopPlanReads,
+  loopPlanWrites,
+} from "./loop-plan.js";
 import { controlSuccessors } from "./successors.js";
 
 /**
@@ -773,7 +777,25 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
     const require = (binding: BindingId): void => {
       if (!defined.has(binding)) issues.push({ block: blockId, binding });
     };
+    const requireTarget = (target: number): void => {
+      if (
+        target !== LOOP_PROGRAM_BREAK_TARGET &&
+        (!Number.isInteger(target) || target < 0 || target > program.length)
+      ) {
+        throw new Error(
+          `IR verification failed: block ${blockId} loop program target ${String(target)} is invalid`,
+        );
+      }
+    };
     for (const op of program) {
+      if (
+        op.op === "jump" ||
+        op.op === "branch-if-false" ||
+        op.op === "branch-cmp" ||
+        op.op === "branch-cmp-const"
+      ) {
+        requireTarget(op.target);
+      }
       switch (op.op) {
         case "load":
           require(op.slot);

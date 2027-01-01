@@ -189,6 +189,98 @@ function findSelfCallSite(
 }
 
 /**
+ * 计算每个 `return` 终结符处的操作数栈深度，只用于判断返回值是否需要补齐。
+ * 自内联函数禁用了异常处理器，这里按普通控制流做最大深度传播，与验证器一致。
+ */
+function computeReturnDepths(
+  blocks: readonly BasicBlock[],
+  entry: BlockId,
+): Map<BlockId, number> | undefined {
+  const byId = new Map(blocks.map((b) => [b.id, b] as const));
+  const entryDepth = new Map<BlockId, number>([[entry, 0]]);
+  const queue: BlockId[] = [entry];
+  const queued = new Set<BlockId>([entry]);
+  const returns = new Map<BlockId, number>();
+  const propagate = (target: BlockId, depth: number): void => {
+    const current = entryDepth.get(target);
+    if (current === undefined || depth > current) {
+      entryDepth.set(target, depth);
+      if (!queued.has(target)) {
+        queued.add(target);
+        queue.push(target);
+      }
+    }
+  };
+  let steps = 0;
+  while (queue.length > 0) {
+    if (++steps > 8192) return undefined;
+    const id = queue.shift()!;
+    queued.delete(id);
+    const block = byId.get(id);
+    if (!block) return undefined;
+    let depth = entryDepth.get(id)!;
+    for (const ins of block.instructions) {
+      depth += stackEffect(ins);
+      if (depth < 0 || depth > 256) return undefined;
+    }
+    const last = block.instructions[block.instructions.length - 1];
+    if (last) {
+      const op = last.op;
+      if (
+        op === "cmp-branch" ||
+        op === "cmp-local-prop-const" ||
+        op === "cmp-local-prop-chain-const" ||
+        op === "cmp-local-const" ||
+        op === "inc-cmp-local" ||
+        op === "inc-cmp-local-prop-const" ||
+        op === "inc-cmp-local-prop-chain-const" ||
+        op === "iterator-next-branch" ||
+        op === "iterator-next-fast-branch" ||
+        op === "iterator-next-slow-branch" ||
+        op === "array-index-step-branch" ||
+        op === "for-in-step"
+      ) {
+        propagate((last as { target: BlockId }).target, depth);
+      } else if (op === "switch-int-table") {
+        for (const t of (last as { targets: readonly BlockId[] }).targets) {
+          propagate(t, depth);
+        }
+        propagate((last as { defaultTarget: BlockId }).defaultTarget, depth);
+      } else if (op === "array-index-accum-loop-step") {
+        propagate((last as { loop: BlockId }).loop, depth - 1);
+      } else if (
+        op === "accum-index-loop-step" ||
+        op === "accum-local-loop-step" ||
+        op === "accum-local-const-loop-step" ||
+        op === "accum-const-loop-step" ||
+        op === "accum-local-arith-loop-step" ||
+        op === "accum-local-mul-const-loop-step"
+      ) {
+        propagate((last as { loop: BlockId }).loop, depth);
+      }
+    }
+    const term = block.terminator;
+    switch (term.op) {
+      case "jump":
+        propagate(term.target, depth);
+        break;
+      case "branch":
+        if (depth < 1) return undefined;
+        propagate(term.then, depth - 1);
+        propagate(term.else, depth - 1);
+        break;
+      case "return":
+        returns.set(id, depth);
+        break;
+      case "throw":
+      case "unreachable":
+        break;
+    }
+  }
+  return returns;
+}
+
+/**
  * 对入口函数体内的小函数直接自调用做一层内联。不满足条件时原样返回。
  */
 export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
@@ -233,6 +325,13 @@ export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
   }
   const argc = ir.params.length;
   const originalBlocks = ir.blocks;
+  const returnDepths = computeReturnDepths(originalBlocks, ir.entry);
+  if (!returnDepths) return ir;
+  for (const block of originalBlocks) {
+    if (block.terminator.op !== "return") continue;
+    const depth = returnDepths.get(block.id);
+    if (depth === undefined || depth > 1) return ir;
+  }
   if (
     findSelfCallSite(originalBlocks, ir.name, argc, new Set()) === undefined
   ) {
@@ -335,6 +434,10 @@ export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
         };
       } else if (terminator.op === "return") {
         // 被内联体的 return：栈顶返回值写入结果槽后跳到调用点续块。
+        // `return;` / 隐式结束不压值，先补 undefined 保持栈平衡。
+        if ((returnDepths.get(original.id) ?? 0) === 0) {
+          instructions.push({ op: "push-undefined" });
+        }
         instructions.push({ op: "store-local", binding: resultTemp });
         terminator = { op: "jump", target: continuationId };
       }

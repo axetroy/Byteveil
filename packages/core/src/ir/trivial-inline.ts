@@ -31,6 +31,7 @@ import {
 import { instructionBindings, remapInstruction } from "./relocate.js";
 import { blockSuccessors } from "./successors.js";
 import { stackEffect } from "./verifier.js";
+import { linearStackResult } from "./stack-flow.js";
 
 const MAX_BODY_INSTRUCTIONS = 24;
 const MAX_BODY_BLOCKS = 1;
@@ -57,6 +58,7 @@ function isInlineableCallee(ir: FunctionIR): boolean {
   if (ir.params.length === 0) return false;
   if (ir.params.length > 4) return false;
   if (block.instructions.length > MAX_BODY_INSTRUCTIONS) return false;
+  if (linearStackResult(block.instructions) === undefined) return false;
   for (const ins of block.instructions) {
     if (BANNED_OPS.has(ins.op)) return false;
   }
@@ -417,9 +419,10 @@ export function inlineTrivialFunctions(
         (priv) => priv,
       ),
     );
-    // 去掉末尾的 return 终结符语义：IR 的 return 是终结符，不在 instructions 里；
-    // calleeBlock.instructions 已不包含 return（return 是 terminator）。所以 bodyIns
-    // 已经把返回值留在栈上。无需额外处理。
+    // IR 的 return 是终结符，不在 instructions 里。有返回值时返回值已经留在
+    // 栈上；`return;` / 空体不压值，内联到表达式位置时必须补 undefined。
+    const resultIns: IRInstruction[] =
+      linearStackResult(bodyIns) === 0 ? [{ op: "push-undefined" }] : [];
 
     const newInstructions: IRInstruction[] = [
       ...prefix,
@@ -427,6 +430,7 @@ export function inlineTrivialFunctions(
       ...argIns,
       ...paramStores,
       ...bodyIns,
+      ...resultIns,
       ...suffix,
     ];
 
