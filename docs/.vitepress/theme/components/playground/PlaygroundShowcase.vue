@@ -91,6 +91,19 @@ pnpm run docs:dev</code></pre>
           }}
         </p>
       </div>
+
+      <div class="bv-pg-local">
+        <h2>
+          {{ zh ? "字节码文件（.byteveil）" : "Bytecode files (.byteveil)" }}
+        </h2>
+        <p>
+          {{
+            zh
+              ? "编译后切到「字节码」页签，可查看元信息（大小 · 格式版本 · 函数数 · 入口）并下载产物内嵌的 .byteveil——它与产物实际运行、页签里展示的字节完全一致。页面下方的「从字节码文件运行」支持拖入或选择 .byteveil，可按需填入入口参数（JSON 数组，留空即无参数），在 VM 中调用入口函数并查看返回值与控制台输出。字节码只包含被虚拟化的函数，不含源码顶层语句；想让顶层逻辑（如示例末尾的 console.log）也随文件运行，请勾选「虚拟化整个模块」后重新编译导出。文件仅含字节码容器（不含运行时与源码补丁），全程只在浏览器本地处理，且需与当前字节码格式版本兼容。"
+              : "After compiling, open the Bytecode tab to inspect metadata (size · format version · functions · entry) and download the .byteveil embedded in the product — exactly the bytes the product runs and the tab displays. The “Run from a bytecode file” section below accepts a dropped or chosen .byteveil, takes optional entry arguments (a JSON array; empty means none), calls its entry function in the VM and shows the return value and console output. Bytecode contains virtualized functions only, not top-level statements; enable “Virtualize entire module” and export again to run top-level logic (such as the console.log at the end of the example) from the file. The file contains the bytecode container only (no runtime or source patch), never leaves your browser, and must match the current bytecode format version."
+          }}
+        </p>
+      </div>
     </section>
   </div>
 </template>
@@ -374,6 +387,10 @@ pnpm run docs:dev</code></pre>
   font-size: 13px;
   line-height: 1.6;
   color: var(--vp-c-text-2);
+}
+
+.bv-pg-local + .bv-pg-local {
+  margin-top: 24px;
 }
 
 .bv-pg-local h2 {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 
 type HostBindingMode = "bridge" | "off" | "error";
 
@@ -22,8 +22,6 @@ interface Labels {
   copied: string;
   reset: string;
   download: string;
-  downloadBytecode: string;
-  uploadBytecode: string;
   retry: string;
 }
 
@@ -43,8 +41,6 @@ interface Emits {
   (e: "copy"): void;
   (e: "reset"): void;
   (e: "download"): void;
-  (e: "downloadBytecode"): void;
-  (e: "uploadBytecode", file: File): void;
   (e: "retry"): void;
 }
 
@@ -72,12 +68,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<Emits>();
-
-const bytecodeFileInput = ref<HTMLInputElement | null>(null);
-
-const triggerFileInput = () => {
-  bytecodeFileInput.value?.click();
-};
 
 const selectedExampleLabel = computed(
   () => props.examples.find((e) => e.name === props.selectedExample)?.desc,
@@ -275,32 +265,6 @@ const selectedExampleLabel = computed(
       >
         {{ labels.download }}
       </button>
-      <button
-        class="bv-pg-button"
-        type="button"
-        :disabled="busy || !ready || !output"
-        @click="$emit('downloadBytecode')"
-      >
-        {{ labels.downloadBytecode }}
-      </button>
-      <input
-        ref="bytecodeFileInput"
-        type="file"
-        accept=".byteveil"
-        class="bv-pg-file-input"
-        @change="
-          const file = ($event.target as HTMLInputElement).files?.[0];
-          if (file) $emit('uploadBytecode', file);
-        "
-      />
-      <button
-        class="bv-pg-button"
-        type="button"
-        :disabled="busy || !ready"
-        @click="triggerFileInput"
-      >
-        {{ labels.uploadBytecode }}
-      </button>
       <button class="bv-pg-button" type="button" @click="$emit('reset')">
         {{ labels.reset }}
       </button>
@@ -413,10 +377,6 @@ const selectedExampleLabel = computed(
 .bv-pg-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
-}
-
-.bv-pg-file-input {
-  display: none;
 }
 
 /* 纵向布局：作为 playground 左栏时控件竖直堆叠，占满栏宽。 */

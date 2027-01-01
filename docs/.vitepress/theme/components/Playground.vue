@@ -5,16 +5,11 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   watch,
 } from "vue";
 import { useData } from "vitepress";
-import {
-  compile,
-  decode,
-  disassemble,
-  serialize,
-  rewriteModuleBody,
-} from "byteveil";
+import { compile, decode, disassemble, rewriteModuleBody } from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
 import inlineRuntimeSource from "./runtime-inline.js?raw";
@@ -23,6 +18,11 @@ import inlineRuntimeSource from "./runtime-inline.js?raw";
 import runtimeStats from "./runtime-inline.json";
 import { formatBytes } from "./format-bytes";
 import { computeSizeBreakdown, type SizePart } from "./size-breakdown";
+import {
+  extractProductBytecode,
+  readBytecodeMeta,
+  type BytecodeMeta,
+} from "./bytecode-file";
 
 interface DiagnosticLike {
   code?: string;
@@ -75,13 +75,29 @@ const labels = computed(() =>
         copy: "复制产物",
         copied: "已复制",
         download: "下载产物",
-        downloadBytecode: "下载字节码文件",
-        uploadBytecode: "上传字节码并运行",
+        bytecodeDownload: "下载 .byteveil",
+        bytecodeEmpty: "编译成功后，这里会显示产物内嵌字节码的十六进制视图。",
+        bytecodeRunnerTitle: "从字节码文件运行",
+        bytecodeRunnerDesc:
+          "载入 .byteveil 文件，在 VM 中调用入口函数并显示返回值与控制台输出。字节码只包含被虚拟化的函数，不含源码顶层语句（例如示例末尾的 console.log）；若希望顶层语句也随字节码一起导出，编译时勾选「虚拟化整个模块」。文件只在浏览器本地处理。",
+        bytecodeDrop: "拖入 .byteveil 文件，或点击选择",
+        bytecodeDropHint: "文件仅含字节码容器，不含运行时与源码补丁",
+        bytecodeReplace: "更换文件",
+        bytecodeClear: "清除",
+        bytecodeArgs: "入口参数（JSON 数组）",
+        bytecodeArgsPlaceholder: "留空 = 无参数，例如 [100]",
+        bytecodeArgsInvalid: '入口参数需为 JSON 数组，例如 [100] 或 [1, "a"]',
+        bytecodeRun: "运行入口函数",
+        bytecodeReturn: "返回值",
+        bytecodeLogs: "控制台输出",
+        bytecodeNoLogsHint:
+          "VM 内 console.* 的输出会收集到这里。若仍为空，可能是入口函数没有调用 console：默认模式只导出虚拟化函数的函数体，源码顶层的 console.log 不在字节码内，勾选「虚拟化整个模块」重新编译导出即可一并运行。",
+        bytecodeInvalid: "无法解析字节码文件",
+        bytecodeNoFunctions: "字节码文件中没有可执行的函数",
         retry: "重试",
         reset: "重置示例",
         input: "输入（JavaScript）",
         output: "虚拟化产物",
-        bytecodeUploadEmpty: "选择一个 .byteveil 文件上传，在 VM 中运行",
         ir: "IR 中间产物",
         irEmpty: "当前源码没有可编译的函数，暂无 IR 产物。",
         stack: "调用栈",
@@ -160,13 +176,32 @@ const labels = computed(() =>
         copy: "Copy output",
         copied: "Copied",
         download: "Download output",
-        downloadBytecode: "Download bytecode file",
-        uploadBytecode: "Upload bytecode & run",
+        bytecodeDownload: "Download .byteveil",
+        bytecodeEmpty:
+          "Once the source compiles, the embedded bytecode appears here as hex.",
+        bytecodeRunnerTitle: "Run from a bytecode file",
+        bytecodeRunnerDesc:
+          "Load a .byteveil file, call its entry function in the VM, and show the return value and console output. A bytecode file only contains virtualized functions, not top-level statements (such as the console.log at the end of the example); enable “Virtualize entire module” before compiling if you want those included. The file stays in your browser.",
+        bytecodeDrop: "Drop a .byteveil file, or click to choose",
+        bytecodeDropHint:
+          "Contains the bytecode container only — no runtime or source patch",
+        bytecodeReplace: "Replace file",
+        bytecodeClear: "Clear",
+        bytecodeArgs: "Entry arguments (JSON array)",
+        bytecodeArgsPlaceholder: "Empty = no args, e.g. [100]",
+        bytecodeArgsInvalid:
+          'Entry arguments must be a JSON array, e.g. [100] or [1, "a"]',
+        bytecodeRun: "Call entry function",
+        bytecodeReturn: "Return value",
+        bytecodeLogs: "Console output",
+        bytecodeNoLogsHint:
+          "Output from console.* inside the VM is collected here. If it stays empty, the entry function probably did not call console: by default only virtualized function bodies are exported, so a top-level console.log is not in the bytecode. Enable “Virtualize entire module” and export again to include it.",
+        bytecodeInvalid: "Cannot parse bytecode file",
+        bytecodeNoFunctions: "The bytecode file has no executable function",
         retry: "Retry",
         reset: "Reset example",
         input: "Input (JavaScript)",
         output: "Virtualized output",
-        bytecodeUploadEmpty: "Upload a .byteveil file to run it in the VM",
         ir: "IR (intermediate representation)",
         irEmpty: "No compilable function in the source, so no IR is available.",
         stack: "Call stack",
@@ -518,13 +553,26 @@ const irError = ref("");
 /** 无可编译函数时的友好提示，与普通错误分开，避免把空文件渲染成红色堆栈。 */
 const irEmpty = ref("");
 
-/** 上传字节码文件运行的相关状态 */
-const bytecodeUploadResult = ref<{ value: unknown; logs: string[] } | null>(
-  null,
-);
-const bytecodeUploadError = ref<string | null>(null);
-const bytecodeUploading = ref(false);
-const bytecodeUploadedName = ref<string | null>(null);
+/** 当前产物内嵌的字节码：与「字节码」页签展示的是同一份，「下载 .byteveil」直接用它。 */
+const bytecodeBytes = ref<Uint8Array | null>(null);
+const bytecodeMeta = ref<BytecodeMeta | null>(null);
+
+/** 从字节码文件运行（独立于上方源码）的状态。 */
+const uploadedRun = ref<{
+  meta: BytecodeMeta;
+  fileName: string;
+  returnValue: string;
+  logs: string[];
+} | null>(null);
+const uploadedName = ref<string | null>(null);
+/** 已载入字节码的原始字节，修改入口参数后可再次运行，无需重新选择文件。 */
+const uploadedBytes = shallowRef<Uint8Array | null>(null);
+/** 入口参数文本（JSON 数组），留空表示无参数调用。 */
+const uploadedArgs = ref("");
+const uploadError = ref<string | null>(null);
+const uploading = ref(false);
+const dropActive = ref(false);
+const bytecodeFileInput = ref<HTMLInputElement | null>(null);
 
 const logs = ref<string[]>([]);
 const error = ref("");
@@ -583,19 +631,6 @@ const outputSize = computed(() =>
 const displayedSourceSize = computed(() =>
   output.value ? compiledSourceSize.value : sourceSize.value,
 );
-/** 将产物代码中嵌入的 base64 字节码解码为 Uint8Array，避免重新编译源码。 */
-function decodeBase64FromProduct(code: string): Uint8Array | null {
-  const match = code.match(/createRuntime\("([A-Za-z0-9+/=]+)"/);
-  if (!match) return null;
-  const base64 = match[1]!;
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
 /** 把运行时值转成可读文本；字符串保持原样，其余尽量 JSON 化。 */
 function formatValue(value: unknown): string {
   if (typeof value === "string") return value;
@@ -972,6 +1007,8 @@ async function run(): Promise<void> {
   stackFrames.value = [];
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
+  bytecodeBytes.value = null;
+  bytecodeMeta.value = null;
   sizeBreakdown.value = [];
 
   try {
@@ -1355,16 +1392,20 @@ function clearCompareResult(): void {
 
 /** 生成字节码十六进制和反汇编显示。
  *
- * 从产物代码中嵌入的 base64 字节码提取，避免重新编译源码。
+ * 从产物代码中嵌入的 base64 字节码提取，避免重新编译源码；
+ * 提取出的字节同时供「下载 .byteveil」使用，保证下载、展示、运行是同一份数据。
  */
 async function generateBytecodeDisplay() {
+  bytecodeBytes.value = null;
+  bytecodeMeta.value = null;
   try {
-    const bytes = decodeBase64FromProduct(output.value);
+    const bytes = extractProductBytecode(output.value);
     if (!bytes) {
       bytecodeHex.value = "";
       bytecodeDisasm.value = "";
       return;
     }
+    bytecodeBytes.value = bytes;
     const lines: string[] = [];
     for (let i = 0; i < bytes.length; i += 16) {
       const chunk = bytes.slice(i, i + 16);
@@ -1382,10 +1423,11 @@ async function generateBytecodeDisplay() {
     }
     bytecodeHex.value = lines.join("\n") || "(empty)";
 
-    // 尝试从字节码反汇编（部分产物可能无法解析）
+    // 尝试从字节码反汇编并读取元信息（部分产物可能无法解析）
     try {
       const module = decode(bytes);
       bytecodeDisasm.value = disassemble(module);
+      bytecodeMeta.value = readBytecodeMeta(bytes);
     } catch {
       bytecodeDisasm.value = "";
     }
@@ -1396,6 +1438,34 @@ async function generateBytecodeDisplay() {
     );
   }
 }
+
+/** 「字节码」页签的元信息行：大小 · 格式版本 · 函数数 · 入口函数。 */
+const bytecodeMetaText = computed(() => {
+  const meta = bytecodeMeta.value;
+  if (!meta) return "";
+  return formatMetaText(meta, isZh.value);
+});
+
+/** 把字节码元信息格式化成一行可读文本（界面各处共用同一口径）。 */
+function formatMetaText(meta: BytecodeMeta, zh: boolean): string {
+  const parts = [
+    formatBytes(meta.size),
+    zh ? `格式 v${meta.version}` : `format v${meta.version}`,
+    zh
+      ? `${meta.functionCount} 个函数`
+      : `${meta.functionCount} function${meta.functionCount === 1 ? "" : "s"}`,
+    zh
+      ? `入口 ${meta.entry ?? "（匿名）"}`
+      : `entry ${meta.entry ?? "(anonymous)"}`,
+  ];
+  return parts.join(" · ");
+}
+
+/** 已载入文件的元信息行（文件大小取实际字节数）。 */
+const uploadedMetaText = computed(() => {
+  const run = uploadedRun.value;
+  return run ? formatMetaText(run.meta, isZh.value) : "";
+});
 
 /** 把调用栈帧渲染为可读文本。 */
 function renderStack(frames: StackFrame[]): string {
@@ -1525,16 +1595,15 @@ async function downloadOutput(): Promise<void> {
   }
 }
 
-/** 下载纯字节码文件（.byteveil），供上传运行或离线分析使用。 */
-async function downloadBytecode(): Promise<void> {
-  if (!obfuscateFn || !source.value.trim()) return;
-  bytecodeUploadError.value = null;
+/** 下载当前产物内嵌的字节码（.byteveil）。
+ *
+ * 直接取「字节码」页签展示的那份字节，不重新编译：用户看到的、下载的、
+ * 产物实际运行的必须是同一份数据。
+ */
+function downloadBytecode(): void {
+  const bytes = bytecodeBytes.value;
+  if (!bytes) return;
   try {
-    const { module } = compile(source.value, {
-      sourceType: moduleBody.value ? "module" : sourceType.value,
-      functionName: functionName.value.trim() || undefined,
-    });
-    const bytes = serialize(module);
     const blob = new Blob(
       [
         bytes.buffer.slice(
@@ -1547,48 +1616,160 @@ async function downloadBytecode(): Promise<void> {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `byteveil-bytecode-${Date.now()}.byteveil`;
+    const entry = bytecodeMeta.value?.entry?.replace(/[^\w.-]+/g, "-");
+    a.download = `byteveil-${entry || "bytecode"}.byteveil`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  } catch (err) {
-    bytecodeUploadError.value =
-      err instanceof Error ? err.message : String(err);
+  } catch {
+    /* 下载失败时忽略。 */
   }
 }
 
-/** 上传字节码文件并用 VM 运行（独立于原生 vs VM 对比）。 */
-async function handleBytecodeUpload(file: File | null): Promise<void> {
-  if (!file || !createRuntimeFn) return;
-  bytecodeUploadResult.value = null;
-  bytecodeUploadError.value = null;
-  bytecodeUploading.value = true;
-  bytecodeUploadedName.value = file.name;
+/** 打开文件选择器；先清空 value，保证连续选择同一个文件也能触发 change。 */
+function openBytecodePicker(): void {
+  const input = bytecodeFileInput.value;
+  if (!input) return;
+  input.value = "";
+  input.click();
+}
+
+function onBytecodeFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0] ?? null;
+  input.value = "";
+  if (file) void runUploadedBytecode(file);
+}
+
+function onBytecodeDrop(event: DragEvent): void {
+  dropActive.value = false;
+  const file = event.dataTransfer?.files?.[0] ?? null;
+  if (file) void runUploadedBytecode(file);
+}
+
+function clearUploadedBytecode(): void {
+  uploadedRun.value = null;
+  uploadedName.value = null;
+  uploadedBytes.value = null;
+  uploadedArgs.value = "";
+  uploadError.value = null;
+  uploading.value = false;
+}
+
+/** 入口参数解析失败；只向用户展示文案，不输出内部堆栈。 */
+class EntryArgumentError extends Error {}
+
+/** 参数输入错误只展示文案，其余异常保留堆栈便于排查。 */
+function formatUploadError(err: unknown): string {
+  if (err instanceof EntryArgumentError) return err.message;
+  return err instanceof Error ? (err.stack ?? err.message) : String(err);
+}
+
+/** 解析入口参数文本为调用实参；留空视为无参数，非法 JSON 或非数组给出明确错误。 */
+function parseUploadedArgs(): unknown[] {
+  const raw = uploadedArgs.value.trim();
+  if (raw === "") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new EntryArgumentError(t.value.bytecodeArgsInvalid);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new EntryArgumentError(t.value.bytecodeArgsInvalid);
+  }
+  return parsed;
+}
+
+/** 在 VM 中调用入口函数并收集 console 输出。 */
+async function executeUploadedBytes(
+  bytes: Uint8Array,
+  meta: BytecodeMeta,
+  fileName: string,
+) {
+  const args = parseUploadedArgs();
+  const captured: string[] = [];
+  const sandboxConsole = {
+    log: (...values: unknown[]) => appendLog("", values),
+    info: (...values: unknown[]) => appendLog("", values),
+    debug: (...values: unknown[]) => appendLog("", values),
+    warn: (...values: unknown[]) => appendLog("[warn] ", values),
+    error: (...values: unknown[]) => appendLog("[error] ", values),
+  };
+  // VM 的 console 通过 LOAD_GLOBAL 读取 globals.console；不传 globals 时默认是
+  // globalThis，输出会落到浏览器 DevTools，页面上的控制台区域永远为空。
+  // 用原型继承 globalThis 的对象只覆盖 console，既保留 Math / JSON 等内建全局，
+  // 也不污染宿主的真实 console。
+  const globals = Object.create(globalThis) as Record<PropertyKey, unknown>;
+  globals.console = sandboxConsole;
+  const runtime = createRuntimeFn!(bytes, { globals });
+  const value = await withCapture(captured, () => runtime.call(0, args));
+  return {
+    meta,
+    fileName,
+    returnValue: formatValue(value),
+    logs: captured,
+  };
+}
+
+/** 载入 .byteveil 文件并用 VM 运行入口函数（独立于上方源码与原生对比）。 */
+async function runUploadedBytecode(file: File): Promise<void> {
+  if (!createRuntimeFn) return;
+  uploadedRun.value = null;
+  uploadError.value = null;
+  uploadedName.value = file.name;
+  uploadedBytes.value = null;
+  uploading.value = true;
 
   try {
-    const arrayBuffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(arrayBuffer);
-
-    const runtime = createRuntimeFn(bytes);
-    const captured: string[] = [];
-    const previousCapture = captureLogs;
-    captureLogs = captured;
-    const restore = () => {
-      captureLogs = previousCapture;
-    };
-    let vmResult: unknown;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let meta: BytecodeMeta;
     try {
-      vmResult = await withCapture(captured, () => runtime.call(0, []));
-    } finally {
-      restore();
+      meta = readBytecodeMeta(bytes);
+    } catch (err) {
+      uploadError.value = `${t.value.bytecodeInvalid}: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      return;
     }
-    bytecodeUploadResult.value = { value: vmResult, logs: captured };
+    if (meta.functionCount === 0) {
+      uploadError.value = t.value.bytecodeNoFunctions;
+      return;
+    }
+    uploadedBytes.value = bytes;
+    uploadedRun.value = await executeUploadedBytes(bytes, meta, file.name);
   } catch (err) {
-    bytecodeUploadError.value =
-      err instanceof Error ? (err.stack ?? err.message) : String(err);
+    uploadError.value = formatUploadError(err);
   } finally {
-    bytecodeUploading.value = false;
+    uploading.value = false;
+  }
+}
+
+/** 用当前参数重新调用已载入字节码的入口函数。 */
+async function rerunUploadedBytecode(): Promise<void> {
+  const bytes = uploadedBytes.value;
+  if (!createRuntimeFn || !bytes || !uploadedName.value) return;
+  let meta: BytecodeMeta;
+  try {
+    meta = readBytecodeMeta(bytes);
+  } catch (err) {
+    uploadError.value = err instanceof Error ? err.message : String(err);
+    return;
+  }
+  uploadedRun.value = null;
+  uploadError.value = null;
+  uploading.value = true;
+  try {
+    uploadedRun.value = await executeUploadedBytes(
+      bytes,
+      meta,
+      uploadedName.value,
+    );
+  } catch (err) {
+    uploadError.value = formatUploadError(err);
+  } finally {
+    uploading.value = false;
   }
 }
 
@@ -1630,6 +1811,8 @@ function reset(): void {
   stackFrames.value = [];
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
+  bytecodeBytes.value = null;
+  bytecodeMeta.value = null;
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
@@ -1639,11 +1822,7 @@ function reset(): void {
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
-  // 重置上传字节码运行的状态
-  bytecodeUploadResult.value = null;
-  bytecodeUploadError.value = null;
-  bytecodeUploading.value = false;
-  bytecodeUploadedName.value = null;
+  // 上传运行独立于上方源码，切换示例或重置时保留其结果，由用户点「清除」。
 }
 
 function loadExample(name: string): void {
@@ -1669,6 +1848,8 @@ function loadExample(name: string): void {
   stackFrames.value = [];
   bytecodeHex.value = "";
   bytecodeDisasm.value = "";
+  bytecodeBytes.value = null;
+  bytecodeMeta.value = null;
   sizeBreakdown.value = [];
   nativeTime.value = 0;
   vmTime.value = 0;
@@ -1678,10 +1859,6 @@ function loadExample(name: string): void {
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
-  bytecodeUploadResult.value = null;
-  bytecodeUploadError.value = null;
-  bytecodeUploading.value = false;
-  bytecodeUploadedName.value = null;
   // 示例切换后同步 URL 中的 example 选中状态
   saveStateToHash();
   setTimeout(() => {
@@ -1901,8 +2078,6 @@ onMounted(() => {
           @run="run"
           @copy="copyOutput"
           @download="downloadOutput"
-          @downloadBytecode="downloadBytecode"
-          @uploadBytecode="handleBytecodeUpload"
           @reset="reset"
           @retry="retryLoad"
         />
@@ -1987,11 +2162,29 @@ onMounted(() => {
               class="bv-pg-code bv-pg-output"
             ><code>{{ stackFrames.length ? renderStack(stackFrames) : t.stackEmpty }}</code></pre>
 
-            <!-- P2 字节码物理视图 -->
-            <pre
-              v-if="activeTab === 'bytecode'"
-              class="bv-pg-code bv-pg-output"
-            ><code v-if="bytecodeHex">{{ bytecodeHex }}</code></pre>
+            <!-- P2 字节码物理视图：元信息 + 导出 -->
+            <div v-if="activeTab === 'bytecode'" class="bv-pg-bytecode">
+              <div class="bv-pg-bytecode-bar">
+                <span v-if="bytecodeMetaText" class="bv-pg-bytecode-meta">
+                  {{ bytecodeMetaText }}
+                </span>
+                <span v-else class="bv-pg-bytecode-meta is-empty">
+                  {{ t.bytecodeEmpty }}
+                </span>
+                <button
+                  class="bv-pg-mini-btn"
+                  type="button"
+                  :disabled="!bytecodeBytes"
+                  @click="downloadBytecode"
+                >
+                  {{ t.bytecodeDownload }}
+                </button>
+              </div>
+              <pre
+                v-if="bytecodeHex"
+                class="bv-pg-code bv-pg-output"
+              ><code>{{ bytecodeHex }}</code></pre>
+            </div>
 
             <!-- P3 体积分解 -->
             <div v-if="activeTab === 'size'" class="bv-pg-size-panel">
@@ -2024,90 +2217,6 @@ onMounted(() => {
             <p v-if="activeTab === 'output' && !output" class="bv-pg-empty">
               {{ t.emptyOutput }}
             </p>
-          </div>
-        </section>
-      </div>
-      <!-- /bv-pg-code-column -->
-
-      <!-- 右栏：上面 native 运行结果，下面编译后（VM）运行结果 -->
-      <div class="bv-pg-result-column">
-        <section class="bv-pg-pane bv-pg-pane-native">
-          <header>
-            {{ t.diffNative }}
-            <span class="bv-pg-times" :title="measureHint">{{
-              hasMeasured ? formatDuration(nativeTime) : "—"
-            }}</span>
-          </header>
-          <pre
-            class="bv-pg-code bv-pg-console"
-          ><code v-if="nativeOutput">{{ nativeOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
-          <p v-if="!nativeOutput && !error" class="bv-pg-empty">
-            {{ t.emptyConsole }}
-          </p>
-        </section>
-
-        <section class="bv-pg-pane bv-pg-pane-vm">
-          <header>
-            {{ t.diffVm }}
-            <span class="bv-pg-times" :title="vmMeasureHint">{{
-              hasMeasured ? formatDuration(vmTime) : "—"
-            }}</span>
-          </header>
-          <div v-if="hasMeasured" class="bv-pg-metrics">
-            <div class="bv-pg-metric">
-              <span>{{ t.diffInit }}</span>
-              <strong>{{ formatDuration(vmInitTime) }}</strong>
-            </div>
-            <div class="bv-pg-metric">
-              <span>{{ t.diffExec }}</span>
-              <strong>{{ formatDuration(vmExecTime) }}</strong>
-            </div>
-            <div class="bv-pg-metric is-ratio">
-              <span>{{ t.diffRatio }}</span>
-              <strong>{{ formatRatio(execTimeRatio) }}</strong>
-            </div>
-          </div>
-          <p v-if="hasMeasured" class="bv-pg-metrics-note">
-            {{ t.diffTimingNote }}
-          </p>
-          <pre
-            class="bv-pg-code bv-pg-console"
-          ><code v-if="vmOutput">{{ vmOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
-          <p v-if="!vmOutput && !error" class="bv-pg-empty">
-            {{ t.emptyConsole }}
-          </p>
-        </section>
-
-        <!-- 上传字节码文件运行（独立于原生 vs VM 对比，位于中栏下方） -->
-        <section class="bv-pg-pane bv-pg-pane-upload">
-          <header class="bv-pg-pane-header">
-            {{ t.uploadBytecode }}
-            <span v-if="bytecodeUploadedName" class="bv-pg-times">
-              {{ bytecodeUploadedName }}
-            </span>
-          </header>
-          <div v-if="bytecodeUploading" class="bv-pg-loading">
-            {{ t.running }}
-          </div>
-          <div v-else-if="bytecodeUploadError" class="bv-pg-error">
-            {{ bytecodeUploadError }}
-          </div>
-          <div v-else-if="bytecodeUploadResult" class="bv-pg-upload-result">
-            <pre
-              class="bv-pg-code bv-pg-console"
-            ><code>{{ bytecodeUploadResult.value }}</code></pre>
-            <div
-              v-if="bytecodeUploadResult.logs.length"
-              class="bv-pg-upload-logs"
-            >
-              <div class="bv-pg-upload-logs-title">{{ t.console }}</div>
-              <pre
-                class="bv-pg-code bv-pg-console"
-              ><code>{{ bytecodeUploadResult.logs.join("\n") }}</code></pre>
-            </div>
-          </div>
-          <div v-else-if="!bytecodeUploadedName" class="bv-pg-empty">
-            {{ t.bytecodeUploadEmpty }}
           </div>
         </section>
       </div>
@@ -2164,6 +2273,111 @@ onMounted(() => {
       </div>
       <!-- /bv-pg-result-column -->
     </div>
+
+    <!-- 字节码文件：独立于上方源码工作流，只负责「从文件运行」；导出在「字节码」页签 -->
+    <section class="bv-pg-runner">
+      <header class="bv-pg-runner-head">
+        <div class="bv-pg-runner-intro">
+          <h3>{{ t.bytecodeRunnerTitle }}</h3>
+          <p>{{ t.bytecodeRunnerDesc }}</p>
+        </div>
+        <div v-if="uploadedName" class="bv-pg-runner-actions">
+          <button
+            class="bv-pg-mini-btn"
+            type="button"
+            :disabled="uploading"
+            @click="openBytecodePicker"
+          >
+            {{ t.bytecodeReplace }}
+          </button>
+          <button
+            class="bv-pg-mini-btn"
+            type="button"
+            :disabled="uploading"
+            @click="clearUploadedBytecode"
+          >
+            {{ t.bytecodeClear }}
+          </button>
+        </div>
+      </header>
+
+      <!-- 未载入文件：拖放区（点击或拖入 .byteveil） -->
+      <button
+        v-if="!uploadedName"
+        class="bv-pg-dropzone"
+        :class="{ 'is-active': dropActive }"
+        type="button"
+        @click="openBytecodePicker"
+        @dragover.prevent="dropActive = true"
+        @dragleave.prevent="dropActive = false"
+        @drop.prevent="onBytecodeDrop"
+      >
+        <span class="bv-pg-drop-title">{{ t.bytecodeDrop }}</span>
+        <span class="bv-pg-drop-hint">{{ t.bytecodeDropHint }}</span>
+      </button>
+
+      <div v-else class="bv-pg-uploaded">
+        <div class="bv-pg-uploaded-file">
+          <span class="bv-pg-uploaded-name">{{ uploadedName }}</span>
+          <span v-if="uploadedMetaText" class="bv-pg-uploaded-meta">
+            {{ uploadedMetaText }}
+          </span>
+        </div>
+        <div class="bv-pg-runner-args">
+          <label class="bv-pg-args-field">
+            <span>{{ t.bytecodeArgs }}</span>
+            <input
+              v-model="uploadedArgs"
+              class="bv-pg-args-input"
+              type="text"
+              :placeholder="t.bytecodeArgsPlaceholder"
+              :disabled="uploading"
+              @keydown.enter="rerunUploadedBytecode"
+            />
+          </label>
+          <button
+            class="bv-pg-mini-btn"
+            type="button"
+            :disabled="uploading || !uploadedBytes"
+            @click="rerunUploadedBytecode"
+          >
+            {{ t.bytecodeRun }}
+          </button>
+        </div>
+        <p v-if="uploading" class="bv-pg-uploaded-note">{{ t.running }}</p>
+        <pre
+          v-else-if="uploadError"
+          class="bv-pg-upload-error"
+        ><code>{{ uploadError }}</code></pre>
+        <div v-else-if="uploadedRun" class="bv-pg-upload-result">
+          <div class="bv-pg-result-block">
+            <span class="bv-pg-result-label">{{ t.bytecodeReturn }}</span>
+            <pre
+              class="bv-pg-result-pre"
+            ><code>{{ uploadedRun.returnValue }}</code></pre>
+          </div>
+          <div class="bv-pg-result-block">
+            <span class="bv-pg-result-label">{{ t.bytecodeLogs }}</span>
+            <pre
+              class="bv-pg-result-pre"
+            ><code v-if="uploadedRun.logs.length">{{ uploadedRun.logs.join("\n") }}</code><code v-else class="bv-pg-hint-text">—</code></pre>
+          </div>
+        </div>
+        <p
+          v-if="uploadedRun && !uploadedRun.logs.length"
+          class="bv-pg-runner-hint"
+        >
+          {{ t.bytecodeNoLogsHint }}
+        </p>
+      </div>
+      <input
+        ref="bytecodeFileInput"
+        class="bv-pg-file-input"
+        type="file"
+        accept=".byteveil"
+        @change="onBytecodeFileChange"
+      />
+    </section>
 
     <ul v-if="diagnostics.length" class="bv-pg-diagnostics">
       <li
@@ -2525,6 +2739,280 @@ textarea.bv-pg-code {
   color: var(--vp-c-danger-1);
 }
 
+/* 字节码页签：元信息 + 导出按钮固定在顶部，十六进制视图占满剩余高度。 */
+.bv-pg-bytecode {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.bv-pg-bytecode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+}
+
+.bv-pg-bytecode-meta {
+  min-width: 0;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bv-pg-bytecode-meta.is-empty {
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-mini-btn {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.25s,
+    color 0.25s;
+}
+
+.bv-pg-mini-btn:hover:not(:disabled) {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.bv-pg-mini-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 字节码文件运行区：位于三栏主工作流下方，全宽独立成块。 */
+.bv-pg-runner {
+  margin-top: 12px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background: var(--vp-c-bg);
+}
+
+.bv-pg-runner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.bv-pg-runner-intro {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.bv-pg-runner-intro h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.bv-pg-runner-intro p {
+  margin: 0;
+  max-width: 820px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-runner-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.bv-pg-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 22px 16px;
+  border: 1px dashed var(--vp-c-divider);
+  border-radius: 8px;
+  background: var(--vp-c-bg-soft);
+  cursor: pointer;
+  transition:
+    border-color 0.25s,
+    background-color 0.25s;
+}
+
+.bv-pg-dropzone:hover,
+.bv-pg-dropzone.is-active {
+  border-color: var(--vp-c-brand-1);
+  background: color-mix(in srgb, var(--vp-c-brand-1) 6%, var(--vp-c-bg-soft));
+}
+
+.bv-pg-dropzone > * {
+  pointer-events: none;
+}
+
+.bv-pg-drop-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.bv-pg-drop-hint {
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-uploaded-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.bv-pg-uploaded-name {
+  font-family: var(--vp-font-family-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  word-break: break-all;
+}
+
+.bv-pg-uploaded-meta {
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 入口参数行：输入框占满剩余宽度，右侧跟运行按钮。 */
+.bv-pg-runner-args {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.bv-pg-args-field {
+  display: inline-flex;
+  flex: 1 1 280px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--vp-c-text-2);
+  font-size: 12.5px;
+}
+
+.bv-pg-args-field > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.bv-pg-args-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12.5px;
+}
+
+.bv-pg-args-input:focus {
+  border-color: var(--vp-c-brand-1);
+  outline: none;
+}
+
+.bv-pg-args-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.bv-pg-runner-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-uploaded-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--vp-c-text-3);
+}
+
+.bv-pg-upload-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid
+    color-mix(in srgb, var(--vp-c-danger-1) 40%, var(--vp-c-divider));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--vp-c-danger-1) 8%, var(--vp-c-bg-soft));
+  color: var(--vp-c-danger-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bv-pg-upload-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 12px;
+}
+
+.bv-pg-result-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bv-pg-result-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+}
+
+.bv-pg-result-pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bv-pg-file-input {
+  display: none;
+}
+
 /* 响应式：窄屏时三栏依次上下堆叠 */
 @media (max-width: 1100px) {
   .bv-pg-main {
@@ -2538,6 +3026,12 @@ textarea.bv-pg-code {
   .bv-pg-code-column,
   .bv-pg-result-column {
     min-height: 520px;
+  }
+}
+
+@media (max-width: 720px) {
+  .bv-pg-upload-result {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>
