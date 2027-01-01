@@ -97,6 +97,7 @@ const englishThemeConfig = {
         items: [
           { text: "API Reference", link: "/en/guide/api-reference" },
           { text: "Compatibility", link: "/en/guide/compatibility" },
+          { text: "Compilation Directives", link: "/en/guide/directives" },
           { text: "Supported Syntax", link: "/en/guide/supported-syntax" },
           { text: "Glossary", link: "/en/guide/glossary" },
           { text: "FAQ", link: "/en/guide/faq" },
@@ -196,6 +197,7 @@ export default defineConfig({
           items: [
             { text: "API 参考", link: "/guide/api-reference" },
             { text: "兼容性", link: "/guide/compatibility" },
+            { text: "编译指令", link: "/guide/directives" },
             { text: "语法支持", link: "/guide/supported-syntax" },
             { text: "名词解释", link: "/guide/glossary" },
             { text: "常见问题（FAQ）", link: "/guide/faq" },
