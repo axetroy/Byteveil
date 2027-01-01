@@ -124,7 +124,8 @@ function slotWrite(instruction: IRInstruction): BindingId | undefined {
       return instruction.kind === "program" ||
         instruction.kind === "array-for-of-destructure" ||
         instruction.kind === "iterator-for-of-destructure" ||
-        instruction.kind === "iterator-fast-for-of-destructure"
+        instruction.kind === "iterator-fast-for-of-destructure" ||
+        instruction.kind === "for-in"
         ? undefined
         : instruction.target;
     case "array-index-step-branch":
