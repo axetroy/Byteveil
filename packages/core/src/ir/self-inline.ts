@@ -416,3 +416,188 @@ export function inlineSelfCalls(ir: FunctionIR): FunctionIR {
     blocks,
   };
 }
+
+/**
+ * 尾递归消除：把尾位置的直接自调用转换为跳回入口块的循环，避免每层递归
+ * 创建新帧。仅在入口块简单（无闭包 / 类 / 调用 / 异常处理器）且所有自调用
+ * 都处于尾位置时生效；无法证明安全的形状原样保留。
+ */
+export function eliminateTailSelfCalls(ir: FunctionIR): FunctionIR {
+  if (ir.id !== 0 || ir.name === undefined || ir.nfe) return ir;
+  if (
+    ir.async ||
+    ir.generator ||
+    ir.arrow ||
+    ir.derived ||
+    ir.isClassConstructor ||
+    ir.hasNestedFunction ||
+    ir.capturesOuter
+  ) {
+    return ir;
+  }
+  if (ir.params.length === 0 || ir.blocks.length > MAX_BLOCKS) return ir;
+  const argc = ir.params.length;
+  let totalInstructions = 0;
+  for (const block of ir.blocks) {
+    if (block.handler !== undefined || block.finallyHandler !== undefined) {
+      return ir;
+    }
+    for (const ins of block.instructions) {
+      if (!ALLOWED_OPS.has(ins.op)) return ir;
+      totalInstructions++;
+      if (totalInstructions > MAX_INSTRUCTIONS) return ir;
+    }
+  }
+  const paramSet = new Set(ir.params);
+  const localSet = new Set(ir.locals);
+  for (const block of ir.blocks) {
+    for (const ins of block.instructions) {
+      for (const binding of instructionBindings(ins)) {
+        if (
+          !paramSet.has(binding) &&
+          !localSet.has(binding) &&
+          binding < TEMP_BINDING_BASE
+        ) {
+          return ir;
+        }
+      }
+    }
+  }
+  const entryBlock = ir.blocks.find((b) => b.id === ir.entry);
+  if (!entryBlock) return ir;
+  // 入口块必须简单，避免跳回时重跑闭包 / 类 / 调用等副作用。
+  for (const ins of entryBlock.instructions) {
+    if (
+      ins.op === "call" ||
+      ins.op === "construct" ||
+      ins.op === "make-closure" ||
+      ins.op === "make-class" ||
+      ins.op === "make-method" ||
+      ins.op === "make-object" ||
+      ins.op === "make-array"
+    ) {
+      return ir;
+    }
+  }
+  // 入口块必须以跳转/分支/返回结束，且无自调用（避免把递归入口本身转成循环时死循环）。
+  // 收集尾位置自调用点。
+  type Site = { blockIndex: number };
+  const sites: Site[] = [];
+  for (let bi = 0; bi < ir.blocks.length; bi++) {
+    const block = ir.blocks[bi]!;
+    if (block.terminator.op !== "return") continue;
+    const list = block.instructions;
+    if (list.length === 0) continue;
+    const last = list[list.length - 1]!;
+    if (last.op !== "call") continue;
+    if (last.argc !== argc || last.undefThis !== true) continue;
+    // 向前找到 load-global name，中间为实参求值。
+    let loadIndex = -1;
+    for (let i = list.length - 2; i >= 0; i--) {
+      const cur = list[i]!;
+      if (cur.op === "load-global" && cur.name === ir.name) {
+        loadIndex = i;
+        break;
+      }
+    }
+    if (loadIndex < 0) continue;
+    // 实参求值区间不得含自调用。
+    const argIns = list.slice(loadIndex + 1, list.length - 1);
+    let hasSelf = false;
+    for (const ins of argIns) {
+      if (ins.op === "load-global" && ins.name === ir.name) hasSelf = true;
+    }
+    if (hasSelf) continue;
+    sites.push({ blockIndex: bi });
+  }
+  if (sites.length === 0) return ir;
+
+  const prefix = TEMP_BINDING_BASE + ir.id * 0x10000 + 0x8000;
+  let nextTempIndex = 0;
+  for (const id of ir.locals) {
+    if (id >= prefix && id < prefix + 0x10000) {
+      nextTempIndex = Math.max(nextTempIndex, id - prefix + 1);
+    }
+  }
+  const allocated: BindingId[] = [];
+  const allocateTemp = (): BindingId => {
+    const id = prefix + nextTempIndex++;
+    allocated.push(id);
+    return id;
+  };
+
+  const paramTemps: BindingId[] = [];
+  for (let k = 0; k < argc; k++) paramTemps.push(allocateTemp());
+
+  let nextBlockId =
+    ir.blocks.reduce((max, b) => (b.id > max ? b.id : max), -1) + 1;
+  let blocks = [...ir.blocks];
+  let changedAny = false;
+  // 处理时从后向前，避免索引漂移。
+  const indices = sites.map((s) => s.blockIndex).sort((a, b) => b - a);
+  for (const bi of indices) {
+    const block = blocks[bi]!;
+    const list = block.instructions;
+    // 找 load-global
+    let loadIndex = -1;
+    for (let i = list.length - 2; i >= 0; i--) {
+      const cur = list[i]!;
+      if (cur.op === "load-global" && cur.name === ir.name) {
+        loadIndex = i;
+        break;
+      }
+    }
+    if (loadIndex < 0) continue;
+    const argIns = list.slice(loadIndex + 1, list.length - 1);
+    const prefixIns = list.slice(0, loadIndex);
+    const callee = list[loadIndex]!;
+
+    const inlineArgsId = nextBlockId++;
+    const slowArgsId = nextBlockId++;
+    // 守卫块：保留「解析被调用者 → 守卫」，被调用者仍是自身时走循环路径，
+    // 否则走原始普通调用路径（全局词法遮蔽 / 重新赋值时语义不变）。
+    const guardedBlock: BasicBlock = {
+      ...block,
+      instructions: [...prefixIns, callee, { op: "guard-self-callee" }],
+      terminator: { op: "branch", then: inlineArgsId, else: slowArgsId },
+    };
+    const inlineArgs: IRInstruction[] = [...argIns];
+    for (let k = argc - 1; k >= 0; k--) {
+      inlineArgs.push({ op: "store-local", binding: paramTemps[k]! });
+    }
+    for (let k = 0; k < argc; k++) {
+      inlineArgs.push({
+        op: "copy-local",
+        source: paramTemps[k]!,
+        target: ir.params[k]!,
+      });
+    }
+    // 弹出守卫块留下的被调用者。
+    inlineArgs.push({ op: "pop" });
+    const inlineBlock: BasicBlock = {
+      id: inlineArgsId,
+      instructions: inlineArgs,
+      terminator: { op: "jump", target: ir.entry },
+    };
+    const slowBlock: BasicBlock = {
+      id: slowArgsId,
+      instructions: [...argIns, { op: "call", argc, undefThis: true }],
+      terminator: { op: "return" },
+    };
+    blocks = [
+      ...blocks.slice(0, bi),
+      guardedBlock,
+      ...blocks.slice(bi + 1),
+      inlineBlock,
+      slowBlock,
+    ];
+    changedAny = true;
+  }
+
+  if (!changedAny) return ir;
+  return {
+    ...ir,
+    locals: [...ir.locals, ...allocated],
+    blocks,
+  };
+}

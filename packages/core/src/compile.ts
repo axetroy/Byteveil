@@ -14,7 +14,7 @@ import type { BytecodeModule } from "./bytecode/container.js";
 import { IRBuilder } from "./ir/builder.js";
 import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
-import { inlineSelfCalls } from "./ir/self-inline.js";
+import { inlineSelfCalls, eliminateTailSelfCalls } from "./ir/self-inline.js";
 import { inlineTrivialFunctions } from "./ir/trivial-inline.js";
 import { scalarizeLocalAggregates } from "./ir/aggregate.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
@@ -205,6 +205,12 @@ function lowerFunction(
   );
   optimized = optimized.map((ir) => optimizeToFixedPoint(ir, captured));
   if (allowSelfInline) {
+    // 尾递归消除：把尾位置的直接自调用转成跳回入口块的循环，避免帧创建。
+    optimized = optimized.map((ir) =>
+      ir.id === 0
+        ? optimizeToFixedPoint(eliminateTailSelfCalls(ir), captured)
+        : ir,
+    );
     // 自递归小函数一层内联后再跑一轮中端优化：常量实参可折叠被调函数内的
     // 常量分支，内联体里的循环等形状也会继续参与融合。
     optimized = optimized.map((ir) =>

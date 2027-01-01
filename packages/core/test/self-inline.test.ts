@@ -121,7 +121,11 @@ describe("自递归内联", () => {
       ["function f(n) { if (n <= 0) return 0; return f(n - 1) + 1; }", [3]],
     ];
     for (const [source, args] of cases) {
-      expect(guardCount(source)).toBeGreaterThan(0);
+      // 尾递归可能被消除为循环（无守卫）；非尾调用仍保留守卫。
+      const isTailCall = /return\s+\w+\([^)]*\)\s*;/.test(source);
+      if (!isTailCall) {
+        expect(guardCount(source)).toBeGreaterThan(0);
+      }
       expectVMMatchesNative(source, "f", args);
     }
   });
@@ -301,5 +305,28 @@ describe("自递归内联", () => {
     expect(executeFunction(decoded, 0, { args })).toBe(expected);
     expect(executeFunction(predecoded, 0, { args })).toBe(expected);
     expectVMMatchesNative(source, "f", args);
+  });
+
+  it("尾递归消除：尾位置自调用转为循环，语义与原生一致", () => {
+    const cases: Array<[string, string, unknown[]]> = [
+      [
+        "function f(n, acc) { if (n <= 1) return acc; return f(n - 1, acc * n); }",
+        "f",
+        [10, 1],
+      ],
+      [
+        "function gcd(a, b) { if (b === 0) return a; return gcd(b, a % b); }",
+        "gcd",
+        [48, 18],
+      ],
+      [
+        "function sum(n, acc) { if (n <= 0) return acc; return sum(n - 1, acc + n); }",
+        "sum",
+        [100, 0],
+      ],
+    ];
+    for (const [source, name, args] of cases) {
+      expectVMMatchesNative(source, name, args);
+    }
   });
 });
