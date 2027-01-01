@@ -119,15 +119,144 @@ describe("循环体程序计划生成", () => {
     }
   });
 
-  it("分支 / 属性写入 / 超大循环体不进入程序计划", () => {
+  it("属性写入 / 调用 / 异常 / 超大循环体不进入程序计划", () => {
     const sources = [
-      `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i > 3) s += i; } return s; }`,
       `function f(o, n) { for (let i = 0; i < n; i++) { o.x = i; } return o.x; }`,
+      `function f(n) { let s = 0; for (let i = 0; i < n; i++) { s += Math.abs(i); } return s; }`,
+      `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i === 2) throw new Error("boom"); s += i; } return s; }`,
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) { ${Array.from({ length: 70 }, () => "s += i;").join(" ")} } return s; }`,
     ];
     for (const source of sources) {
       expect(planKinds(source)).not.toContain(LOOP_PLAN_PROGRAM);
     }
+  });
+});
+
+describe("程序计划条件分支", () => {
+  it("循环体内的 if / else / continue / nested if 融合为程序计划", () => {
+    const cases: Array<[string, string, unknown[][]]> = [
+      [
+        "guard",
+        `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i > 3) s += i; } return s; }`,
+        [[0], [1], [10]],
+      ],
+      [
+        "ifElse",
+        `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i > 3) s += i; else s -= 1; } return s; }`,
+        [[0], [4], [10]],
+      ],
+      [
+        "elseIf",
+        `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i % 2 === 0) s += 1; else if (i % 3 === 0) s += 2; else s += 3; } return s; }`,
+        [[0], [20]],
+      ],
+      [
+        "continue",
+        `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i < 2) continue; s += i; } return s; }`,
+        [[0], [10]],
+      ],
+      [
+        "max",
+        `function f(n) { let max = 0; for (let i = 0; i < n; i++) { if (i * 2 > max) max = i * 2; } return max; }`,
+        [[0], [10]],
+      ],
+      [
+        "arrIf",
+        `function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) { if (arr[i] > 0) s += arr[i]; } return s; }`,
+        [[[-1, 2, -3, 4]], [[]]],
+      ],
+      [
+        "arrMax",
+        `function f(arr) { let max = 0; for (let i = 0; i < arr.length; i++) { if (arr[i] > max) max = arr[i]; } return max; }`,
+        [[[3, -1, 7, 2]], [[]]],
+      ],
+      [
+        "nestedIf",
+        `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i > 2) { if (i % 2 === 0) s += i; else s -= i; } } return s; }`,
+        [[0], [12]],
+      ],
+      [
+        "propChain",
+        `function f(o, n) { let s = 0; for (let i = 0; i < n; i++) { if (o.a.b > i) s += o.a.b; } return s; }`,
+        [
+          [{ a: { b: 3 } }, 5],
+          [{ a: { b: 0 } }, 3],
+        ],
+      ],
+      [
+        "whileBranch",
+        `function f(n) { let s = 0; let i = 0; while (i < n) { if (i > 2) s += i; i++; } return s; }`,
+        [[0], [8]],
+      ],
+      [
+        "stepProgram",
+        `function f(n) { let s = 0; for (let i = 0; i < n; i += 2) { if (i > 1) s += i; } return s; }`,
+        [[0], [9]],
+      ],
+    ];
+    for (const [name, source, argsList] of cases) {
+      expect(planKinds(source), name).toContain(LOOP_PLAN_PROGRAM);
+      for (const args of argsList) expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("条件分支的副作用、抛错时机与保护检查与原生一致", () => {
+    const cases: Array<[string, unknown[]]> = [
+      [
+        // getter 次数与返回值为可观察副作用（对象在函数内创建，避免两次执行共享状态）。
+        `function f(n) { let calls = 0; const o = { get x() { calls++; return calls; } }; let s = 0; for (let i = 0; i < n; i++) { if (o.x > i) s += o.x; } return [s, calls]; }`,
+        [5],
+      ],
+      [
+        // 索引 getter 在条件处抛错：部分累加状态与异常类型一致。
+        `function f(arr, n) { let s = 0; try { for (let i = 0; i < n; i++) { if (arr[i] > 0) s += arr[i]; } } catch (e) { return [s, e.constructor.name, e.message]; } return s; }`,
+        [
+          {
+            length: 4,
+            get 0() {
+              return 2;
+            },
+            get 1() {
+              throw new RangeError("bad-index");
+            },
+            get 2() {
+              return 3;
+            },
+          },
+          4,
+        ],
+      ],
+      [
+        // valueOf 在条件比较中抛错：计数与部分结果一致。
+        `function f(n) { let calls = 0; const o = { valueOf() { calls++; if (calls === 3) throw new RangeError("boom"); return calls; } }; let s = 0; try { for (let i = 0; i < n; i++) { if (o > i) s += i; } } catch (e) { return [s, calls, e.constructor.name]; } return [s, calls]; }`,
+        [6],
+      ],
+      [
+        // const 写保护在条件分支内保持。
+        `function f(n) { const c = 1; let s = 0; try { for (let i = 0; i < n; i++) { if (i === 2) { c += 1; } s += i; } } catch (e) { return [s, e.constructor.name]; } return s; }`,
+        [5],
+      ],
+      [
+        // 条件分支与字符串 / BigInt 类型转换。
+        `function f(n) { let out = ""; let r = 0n; for (let i = 0; i < n; i++) { if (typeof out === "string") out += i; if (r >= 0n) r += 1n; } return [out, Number(r)]; }`,
+        [5],
+      ],
+    ];
+    for (const [source, args] of cases) {
+      expect(planKinds(source)).toContain(LOOP_PLAN_PROGRAM);
+      expectVMMatchesNative(source, "f", args);
+    }
+  });
+
+  it("Cell 帧（闭包捕获）在条件分支下语义一致", () => {
+    const source = `function f(n) {
+      let s = 0;
+      const g = () => s;
+      for (let i = 0; i < n; i++) { if (i % 2 === 0) s += i; else s -= 1; }
+      return g() + s;
+    }`;
+    expect(planKinds(source)).toContain(LOOP_PLAN_PROGRAM);
+    expectVMMatchesNative(source, "f", [10]);
   });
 });
 

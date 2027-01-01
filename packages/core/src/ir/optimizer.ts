@@ -2352,6 +2352,38 @@ function translateLoopProgram(
       case "get-property":
         program.push({ op: "get-property" });
         break;
+      case "get-property-const":
+        if (typeof ins.key !== "string" && typeof ins.key !== "number") {
+          return undefined;
+        }
+        program.push({ op: "get-property-const", key: ins.key });
+        break;
+      case "get-property-local-const":
+        if (typeof ins.key !== "string" && typeof ins.key !== "number") {
+          return undefined;
+        }
+        program.push({
+          op: "get-property-local-const",
+          slot: ins.binding,
+          key: ins.key,
+        });
+        break;
+      case "get-property-local-dynamic":
+        program.push({
+          op: "get-property-dynamic",
+          base: ins.target,
+          key: ins.key,
+        });
+        break;
+      case "accum-local-index-local":
+        program.push({
+          op: "accum-index-local",
+          target: ins.target,
+          base: ins.base,
+          index: ins.index,
+          operator: ins.operator as LoopProgramAccumOperator,
+        });
+        break;
       case "optional-get-property-const":
         if (
           !isProgramConstant(ins.key) ||
@@ -2798,6 +2830,249 @@ function mergeOptionalChainBlocks(blocks: BasicBlock[]): BasicBlock[] {
  * 且无异常处理器跳入被消费块的形态；语义由运行时按原顺序逐条执行 mini 程序
  * 保证（运算仍是原生 JS 运算符）。
  */
+/** 程序计划内循环体块的分析结果。 */
+interface LoopProgramBodyInfo {
+  readonly kind: "linear" | "cond-cmp" | "cond-cmp-const" | "cond-stack";
+  readonly prefix: readonly LoopProgramOp[];
+  readonly operator?: LoopProgramBinaryOperator;
+  readonly first?: BindingId;
+  readonly second?: BindingId;
+  readonly value?: Constant;
+  readonly nextId?: BlockId;
+  readonly thenId?: BlockId;
+  readonly elseId?: BlockId;
+}
+
+/** 把单个循环体块分类并翻译成程序计划前缀；不支持时返回 undefined。 */
+function classifyLoopProgramBodyBlock(
+  block: BasicBlock,
+): LoopProgramBodyInfo | undefined {
+  const term = block.terminator;
+  if (term.op === "jump") {
+    const list = block.instructions;
+    const last = list[list.length - 1];
+    if (
+      last !== undefined &&
+      (last.op === "cmp-branch" || last.op === "cmp-local-const")
+    ) {
+      const prefixInstrs = list.slice(0, -1);
+      let depth = 0;
+      for (const ins of prefixInstrs) depth += stackEffect(ins);
+      if (depth !== 0) return undefined;
+      const prefix = translateLoopProgram(prefixInstrs);
+      if (!prefix) return undefined;
+      if (last.op === "cmp-branch") {
+        return {
+          kind: "cond-cmp",
+          prefix,
+          operator: last.operator as LoopProgramBinaryOperator,
+          first: last.first,
+          second: last.second,
+          thenId: term.target,
+          elseId: last.target,
+        };
+      }
+      if (!isProgramConstant(last.value)) return undefined;
+      return {
+        kind: "cond-cmp-const",
+        prefix,
+        operator: last.operator as LoopProgramBinaryOperator,
+        first: last.first,
+        value: last.value,
+        thenId: term.target,
+        elseId: last.target,
+      };
+    }
+    let depth = 0;
+    for (const ins of list) depth += stackEffect(ins);
+    if (depth !== 0) return undefined;
+    const prefix = translateLoopProgram(list);
+    if (!prefix) return undefined;
+    return { kind: "linear", prefix, nextId: term.target };
+  }
+  if (term.op === "branch") {
+    let depth = 0;
+    for (const ins of block.instructions) depth += stackEffect(ins);
+    if (depth !== 1) return undefined;
+    const prefix = translateLoopProgram(block.instructions);
+    if (!prefix) return undefined;
+    return {
+      kind: "cond-stack",
+      prefix,
+      thenId: term.then,
+      elseId: term.else,
+    };
+  }
+  return undefined;
+}
+
+/** 待布局的程序项：跳转目标先记块编号，布局完成后再换成 pc 下标。 */
+type LoopProgramLayoutItem =
+  | { readonly kind: "ops"; readonly ops: readonly LoopProgramOp[] }
+  | { readonly kind: "jump"; readonly target: BlockId | null }
+  | { readonly kind: "branch-if-false"; readonly target: BlockId | null }
+  | {
+      readonly kind: "branch-cmp";
+      readonly operator: LoopProgramBinaryOperator;
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly target: BlockId | null;
+    }
+  | {
+      readonly kind: "branch-cmp-const";
+      readonly operator: LoopProgramBinaryOperator;
+      readonly slot: BindingId;
+      readonly value: Constant;
+      readonly target: BlockId | null;
+    };
+
+/**
+ * 把带简单条件分支的循环体 CFG 布局成线性 mini 程序。
+ *
+ * 每个块的前缀都是栈平衡的纯运算序列；条件块转换成比较+假跳转指令，
+ * 布局时让真分支紧接条件之后（热路径不额外跳转），唯一可能多出的是路径
+ * 结束处跳到程序末尾的显式跳转。循环步仍由计划外层的隐式步进与条件重查处理。
+ */
+function layoutLoopProgramBody(
+  region: ReadonlyMap<BlockId, LoopProgramBodyInfo>,
+  bodyId: BlockId,
+  headId: BlockId,
+  stepId: BlockId | undefined,
+): LoopProgramOp[] | undefined {
+  const items: LoopProgramLayoutItem[] = [];
+  const visited = new Set<BlockId>();
+  const labels = new Map<BlockId, number>();
+  const pendingElse: BlockId[] = [];
+  let invalid = false;
+  const isTerminal = (id: BlockId): boolean => id === headId || id === stepId;
+  const queueElse = (id: BlockId): void => {
+    if (region.has(id) && !visited.has(id)) pendingElse.push(id);
+  };
+  const emitTrace = (start: BlockId): void => {
+    let id = start;
+    for (;;) {
+      if (isTerminal(id)) {
+        items.push({ kind: "jump", target: null });
+        return;
+      }
+      if (!region.has(id)) {
+        invalid = true;
+        return;
+      }
+      if (visited.has(id)) {
+        items.push({ kind: "jump", target: id });
+        return;
+      }
+      visited.add(id);
+      const info = region.get(id)!;
+      labels.set(id, items.length);
+      if (info.prefix.length > 0) {
+        items.push({ kind: "ops", ops: info.prefix });
+      }
+      if (info.kind === "linear") {
+        id = info.nextId!;
+        continue;
+      }
+      if (info.kind === "cond-cmp") {
+        items.push({
+          kind: "branch-cmp",
+          operator: info.operator!,
+          first: info.first!,
+          second: info.second!,
+          target: info.elseId!,
+        });
+        queueElse(info.elseId!);
+        id = info.thenId!;
+        continue;
+      }
+      if (info.kind === "cond-cmp-const") {
+        items.push({
+          kind: "branch-cmp-const",
+          operator: info.operator!,
+          slot: info.first!,
+          value: info.value!,
+          target: info.elseId!,
+        });
+        queueElse(info.elseId!);
+        id = info.thenId!;
+        continue;
+      }
+      items.push({ kind: "branch-if-false", target: info.elseId! });
+      queueElse(info.elseId!);
+      id = info.thenId!;
+    }
+  };
+  emitTrace(bodyId);
+  while (pendingElse.length > 0 && !invalid) {
+    const id = pendingElse.pop()!;
+    if (visited.has(id)) continue;
+    emitTrace(id);
+  }
+  if (invalid) return undefined;
+  // 末尾自然落到程序结束即结束本轮迭代，去掉多余的末尾跳转。
+  if (items.length > 0) {
+    const last = items[items.length - 1]!;
+    if (
+      last.kind === "jump" &&
+      (last.target === null || isTerminal(last.target))
+    ) {
+      items.pop();
+    }
+  }
+  const itemPc: number[] = new Array<number>(items.length);
+  let total = 0;
+  for (let i = 0; i < items.length; i++) {
+    itemPc[i] = total;
+    const item = items[i]!;
+    total += item.kind === "ops" ? item.ops.length : 1;
+  }
+  const pcOfTarget = (target: BlockId | null): number => {
+    if (target === null || isTerminal(target)) return total;
+    if (!region.has(target)) {
+      invalid = true;
+      return total;
+    }
+    const itemIndex = labels.get(target);
+    if (itemIndex === undefined) {
+      invalid = true;
+      return total;
+    }
+    return itemPc[itemIndex]!;
+  };
+  const program: LoopProgramOp[] = [];
+  for (const item of items) {
+    if (item.kind === "ops") {
+      for (const op of item.ops) program.push(op);
+      continue;
+    }
+    const target = pcOfTarget(item.target);
+    if (item.kind === "jump") {
+      program.push({ op: "jump", target });
+    } else if (item.kind === "branch-if-false") {
+      program.push({ op: "branch-if-false", target });
+    } else if (item.kind === "branch-cmp") {
+      program.push({
+        op: "branch-cmp",
+        operator: item.operator,
+        first: item.first,
+        second: item.second,
+        target,
+      });
+    } else {
+      program.push({
+        op: "branch-cmp-const",
+        operator: item.operator,
+        slot: item.slot,
+        value: item.value,
+        target,
+      });
+    }
+  }
+  if (invalid) return undefined;
+  if (program.length > PROGRAM_MAX_INSTRUCTIONS) return undefined;
+  return program;
+}
+
 function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
   for (const b of blocks) byId.set(b.id, b);
@@ -2836,7 +3111,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     return { kind: "prop", base: s.second, key: s.key };
   };
 
-  // 形状一：头块条件 + 体块（+ 回边块）。
+  // 形状一：头块条件 + 循环体 CFG（+ 可选回边块）。
   for (const head of blocks) {
     if (consumed.has(head.id) || replacements.has(head.id)) continue;
     if (head.instructions.length !== 1 || head.terminator.op !== "jump") {
@@ -2866,126 +3141,153 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     const bodyId = head.terminator.target;
     const exitId = cond.target;
     if (bodyId === head.id || bodyId === exitId) continue;
-    const body = byId.get(bodyId);
     if (
-      !body ||
       consumed.has(bodyId) ||
       replacements.has(bodyId) ||
       handlerTargets.has(bodyId)
     ) {
       continue;
     }
-    if (!sameHandler(head, body)) continue;
-    if (body.terminator.op !== "jump") continue;
-    const bodyProgram = translateLoopProgram(body.instructions);
-    if (!bodyProgram) continue;
-    const bodyPreds = controlPreds.get(bodyId) ?? [];
-    const nextId = body.terminator.target;
-
-    // 体块直接跳回头块：循环变量更新在体块内。
-    if (nextId === head.id) {
-      if (!bodyPreds.every((p) => p === head.id)) continue;
-      const plan: LoopPlanInstruction = {
-        op: "loop-plan",
-        kind: "program",
-        precheck: true,
-        index,
-        step: 0,
-        compare,
-        bound,
-        program: bodyProgram,
-      };
-      consumed.add(bodyId);
-      replacements.set(head.id, {
-        instructions: [plan],
-        terminator: { op: "jump", target: exitId },
-      });
-      continue;
-    }
-
-    const step = byId.get(nextId);
-    if (
-      !step ||
-      nextId === head.id ||
-      nextId === bodyId ||
-      nextId === exitId ||
-      consumed.has(nextId) ||
-      replacements.has(nextId) ||
-      handlerTargets.has(nextId)
-    ) {
-      continue;
-    }
-    if (!sameHandler(head, step)) continue;
-    if (step.terminator.op !== "jump") continue;
-    const stepPreds = controlPreds.get(nextId) ?? [];
-    if (!(stepPreds.length === 1 && stepPreds[0] === bodyId)) continue;
-
-    // 回边块是单条 inc-cmp-*：隐式索引步进 +1。
-    if (step.instructions.length === 1) {
+    const matchesStep = (id: BlockId): boolean => {
+      const step = byId.get(id);
+      if (!step || id === head.id || id === bodyId || id === exitId) {
+        return false;
+      }
+      if (consumed.has(id) || replacements.has(id) || handlerTargets.has(id)) {
+        return false;
+      }
+      if (!sameHandler(head, step)) return false;
+      if (step.instructions.length !== 1 || step.terminator.op !== "jump") {
+        return false;
+      }
+      if (step.terminator.target !== exitId) return false;
       const s = step.instructions[0]!;
       if (
-        (s.op === "inc-cmp-local" || s.op === "inc-cmp-local-prop-const") &&
-        s.operator === compare &&
-        s.first === index &&
-        s.target === bodyId &&
-        step.terminator.target === exitId
+        (s.op !== "inc-cmp-local" && s.op !== "inc-cmp-local-prop-const") ||
+        s.operator !== compare ||
+        s.first !== index ||
+        s.target !== bodyId
       ) {
-        const stepBound = boundFromIncCmp(s);
-        const boundMatches =
-          stepBound !== undefined &&
-          bound.kind === stepBound.kind &&
-          (bound.kind === "local" && stepBound.kind === "local"
-            ? bound.slot === stepBound.slot
-            : bound.kind === "prop" && stepBound.kind === "prop"
-              ? bound.base === stepBound.base &&
-                sameLoopPlanConstant(bound.key, stepBound.key)
-              : false);
-        if (!boundMatches) continue;
-        if (!bodyPreds.every((p) => p === head.id || p === nextId)) continue;
-        const plan: LoopPlanInstruction = {
-          op: "loop-plan",
-          kind: "program",
-          precheck: true,
-          index,
-          step: 1,
-          compare,
-          bound,
-          program: bodyProgram,
-        };
-        consumed.add(bodyId);
-        consumed.add(nextId);
-        replacements.set(head.id, {
-          instructions: [plan],
-          terminator: { op: "jump", target: exitId },
-        });
+        return false;
+      }
+      const stepBound = boundFromIncCmp(s);
+      return (
+        stepBound !== undefined &&
+        bound.kind === stepBound.kind &&
+        (bound.kind === "local" && stepBound.kind === "local"
+          ? bound.slot === stepBound.slot
+          : bound.kind === "prop" && stepBound.kind === "prop"
+            ? bound.base === stepBound.base &&
+              sameLoopPlanConstant(bound.key, stepBound.key)
+            : false)
+      );
+    };
+
+    // 探索循环体区域：从体入口出发，允许纯运算块与简单条件分支块，
+    // 终止边只能回到头块（循环步在体内）或同一个 inc-cmp-* 回边块（隐式步进）。
+    const region = new Map<BlockId, LoopProgramBodyInfo>();
+    const pending: BlockId[] = [bodyId];
+    let stepBlockId: BlockId | undefined;
+    let terminalHead = false;
+    let ok = true;
+    while (pending.length > 0 && ok) {
+      const id = pending.pop()!;
+      if (id === head.id) {
+        terminalHead = true;
         continue;
       }
+      if (id === exitId) {
+        ok = false;
+        break;
+      }
+      if (matchesStep(id)) {
+        if (stepBlockId === undefined) stepBlockId = id;
+        else if (stepBlockId !== id) ok = false;
+        continue;
+      }
+      if (region.has(id)) continue;
+      if (consumed.has(id) || replacements.has(id) || handlerTargets.has(id)) {
+        ok = false;
+        break;
+      }
+      const block = byId.get(id);
+      if (!block || !sameHandler(head, block)) {
+        ok = false;
+        break;
+      }
+      const info = classifyLoopProgramBodyBlock(block);
+      if (!info) {
+        ok = false;
+        break;
+      }
+      region.set(id, info);
+      if (info.kind === "linear") {
+        pending.push(info.nextId!);
+      } else {
+        pending.push(info.thenId!, info.elseId!);
+      }
+    }
+    if (!ok || region.size === 0 || !region.has(bodyId)) continue;
+    if (stepBlockId !== undefined && terminalHead) continue;
+    if (stepBlockId === undefined && !terminalHead) continue;
+
+    // 区域内部不能成环（内层未融合的循环会让程序布局无法线性化）。
+    const marks = new Map<BlockId, number>();
+    let hasCycle = false;
+    const visitBody = (id: BlockId): void => {
+      if (!region.has(id)) return;
+      const mark = marks.get(id) ?? 0;
+      if (mark === 1) {
+        hasCycle = true;
+        return;
+      }
+      if (mark === 2) return;
+      marks.set(id, 1);
+      const info = region.get(id)!;
+      if (info.kind === "linear") visitBody(info.nextId!);
+      else {
+        visitBody(info.thenId!);
+        visitBody(info.elseId!);
+      }
+      marks.set(id, 2);
+    };
+    visitBody(bodyId);
+    if (hasCycle) continue;
+
+    // 外部控制流不能跳进区域内部（头块入口与回边步进块除外）。
+    for (const id of region.keys()) {
+      const preds = controlPreds.get(id) ?? [];
+      if (
+        !preds.every((p) => p === head.id || region.has(p) || p === stepBlockId)
+      ) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    if (stepBlockId !== undefined) {
+      const stepPreds = controlPreds.get(stepBlockId) ?? [];
+      if (!stepPreds.every((p) => region.has(p))) continue;
     }
 
-    // 回边块是纯程序步进并跳回头块（如 `i += 2`）：并入程序，条件每轮重查。
-    if (
-      step.terminator.target === head.id &&
-      bodyPreds.every((p) => p === head.id)
-    ) {
-      const stepProgram = translateLoopProgram(step.instructions);
-      if (!stepProgram) continue;
-      const plan: LoopPlanInstruction = {
-        op: "loop-plan",
-        kind: "program",
-        precheck: true,
-        index,
-        step: 0,
-        compare,
-        bound,
-        program: [...bodyProgram, ...stepProgram],
-      };
-      consumed.add(bodyId);
-      consumed.add(nextId);
-      replacements.set(head.id, {
-        instructions: [plan],
-        terminator: { op: "jump", target: exitId },
-      });
-    }
+    const program = layoutLoopProgramBody(region, bodyId, head.id, stepBlockId);
+    if (!program) continue;
+    const plan: LoopPlanInstruction = {
+      op: "loop-plan",
+      kind: "program",
+      precheck: true,
+      index,
+      step: stepBlockId !== undefined ? 1 : 0,
+      compare,
+      bound,
+      program,
+    };
+    for (const id of region.keys()) consumed.add(id);
+    if (stepBlockId !== undefined) consumed.add(stepBlockId);
+    replacements.set(head.id, {
+      instructions: [plan],
+      terminator: { op: "jump", target: exitId },
+    });
   }
 
   const resolvePlainJump = (id: BlockId): BlockId => {

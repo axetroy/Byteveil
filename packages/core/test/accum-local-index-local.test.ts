@@ -35,9 +35,8 @@ function fusedOps(source: string): string[] {
 
 describe("索引元素累加融合", () => {
   it("s += arr[i] 融合成 accum-local-index-local", () => {
-    // `<` 的完整循环步会被进一步融合成 accum-index-loop-step（见
-    // accum-index-loop-step.test.ts）；这里用 `<=` 保留单条累加指令。
-    const source = `function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) s += arr[i]; return s; }`;
+    // 分支提前退出让循环不进入程序计划，从而保留单条累加指令。
+    const source = `function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) { if (i > 2) break; s += arr[i]; } return s; }`;
     expect(ops(source)).toContain("accum-local-index-local");
     expect(fusedOps(source)).toEqual(["+"]);
   });

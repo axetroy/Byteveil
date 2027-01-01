@@ -5,8 +5,9 @@ import { BytecodeBuilder, collectUsedOpcodes } from "@byteveil/core/advanced";
 
 describe("P0：短跳转（i8 相对）与松弛", () => {
   it("小范围跳转编码为短跳转，语义正确", () => {
+    // 循环体带调用，不进入程序计划，字节码仍保留条件短跳转。
     const source =
-      "function f(a){ let s=0; for(let i=0;i<a;i++){ if(i%2===0) s+=i; else s-=i; } return s; }";
+      "function f(a){ let s=0; for(let i=0;i<a;i++){ if(i%2===0) s+=Math.abs(i); else s-=i; } return s; }";
     const { module } = compile(source, {
       functionName: "f",
       sourceType: "script",

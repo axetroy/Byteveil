@@ -191,6 +191,48 @@ export type LoopProgramOp =
       readonly op: "nullish-select";
       readonly slot: BindingId;
       readonly value: Constant;
+    }
+  /** 无条件跳转到程序内的 pc 下标（`target` 为目标指令位置）。 */
+  | { readonly op: "jump"; readonly target: number }
+  /** 弹出栈顶条件值；为假时跳转到目标 pc。 */
+  | { readonly op: "branch-if-false"; readonly target: number }
+  /** 两槽比较；比较结果为假时跳转到目标 pc。 */
+  | {
+      readonly op: "branch-cmp";
+      readonly operator: LoopProgramBinaryOperator;
+      readonly first: BindingId;
+      readonly second: BindingId;
+      readonly target: number;
+    }
+  /** 槽与常量比较；比较结果为假时跳转到目标 pc。 */
+  | {
+      readonly op: "branch-cmp-const";
+      readonly operator: LoopProgramBinaryOperator;
+      readonly slot: BindingId;
+      readonly value: Constant;
+      readonly target: number;
+    }
+  /** 槽位动态键属性读取：压入 `base[key]`。 */
+  | {
+      readonly op: "get-property-dynamic";
+      readonly base: BindingId;
+      readonly key: BindingId;
+    }
+  /** 索引元素累加：`target = target op base[index]`。 */
+  | {
+      readonly op: "accum-index-local";
+      readonly target: BindingId;
+      readonly base: BindingId;
+      readonly index: BindingId;
+      readonly operator: LoopProgramAccumOperator;
+    }
+  /** 栈顶对象常量键属性读取：弹出对象并压入 `obj[key]`。 */
+  | { readonly op: "get-property-const"; readonly key: Constant }
+  /** 槽位对象常量键属性读取：压入 `slot[key]`。 */
+  | {
+      readonly op: "get-property-local-const";
+      readonly slot: BindingId;
+      readonly key: Constant;
     };
 
 /** 程序计划的循环条件比较符。 */
@@ -374,6 +416,20 @@ export function loopProgramAccesses(program: readonly LoopProgramOp[]): {
         reads.push(ins.dst, ins.a, ins.b, ins.c);
         writes.push(ins.dst);
         break;
+      case "branch-cmp":
+        reads.push(ins.first, ins.second);
+        break;
+      case "branch-cmp-const":
+      case "get-property-local-const":
+        reads.push(ins.slot);
+        break;
+      case "get-property-dynamic":
+        reads.push(ins.base, ins.key);
+        break;
+      case "accum-index-local":
+        reads.push(ins.target, ins.base, ins.index);
+        writes.push(ins.target);
+        break;
       default:
         break;
     }
@@ -522,6 +578,24 @@ export function remapLoopPlan(
                 a: map(ins.a),
                 b: map(ins.b),
                 c: map(ins.c),
+              };
+            case "branch-cmp":
+              return {
+                ...ins,
+                first: map(ins.first),
+                second: map(ins.second),
+              };
+            case "branch-cmp-const":
+            case "get-property-local-const":
+              return { ...ins, slot: map(ins.slot) };
+            case "get-property-dynamic":
+              return { ...ins, base: map(ins.base), key: map(ins.key) };
+            case "accum-index-local":
+              return {
+                ...ins,
+                target: map(ins.target),
+                base: map(ins.base),
+                index: map(ins.index),
               };
             default:
               return ins;

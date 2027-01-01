@@ -37,7 +37,7 @@ describe("回边融合的形状", () => {
   it("上界是属性时融合成 inc-cmp-local-prop-const", () => {
     expect(
       has(
-        "function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) s += arr[i]; return s; }",
+        "function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) s += Math.abs(i); return s; }",
         "inc-cmp-local-prop-const",
       ),
     ).toBe(true);

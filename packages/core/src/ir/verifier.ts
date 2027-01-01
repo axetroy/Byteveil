@@ -1101,6 +1101,24 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
                     requireDefined(op.c);
                     defined.add(op.dst);
                     break;
+                  case "branch-cmp":
+                    requireDefined(op.first);
+                    requireDefined(op.second);
+                    break;
+                  case "branch-cmp-const":
+                  case "get-property-local-const":
+                    requireDefined(op.slot);
+                    break;
+                  case "get-property-dynamic":
+                    requireDefined(op.base);
+                    requireDefined(op.key);
+                    break;
+                  case "accum-index-local":
+                    requireDefined(op.target);
+                    requireDefined(op.base);
+                    requireDefined(op.index);
+                    defined.add(op.target);
+                    break;
                   default:
                     break;
                 }

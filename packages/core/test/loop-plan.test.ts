@@ -122,9 +122,9 @@ describe("循环计划生成", () => {
 
   it("不满足形状或槽位重叠时保留原循环步", () => {
     const sources = [
-      // 循环体带分支：不进入程序计划。
-      "function f(n) { let s = 0; for (let i = 0; i <= n; i++) { if (i & 1) s += i; } return s; }",
-      "function f(n) { let s = 0; for (let i = n; i > 0; i--) { if (i & 1) s += i; } return s; }",
+      // 分支提前退出循环：存在跳到循环出口的边，不进入程序计划。
+      "function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i === 3) break; s += i; } return s; }",
+      "function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i === 3) return s; s += i; } return s; }",
       // 累加目标与索引同槽位：计划要求槽位互不重叠，回退原循环步。
       "function f(arr) { var i = 0; for (; i < arr.length; i++) i += arr[i]; return i; }",
     ];

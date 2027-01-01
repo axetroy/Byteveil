@@ -57,8 +57,8 @@ describe("循环步超级指令", () => {
 
   it("不满足固定形状时保留旧指令", () => {
     for (const source of [
-      `function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) s += arr[i]; return s; }`,
-      `function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) s -= arr[i]; return s; }`,
+      `function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) { if (i === 2) break; s += arr[i]; } return s; }`,
+      `function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) { if (i === 2) break; s -= arr[i]; } return s; }`,
     ]) {
       const list = ops(source);
       expect(list).not.toContain("loop-plan");
@@ -66,6 +66,7 @@ describe("循环步超级指令", () => {
         list.includes("accum-local-index-local") ||
           list.includes("inc-cmp-local-prop-const"),
       ).toBe(true);
+      expectVMMatchesNative(source, "f", [[1, 2, 3]]);
     }
   });
 

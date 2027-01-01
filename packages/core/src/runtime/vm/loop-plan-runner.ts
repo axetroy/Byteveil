@@ -52,6 +52,7 @@ import {
   MINI_BIN_SUB,
   MINI_BIN_USHR,
   MINI_OP_ACCUM_CONST,
+  MINI_OP_ACCUM_INDEX_LOCAL,
   MINI_OP_ACCUM_LOCAL,
   MINI_OP_ACCUM_MUL_CONST,
   MINI_OP_ACCUM_NESTED,
@@ -63,6 +64,13 @@ import {
   MINI_OP_BINARY_CONST_LOCAL,
   MINI_OP_BINARY_LOCAL,
   MINI_OP_GET_PROPERTY,
+  MINI_OP_GET_PROPERTY_CONST,
+  MINI_OP_GET_PROPERTY_DYNAMIC,
+  MINI_OP_GET_PROPERTY_LOCAL_CONST,
+  MINI_OP_BRANCH_CMP,
+  MINI_OP_BRANCH_CMP_CONST,
+  MINI_OP_BRANCH_IF_FALSE,
+  MINI_OP_JUMP,
   MINI_OP_INC,
   MINI_OP_LOAD,
   MINI_OP_LOAD2,
@@ -356,6 +364,72 @@ function execProgramExtraFlat(
   return sp;
 }
 
+/** 分支 / 属性扩展 mini 指令（平坦帧）：单独成函数，避免撑大既有 extra 处理器
+ * 的 switch，影响已融合循环的性能。跳转时返回负数，编码新的 sp 与跳转目标。 */
+function execProgramModernFlat(
+  op: number,
+  pc: number,
+  A: Int32Array,
+  B: Int32Array,
+  C: Int32Array,
+  D: Int32Array,
+  E: Int32Array,
+  pcConst: Value[],
+  slots: Value[],
+  st: Value[],
+  sp: number,
+  frame: VMFrame,
+  pcKeyPrivate: Uint8Array,
+): number {
+  void E;
+  switch (op) {
+    case MINI_OP_JUMP:
+      return -(sp * 128 + A[pc]! + 1);
+    case MINI_OP_BRANCH_IF_FALSE: {
+      const condition = st[--sp]!;
+      return condition ? sp : -(sp * 128 + A[pc]! + 1);
+    }
+    case MINI_OP_BRANCH_CMP:
+      return applyMiniBinary(C[pc]!, slots[A[pc]!]!, slots[B[pc]!]!)
+        ? sp
+        : -(sp * 128 + D[pc]! + 1);
+    case MINI_OP_BRANCH_CMP_CONST:
+      return applyMiniBinary(B[pc]!, slots[A[pc]!]!, pcConst[pc]!)
+        ? sp
+        : -(sp * 128 + D[pc]! + 1);
+    case MINI_OP_GET_PROPERTY_DYNAMIC:
+      st[sp++] = readMiniProperty(frame, slots[A[pc]!]!, slots[B[pc]!]!);
+      return sp;
+    case MINI_OP_GET_PROPERTY_CONST: {
+      const base = st[--sp]!;
+      st[sp++] = readProp(
+        frame,
+        base,
+        pcConst[pc] as PropertyKey,
+        pcKeyPrivate[pc] === 1,
+      );
+      return sp;
+    }
+    case MINI_OP_GET_PROPERTY_LOCAL_CONST:
+      st[sp++] = readProp(
+        frame,
+        slots[A[pc]!]!,
+        pcConst[pc] as PropertyKey,
+        pcKeyPrivate[pc] === 1,
+      );
+      return sp;
+    case MINI_OP_ACCUM_INDEX_LOCAL: {
+      const target = A[pc]!;
+      const old = slots[target]!;
+      const value = readIndexValue(frame, slots[B[pc]!]!, slots[C[pc]!]!);
+      slots[target] = applyMiniBinary(D[pc]!, old, value);
+      return sp;
+    }
+    default:
+      throw new Error("loop plan: unknown mini op");
+  }
+}
+
 /** 程序计划新增的寄存器式 mini 指令（Cell 帧）。 */
 function execProgramExtraCell(
   op: number,
@@ -431,6 +505,99 @@ function execProgramExtraCell(
   return sp;
 }
 
+/** 分支 / 属性扩展 mini 指令（Cell 帧）。 */
+function execProgramModernCell(
+  op: number,
+  pc: number,
+  frame: VMFrame,
+  A: Int32Array,
+  B: Int32Array,
+  C: Int32Array,
+  D: Int32Array,
+  E: Int32Array,
+  pcConst: Value[],
+  cells: EnvironmentRecord,
+  st: Value[],
+  sp: number,
+  pcKeyPrivate: Uint8Array,
+): number {
+  void E;
+  switch (op) {
+    case MINI_OP_JUMP:
+      return -(sp * 128 + A[pc]! + 1);
+    case MINI_OP_BRANCH_IF_FALSE: {
+      const condition = st[--sp]!;
+      return condition ? sp : -(sp * 128 + A[pc]! + 1);
+    }
+    case MINI_OP_BRANCH_CMP: {
+      const c1 = cells[A[pc]!]!;
+      if (!c1.initialized) throwTdzError();
+      const c2 = cells[B[pc]!]!;
+      if (!c2.initialized) throwTdzError();
+      return applyMiniBinary(C[pc]!, c1.value, c2.value)
+        ? sp
+        : -(sp * 128 + D[pc]! + 1);
+    }
+    case MINI_OP_BRANCH_CMP_CONST: {
+      const c = cells[A[pc]!]!;
+      if (!c.initialized) throwTdzError();
+      return applyMiniBinary(B[pc]!, c.value, pcConst[pc]!)
+        ? sp
+        : -(sp * 128 + D[pc]! + 1);
+    }
+    case MINI_OP_GET_PROPERTY_DYNAMIC: {
+      const baseCell = cells[A[pc]!]!;
+      if (!baseCell.initialized) throwTdzError();
+      const keyCell = cells[B[pc]!]!;
+      if (!keyCell.initialized) throwTdzError();
+      st[sp++] = readMiniProperty(frame, baseCell.value, keyCell.value);
+      return sp;
+    }
+    case MINI_OP_GET_PROPERTY_CONST: {
+      const base = st[--sp]!;
+      st[sp++] = readProp(
+        frame,
+        base,
+        pcConst[pc] as PropertyKey,
+        pcKeyPrivate[pc] === 1,
+      );
+      return sp;
+    }
+    case MINI_OP_GET_PROPERTY_LOCAL_CONST: {
+      const baseCell = cells[A[pc]!]!;
+      if (!baseCell.initialized) throwTdzError();
+      st[sp++] = readProp(
+        frame,
+        baseCell.value,
+        pcConst[pc] as PropertyKey,
+        pcKeyPrivate[pc] === 1,
+      );
+      return sp;
+    }
+    case MINI_OP_ACCUM_INDEX_LOCAL: {
+      const targetCell = cells[A[pc]!]!;
+      const baseCell = cells[B[pc]!]!;
+      const indexCell = cells[C[pc]!]!;
+      if (
+        !targetCell.initialized ||
+        !baseCell.initialized ||
+        !indexCell.initialized
+      ) {
+        throwTdzError();
+      }
+      const next = applyMiniBinary(
+        D[pc]!,
+        targetCell.value,
+        readIndexValue(frame, baseCell.value, indexCell.value),
+      );
+      writeAccumCell(frame, targetCell, next);
+      return sp;
+    }
+    default:
+      throw new Error("loop plan: unknown mini op");
+  }
+}
+
 /** 构造某个计划对应的专用执行器。 */
 export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
   const kind = plan.kind;
@@ -495,6 +662,19 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         case MINI_OP_NULLISH_SELECT:
           pcConst[pc] = consts[B[pc]!]!;
           break;
+        case MINI_OP_BRANCH_CMP_CONST:
+          pcConst[pc] = consts[C[pc]!]!;
+          break;
+        case MINI_OP_GET_PROPERTY_CONST:
+        case MINI_OP_GET_PROPERTY_LOCAL_CONST: {
+          const keyValue = consts[B[pc]!]!;
+          pcConst[pc] = keyValue;
+          pcKeyPrivate[pc] =
+            typeof keyValue === "string" && isPrivateKeyString(keyValue)
+              ? 1
+              : 0;
+          break;
+        }
         case MINI_OP_ACCUM_CONST:
         case MINI_OP_ACCUM_MUL_CONST:
           pcConst[pc] = consts[C[pc]!]!;
@@ -750,23 +930,50 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, mid);
               break;
             }
-            default:
-              sp = execProgramExtraFlat(
-                ops[pc]!,
-                pc,
-                A,
-                B,
-                C,
-                D,
-                E,
-                pcConst,
-                slots,
-                st,
-                sp,
-                frame,
-                pcKeyPrivate,
-              );
+            default: {
+              const op = ops[pc]!;
+              if (op >= MINI_OP_JUMP) {
+                const res = execProgramModernFlat(
+                  op,
+                  pc,
+                  A,
+                  B,
+                  C,
+                  D,
+                  E,
+                  pcConst,
+                  slots,
+                  st,
+                  sp,
+                  frame,
+                  pcKeyPrivate,
+                );
+                if (res >= 0) {
+                  sp = res;
+                } else {
+                  const encoded = -res - 1;
+                  sp = encoded >> 7;
+                  pc = (encoded & 127) - 1;
+                }
+              } else {
+                sp = execProgramExtraFlat(
+                  op,
+                  pc,
+                  A,
+                  B,
+                  C,
+                  D,
+                  E,
+                  pcConst,
+                  slots,
+                  st,
+                  sp,
+                  frame,
+                  pcKeyPrivate,
+                );
+              }
               break;
+            }
           }
         }
         if (step !== 0) {
@@ -1015,23 +1222,50 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               storeCellValue(frame, cd, next);
               break;
             }
-            default:
-              sp = execProgramExtraCell(
-                ops[pc]!,
-                pc,
-                frame,
-                A,
-                B,
-                C,
-                D,
-                E,
-                pcConst,
-                cells,
-                st,
-                sp,
-                pcKeyPrivate,
-              );
+            default: {
+              const op = ops[pc]!;
+              if (op >= MINI_OP_JUMP) {
+                const res = execProgramModernCell(
+                  op,
+                  pc,
+                  frame,
+                  A,
+                  B,
+                  C,
+                  D,
+                  E,
+                  pcConst,
+                  cells,
+                  st,
+                  sp,
+                  pcKeyPrivate,
+                );
+                if (res >= 0) {
+                  sp = res;
+                } else {
+                  const encoded = -res - 1;
+                  sp = encoded >> 7;
+                  pc = (encoded & 127) - 1;
+                }
+              } else {
+                sp = execProgramExtraCell(
+                  op,
+                  pc,
+                  frame,
+                  A,
+                  B,
+                  C,
+                  D,
+                  E,
+                  pcConst,
+                  cells,
+                  st,
+                  sp,
+                  pcKeyPrivate,
+                );
+              }
               break;
+            }
           }
         }
         if (step !== 0) {

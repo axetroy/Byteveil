@@ -57,9 +57,17 @@ import {
   MINI_OP_LOAD,
   MINI_OP_LOAD2,
   MINI_OP_GET_PROPERTY,
+  MINI_OP_GET_PROPERTY_CONST,
+  MINI_OP_GET_PROPERTY_DYNAMIC,
+  MINI_OP_GET_PROPERTY_LOCAL_CONST,
   MINI_OP_OPTIONAL_GET,
   MINI_OP_NULLISH_SELECT,
   MINI_OP_PUSH,
+  MINI_OP_JUMP,
+  MINI_OP_BRANCH_IF_FALSE,
+  MINI_OP_BRANCH_CMP,
+  MINI_OP_BRANCH_CMP_CONST,
+  MINI_OP_ACCUM_INDEX_LOCAL,
   MINI_OP_RESOLVE_SPREAD,
   MINI_OP_STORE,
   MINI_OP_SWITCH_ACCUM,
@@ -1236,6 +1244,51 @@ function encodeLoopPlanPayload(
               MINI_OP_NULLISH_SELECT,
               slot(ins.slot),
               encodeLoopPlanConstant(ins.value),
+            ];
+          case "jump":
+            return [MINI_OP_JUMP, ins.target];
+          case "branch-if-false":
+            return [MINI_OP_BRANCH_IF_FALSE, ins.target];
+          case "branch-cmp":
+            return [
+              MINI_OP_BRANCH_CMP,
+              slot(ins.first),
+              slot(ins.second),
+              binCode(ins.operator),
+              ins.target,
+            ];
+          case "branch-cmp-const":
+            return [
+              MINI_OP_BRANCH_CMP_CONST,
+              slot(ins.slot),
+              binCode(ins.operator),
+              encodeLoopPlanConstant(ins.value),
+              ins.target,
+            ];
+          case "get-property-dynamic":
+            return [
+              MINI_OP_GET_PROPERTY_DYNAMIC,
+              slot(ins.base),
+              slot(ins.key),
+            ];
+          case "accum-index-local":
+            return [
+              MINI_OP_ACCUM_INDEX_LOCAL,
+              slot(ins.target),
+              slot(ins.base),
+              slot(ins.index),
+              binCode(ins.operator),
+            ];
+          case "get-property-const":
+            return [
+              MINI_OP_GET_PROPERTY_CONST,
+              encodeLoopPlanConstant(ins.key),
+            ];
+          case "get-property-local-const":
+            return [
+              MINI_OP_GET_PROPERTY_LOCAL_CONST,
+              slot(ins.slot),
+              encodeLoopPlanConstant(ins.key),
             ];
         }
       });

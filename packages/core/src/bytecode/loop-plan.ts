@@ -70,6 +70,22 @@ export const MINI_OP_GET_PROPERTY = 19;
 export const MINI_OP_OPTIONAL_GET = 20;
 /** 空值合并常量选择：`[21, slot, valueConst]`。 */
 export const MINI_OP_NULLISH_SELECT = 21;
+/** 无条件跳转：`[22, targetPc]`（targetPc == 指令总数表示结束本轮迭代）。 */
+export const MINI_OP_JUMP = 22;
+/** 栈顶条件为假时跳转：`[23, targetPc]`（弹出栈顶条件值）。 */
+export const MINI_OP_BRANCH_IF_FALSE = 23;
+/** 槽位比较为假时跳转：`[24, first, second, opCode, targetPc]`。 */
+export const MINI_OP_BRANCH_CMP = 24;
+/** 槽位-常量比较为假时跳转：`[25, slot, opCode, const, targetPc]`。 */
+export const MINI_OP_BRANCH_CMP_CONST = 25;
+/** 槽位动态键属性读取：`[26, baseSlot, keySlot]`，压入 `base[key]`。 */
+export const MINI_OP_GET_PROPERTY_DYNAMIC = 26;
+/** 索引元素累加：`[27, target, base, index, opCode]`，`target = target op base[index]`。 */
+export const MINI_OP_ACCUM_INDEX_LOCAL = 27;
+/** 栈顶对象常量键属性读取：`[28, keyConst]`，弹出对象并压入 `obj[key]`。 */
+export const MINI_OP_GET_PROPERTY_CONST = 28;
+/** 槽位对象常量键属性读取：`[29, slot, keyConst]`，压入 `slot[key]`。 */
+export const MINI_OP_GET_PROPERTY_LOCAL_CONST = 29;
 
 /** mini 二元 / 累加运算符编号（与原生 JS 运算符一一对应）。 */
 export const MINI_BIN_ADD = 0;
@@ -462,6 +478,42 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
         a[at] = item[1] as number;
         b[at] = addConst(item[2]);
         break;
+      case MINI_OP_JUMP:
+      case MINI_OP_BRANCH_IF_FALSE:
+        a[at] = item[1] as number;
+        if (op === MINI_OP_BRANCH_IF_FALSE) depth -= 1;
+        break;
+      case MINI_OP_BRANCH_CMP:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        break;
+      case MINI_OP_BRANCH_CMP_CONST:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = addConst(item[3]);
+        d[at] = item[4] as number;
+        break;
+      case MINI_OP_GET_PROPERTY_DYNAMIC:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        depth += 1;
+        break;
+      case MINI_OP_ACCUM_INDEX_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        break;
+      case MINI_OP_GET_PROPERTY_CONST:
+        b[at] = addConst(item[1]);
+        break;
+      case MINI_OP_GET_PROPERTY_LOCAL_CONST:
+        a[at] = item[1] as number;
+        b[at] = addConst(item[2]);
+        depth += 1;
+        break;
       default:
         throw new Error("loop plan: unknown mini op");
     }
@@ -469,6 +521,25 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
     if (depth > maxStack) maxStack = depth;
   }
   if (depth !== 0) throw new Error("loop plan: program stack imbalance");
+  // 跳转目标必须是合法的指令下标（等于指令数表示结束本轮迭代）。
+  for (let i = 0; i < ops.length; i++) {
+    let target: number | undefined;
+    switch (ops[i]!) {
+      case MINI_OP_JUMP:
+      case MINI_OP_BRANCH_IF_FALSE:
+        target = a[i]!;
+        break;
+      case MINI_OP_BRANCH_CMP:
+      case MINI_OP_BRANCH_CMP_CONST:
+        target = d[i]!;
+        break;
+      default:
+        break;
+    }
+    if (target !== undefined && (target < 0 || target > ops.length)) {
+      throw new Error("loop plan: invalid jump target");
+    }
+  }
   return {
     ops: Uint8Array.from(ops),
     a: Int32Array.from(a),

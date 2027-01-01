@@ -22,8 +22,8 @@ function ops(source: string): string[] {
 
 describe("属性比较 + 条件跳转融合", () => {
   it("arr.length 循环条件融合，不再有 get-property-const + binary", () => {
-    // 循环体带分支，不进入程序计划，保留融合后的条件比较指令。
-    const source = `function f(arr) { let s = 0; for (let i = 0; i < arr.length; i++) { if (arr[i] > 0) s += i; } return s; }`;
+    // 循环体带调用，不进入程序计划，保留融合后的条件比较指令。
+    const source = `function f(arr, g) { let s = 0; for (let i = 0; i < arr.length; i++) { if (arr[i] > 0) s += g(i); } return s; }`;
     const all = ops(source);
     expect(all).toContain("cmp-local-prop-const");
     expect(all).not.toContain("get-property-const");
