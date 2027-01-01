@@ -208,10 +208,10 @@ describe("自递归内联", () => {
     ).toBe("ReferenceError");
   });
 
-  it("多个调用点最多内联三处，剩余调用保持普通调用", () => {
+  it("多个调用点内联深度扩展，剩余调用保持普通调用", () => {
     const source =
       "function f(n) { if (n <= 0) return 0; return f(n - 1) + f(n - 1) + f(n - 1) + f(n - 1); }";
-    expect(guardCount(source)).toBe(3);
+    expect(guardCount(source)).toBe(4);
     for (const n of [0, 1, 2, 3]) {
       expectVMMatchesNative(source, "f", [n]);
     }
