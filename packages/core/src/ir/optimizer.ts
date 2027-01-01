@@ -2527,7 +2527,13 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
   const consumed = new Set<BlockId>();
   const replacements = new Map<
     BlockId,
-    { instructions: IRInstruction[]; terminator: Terminator }
+    {
+      instructions: IRInstruction[];
+      terminator: Terminator;
+      handler?: number;
+      handlerKind?: "catch" | "finally";
+      finallyHandler?: number;
+    }
   >();
 
   // 先融合 for-of 解构循环，避免被后续计数循环形状误匹配。
@@ -2742,6 +2748,15 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
       ...block,
       instructions: replacement.instructions,
       terminator: replacement.terminator,
+      ...(replacement.handler !== undefined
+        ? { handler: replacement.handler }
+        : {}),
+      ...(replacement.handlerKind !== undefined
+        ? { handlerKind: replacement.handlerKind }
+        : {}),
+      ...(replacement.finallyHandler !== undefined
+        ? { finallyHandler: replacement.finallyHandler }
+        : {}),
     };
   });
 }
@@ -3585,6 +3600,30 @@ function layoutLoopProgramBody(
   return program;
 }
 
+/**
+ * try-finally（Approach A）：判断一个 finally 处理器是否为「纯累加」——
+ * 即处理器块为 `store-local`（保存异常）→ 跳转到 finally 体，
+ * finally 体为 `accum-const-local` + `load-local`（恢复异常）→ throw。
+ * 只有这种形状才允许进入程序计划。
+ */
+function isPureAccumulatorFinally(
+  handlerId: number,
+  byId: Map<BlockId, BasicBlock>,
+): boolean {
+  const h = byId.get(handlerId as BlockId);
+  if (!h || h.instructions.length !== 1) return false;
+  if (h.instructions[0]!.op !== "store-local") return false;
+  if (h.terminator.op !== "jump") return false;
+  const finallyId = h.terminator.target;
+  const f = byId.get(finallyId);
+  if (!f) return false;
+  if (f.instructions.length !== 2) return false;
+  if (f.instructions[0]!.op !== "accum-const-local") return false;
+  if (f.instructions[1]!.op !== "load-local") return false;
+  if (f.terminator.op !== "throw") return false;
+  return true;
+}
+
 function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
   for (const b of blocks) byId.set(b.id, b);
@@ -3608,7 +3647,13 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
   const consumed = new Set<BlockId>();
   const replacements = new Map<
     BlockId,
-    { instructions: IRInstruction[]; terminator: Terminator }
+    {
+      instructions: IRInstruction[];
+      terminator: Terminator;
+      handler?: number;
+      handlerKind?: "catch" | "finally";
+      finallyHandler?: number;
+    }
   >();
   const boundFromIncCmp = (
     s: Extract<
@@ -3660,6 +3705,19 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     ) {
       continue;
     }
+    // try-finally 支持（Approach A）：体入口带 finally 处理器时，仅当 finally 体是
+    // 纯累加（accum-const-local + load + throw）才允许进入程序计划；其它情况回退。
+    const bodyHandler = byId.get(bodyId)!.handler;
+    const bodyHandlerKind = byId.get(bodyId)!.handlerKind;
+    // 仅当体入口受 finally 处理器保护时，才要求 finally 体为纯累加；
+    // 普通 catch 处理器保持原有行为（允许融合）。
+    if (
+      bodyHandler !== undefined &&
+      bodyHandlerKind === "finally" &&
+      !isPureAccumulatorFinally(bodyHandler, byId)
+    ) {
+      continue;
+    }
     const matchesStep = (id: BlockId): boolean => {
       const step = byId.get(id);
       if (!step || id === head.id || id === bodyId || id === exitId) {
@@ -3668,7 +3726,10 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       if (consumed.has(id) || replacements.has(id) || handlerTargets.has(id)) {
         return false;
       }
-      if (!sameHandler(head, step)) return false;
+      // try-finally：步进块无处理器，与带 finally 处理器的体兼容。
+      if (!(step.handler === bodyHandler || step.handler === undefined)) {
+        return false;
+      }
       if (step.instructions.length !== 1 || step.terminator.op !== "jump") {
         return false;
       }
@@ -3723,7 +3784,11 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
         break;
       }
       const block = byId.get(id);
-      if (!block || !sameHandler(head, block)) {
+      // try-finally：体块可带 finally 处理器或无处理器，与体入口兼容。
+      if (
+        !block ||
+        !(block.handler === bodyHandler || block.handler === undefined)
+      ) {
         ok = false;
         break;
       }
@@ -3799,6 +3864,10 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     replacements.set(head.id, {
       instructions: [plan],
       terminator: { op: "jump", target: exitId },
+      // try-finally：让 LOOP_PLAN 块继承体入口的 finally 处理器，
+      // 使函数级异常表覆盖整段循环，finally 在异常路径仍会执行。
+      handler: bodyHandler,
+      handlerKind: byId.get(bodyId)!.handlerKind,
     });
   }
 
@@ -4140,6 +4209,15 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       ...block,
       instructions: replacement.instructions,
       terminator: replacement.terminator,
+      ...(replacement.handler !== undefined
+        ? { handler: replacement.handler }
+        : {}),
+      ...(replacement.handlerKind !== undefined
+        ? { handlerKind: replacement.handlerKind }
+        : {}),
+      ...(replacement.finallyHandler !== undefined
+        ? { finallyHandler: replacement.finallyHandler }
+        : {}),
     };
   });
 }
