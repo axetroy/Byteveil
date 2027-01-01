@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
 type HostBindingMode = "bridge" | "off" | "error";
 
@@ -22,6 +22,8 @@ interface Labels {
   copied: string;
   reset: string;
   download: string;
+  downloadBytecode: string;
+  uploadBytecode: string;
   retry: string;
 }
 
@@ -41,6 +43,8 @@ interface Emits {
   (e: "copy"): void;
   (e: "reset"): void;
   (e: "download"): void;
+  (e: "downloadBytecode"): void;
+  (e: "uploadBytecode", file: File): void;
   (e: "retry"): void;
 }
 
@@ -68,6 +72,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<Emits>();
+
+const bytecodeFileInput = ref<HTMLInputElement | null>(null);
 
 const selectedExampleLabel = computed(
   () => props.examples.find((e) => e.name === props.selectedExample)?.desc,
@@ -265,6 +271,41 @@ const selectedExampleLabel = computed(
       >
         {{ labels.download }}
       </button>
+      <button
+        class="bv-pg-button"
+        type="button"
+        :disabled="busy || !ready || !output"
+        @click="$emit('downloadBytecode')"
+      >
+        {{ labels.downloadBytecode }}
+      </button>
+      <label
+        class="bv-pg-field"
+        style="display: flex; align-items: center; gap: 6px"
+      >
+        <input
+          type="file"
+          accept=".byteveil"
+          ref="bytecodeFileInput"
+          @change="
+            const file = ($event.target as HTMLInputElement).files?.[0];
+            if (file) $emit('uploadBytecode', file);
+          "
+        />
+        <button
+          class="bv-pg-button"
+          type="button"
+          :disabled="busy || !ready"
+          @click="
+            (
+              ($event.target as HTMLElement).previousElementSibling as
+                HTMLInputElement | undefined
+            )?.click()
+          "
+        >
+          {{ labels.uploadBytecode }}
+        </button>
+      </label>
       <button class="bv-pg-button" type="button" @click="$emit('reset')">
         {{ labels.reset }}
       </button>

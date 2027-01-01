@@ -8,7 +8,13 @@ import {
   watch,
 } from "vue";
 import { useData } from "vitepress";
-import { compile, decode, disassemble, rewriteModuleBody } from "byteveil";
+import {
+  compile,
+  decode,
+  disassemble,
+  serialize,
+  rewriteModuleBody,
+} from "byteveil";
 import { createRuntime } from "byteveil/runtime";
 import ConfigPanel from "./ConfigPanel.vue";
 import inlineRuntimeSource from "./runtime-inline.js?raw";
@@ -69,10 +75,14 @@ const labels = computed(() =>
         copy: "复制产物",
         copied: "已复制",
         download: "下载产物",
+        downloadBytecode: "下载字节码文件",
+        uploadBytecode: "上传字节码并运行",
         retry: "重试",
         reset: "重置示例",
         input: "输入（JavaScript）",
         output: "虚拟化产物",
+        bytecodeUploadEmpty:
+          "选择一个 .byteveil 文件上传，在 VM 中运行并与原生对比",
         ir: "IR 中间产物",
         irEmpty: "当前源码没有可编译的函数，暂无 IR 产物。",
         stack: "调用栈",
@@ -151,10 +161,14 @@ const labels = computed(() =>
         copy: "Copy output",
         copied: "Copied",
         download: "Download output",
+        downloadBytecode: "Download bytecode file",
+        uploadBytecode: "Upload bytecode & run",
         retry: "Retry",
         reset: "Reset example",
         input: "Input (JavaScript)",
         output: "Virtualized output",
+        bytecodeUploadEmpty:
+          "Upload a .byteveil file to run it in the VM and compare with native",
         ir: "IR (intermediate representation)",
         irEmpty: "No compilable function in the source, so no IR is available.",
         stack: "Call stack",
@@ -505,6 +519,15 @@ const irText = ref("");
 const irError = ref("");
 /** 无可编译函数时的友好提示，与普通错误分开，避免把空文件渲染成红色堆栈。 */
 const irEmpty = ref("");
+
+/** 上传字节码文件运行的相关状态 */
+const bytecodeUploadResult = ref<{ value: unknown; logs: string[] } | null>(
+  null,
+);
+const bytecodeUploadError = ref<string | null>(null);
+const bytecodeUploading = ref(false);
+const bytecodeUploadedName = ref<string | null>(null);
+
 const logs = ref<string[]>([]);
 const error = ref("");
 const diagnostics = ref<DiagnosticLike[]>([]);
@@ -1497,6 +1520,73 @@ async function downloadOutput(): Promise<void> {
   }
 }
 
+/** 下载纯字节码文件（.byteveil），供上传运行或离线分析使用。 */
+async function downloadBytecode(): Promise<void> {
+  if (!obfuscateFn || !source.value.trim()) return;
+  bytecodeUploadError.value = null;
+  try {
+    const { module } = compile(source.value, {
+      sourceType: moduleBody.value ? "module" : sourceType.value,
+      functionName: functionName.value.trim() || undefined,
+    });
+    const bytes = serialize(module);
+    const blob = new Blob(
+      [
+        bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer,
+      ],
+      { type: "application/octet-stream" },
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `byteveil-bytecode-${Date.now()}.byteveil`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    bytecodeUploadError.value =
+      err instanceof Error ? err.message : String(err);
+  }
+}
+
+/** 上传字节码文件并用 VM 运行，结果与原生执行对比。 */
+async function handleBytecodeUpload(file: File | null): Promise<void> {
+  if (!file || !createRuntimeFn) return;
+  bytecodeUploadResult.value = null;
+  bytecodeUploadError.value = null;
+  bytecodeUploading.value = true;
+  bytecodeUploadedName.value = file.name;
+
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+
+    const runtime = createRuntimeFn(bytes);
+    const captured: string[] = [];
+    const previousCapture = captureLogs;
+    captureLogs = captured;
+    const restore = () => {
+      captureLogs = previousCapture;
+    };
+    let vmResult: unknown;
+    try {
+      vmResult = await withCapture(captured, () => runtime.call(0, []));
+    } finally {
+      restore();
+    }
+    bytecodeUploadResult.value = { value: vmResult, logs: captured };
+  } catch (err) {
+    bytecodeUploadError.value =
+      err instanceof Error ? (err.stack ?? err.message) : String(err);
+  } finally {
+    bytecodeUploading.value = false;
+  }
+}
+
 async function retryLoad(): Promise<void> {
   loadError.value = "";
   error.value = "";
@@ -1544,6 +1634,11 @@ function reset(): void {
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
+  // 重置上传字节码运行的状态
+  bytecodeUploadResult.value = null;
+  bytecodeUploadError.value = null;
+  bytecodeUploading.value = false;
+  bytecodeUploadedName.value = null;
 }
 
 function loadExample(name: string): void {
@@ -1578,6 +1673,10 @@ function loadExample(name: string): void {
   nativeOutput.value = "";
   vmOutput.value = "";
   inlineRuntime.value = false;
+  bytecodeUploadResult.value = null;
+  bytecodeUploadError.value = null;
+  bytecodeUploading.value = false;
+  bytecodeUploadedName.value = null;
   // 示例切换后同步 URL 中的 example 选中状态
   saveStateToHash();
   setTimeout(() => {
@@ -1797,6 +1896,8 @@ onMounted(() => {
           @run="run"
           @copy="copyOutput"
           @download="downloadOutput"
+          @downloadBytecode="downloadBytecode"
+          @uploadBytecode="handleBytecodeUpload"
           @reset="reset"
           @retry="retryLoad"
         />
@@ -1970,6 +2071,39 @@ onMounted(() => {
           <p v-if="!vmOutput && !error" class="bv-pg-empty">
             {{ t.emptyConsole }}
           </p>
+        </section>
+
+        <!-- 上传字节码文件运行 -->
+        <section class="bv-pg-pane bv-pg-pane-upload">
+          <header class="bv-pg-pane-header">
+            {{ t.uploadBytecode }}
+            <span v-if="bytecodeUploadedName" class="bv-pg-times">
+              {{ bytecodeUploadedName }}
+            </span>
+          </header>
+          <div v-if="bytecodeUploading" class="bv-pg-loading">
+            {{ t.running }}
+          </div>
+          <div v-else-if="bytecodeUploadError" class="bv-pg-error">
+            {{ bytecodeUploadError }}
+          </div>
+          <div v-else-if="bytecodeUploadResult" class="bv-pg-upload-result">
+            <pre
+              class="bv-pg-code bv-pg-console"
+            ><code>{{ bytecodeUploadResult.value }}</code></pre>
+            <div
+              v-if="bytecodeUploadResult.logs.length"
+              class="bv-pg-upload-logs"
+            >
+              <div class="bv-pg-upload-logs-title">{{ t.console }}</div>
+              <pre
+                class="bv-pg-code bv-pg-console"
+              ><code>{{ bytecodeUploadResult.logs.join("\n") }}</code></pre>
+            </div>
+          </div>
+          <div v-else-if="!bytecodeUploadedName" class="bv-pg-empty">
+            {{ t.bytecodeUploadEmpty }}
+          </div>
         </section>
       </div>
       <!-- /bv-pg-result-column -->
