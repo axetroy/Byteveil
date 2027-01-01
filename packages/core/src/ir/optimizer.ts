@@ -43,6 +43,7 @@ import {
 } from "./successors.js";
 import { slotAccess } from "./slots.js";
 import {
+  LOOP_PROGRAM_BREAK_TARGET,
   loopPlanWrites,
   loopProgramAccesses,
   type LoopPlanBound,
@@ -2296,6 +2297,7 @@ function fuseForOfDestructurePlans(
     BlockId,
     { instructions: IRInstruction[]; terminator: Terminator }
   >,
+  options: ProgramCompactOptions,
 ): void {
   const controlPreds = new Map<BlockId, BlockId[]>();
   for (const b of blocks) {
@@ -2348,7 +2350,7 @@ function fuseForOfDestructurePlans(
         ok = false;
         break;
       }
-      const info = classifyLoopProgramBodyBlock(block);
+      const info = classifyLoopProgramBodyBlock(block, options);
       if (!info) {
         ok = false;
         break;
@@ -2733,7 +2735,10 @@ function fuseForOfDestructurePlans(
  * 对槽位互不重叠、常量非对象的形态生效（别名由原指令逐轮重读槽位处理，
  * 计划用局部变量承接会改变语义）。
  */
-function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
+function fuseLoopPlan(
+  blocks: BasicBlock[],
+  captured: ReadonlySet<BindingId>,
+): BasicBlock[] {
   const byId = new Map<BlockId, BasicBlock>();
   for (const b of blocks) byId.set(b.id, b);
   const preds = new Map<BlockId, BlockId[]>();
@@ -2760,8 +2765,18 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
     }
   >();
 
+  const programOptions: ProgramCompactOptions = {
+    captured,
+    tempUses: collectProgramTempUses(blocks),
+  };
   // 先融合 for-of 解构循环，避免被后续计数循环形状误匹配。
-  fuseForOfDestructurePlans(blocks, byId, consumed, replacements);
+  fuseForOfDestructurePlans(
+    blocks,
+    byId,
+    consumed,
+    replacements,
+    programOptions,
+  );
 
   for (const block of blocks) {
     if (block.instructions.length !== 1 || block.terminator.op !== "jump") {
@@ -2988,6 +3003,12 @@ function fuseLoopPlan(blocks: BasicBlock[]): BasicBlock[] {
 /** 程序计划允许的最大循环体指令数。 */
 const PROGRAM_MAX_INSTRUCTIONS = 64;
 
+/** 程序计划编译期压缩所需的函数级上下文。 */
+interface ProgramCompactOptions {
+  readonly captured: ReadonlySet<BindingId>;
+  readonly tempUses: ReadonlyMap<BindingId, number>;
+}
+
 /** 程序计划可内联编码的常量：仅原始值（对象 / 正则可能带 getter / 状态）。 */
 function isProgramConstant(value: Constant): boolean {
   return (
@@ -3000,12 +3021,57 @@ function isProgramConstant(value: Constant): boolean {
   );
 }
 
+/** 收集整函数内临时绑定的读取次数（用于判断临时槽是否只服务于当前程序）。 */
+function collectProgramTempUses(
+  blocks: readonly BasicBlock[],
+): Map<BindingId, number> {
+  const uses = new Map<BindingId, number>();
+  for (const block of blocks) {
+    for (const ins of block.instructions) {
+      const access = slotAccess(ins);
+      if (access === undefined) continue;
+      for (const use of access.uses) {
+        if (use >= TEMP_BINDING_BASE) {
+          uses.set(use, (uses.get(use) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  return uses;
+}
+
 /**
- * 把直线型循环体翻译成程序计划指令；遇到分支、调用、属性访问、异常处理器等
- * 任何非纯运算形态返回 undefined。
+ * 判断匹配窗口内临时槽的全部读取是否都落在窗口里（且绑定未被闭包捕获）。
+ * 满足时，窗口内对临时槽的写入可以安全删除，后续读取改由融合指令直接计算，
+ * 不影响函数其它位置读取到的槽值。
+ */
+function windowDropsTempWrites(
+  window: readonly LoopProgramOp[],
+  temps: readonly BindingId[],
+  options: ProgramCompactOptions | undefined,
+): boolean {
+  if (options === undefined) return false;
+  const reads = new Map<BindingId, number>();
+  for (const id of loopProgramAccesses(window).reads) {
+    if (id >= TEMP_BINDING_BASE) {
+      reads.set(id, (reads.get(id) ?? 0) + 1);
+    }
+  }
+  for (const temp of temps) {
+    if (temp < TEMP_BINDING_BASE || options.captured.has(temp)) return false;
+    const total = options.tempUses.get(temp) ?? 0;
+    if (total === 0 || total !== (reads.get(temp) ?? 0)) return false;
+  }
+  return true;
+}
+
+/**
+ * 把直线型循环体翻译成程序计划指令；遇到分支、调用、异常处理器等无法线性化，
+ * 或副作用无法由 mini 指令等价表达的形态返回 undefined。
  */
 function translateLoopProgram(
   instructions: readonly IRInstruction[],
+  options?: ProgramCompactOptions,
 ): LoopProgramOp[] | undefined {
   if (instructions.length > PROGRAM_MAX_INSTRUCTIONS) return undefined;
   const program: LoopProgramOp[] = [];
@@ -3025,6 +3091,11 @@ function translateLoopProgram(
         program.push({ op: "push", value: undefined });
         break;
       case "store-local":
+        program.push({ op: "store", slot: ins.binding });
+        break;
+      case "store-const-local":
+        if (!isProgramConstant(ins.value)) return undefined;
+        program.push({ op: "push", value: ins.value });
         program.push({ op: "store", slot: ins.binding });
         break;
       case "copy-local":
@@ -3157,11 +3228,279 @@ function translateLoopProgram(
           value: ins.value,
         });
         break;
+      case "set-property-local":
+        program.push({
+          op: "set-property-local",
+          obj: ins.obj,
+          key: ins.key,
+          value: ins.value,
+        });
+        break;
+      case "set-property-local-const":
+        if (typeof ins.key !== "string" && typeof ins.key !== "number") {
+          return undefined;
+        }
+        program.push({
+          op: "set-property-local-const",
+          obj: ins.obj,
+          value: ins.value,
+          key: ins.key,
+        });
+        break;
+      case "set-property-const-local":
+        if (
+          (typeof ins.key !== "string" && typeof ins.key !== "number") ||
+          !isProgramConstant(ins.value)
+        ) {
+          return undefined;
+        }
+        program.push({
+          op: "set-property-const-local",
+          obj: ins.obj,
+          key: ins.key,
+          value: ins.value,
+        });
+        break;
+      case "prop-accum-local":
+        program.push({
+          op: "prop-accum-local",
+          obj: ins.obj,
+          key: ins.key,
+          source: ins.source,
+          result: ins.result,
+          operator: ins.operator as LoopProgramAccumOperator,
+        });
+        break;
+      case "prop-accum-const-local":
+        if (!isProgramConstant(ins.rhs)) return undefined;
+        program.push({
+          op: "prop-accum-const-local",
+          obj: ins.obj,
+          key: ins.key,
+          result: ins.result,
+          operator: ins.operator as LoopProgramAccumOperator,
+          value: ins.rhs,
+        });
+        break;
       default:
         return undefined;
     }
   }
-  return compactLoopProgram(program);
+  return compactLoopProgram(fuseProgramSuperOps(program, options));
+}
+
+/**
+ * 程序计划超级指令融合：在栈机展开序列上做局部形状匹配，把多条 mini 指令
+ * 合成一条寄存器式 / 带常量叶的指令，减少每轮的执行器分发次数。
+ *
+ * 所有规则都保持读槽、运算与写槽的相对顺序：常量操作数没有副作用，临时槽
+ * 仅在「整函数中的全部读取都落在当前匹配窗口内且未被闭包捕获」时才允许省略
+ * 写回（运行时直接用刚算出的值继续运算）。
+ */
+function fuseProgramSuperOps(
+  program: readonly LoopProgramOp[],
+  options?: ProgramCompactOptions,
+): LoopProgramOp[] {
+  const out: LoopProgramOp[] = [];
+  const n = program.length;
+  let i = 0;
+  while (i < n) {
+    const o0 = program[i];
+    const o1 = program[i + 1];
+    const o2 = program[i + 2];
+    const o3 = program[i + 3];
+    const o4 = program[i + 4];
+    const o5 = program[i + 5];
+    const o6 = program[i + 6];
+    const o7 = program[i + 7];
+    const o8 = program[i + 8];
+    if (o0 === undefined) break;
+
+    // 对象展开标量累加：
+    // load2 a b; binary-const p2 c; store t2; store t1;
+    // load2 dst t1; load t2; binary p1; binary outer; store dst
+    if (
+      o8 !== undefined &&
+      o0.op === "load2" &&
+      o1?.op === "binary-const" &&
+      o2?.op === "store" &&
+      o3?.op === "store" &&
+      o4?.op === "load2" &&
+      o5?.op === "load" &&
+      o6?.op === "binary" &&
+      o7?.op === "binary" &&
+      o8.op === "store" &&
+      o4.second === o3.slot &&
+      o5.slot === o2.slot &&
+      o8.slot === o4.first &&
+      o2.slot !== o3.slot &&
+      o8.slot !== o2.slot &&
+      o8.slot !== o3.slot &&
+      isProgramConstant(o1.value)
+    ) {
+      const window = program.slice(i, i + 9);
+      if (windowDropsTempWrites(window, [o3.slot, o2.slot], options)) {
+        out.push({
+          op: "accum-nested-deep",
+          dst: o4.first,
+          a: o0.first,
+          b: o0.second,
+          p1: o6.operator,
+          p2: o1.operator,
+          value: o1.value,
+          outer: o7.operator,
+        });
+        i += 9;
+        continue;
+      }
+    }
+
+    // 常量左右叶字符串累加：
+    // load dst; push c1; load a; binary p1; binary-const p2 c2; binary outer; store dst
+    if (
+      o6 !== undefined &&
+      o0.op === "load" &&
+      o1?.op === "push" &&
+      o2?.op === "load" &&
+      o3?.op === "binary" &&
+      o4?.op === "binary-const" &&
+      o5?.op === "binary" &&
+      o6.op === "store" &&
+      o6.slot === o0.slot &&
+      isProgramConstant(o1.value) &&
+      isProgramConstant(o4.value)
+    ) {
+      out.push({
+        op: "accum-nested-left-const",
+        dst: o0.slot,
+        a: o2.slot,
+        p1: o3.operator,
+        leftValue: o1.value,
+        p2: o4.operator,
+        value: o4.value,
+        outer: o5.operator,
+      });
+      i += 7;
+      continue;
+    }
+
+    // 可选读取目标临时槽直通：
+    // optional-get t, src, key; load t; store dst → optional-get dst, src, key
+    if (
+      o2 !== undefined &&
+      o0.op === "optional-get" &&
+      o1?.op === "load" &&
+      o2.op === "store" &&
+      o1.slot === o0.target &&
+      o2.slot !== o0.target
+    ) {
+      const window = program.slice(i, i + 3);
+      if (windowDropsTempWrites(window, [o0.target], options)) {
+        out.push({
+          op: "optional-get",
+          source: o0.source,
+          target: o2.slot,
+          key: o0.key,
+        });
+        i += 3;
+        continue;
+      }
+    }
+
+    // 属性写入 / 复合赋值的对象临时槽直通：
+    // load a; store t; set-property-*(obj=t) → set-property-*(obj=a)
+    if (
+      o0.op === "load" &&
+      o1?.op === "store" &&
+      o2 !== undefined &&
+      (o2.op === "set-property-local" ||
+        o2.op === "set-property-local-const" ||
+        o2.op === "set-property-const-local" ||
+        o2.op === "prop-accum-local" ||
+        o2.op === "prop-accum-const-local") &&
+      o2.obj === o1.slot
+    ) {
+      const aliases =
+        (o2.op === "set-property-local" &&
+          (o2.key === o1.slot || o2.value === o1.slot)) ||
+        (o2.op === "set-property-local-const" && o2.value === o1.slot) ||
+        ((o2.op === "prop-accum-local" || o2.op === "prop-accum-const-local") &&
+          (o2.key === o1.slot ||
+            (o2.op === "prop-accum-local" && o2.source === o1.slot) ||
+            o2.result === o1.slot));
+      if (!aliases) {
+        const window = program.slice(i, i + 3);
+        if (windowDropsTempWrites(window, [o1.slot], options)) {
+          if (o2.op === "set-property-local") {
+            out.push({
+              op: "set-property-local",
+              obj: o0.slot,
+              key: o2.key,
+              value: o2.value,
+            });
+          } else if (o2.op === "set-property-local-const") {
+            out.push({
+              op: "set-property-local-const",
+              obj: o0.slot,
+              value: o2.value,
+              key: o2.key,
+            });
+          } else if (o2.op === "set-property-const-local") {
+            out.push({
+              op: "set-property-const-local",
+              obj: o0.slot,
+              key: o2.key,
+              value: o2.value,
+            });
+          } else if (o2.op === "prop-accum-local") {
+            out.push({
+              op: "prop-accum-local",
+              obj: o0.slot,
+              key: o2.key,
+              source: o2.source,
+              result: o2.result,
+              operator: o2.operator,
+            });
+          } else {
+            out.push({
+              op: "prop-accum-const-local",
+              obj: o0.slot,
+              key: o2.key,
+              result: o2.result,
+              operator: o2.operator,
+              value: o2.value,
+            });
+          }
+          i += 3;
+          continue;
+        }
+      }
+    }
+
+    // 常量左叶槽位赋值：push c; load a; binary p; store dst
+    if (
+      o3 !== undefined &&
+      o0.op === "push" &&
+      o1 !== undefined &&
+      o1.op === "load" &&
+      o2?.op === "binary" &&
+      o3.op === "store" &&
+      isProgramConstant(o0.value)
+    ) {
+      out.push({
+        op: "binary-const-left-local",
+        dst: o3.slot,
+        src: o1.slot,
+        operator: o2.operator,
+        value: o0.value,
+      });
+      i += 4;
+      continue;
+    }
+    out.push(o0);
+    i++;
+  }
+  return out;
 }
 
 /**
@@ -3598,6 +3937,7 @@ interface LoopProgramBodyInfo {
 /** 把单个循环体块分类并翻译成程序计划前缀；不支持时返回 undefined。 */
 function classifyLoopProgramBodyBlock(
   block: BasicBlock,
+  options?: ProgramCompactOptions,
 ): LoopProgramBodyInfo | undefined {
   const term = block.terminator;
   if (term.op === "jump") {
@@ -3611,7 +3951,7 @@ function classifyLoopProgramBodyBlock(
       let depth = 0;
       for (const ins of prefixInstrs) depth += stackEffect(ins);
       if (depth !== 0) return undefined;
-      const prefix = translateLoopProgram(prefixInstrs);
+      const prefix = translateLoopProgram(prefixInstrs, options);
       if (!prefix) return undefined;
       if (last.op === "cmp-branch") {
         return {
@@ -3638,7 +3978,7 @@ function classifyLoopProgramBodyBlock(
     let depth = 0;
     for (const ins of list) depth += stackEffect(ins);
     if (depth !== 0) return undefined;
-    const prefix = translateLoopProgram(list);
+    const prefix = translateLoopProgram(list, options);
     if (!prefix) return undefined;
     return { kind: "linear", prefix, nextId: term.target };
   }
@@ -3646,7 +3986,7 @@ function classifyLoopProgramBodyBlock(
     let depth = 0;
     for (const ins of block.instructions) depth += stackEffect(ins);
     if (depth !== 1) return undefined;
-    const prefix = translateLoopProgram(block.instructions);
+    const prefix = translateLoopProgram(block.instructions, options);
     if (!prefix) return undefined;
     return {
       kind: "cond-stack",
@@ -3690,6 +4030,7 @@ function layoutLoopProgramBody(
   bodyId: BlockId,
   headId: BlockId,
   stepId: BlockId | undefined,
+  exitId?: BlockId,
 ): LoopProgramOp[] | undefined {
   const items: LoopProgramLayoutItem[] = [];
   const visited = new Set<BlockId>();
@@ -3703,6 +4044,10 @@ function layoutLoopProgramBody(
   const emitTrace = (start: BlockId): void => {
     let id = start;
     for (;;) {
+      if (exitId !== undefined && id === exitId) {
+        items.push({ kind: "jump", target: LOOP_PROGRAM_BREAK_TARGET });
+        return;
+      }
       if (isTerminal(id)) {
         items.push({ kind: "jump", target: null });
         return;
@@ -3766,6 +4111,7 @@ function layoutLoopProgramBody(
     const last = items[items.length - 1]!;
     if (
       last.kind === "jump" &&
+      last.target !== LOOP_PROGRAM_BREAK_TARGET &&
       (last.target === null || isTerminal(last.target))
     ) {
       items.pop();
@@ -3779,6 +4125,12 @@ function layoutLoopProgramBody(
     total += item.kind === "ops" ? item.ops.length : 1;
   }
   const pcOfTarget = (target: BlockId | null): number => {
+    if (target === LOOP_PROGRAM_BREAK_TARGET) {
+      return LOOP_PROGRAM_BREAK_TARGET;
+    }
+    if (target !== null && exitId !== undefined && target === exitId) {
+      return LOOP_PROGRAM_BREAK_TARGET;
+    }
     if (target === null || isTerminal(target)) return total;
     if (!region.has(target)) {
       invalid = true;
@@ -3858,7 +4210,14 @@ function isPureAccumulatorFinally(
   return true;
 }
 
-function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
+function fuseLoopProgram(
+  blocks: BasicBlock[],
+  captured: ReadonlySet<BindingId>,
+): BasicBlock[] {
+  const programOptions: ProgramCompactOptions = {
+    captured,
+    tempUses: collectProgramTempUses(blocks),
+  };
   const byId = new Map<BlockId, BasicBlock>();
   for (const b of blocks) byId.set(b.id, b);
   const controlPreds = new Map<BlockId, BlockId[]>();
@@ -4039,10 +4398,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
         terminalHead = true;
         continue;
       }
-      if (id === exitId) {
-        ok = false;
-        break;
-      }
+      if (id === exitId) continue;
       if (matchesStep(id)) {
         if (stepBlockId === undefined) stepBlockId = id;
         else if (stepBlockId !== id) ok = false;
@@ -4062,7 +4418,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
         ok = false;
         break;
       }
-      const info = classifyLoopProgramBodyBlock(block);
+      const info = classifyLoopProgramBodyBlock(block, programOptions);
       if (!info) {
         ok = false;
         break;
@@ -4117,7 +4473,13 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       if (!stepPreds.every((p) => region.has(p))) continue;
     }
 
-    const program = layoutLoopProgramBody(region, bodyId, head.id, stepBlockId);
+    const program = layoutLoopProgramBody(
+      region,
+      bodyId,
+      head.id,
+      stepBlockId,
+      exitId,
+    );
     if (!program) continue;
     const plan: LoopPlanInstruction = {
       op: "loop-plan",
@@ -4226,7 +4588,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     if (switchInstr.op !== "switch-int-table") continue;
     if (!Number.isSafeInteger(switchInstr.min)) continue;
     const prefixInstrs = body.instructions.slice(0, -1);
-    const prefixProgram = translateLoopProgram(prefixInstrs);
+    const prefixProgram = translateLoopProgram(prefixInstrs, programOptions);
     if (!prefixProgram) continue;
     if (prefixProgram.length + 1 > PROGRAM_MAX_INSTRUCTIONS) continue;
     let prefixDepth = 0;
@@ -4415,7 +4777,10 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
       if (exitId === block.id) continue;
       const bound = boundFromIncCmp(last);
       if (!bound) continue;
-      const program = translateLoopProgram(block.instructions.slice(0, -1));
+      const program = translateLoopProgram(
+        block.instructions.slice(0, -1),
+        programOptions,
+      );
       if (!program) continue;
       const plan: LoopPlanInstruction = {
         op: "loop-plan",
@@ -4466,7 +4831,7 @@ function fuseLoopProgram(blocks: BasicBlock[]): BasicBlock[] {
     if (!(stepPreds.length === 1 && stepPreds[0] === block.id)) continue;
     const bound = boundFromIncCmp(s);
     if (!bound) continue;
-    const program = translateLoopProgram(block.instructions);
+    const program = translateLoopProgram(block.instructions, programOptions);
     if (!program) continue;
     const plan: LoopPlanInstruction = {
       op: "loop-plan",
@@ -6174,7 +6539,7 @@ export function optimizeFunctionIR(
   }
   // 循环计划在不可达块清理之后融合：融合前的旧回边块已不在可达图里，
   // 头块 / 体块的前驱关系才是真实控制流；融合后再清一次被替代的体块。
-  const planned = fuseLoopPlan(optimized.blocks);
+  const planned = fuseLoopPlan(optimized.blocks, captured);
   if (planned !== optimized.blocks) {
     optimized = { ...optimized, blocks: planned };
     reachable = removeUnreachable(optimized);
@@ -6183,7 +6548,7 @@ export function optimizeFunctionIR(
     }
   }
   // 循环体程序计划：把直线型循环体与计数循环头/回边合并成一条计划指令。
-  const programmed = fuseLoopProgram(optimized.blocks);
+  const programmed = fuseLoopProgram(optimized.blocks, captured);
   if (programmed !== optimized.blocks) {
     optimized = { ...optimized, blocks: programmed };
     reachable = removeUnreachable(optimized);

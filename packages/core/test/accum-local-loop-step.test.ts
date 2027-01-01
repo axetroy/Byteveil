@@ -76,9 +76,9 @@ describe("本地循环步超级指令", () => {
     ).module;
     expect(loopPlanKinds(arith)).toEqual([LOOP_PLAN_ACCUM_LOCAL_ARITH]);
     for (const source of [
-      // 分支提前退出循环：不满足程序计划的直线形态，也保留原循环步指令。
-      `function f(n) { let s = 0; for (let i = 0; i <= n; i++) { if (i & 1) break; s += i; } return s; }`,
-      `function f(n) { let s = 0; for (let i = n; i > 0; i--) { if (i & 1) break; s += i; } return s; }`,
+      // 循环体内含调用：无法线性化为程序计划，也保留原循环步指令。
+      `function f(n) { let s = 0; for (let i = 0; i <= n; i++) { s += Math.abs(i); } return s; }`,
+      `function f(n) { let s = 0; for (let i = n; i > 0; i--) { if (i & 1) s += Math.abs(i); else s += i; } return s; }`,
     ]) {
       expect(irOps(source)).not.toContain("loop-plan");
     }

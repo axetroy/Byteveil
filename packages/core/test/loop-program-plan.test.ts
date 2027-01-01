@@ -119,9 +119,8 @@ describe("循环体程序计划生成", () => {
     }
   });
 
-  it("属性写入 / 调用 / 异常 / 超大循环体不进入程序计划", () => {
+  it("调用 / 异常 / 超大循环体不进入程序计划", () => {
     const sources = [
-      `function f(o, n) { for (let i = 0; i < n; i++) { o.x = i; } return o.x; }`,
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) { s += Math.abs(i); } return s; }`,
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) { if (i === 2) throw new Error("boom"); s += i; } return s; }`,
       `function f(n) { let s = 0; for (let i = 0; i < n; i++) { ${Array.from({ length: 70 }, () => "s += i;").join(" ")} } return s; }`,

@@ -35,8 +35,8 @@ function fusedOps(source: string): string[] {
 
 describe("索引元素累加融合", () => {
   it("s += arr[i] 融合成 accum-local-index-local", () => {
-    // 分支提前退出让循环不进入程序计划，从而保留单条累加指令。
-    const source = `function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) { if (i > 2) break; s += arr[i]; } return s; }`;
+    // 循环体内 return 让循环不进入程序计划，从而保留单条累加指令。
+    const source = `function f(arr) { let s = 0; for (let i = 0; i <= arr.length; i++) { if (i > 2) return s; s += arr[i]; } return s; }`;
     expect(ops(source)).toContain("accum-local-index-local");
     expect(fusedOps(source)).toEqual(["+"]);
   });

@@ -93,6 +93,27 @@ export const MINI_OP_ACCUM_INDEX_LOCAL = 27;
 export const MINI_OP_GET_PROPERTY_CONST = 28;
 /** 槽位对象常量键属性读取：`[29, slot, keyConst]`，压入 `slot[key]`。 */
 export const MINI_OP_GET_PROPERTY_LOCAL_CONST = 29;
+/** 常量左操作数槽位赋值：`[30, dst, src, opCode, const]`，`dst = const op src`。 */
+export const MINI_OP_BINARY_LEFT_CONST_LOCAL = 30;
+/** 右叶常量嵌套累加：`[31, dst, a, b, p1, p2, const, outer]`。 */
+export const MINI_OP_ACCUM_NESTED_DEEP = 31;
+/** 左右常量叶嵌套累加：`[32, dst, a, const1, p1, const2, p2, outer]`。 */
+export const MINI_OP_ACCUM_NESTED_LEFT_CONST = 32;
+/** 槽位属性写入（动态键）：`[33, obj, key, value]`。 */
+export const MINI_OP_SET_PROPERTY_LOCAL = 33;
+/** 常量键槽位属性写入：`[34, obj, value, keyConst]`。 */
+export const MINI_OP_SET_PROPERTY_LOCAL_CONST = 34;
+/** 常量键值槽位属性写入：`[35, obj, keyConst, valueConst]`。 */
+export const MINI_OP_SET_PROPERTY_CONST_LOCAL = 35;
+/** 属性复合赋值（局部右操作数）：`[36, obj, key, source, result, opCode]`。 */
+export const MINI_OP_PROP_ACCUM_LOCAL = 36;
+/** 属性复合赋值（常量右操作数）：`[37, obj, key, result, opCode, const]`。 */
+export const MINI_OP_PROP_ACCUM_CONST_LOCAL = 37;
+/**
+ * 跳转编码里的 break 哨兵目标：运行时遇到它以跳出整段循环（不执行隐式步进
+ * 与条件重查）。程序指令数上限 64，正常跳转目标不会占用 127。
+ */
+export const MINI_BREAK_PC = 127;
 
 /** mini 二元 / 累加运算符编号（与原生 JS 运算符一一对应）。 */
 export const MINI_BIN_ADD = 0;
@@ -527,6 +548,61 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
         b[at] = addConst(item[2]);
         depth += 1;
         break;
+      case MINI_OP_BINARY_LEFT_CONST_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        d[at] = item[3] as number;
+        c[at] = addConst(item[4]);
+        break;
+      case MINI_OP_ACCUM_NESTED_DEEP:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = addConst(item[6]);
+        e[at] =
+          ((item[4] as number) & 31) |
+          (((item[5] as number) & 31) << 5) |
+          (((item[7] as number) & 31) << 10);
+        break;
+      case MINI_OP_ACCUM_NESTED_LEFT_CONST:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = addConst(item[3]);
+        d[at] = addConst(item[5]);
+        e[at] =
+          ((item[4] as number) & 31) |
+          (((item[6] as number) & 31) << 5) |
+          (((item[7] as number) & 31) << 10);
+        break;
+      case MINI_OP_SET_PROPERTY_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        break;
+      case MINI_OP_SET_PROPERTY_LOCAL_CONST:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = addConst(item[3]);
+        break;
+      case MINI_OP_SET_PROPERTY_CONST_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = addConst(item[2]);
+        c[at] = addConst(item[3]);
+        break;
+      case MINI_OP_PROP_ACCUM_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        e[at] = item[5] as number;
+        break;
+      case MINI_OP_PROP_ACCUM_CONST_LOCAL:
+        a[at] = item[1] as number;
+        b[at] = item[2] as number;
+        c[at] = item[3] as number;
+        d[at] = item[4] as number;
+        e[at] = addConst(item[5]);
+        break;
       default:
         throw new Error("loop plan: unknown mini op");
     }
@@ -549,7 +625,11 @@ function decodeLoopProgram(raw: unknown): DecodedLoopProgram {
       default:
         break;
     }
-    if (target !== undefined && (target < 0 || target > ops.length)) {
+    if (
+      target !== undefined &&
+      target !== MINI_BREAK_PC &&
+      (target < 0 || target > ops.length)
+    ) {
       throw new Error("loop plan: invalid jump target");
     }
   }

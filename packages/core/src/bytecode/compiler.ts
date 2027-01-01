@@ -50,8 +50,17 @@ import {
   LOOP_PLAN_ITERATOR_FOR_OF_DESTRUCTURE,
   LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM,
   LOOP_PLAN_PROGRAM,
+  MINI_BREAK_PC,
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_LOCAL,
+  MINI_OP_ACCUM_NESTED_DEEP,
+  MINI_OP_ACCUM_NESTED_LEFT_CONST,
+  MINI_OP_BINARY_LEFT_CONST_LOCAL,
+  MINI_OP_PROP_ACCUM_CONST_LOCAL,
+  MINI_OP_PROP_ACCUM_LOCAL,
+  MINI_OP_SET_PROPERTY_CONST_LOCAL,
+  MINI_OP_SET_PROPERTY_LOCAL,
+  MINI_OP_SET_PROPERTY_LOCAL_CONST,
   MINI_OP_ACCUM_MUL_CONST,
   MINI_OP_ACCUM_NESTED,
   MINI_OP_ACCUM_NESTED3,
@@ -1310,6 +1319,8 @@ function encodeLoopProgramPayload(
     }
     return code;
   };
+  const jumpTarget = (target: number): number =>
+    target < 0 ? MINI_BREAK_PC : target;
   return program.map((ins): unknown[] => {
     switch (ins.op) {
       case "load":
@@ -1427,16 +1438,16 @@ function encodeLoopProgramPayload(
           encodeLoopPlanConstant(ins.value),
         ];
       case "jump":
-        return [MINI_OP_JUMP, ins.target];
+        return [MINI_OP_JUMP, jumpTarget(ins.target)];
       case "branch-if-false":
-        return [MINI_OP_BRANCH_IF_FALSE, ins.target];
+        return [MINI_OP_BRANCH_IF_FALSE, jumpTarget(ins.target)];
       case "branch-cmp":
         return [
           MINI_OP_BRANCH_CMP,
           slot(ins.first),
           slot(ins.second),
           binCode(ins.operator),
-          ins.target,
+          jumpTarget(ins.target),
         ];
       case "branch-cmp-const":
         return [
@@ -1444,7 +1455,7 @@ function encodeLoopProgramPayload(
           slot(ins.slot),
           binCode(ins.operator),
           encodeLoopPlanConstant(ins.value),
-          ins.target,
+          jumpTarget(ins.target),
         ];
       case "get-property-dynamic":
         return [MINI_OP_GET_PROPERTY_DYNAMIC, slot(ins.base), slot(ins.key)];
@@ -1463,6 +1474,75 @@ function encodeLoopProgramPayload(
           MINI_OP_GET_PROPERTY_LOCAL_CONST,
           slot(ins.slot),
           encodeLoopPlanConstant(ins.key),
+        ];
+      case "binary-const-left-local":
+        return [
+          MINI_OP_BINARY_LEFT_CONST_LOCAL,
+          slot(ins.dst),
+          slot(ins.src),
+          binCode(ins.operator),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "accum-nested-deep":
+        return [
+          MINI_OP_ACCUM_NESTED_DEEP,
+          slot(ins.dst),
+          slot(ins.a),
+          slot(ins.b),
+          binCode(ins.p1),
+          binCode(ins.p2),
+          encodeLoopPlanConstant(ins.value),
+          binCode(ins.outer),
+        ];
+      case "accum-nested-left-const":
+        return [
+          MINI_OP_ACCUM_NESTED_LEFT_CONST,
+          slot(ins.dst),
+          slot(ins.a),
+          encodeLoopPlanConstant(ins.leftValue),
+          binCode(ins.p1),
+          encodeLoopPlanConstant(ins.value),
+          binCode(ins.p2),
+          binCode(ins.outer),
+        ];
+      case "set-property-local":
+        return [
+          MINI_OP_SET_PROPERTY_LOCAL,
+          slot(ins.obj),
+          slot(ins.key),
+          slot(ins.value),
+        ];
+      case "set-property-local-const":
+        return [
+          MINI_OP_SET_PROPERTY_LOCAL_CONST,
+          slot(ins.obj),
+          slot(ins.value),
+          encodeLoopPlanConstant(ins.key),
+        ];
+      case "set-property-const-local":
+        return [
+          MINI_OP_SET_PROPERTY_CONST_LOCAL,
+          slot(ins.obj),
+          encodeLoopPlanConstant(ins.key),
+          encodeLoopPlanConstant(ins.value),
+        ];
+      case "prop-accum-local":
+        return [
+          MINI_OP_PROP_ACCUM_LOCAL,
+          slot(ins.obj),
+          slot(ins.key),
+          slot(ins.source),
+          slot(ins.result),
+          binCode(ins.operator),
+        ];
+      case "prop-accum-const-local":
+        return [
+          MINI_OP_PROP_ACCUM_CONST_LOCAL,
+          slot(ins.obj),
+          slot(ins.key),
+          slot(ins.result),
+          binCode(ins.operator),
+          encodeLoopPlanConstant(ins.value),
         ];
     }
   });
@@ -1614,20 +1694,6 @@ function encodeLoopPlanPayload(
         w: encodeLoopProgramPayload(instruction.program, slot),
       });
     case "program": {
-      const binCode = (op: string): number => {
-        const code = miniBinaryCode(op);
-        if (code === undefined) {
-          throw new Error(`loop plan: unsupported binary operator ${op}`);
-        }
-        return code;
-      };
-      const unaryCode = (op: string): number => {
-        const code = miniUnaryCode(op);
-        if (code === undefined) {
-          throw new Error(`loop plan: unsupported unary operator ${op}`);
-        }
-        return code;
-      };
       const compareCode = loopCompareCode(instruction.compare);
       if (compareCode === undefined) {
         throw new Error(
@@ -1653,169 +1719,7 @@ function encodeLoopPlanPayload(
         payload.v = encodeLoopPlanConstant(instruction.bound.firstKey);
         payload.y = encodeLoopPlanConstant(instruction.bound.secondKey);
       }
-      payload.w = instruction.program.map((ins) => {
-        switch (ins.op) {
-          case "load":
-            return [MINI_OP_LOAD, slot(ins.slot)];
-          case "load2":
-            return [MINI_OP_LOAD2, slot(ins.first), slot(ins.second)];
-          case "push":
-            return [MINI_OP_PUSH, encodeLoopPlanConstant(ins.value)];
-          case "store":
-            return [MINI_OP_STORE, slot(ins.slot)];
-          case "binary":
-            return [MINI_OP_BINARY, binCode(ins.operator)];
-          case "binary-const":
-            return [
-              MINI_OP_BINARY_CONST,
-              binCode(ins.operator),
-              encodeLoopPlanConstant(ins.value),
-            ];
-          case "unary":
-            return [MINI_OP_UNARY, unaryCode(ins.operator)];
-          case "accum-local":
-            return [
-              MINI_OP_ACCUM_LOCAL,
-              slot(ins.first),
-              slot(ins.second),
-              binCode(ins.operator),
-            ];
-          case "accum-const":
-            return [
-              MINI_OP_ACCUM_CONST,
-              slot(ins.slot),
-              binCode(ins.operator),
-              encodeLoopPlanConstant(ins.value),
-            ];
-          case "accum-mul-const":
-            return [
-              MINI_OP_ACCUM_MUL_CONST,
-              slot(ins.target),
-              slot(ins.first),
-              encodeLoopPlanConstant(ins.value),
-            ];
-          case "inc":
-            return [MINI_OP_INC, slot(ins.slot), ins.delta];
-          case "resolve-array-spread":
-            return [MINI_OP_RESOLVE_SPREAD, ins.count];
-          case "switch-accum":
-            return [
-              MINI_OP_SWITCH_ACCUM,
-              slot(ins.slot),
-              binCode(ins.operator),
-              ins.min,
-              encodeLoopPlanConstant(ins.defaultValue),
-              ins.values.map((value) => encodeLoopPlanConstant(value)),
-            ];
-          case "assign":
-            return [MINI_OP_ASSIGN, slot(ins.dst), slot(ins.src)];
-          case "binary-local":
-            return [
-              MINI_OP_BINARY_LOCAL,
-              slot(ins.dst),
-              slot(ins.left),
-              slot(ins.right),
-              binCode(ins.operator),
-            ];
-          case "binary-const-local":
-            return [
-              MINI_OP_BINARY_CONST_LOCAL,
-              slot(ins.dst),
-              slot(ins.src),
-              binCode(ins.operator),
-              encodeLoopPlanConstant(ins.value),
-            ];
-          case "accum-nested":
-            return [
-              MINI_OP_ACCUM_NESTED,
-              slot(ins.dst),
-              slot(ins.a),
-              slot(ins.b),
-              binCode(ins.inner),
-              binCode(ins.outer),
-            ];
-          case "accum-nested-const":
-            return [
-              MINI_OP_ACCUM_NESTED_CONST,
-              slot(ins.dst),
-              slot(ins.a),
-              binCode(ins.inner),
-              encodeLoopPlanConstant(ins.value),
-              binCode(ins.outer),
-            ];
-          case "accum-nested3":
-            return [
-              MINI_OP_ACCUM_NESTED3,
-              slot(ins.dst),
-              slot(ins.a),
-              slot(ins.b),
-              slot(ins.c),
-              binCode(ins.p1),
-              binCode(ins.p2),
-              binCode(ins.outer),
-            ];
-          case "get-property":
-            return [MINI_OP_GET_PROPERTY];
-          case "optional-get":
-            return [
-              MINI_OP_OPTIONAL_GET,
-              slot(ins.target),
-              slot(ins.source),
-              encodeLoopPlanConstant(ins.key),
-            ];
-          case "nullish-select":
-            return [
-              MINI_OP_NULLISH_SELECT,
-              slot(ins.slot),
-              encodeLoopPlanConstant(ins.value),
-            ];
-          case "jump":
-            return [MINI_OP_JUMP, ins.target];
-          case "branch-if-false":
-            return [MINI_OP_BRANCH_IF_FALSE, ins.target];
-          case "branch-cmp":
-            return [
-              MINI_OP_BRANCH_CMP,
-              slot(ins.first),
-              slot(ins.second),
-              binCode(ins.operator),
-              ins.target,
-            ];
-          case "branch-cmp-const":
-            return [
-              MINI_OP_BRANCH_CMP_CONST,
-              slot(ins.slot),
-              binCode(ins.operator),
-              encodeLoopPlanConstant(ins.value),
-              ins.target,
-            ];
-          case "get-property-dynamic":
-            return [
-              MINI_OP_GET_PROPERTY_DYNAMIC,
-              slot(ins.base),
-              slot(ins.key),
-            ];
-          case "accum-index-local":
-            return [
-              MINI_OP_ACCUM_INDEX_LOCAL,
-              slot(ins.target),
-              slot(ins.base),
-              slot(ins.index),
-              binCode(ins.operator),
-            ];
-          case "get-property-const":
-            return [
-              MINI_OP_GET_PROPERTY_CONST,
-              encodeLoopPlanConstant(ins.key),
-            ];
-          case "get-property-local-const":
-            return [
-              MINI_OP_GET_PROPERTY_LOCAL_CONST,
-              slot(ins.slot),
-              encodeLoopPlanConstant(ins.key),
-            ];
-        }
-      });
+      payload.w = encodeLoopProgramPayload(instruction.program, slot);
       return JSON.stringify(payload);
     }
   }

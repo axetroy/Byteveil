@@ -58,8 +58,12 @@ import {
   MINI_BIN_SNE,
   MINI_BIN_SUB,
   MINI_BIN_USHR,
+  MINI_BREAK_PC,
   MINI_OP_ACCUM_CONST,
   MINI_OP_ACCUM_INDEX_LOCAL,
+  MINI_OP_ACCUM_NESTED_DEEP,
+  MINI_OP_ACCUM_NESTED_LEFT_CONST,
+  MINI_OP_BINARY_LEFT_CONST_LOCAL,
   MINI_OP_ACCUM_LOCAL,
   MINI_OP_ACCUM_MUL_CONST,
   MINI_OP_ACCUM_NESTED,
@@ -83,8 +87,13 @@ import {
   MINI_OP_LOAD2,
   MINI_OP_NULLISH_SELECT,
   MINI_OP_OPTIONAL_GET,
+  MINI_OP_PROP_ACCUM_CONST_LOCAL,
+  MINI_OP_PROP_ACCUM_LOCAL,
   MINI_OP_PUSH,
   MINI_OP_RESOLVE_SPREAD,
+  MINI_OP_SET_PROPERTY_CONST_LOCAL,
+  MINI_OP_SET_PROPERTY_LOCAL,
+  MINI_OP_SET_PROPERTY_LOCAL_CONST,
   MINI_OP_STORE,
   MINI_OP_SWITCH_ACCUM,
   MINI_OP_UNARY,
@@ -105,8 +114,11 @@ import {
   isUntamperedArrayIterator,
   makeFastIterator,
   readIndexValue,
+  readLocalPropertyValue,
   stPush,
   toNumeric,
+  writeLocalProperty,
+  writePlainPropertyValue,
 } from "./helpers.js";
 import type { Value, VMFrame } from "./types.js";
 
@@ -324,12 +336,14 @@ function execProgramExtraFlat(
   D: Int32Array,
   E: Int32Array,
   pcConst: Value[],
+  pcConst2: Value[],
   slots: Value[],
   st: Value[],
   sp: number,
   frame: VMFrame,
   pcKeyPrivate: Uint8Array,
 ): number {
+  void pcConst2;
   switch (op) {
     case MINI_OP_ASSIGN:
       slots[A[pc]!] = slots[B[pc]!]!;
@@ -386,13 +400,13 @@ function execProgramModernFlat(
   D: Int32Array,
   E: Int32Array,
   pcConst: Value[],
+  pcConst2: Value[],
   slots: Value[],
   st: Value[],
   sp: number,
   frame: VMFrame,
   pcKeyPrivate: Uint8Array,
 ): number {
-  void E;
   switch (op) {
     case MINI_OP_JUMP:
       return -(sp * 128 + A[pc]! + 1);
@@ -436,6 +450,90 @@ function execProgramModernFlat(
       slots[target] = applyMiniBinary(D[pc]!, old, value);
       return sp;
     }
+    case MINI_OP_BINARY_LEFT_CONST_LOCAL:
+      slots[A[pc]!] = applyMiniBinary(D[pc]!, pcConst[pc]!, slots[B[pc]!]!);
+      return sp;
+    case MINI_OP_ACCUM_NESTED_DEEP: {
+      const a = slots[B[pc]!]!;
+      const b = slots[C[pc]!]!;
+      const packed = E[pc]!;
+      const inner2 = applyMiniBinary((packed >> 5) & 31, b, pcConst[pc]!);
+      const d = slots[A[pc]!]!;
+      const inner = applyMiniBinary(packed & 31, a, inner2);
+      slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, inner);
+      return sp;
+    }
+    case MINI_OP_ACCUM_NESTED_LEFT_CONST: {
+      const d = slots[A[pc]!]!;
+      const a = slots[B[pc]!]!;
+      const packed = E[pc]!;
+      const inner = applyMiniBinary(packed & 31, pcConst[pc]!, a);
+      const mid = applyMiniBinary((packed >> 5) & 31, inner, pcConst2[pc]!);
+      slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, mid);
+      return sp;
+    }
+    case MINI_OP_SET_PROPERTY_LOCAL:
+      writeLocalProperty(
+        frame,
+        slots[A[pc]!]!,
+        slots[B[pc]!] as PropertyKey,
+        slots[C[pc]!]!,
+      );
+      return sp;
+    case MINI_OP_SET_PROPERTY_LOCAL_CONST: {
+      const obj = slots[A[pc]!]!;
+      const value = slots[B[pc]!]!;
+      const key = pcConst[pc] as PropertyKey;
+      if (pcKeyPrivate[pc] === 1) {
+        writeLocalProperty(frame, obj, key, value);
+      } else {
+        writePlainPropertyValue(frame, obj, key, value);
+      }
+      return sp;
+    }
+    case MINI_OP_SET_PROPERTY_CONST_LOCAL: {
+      const obj = slots[A[pc]!]!;
+      const key = pcConst[pc] as PropertyKey;
+      const value = pcConst2[pc]!;
+      if (pcKeyPrivate[pc] === 1) {
+        writeLocalProperty(frame, obj, key, value);
+      } else {
+        writePlainPropertyValue(frame, obj, key, value);
+      }
+      return sp;
+    }
+    case MINI_OP_PROP_ACCUM_LOCAL: {
+      const oldValue = readLocalPropertyValue(
+        frame,
+        slots[A[pc]!]!,
+        slots[B[pc]!] as PropertyKey,
+      );
+      const next = applyMiniBinary(E[pc]!, oldValue, slots[C[pc]!]!);
+      slots[D[pc]!] = next;
+      writeLocalProperty(
+        frame,
+        slots[A[pc]!]!,
+        slots[B[pc]!] as PropertyKey,
+        slots[D[pc]!]!,
+      );
+      return sp;
+    }
+    case MINI_OP_PROP_ACCUM_CONST_LOCAL: {
+      const oldValue = readLocalPropertyValue(
+        frame,
+        slots[A[pc]!]!,
+        slots[B[pc]!] as PropertyKey,
+      );
+      const next = applyMiniBinary(D[pc]!, oldValue, pcConst[pc]!);
+      slots[C[pc]!] = next;
+      writeLocalProperty(
+        frame,
+        slots[A[pc]!]!,
+        slots[B[pc]!] as PropertyKey,
+        slots[C[pc]!]!,
+      );
+      return sp;
+    }
     default:
       throw new Error("loop plan: unknown mini op");
   }
@@ -452,11 +550,13 @@ function execProgramExtraCell(
   D: Int32Array,
   E: Int32Array,
   pcConst: Value[],
+  pcConst2: Value[],
   cells: EnvironmentRecord,
   st: Value[],
   sp: number,
   pcKeyPrivate: Uint8Array,
 ): number {
+  void pcConst2;
   switch (op) {
     case MINI_OP_ASSIGN: {
       const cs = cells[B[pc]!]!;
@@ -527,12 +627,12 @@ function execProgramModernCell(
   D: Int32Array,
   E: Int32Array,
   pcConst: Value[],
+  pcConst2: Value[],
   cells: EnvironmentRecord,
   st: Value[],
   sp: number,
   pcKeyPrivate: Uint8Array,
 ): number {
-  void E;
   switch (op) {
     case MINI_OP_JUMP:
       return -(sp * 128 + A[pc]! + 1);
@@ -602,6 +702,132 @@ function execProgramModernCell(
         readIndexValue(frame, baseCell.value, indexCell.value),
       );
       writeAccumCell(frame, targetCell, next);
+      return sp;
+    }
+    case MINI_OP_BINARY_LEFT_CONST_LOCAL: {
+      const srcCell = cells[B[pc]!]!;
+      if (!srcCell.initialized) throwTdzError();
+      const next = applyMiniBinary(D[pc]!, pcConst[pc]!, srcCell.value);
+      storeCellValue(frame, cells[A[pc]!]!, next);
+      return sp;
+    }
+    case MINI_OP_ACCUM_NESTED_DEEP: {
+      const ca = cells[B[pc]!]!;
+      const cb = cells[C[pc]!]!;
+      if (!ca.initialized || !cb.initialized) throwTdzError();
+      const a = ca.value;
+      const b = cb.value;
+      const packed = E[pc]!;
+      const inner2 = applyMiniBinary((packed >> 5) & 31, b, pcConst[pc]!);
+      const cd = cells[A[pc]!]!;
+      if (!cd.initialized) throwTdzError();
+      const inner = applyMiniBinary(packed & 31, a, inner2);
+      const next = applyMiniBinary((packed >> 10) & 31, cd.value, inner);
+      storeCellValue(frame, cd, next);
+      return sp;
+    }
+    case MINI_OP_ACCUM_NESTED_LEFT_CONST: {
+      const cd = cells[A[pc]!]!;
+      if (!cd.initialized) throwTdzError();
+      const ca = cells[B[pc]!]!;
+      if (!ca.initialized) throwTdzError();
+      const d = cd.value;
+      const a = ca.value;
+      const packed = E[pc]!;
+      const inner = applyMiniBinary(packed & 31, pcConst[pc]!, a);
+      const mid = applyMiniBinary((packed >> 5) & 31, inner, pcConst2[pc]!);
+      const next = applyMiniBinary((packed >> 10) & 31, d, mid);
+      storeCellValue(frame, cd, next);
+      return sp;
+    }
+    case MINI_OP_SET_PROPERTY_LOCAL: {
+      const objCell = cells[A[pc]!]!;
+      if (!objCell.initialized) throwTdzError();
+      const keyCell = cells[B[pc]!]!;
+      if (!keyCell.initialized) throwTdzError();
+      const valueCell = cells[C[pc]!]!;
+      if (!valueCell.initialized) throwTdzError();
+      writeLocalProperty(
+        frame,
+        objCell.value,
+        keyCell.value as PropertyKey,
+        valueCell.value,
+      );
+      return sp;
+    }
+    case MINI_OP_SET_PROPERTY_LOCAL_CONST: {
+      const objCell = cells[A[pc]!]!;
+      if (!objCell.initialized) throwTdzError();
+      const valueCell = cells[B[pc]!]!;
+      if (!valueCell.initialized) throwTdzError();
+      const key = pcConst[pc] as PropertyKey;
+      if (pcKeyPrivate[pc] === 1) {
+        writeLocalProperty(frame, objCell.value, key, valueCell.value);
+      } else {
+        writePlainPropertyValue(frame, objCell.value, key, valueCell.value);
+      }
+      return sp;
+    }
+    case MINI_OP_SET_PROPERTY_CONST_LOCAL: {
+      const objCell = cells[A[pc]!]!;
+      if (!objCell.initialized) throwTdzError();
+      const key = pcConst[pc] as PropertyKey;
+      const value = pcConst2[pc]!;
+      if (pcKeyPrivate[pc] === 1) {
+        writeLocalProperty(frame, objCell.value, key, value);
+      } else {
+        writePlainPropertyValue(frame, objCell.value, key, value);
+      }
+      return sp;
+    }
+    case MINI_OP_PROP_ACCUM_LOCAL: {
+      const objCell = cells[A[pc]!]!;
+      if (!objCell.initialized) throwTdzError();
+      const keyCell = cells[B[pc]!]!;
+      if (!keyCell.initialized) throwTdzError();
+      const oldValue = readLocalPropertyValue(
+        frame,
+        objCell.value,
+        keyCell.value as PropertyKey,
+      );
+      const sourceCell = cells[C[pc]!]!;
+      if (!sourceCell.initialized) throwTdzError();
+      const next = applyMiniBinary(E[pc]!, oldValue, sourceCell.value);
+      const resultCell = cells[D[pc]!]!;
+      writeAccumCell(frame, resultCell, next);
+      if (!objCell.initialized) throwTdzError();
+      if (!keyCell.initialized) throwTdzError();
+      if (!resultCell.initialized) throwTdzError();
+      writeLocalProperty(
+        frame,
+        objCell.value,
+        keyCell.value as PropertyKey,
+        resultCell.value,
+      );
+      return sp;
+    }
+    case MINI_OP_PROP_ACCUM_CONST_LOCAL: {
+      const objCell = cells[A[pc]!]!;
+      if (!objCell.initialized) throwTdzError();
+      const keyCell = cells[B[pc]!]!;
+      if (!keyCell.initialized) throwTdzError();
+      const oldValue = readLocalPropertyValue(
+        frame,
+        objCell.value,
+        keyCell.value as PropertyKey,
+      );
+      const next = applyMiniBinary(D[pc]!, oldValue, pcConst[pc]!);
+      const resultCell = cells[C[pc]!]!;
+      writeAccumCell(frame, resultCell, next);
+      if (!objCell.initialized) throwTdzError();
+      if (!keyCell.initialized) throwTdzError();
+      if (!resultCell.initialized) throwTdzError();
+      writeLocalProperty(
+        frame,
+        objCell.value,
+        keyCell.value as PropertyKey,
+        resultCell.value,
+      );
       return sp;
     }
     default:
@@ -686,12 +912,18 @@ function destructureArrayPattern(
 /** 预取程序计划每条指令用到的常量与私有键标志。 */
 function prepareProgramConstants(program: DecodedLoopProgram): {
   pcConst: Value[];
+  pcConst2: Value[];
   pcKeyPrivate: Uint8Array;
 } {
-  const { ops, a: A, b: B, c: C, consts } = program;
+  const { ops, a: A, b: B, c: C, d: D, e: E, consts } = program;
   const opCount = ops.length;
   const pcConst: Value[] = new Array<Value>(opCount);
+  const pcConst2: Value[] = new Array<Value>(opCount);
   const pcKeyPrivate = new Uint8Array(opCount);
+  const markPrivateKey = (pc: number, keyValue: Value): void => {
+    pcKeyPrivate[pc] =
+      typeof keyValue === "string" && isPrivateKeyString(keyValue) ? 1 : 0;
+  };
   for (let pc = 0; pc < opCount; pc++) {
     switch (ops[pc]!) {
       case MINI_OP_PUSH:
@@ -702,13 +934,20 @@ function prepareProgramConstants(program: DecodedLoopProgram): {
         break;
       case MINI_OP_BINARY_CONST_LOCAL:
       case MINI_OP_ACCUM_NESTED_CONST:
+      case MINI_OP_BINARY_LEFT_CONST_LOCAL:
         pcConst[pc] = consts[C[pc]!]!;
+        break;
+      case MINI_OP_ACCUM_NESTED_DEEP:
+        pcConst[pc] = consts[D[pc]!]!;
+        break;
+      case MINI_OP_ACCUM_NESTED_LEFT_CONST:
+        pcConst[pc] = consts[C[pc]!]!;
+        pcConst2[pc] = consts[D[pc]!]!;
         break;
       case MINI_OP_OPTIONAL_GET: {
         const keyValue = consts[C[pc]!]!;
         pcConst[pc] = keyValue;
-        pcKeyPrivate[pc] =
-          typeof keyValue === "string" && isPrivateKeyString(keyValue) ? 1 : 0;
+        markPrivateKey(pc, keyValue);
         break;
       }
       case MINI_OP_NULLISH_SELECT:
@@ -721,25 +960,41 @@ function prepareProgramConstants(program: DecodedLoopProgram): {
       case MINI_OP_GET_PROPERTY_LOCAL_CONST: {
         const keyValue = consts[B[pc]!]!;
         pcConst[pc] = keyValue;
-        pcKeyPrivate[pc] =
-          typeof keyValue === "string" && isPrivateKeyString(keyValue) ? 1 : 0;
+        markPrivateKey(pc, keyValue);
         break;
       }
       case MINI_OP_ACCUM_CONST:
       case MINI_OP_ACCUM_MUL_CONST:
         pcConst[pc] = consts[C[pc]!]!;
         break;
+      case MINI_OP_SET_PROPERTY_LOCAL_CONST: {
+        const keyValue = consts[C[pc]!]!;
+        pcConst[pc] = keyValue;
+        markPrivateKey(pc, keyValue);
+        break;
+      }
+      case MINI_OP_SET_PROPERTY_CONST_LOCAL: {
+        const keyValue = consts[B[pc]!]!;
+        pcConst[pc] = keyValue;
+        pcConst2[pc] = consts[C[pc]!]!;
+        markPrivateKey(pc, keyValue);
+        break;
+      }
+      case MINI_OP_PROP_ACCUM_CONST_LOCAL:
+        pcConst[pc] = consts[E[pc]!]!;
+        break;
       default:
         break;
     }
   }
-  return { pcConst, pcKeyPrivate };
+  return { pcConst, pcConst2, pcKeyPrivate };
 }
 
 /** 执行一次 for-of 解构循环体 mini 程序（平坦帧）。 */
 function runForOfBodyFlat(
   program: DecodedLoopProgram,
   pcConst: Value[],
+  pcConst2: Value[],
   pcKeyPrivate: Uint8Array,
   frame: VMFrame,
   slots: Value[],
@@ -961,6 +1216,7 @@ function runForOfBodyFlat(
             D,
             E,
             pcConst,
+            pcConst2,
             slots,
             st,
             sp,
@@ -984,6 +1240,7 @@ function runForOfBodyFlat(
             D,
             E,
             pcConst,
+            pcConst2,
             slots,
             st,
             sp,
@@ -1001,6 +1258,7 @@ function runForOfBodyFlat(
 function runForOfBodyCell(
   program: DecodedLoopProgram,
   pcConst: Value[],
+  pcConst2: Value[],
   pcKeyPrivate: Uint8Array,
   frame: VMFrame,
   cells: EnvironmentRecord,
@@ -1192,6 +1450,7 @@ function runForOfBodyCell(
             D,
             E,
             pcConst,
+            pcConst2,
             cells,
             st,
             sp,
@@ -1215,6 +1474,7 @@ function runForOfBodyCell(
             D,
             E,
             pcConst,
+            pcConst2,
             cells,
             st,
             sp,
@@ -1252,7 +1512,6 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     const C = program.c;
     const D = program.d;
     const E = program.e;
-    const consts = program.consts;
     const tables = program.tables;
     const opCount = ops.length;
     const step = plan.step;
@@ -1273,54 +1532,8 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
       const mid = readProp(frame, base, boundKey, boundPrivate);
       return readProp(frame, mid, boundKey2, boundPrivate2);
     };
-    // 预取每条指令用到的常量，热循环里少一层数组索引。
-    const pcConst: Value[] = new Array<Value>(opCount);
-    const pcKeyPrivate = new Uint8Array(opCount);
-    for (let pc = 0; pc < opCount; pc++) {
-      switch (ops[pc]!) {
-        case MINI_OP_PUSH:
-          pcConst[pc] = consts[A[pc]!]!;
-          break;
-        case MINI_OP_BINARY_CONST:
-          pcConst[pc] = consts[B[pc]!]!;
-          break;
-        case MINI_OP_BINARY_CONST_LOCAL:
-        case MINI_OP_ACCUM_NESTED_CONST:
-          pcConst[pc] = consts[C[pc]!]!;
-          break;
-        case MINI_OP_OPTIONAL_GET: {
-          const keyValue = consts[C[pc]!]!;
-          pcConst[pc] = keyValue;
-          pcKeyPrivate[pc] =
-            typeof keyValue === "string" && isPrivateKeyString(keyValue)
-              ? 1
-              : 0;
-          break;
-        }
-        case MINI_OP_NULLISH_SELECT:
-          pcConst[pc] = consts[B[pc]!]!;
-          break;
-        case MINI_OP_BRANCH_CMP_CONST:
-          pcConst[pc] = consts[C[pc]!]!;
-          break;
-        case MINI_OP_GET_PROPERTY_CONST:
-        case MINI_OP_GET_PROPERTY_LOCAL_CONST: {
-          const keyValue = consts[B[pc]!]!;
-          pcConst[pc] = keyValue;
-          pcKeyPrivate[pc] =
-            typeof keyValue === "string" && isPrivateKeyString(keyValue)
-              ? 1
-              : 0;
-          break;
-        }
-        case MINI_OP_ACCUM_CONST:
-        case MINI_OP_ACCUM_MUL_CONST:
-          pcConst[pc] = consts[C[pc]!]!;
-          break;
-        default:
-          break;
-      }
-    }
+    const { pcConst, pcConst2, pcKeyPrivate } =
+      prepareProgramConstants(program);
 
     const runFlat = (
       frame: VMFrame,
@@ -1570,6 +1783,40 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, mid);
               break;
             }
+            case MINI_OP_BINARY_LEFT_CONST_LOCAL:
+              slots[A[pc]!] = applyMiniBinary(
+                D[pc]!,
+                pcConst[pc]!,
+                slots[B[pc]!]!,
+              );
+              break;
+            case MINI_OP_ACCUM_NESTED_DEEP: {
+              const a = slots[B[pc]!]!;
+              const b = slots[C[pc]!]!;
+              const packed = E[pc]!;
+              const inner2 = applyMiniBinary(
+                (packed >> 5) & 31,
+                b,
+                pcConst[pc]!,
+              );
+              const d = slots[A[pc]!]!;
+              const inner = applyMiniBinary(packed & 31, a, inner2);
+              slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, inner);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED_LEFT_CONST: {
+              const d = slots[A[pc]!]!;
+              const a = slots[B[pc]!]!;
+              const packed = E[pc]!;
+              const inner = applyMiniBinary(packed & 31, pcConst[pc]!, a);
+              const mid = applyMiniBinary(
+                (packed >> 5) & 31,
+                inner,
+                pcConst2[pc]!,
+              );
+              slots[A[pc]!] = applyMiniBinary((packed >> 10) & 31, d, mid);
+              break;
+            }
             default: {
               const op = ops[pc]!;
               if (op >= MINI_OP_JUMP) {
@@ -1582,6 +1829,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                   D,
                   E,
                   pcConst,
+                  pcConst2,
                   slots,
                   st,
                   sp,
@@ -1592,8 +1840,10 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                   sp = res;
                 } else {
                   const encoded = -res - 1;
+                  const target = encoded & 127;
+                  if (target === MINI_BREAK_PC) return;
                   sp = encoded >> 7;
-                  pc = (encoded & 127) - 1;
+                  pc = target - 1;
                 }
               } else {
                 sp = execProgramExtraFlat(
@@ -1605,6 +1855,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                   D,
                   E,
                   pcConst,
+                  pcConst2,
                   slots,
                   st,
                   sp,
@@ -1866,6 +2117,54 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               storeCellValue(frame, cd, next);
               break;
             }
+            case MINI_OP_BINARY_LEFT_CONST_LOCAL: {
+              const srcCell = cells[B[pc]!]!;
+              if (!srcCell.initialized) throwTdzError();
+              const next = applyMiniBinary(D[pc]!, pcConst[pc]!, srcCell.value);
+              storeCellValue(frame, cells[A[pc]!]!, next);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED_DEEP: {
+              const ca = cells[B[pc]!]!;
+              const cb = cells[C[pc]!]!;
+              if (!ca.initialized || !cb.initialized) throwTdzError();
+              const a = ca.value;
+              const b = cb.value;
+              const packed = E[pc]!;
+              const inner2 = applyMiniBinary(
+                (packed >> 5) & 31,
+                b,
+                pcConst[pc]!,
+              );
+              const cd = cells[A[pc]!]!;
+              if (!cd.initialized) throwTdzError();
+              const inner = applyMiniBinary(packed & 31, a, inner2);
+              const next = applyMiniBinary(
+                (packed >> 10) & 31,
+                cd.value,
+                inner,
+              );
+              storeCellValue(frame, cd, next);
+              break;
+            }
+            case MINI_OP_ACCUM_NESTED_LEFT_CONST: {
+              const cd = cells[A[pc]!]!;
+              if (!cd.initialized) throwTdzError();
+              const ca = cells[B[pc]!]!;
+              if (!ca.initialized) throwTdzError();
+              const d = cd.value;
+              const a = ca.value;
+              const packed = E[pc]!;
+              const inner = applyMiniBinary(packed & 31, pcConst[pc]!, a);
+              const mid = applyMiniBinary(
+                (packed >> 5) & 31,
+                inner,
+                pcConst2[pc]!,
+              );
+              const next = applyMiniBinary((packed >> 10) & 31, d, mid);
+              storeCellValue(frame, cd, next);
+              break;
+            }
             default: {
               const op = ops[pc]!;
               if (op >= MINI_OP_JUMP) {
@@ -1879,6 +2178,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                   D,
                   E,
                   pcConst,
+                  pcConst2,
                   cells,
                   st,
                   sp,
@@ -1888,8 +2188,10 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                   sp = res;
                 } else {
                   const encoded = -res - 1;
+                  const target = encoded & 127;
+                  if (target === MINI_BREAK_PC) return;
                   sp = encoded >> 7;
-                  pc = (encoded & 127) - 1;
+                  pc = target - 1;
                 }
               } else {
                 sp = execProgramExtraCell(
@@ -1902,6 +2204,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
                   D,
                   E,
                   pcConst,
+                  pcConst2,
                   cells,
                   st,
                   sp,
@@ -1947,7 +2250,8 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     const program = plan.program!;
     const bindings = plan.pattern;
     const fastLoop = kind === LOOP_PLAN_ARRAY_FOR_OF_DESTRUCTURE;
-    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    const { pcConst, pcConst2, pcKeyPrivate } =
+      prepareProgramConstants(program);
     return (frame, env, isCellEnv) => {
       if (!isCellEnv) {
         const slots = env as unknown as Value[];
@@ -1967,7 +2271,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
             slots[indexSlot] = i + 1;
             const value = (arr as any)[i] as Value;
             destructureArrayPattern(value, bindings, frame, writeBinding);
-            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+            runForOfBodyFlat(
+              program,
+              pcConst,
+              pcConst2,
+              pcKeyPrivate,
+              frame,
+              slots,
+            );
           }
         }
         const iteratorSlot = plan.base;
@@ -1990,7 +2301,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           const value = record.value;
           try {
             destructureArrayPattern(value, bindings, frame, writeBinding);
-            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+            runForOfBodyFlat(
+              program,
+              pcConst,
+              pcConst2,
+              pcKeyPrivate,
+              frame,
+              slots,
+            );
           } catch (err) {
             closeIteratorForThrow(iterator);
             throw err;
@@ -2017,7 +2335,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           indexCell.value = i + 1;
           const value = (arr as any)[i] as Value;
           destructureArrayPattern(value, bindings, frame, writeBindingCell);
-          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+          runForOfBodyCell(
+            program,
+            pcConst,
+            pcConst2,
+            pcKeyPrivate,
+            frame,
+            cells,
+          );
         }
       }
       const iteratorSlot = plan.base;
@@ -2040,7 +2365,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         const value = record.value;
         try {
           destructureArrayPattern(value, bindings, frame, writeBindingCell);
-          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+          runForOfBodyCell(
+            program,
+            pcConst,
+            pcConst2,
+            pcKeyPrivate,
+            frame,
+            cells,
+          );
         } catch (err) {
           closeIteratorForThrow(iterator);
           throw err;
@@ -2052,7 +2384,8 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
   if (kind === LOOP_PLAN_ITERATOR_FAST_FOR_OF_DESTRUCTURE) {
     const program = plan.program!;
     const bindings = plan.pattern;
-    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    const { pcConst, pcConst2, pcKeyPrivate } =
+      prepareProgramConstants(program);
     return (frame, env, isCellEnv) => {
       if (!isCellEnv) {
         const slots = env as unknown as Value[];
@@ -2073,7 +2406,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           const value = arr[idx]!;
           try {
             destructureArrayPattern(value, bindings, frame, writeBinding);
-            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+            runForOfBodyFlat(
+              program,
+              pcConst,
+              pcConst2,
+              pcKeyPrivate,
+              frame,
+              slots,
+            );
           } catch (err) {
             closeIteratorForThrow(iterator);
             throw err;
@@ -2100,7 +2440,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
         const value = arr[idx]!;
         try {
           destructureArrayPattern(value, bindings, frame, writeBindingCell);
-          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+          runForOfBodyCell(
+            program,
+            pcConst,
+            pcConst2,
+            pcKeyPrivate,
+            frame,
+            cells,
+          );
         } catch (err) {
           closeIteratorForThrow(iterator);
           throw err;
@@ -2120,7 +2467,8 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     const iteratorSlot = plan.base;
     const nextSlot = plan.first;
     const bindingSlot = plan.binding;
-    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    const { pcConst, pcConst2, pcKeyPrivate } =
+      prepareProgramConstants(program);
     return (frame, env, isCellEnv) => {
       if (!isCellEnv) {
         const slots = env as unknown as Value[];
@@ -2134,7 +2482,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
             }
             slots[indexSlot] = i + 1;
             slots[bindingSlot] = (arr as any)[i] as Value;
-            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+            runForOfBodyFlat(
+              program,
+              pcConst,
+              pcConst2,
+              pcKeyPrivate,
+              frame,
+              slots,
+            );
           }
         }
         if (kind === LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM) {
@@ -2156,7 +2511,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
             const value = record.value;
             slots[bindingSlot] = value;
             try {
-              runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+              runForOfBodyFlat(
+                program,
+                pcConst,
+                pcConst2,
+                pcKeyPrivate,
+                frame,
+                slots,
+              );
             } catch (err) {
               closeIteratorForThrow(iterator);
               throw err;
@@ -2176,7 +2538,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           }
           slots[bindingSlot] = arr[idx]!;
           try {
-            runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+            runForOfBodyFlat(
+              program,
+              pcConst,
+              pcConst2,
+              pcKeyPrivate,
+              frame,
+              slots,
+            );
           } catch (err) {
             closeIteratorForThrow(iterator);
             throw err;
@@ -2197,7 +2566,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           const bindingCell = cells[bindingSlot]!;
           bindingCell.value = (arr as any)[i] as Value;
           bindingCell.initialized = true;
-          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+          runForOfBodyCell(
+            program,
+            pcConst,
+            pcConst2,
+            pcKeyPrivate,
+            frame,
+            cells,
+          );
         }
       }
       if (kind === LOOP_PLAN_ITERATOR_FOR_OF_PROGRAM) {
@@ -2221,7 +2597,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
             const bindingCell = cells[bindingSlot]!;
             bindingCell.value = value;
             bindingCell.initialized = true;
-            runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+            runForOfBodyCell(
+              program,
+              pcConst,
+              pcConst2,
+              pcKeyPrivate,
+              frame,
+              cells,
+            );
           } catch (err) {
             closeIteratorForThrow(iterator);
             throw err;
@@ -2243,7 +2626,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           const bindingCell = cells[bindingSlot]!;
           bindingCell.value = arr[idx]!;
           bindingCell.initialized = true;
-          runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+          runForOfBodyCell(
+            program,
+            pcConst,
+            pcConst2,
+            pcKeyPrivate,
+            frame,
+            cells,
+          );
         } catch (err) {
           closeIteratorForThrow(iterator);
           throw err;
@@ -2254,7 +2644,8 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
 
   if (kind === LOOP_PLAN_FOR_IN) {
     const program = plan.program!;
-    const { pcConst, pcKeyPrivate } = prepareProgramConstants(program);
+    const { pcConst, pcConst2, pcKeyPrivate } =
+      prepareProgramConstants(program);
     return (frame, env, isCellEnv) => {
       if (!isCellEnv) {
         const slots = env as unknown as Value[];
@@ -2285,7 +2676,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
             if (i >= len) slots[indexSlot] = i;
             return;
           }
-          runForOfBodyFlat(program, pcConst, pcKeyPrivate, frame, slots);
+          runForOfBodyFlat(
+            program,
+            pcConst,
+            pcConst2,
+            pcKeyPrivate,
+            frame,
+            slots,
+          );
         }
       }
       const cells = env as EnvironmentRecord;
@@ -2328,7 +2726,14 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
           }
           return;
         }
-        runForOfBodyCell(program, pcConst, pcKeyPrivate, frame, cells);
+        runForOfBodyCell(
+          program,
+          pcConst,
+          pcConst2,
+          pcKeyPrivate,
+          frame,
+          cells,
+        );
       }
     };
   }

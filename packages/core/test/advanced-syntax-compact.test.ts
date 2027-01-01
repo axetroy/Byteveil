@@ -190,7 +190,7 @@ describe("静态键对象字面量 MAKE_OBJECT_KEYS", () => {
       }
       return s;
     }`;
-    expect(programOps(source)).toContain("accum-nested");
+    expect(programOps(source)).toContain("accum-nested-deep");
     for (const n of [0, 1, 5, 13]) expectVMMatchesNative(source, "f", [n]);
   });
 
@@ -584,7 +584,7 @@ describe("循环程序嵌套累加 mini 指令", () => {
     for (const n of [0, 1, 5, 17]) expectVMMatchesNative(bitSource, "f", [n]);
   });
 
-  it("accum-nested3：数组展开标量累加与三层字符串拼接顺序", () => {
+  it("accum-nested3 与数组展开栈累加：标量累加与三层字符串拼接顺序", () => {
     const spreadSource = `function f(n) {
       let s = 0;
       for (let i = 0; i < n; i++) {

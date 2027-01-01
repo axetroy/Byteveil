@@ -15,6 +15,12 @@ import type { Constant } from "../bytecode/container.js";
 
 export type LoopPlanArithOperator = "+" | "-" | "*" | "/" | "%";
 
+/**
+ * 程序计划内跳转目标哨兵：跳出整段循环（break），不执行隐式索引步进与
+ * 条件重查。正常目标为程序内 pc 下标（非负）。
+ */
+export const LOOP_PROGRAM_BREAK_TARGET = -1;
+
 /** `accum-local-loop-step` 的 `*` 是「累加 first * index」，不是自乘。 */
 export type LoopPlanLocalAccumOperator = "+" | "*";
 
@@ -233,6 +239,83 @@ export type LoopProgramOp =
       readonly op: "get-property-local-const";
       readonly slot: BindingId;
       readonly key: Constant;
+    }
+  /** 常量左操作数槽位赋值：`slot(dst) = value op slot(src)`。 */
+  | {
+      readonly op: "binary-const-left-local";
+      readonly dst: BindingId;
+      readonly src: BindingId;
+      readonly operator: LoopProgramBinaryOperator;
+      readonly value: Constant;
+    }
+  /**
+   * 右叶常量嵌套累加：`dst = dst outer (a p1 (b p2 value))`。
+   *
+   * 对应对象展开标量替换产生的临时槽写回累积形态；读 / 运算顺序与展开一致。
+   */
+  | {
+      readonly op: "accum-nested-deep";
+      readonly dst: BindingId;
+      readonly a: BindingId;
+      readonly b: BindingId;
+      readonly p1: LoopProgramBinaryOperator;
+      readonly p2: LoopProgramBinaryOperator;
+      readonly value: Constant;
+      readonly outer: LoopProgramBinaryOperator;
+    }
+  /**
+   * 左右常量叶嵌套累加：`dst = dst outer ((leftValue p1 a) p2 value)`。
+   *
+   * 对应 `out += "item:" + i + ";"` 这类常量左叶 + 常量右叶的拼接累加。
+   */
+  | {
+      readonly op: "accum-nested-left-const";
+      readonly dst: BindingId;
+      readonly a: BindingId;
+      readonly p1: LoopProgramBinaryOperator;
+      readonly leftValue: Constant;
+      readonly p2: LoopProgramBinaryOperator;
+      readonly value: Constant;
+      readonly outer: LoopProgramBinaryOperator;
+    }
+  /** 槽位属性写入：`obj[key] = value`（动态键）。 */
+  | {
+      readonly op: "set-property-local";
+      readonly obj: BindingId;
+      readonly key: BindingId;
+      readonly value: BindingId;
+    }
+  /** 常量键槽位属性写入：`obj[key] = value`（key 为编译期常量）。 */
+  | {
+      readonly op: "set-property-local-const";
+      readonly obj: BindingId;
+      readonly value: BindingId;
+      readonly key: Constant;
+    }
+  /** 常量键值槽位属性写入：`obj[key] = value`（key / value 均为编译期常量）。 */
+  | {
+      readonly op: "set-property-const-local";
+      readonly obj: BindingId;
+      readonly key: Constant;
+      readonly value: Constant;
+    }
+  /** 属性复合赋值（局部右操作数）：`result = obj[key] op source; obj[key] = result`。 */
+  | {
+      readonly op: "prop-accum-local";
+      readonly obj: BindingId;
+      readonly key: BindingId;
+      readonly source: BindingId;
+      readonly result: BindingId;
+      readonly operator: LoopProgramAccumOperator;
+    }
+  /** 属性复合赋值（常量右操作数）：`result = obj[key] op value; obj[key] = result`。 */
+  | {
+      readonly op: "prop-accum-const-local";
+      readonly obj: BindingId;
+      readonly key: BindingId;
+      readonly result: BindingId;
+      readonly operator: LoopProgramAccumOperator;
+      readonly value: Constant;
     };
 
 /** 程序计划的循环条件比较符。 */
@@ -520,6 +603,35 @@ export function loopProgramAccesses(program: readonly LoopProgramOp[]): {
       case "branch-cmp":
         reads.push(ins.first, ins.second);
         break;
+      case "binary-const-left-local":
+        reads.push(ins.src);
+        writes.push(ins.dst);
+        break;
+      case "accum-nested-deep":
+        reads.push(ins.dst, ins.a, ins.b);
+        writes.push(ins.dst);
+        break;
+      case "accum-nested-left-const":
+        reads.push(ins.dst, ins.a);
+        writes.push(ins.dst);
+        break;
+      case "set-property-local":
+        reads.push(ins.obj, ins.key, ins.value);
+        break;
+      case "set-property-local-const":
+        reads.push(ins.obj, ins.value);
+        break;
+      case "set-property-const-local":
+        reads.push(ins.obj);
+        break;
+      case "prop-accum-local":
+        reads.push(ins.obj, ins.key, ins.source, ins.result);
+        writes.push(ins.result);
+        break;
+      case "prop-accum-const-local":
+        reads.push(ins.obj, ins.key, ins.result);
+        writes.push(ins.result);
+        break;
       case "branch-cmp-const":
       case "get-property-local-const":
         reads.push(ins.slot);
@@ -738,6 +850,47 @@ function remapLoopProgram(
           base: map(ins.base),
           index: map(ins.index),
         };
+      case "binary-const-left-local":
+        return { ...ins, dst: map(ins.dst), src: map(ins.src) };
+      case "accum-nested-deep":
+        return {
+          ...ins,
+          dst: map(ins.dst),
+          a: map(ins.a),
+          b: map(ins.b),
+        };
+      case "accum-nested-left-const":
+        return { ...ins, dst: map(ins.dst), a: map(ins.a) };
+      case "set-property-local":
+        return {
+          ...ins,
+          obj: map(ins.obj),
+          key: map(ins.key),
+          value: map(ins.value),
+        };
+      case "set-property-local-const":
+        return {
+          ...ins,
+          obj: map(ins.obj),
+          value: map(ins.value),
+        };
+      case "set-property-const-local":
+        return { ...ins, obj: map(ins.obj) };
+      case "prop-accum-local":
+        return {
+          ...ins,
+          obj: map(ins.obj),
+          key: map(ins.key),
+          source: map(ins.source),
+          result: map(ins.result),
+        };
+      case "prop-accum-const-local":
+        return {
+          ...ins,
+          obj: map(ins.obj),
+          key: map(ins.key),
+          result: map(ins.result),
+        };
       default:
         return ins;
     }
@@ -760,101 +913,7 @@ export function remapLoopPlan(
             : plan.bound.kind === "prop" || plan.bound.kind === "prop-chain"
               ? { ...plan.bound, base: map(plan.bound.base) }
               : plan.bound,
-        program: plan.program.map((ins) => {
-          switch (ins.op) {
-            case "load":
-            case "store":
-              return { ...ins, slot: map(ins.slot) };
-            case "load2":
-              return {
-                ...ins,
-                first: map(ins.first),
-                second: map(ins.second),
-              };
-            case "accum-local":
-              return {
-                ...ins,
-                first: map(ins.first),
-                second: map(ins.second),
-              };
-            case "accum-const":
-              return { ...ins, slot: map(ins.slot) };
-            case "accum-mul-const":
-              return {
-                ...ins,
-                target: map(ins.target),
-                first: map(ins.first),
-              };
-            case "inc":
-              return { ...ins, slot: map(ins.slot) };
-            case "switch-accum":
-              return { ...ins, slot: map(ins.slot) };
-            case "optional-get":
-              return {
-                ...ins,
-                source: map(ins.source),
-                target: map(ins.target),
-              };
-            case "nullish-select":
-              return { ...ins, slot: map(ins.slot) };
-            case "assign":
-              return { ...ins, dst: map(ins.dst), src: map(ins.src) };
-            case "binary-local":
-              return {
-                ...ins,
-                dst: map(ins.dst),
-                left: map(ins.left),
-                right: map(ins.right),
-              };
-            case "binary-const-local":
-              return {
-                ...ins,
-                dst: map(ins.dst),
-                src: map(ins.src),
-              };
-            case "accum-nested":
-              return {
-                ...ins,
-                dst: map(ins.dst),
-                a: map(ins.a),
-                b: map(ins.b),
-              };
-            case "accum-nested-const":
-              return {
-                ...ins,
-                dst: map(ins.dst),
-                a: map(ins.a),
-              };
-            case "accum-nested3":
-              return {
-                ...ins,
-                dst: map(ins.dst),
-                a: map(ins.a),
-                b: map(ins.b),
-                c: map(ins.c),
-              };
-            case "branch-cmp":
-              return {
-                ...ins,
-                first: map(ins.first),
-                second: map(ins.second),
-              };
-            case "branch-cmp-const":
-            case "get-property-local-const":
-              return { ...ins, slot: map(ins.slot) };
-            case "get-property-dynamic":
-              return { ...ins, base: map(ins.base), key: map(ins.key) };
-            case "accum-index-local":
-              return {
-                ...ins,
-                target: map(ins.target),
-                base: map(ins.base),
-                index: map(ins.index),
-              };
-            default:
-              return ins;
-          }
-        }),
+        program: remapLoopProgram(plan.program, map),
       };
     case "accum-local":
       return {

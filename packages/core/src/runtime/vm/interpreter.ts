@@ -43,6 +43,9 @@ import {
   getPrivateKeyFlags,
   isPrivateKeyString,
   getPrivateMember,
+  readLocalPropertyValue,
+  writeLocalProperty,
+  writePlainPropertyValue,
   readPrivateElementFromBrand,
   readIndexValue,
   makeArgumentsObject,
@@ -1830,115 +1833,6 @@ OP_HANDLERS[424] = (ctx) => {
     stPush(frame, undefined);
   }
 };
-
-/**
- * 属性读取公共实现（与 GET_PROPERTY_LOCAL_DYNAMIC 相同的语义）：
- * 空值检查 → 私有 mangled 成员品牌校验 / 读取 → 普通键控读取（receiver 保留原始值）。
- */
-function readLocalPropertyValue(
-  frame: VMFrame,
-  obj: Value,
-  key: PropertyKey,
-): Value {
-  if (obj === null || obj === undefined) {
-    throw new TypeError("cannot read property of " + obj);
-  }
-  if (isPrivateKeyString(key)) {
-    const boxed = Object(obj);
-    let owns = Object.prototype.hasOwnProperty.call(boxed, key);
-    let proto = Object.getPrototypeOf(boxed);
-    while (!owns && proto !== null) {
-      owns = Object.prototype.hasOwnProperty.call(proto, key);
-      proto = Object.getPrototypeOf(proto);
-    }
-    if (!owns) {
-      const via = readPrivateElementFromBrand(frame.brand, obj, key);
-      if (!via.found) {
-        throw new TypeError(
-          "Byteveil VM: cannot access private member on non-instance",
-        );
-      }
-      return via.value;
-    }
-    return getPrivateMember(obj, key);
-  }
-  return (obj as any)[key];
-}
-
-/**
- * 属性写入公共实现（与 SET_PROPERTY 相同的语义）：
- * 空值检查 → 私有 mangled 成员品牌校验 → `Reflect.set(Object(obj), key, value, obj)`，
- * 严格模式写入失败抛 TypeError。
- */
-function writeLocalProperty(
-  frame: VMFrame,
-  obj: Value,
-  key: PropertyKey,
-  value: Value,
-): void {
-  if (obj === null || obj === undefined) {
-    throw new TypeError("cannot set property of " + obj);
-  }
-  if (isPrivateKeyString(key)) {
-    const boxed = Object(obj);
-    let owns = Object.prototype.hasOwnProperty.call(boxed, key);
-    let proto = Object.getPrototypeOf(boxed);
-    while (!owns && proto !== null) {
-      owns = Object.prototype.hasOwnProperty.call(proto, key);
-      proto = Object.getPrototypeOf(proto);
-    }
-    if (!owns) {
-      throw new TypeError(
-        "Byteveil VM: cannot access private member on non-instance",
-      );
-    }
-  }
-  if (frame.strict && (typeof obj === "object" || typeof obj === "function")) {
-    (obj as Record<PropertyKey, Value>)[key] = value;
-    return;
-  }
-  if (!Reflect.set(Object(obj), key, value, obj) && frame.strict) {
-    throw new TypeError(
-      "Cannot create property '" +
-        String(key) +
-        "' on " +
-        typeof obj +
-        " '" +
-        String(obj) +
-        "'",
-    );
-  }
-}
-
-/**
- * 已确认键不是私有 mangled 键（常量池私有键标志表为 0）时的写入快路径。
- * 与 writeLocalProperty 相同，只是省掉键的字符串前缀检查。
- */
-function writePlainPropertyValue(
-  frame: VMFrame,
-  obj: Value,
-  key: PropertyKey,
-  value: Value,
-): void {
-  if (obj === null || obj === undefined) {
-    throw new TypeError("cannot set property of " + obj);
-  }
-  if (frame.strict && (typeof obj === "object" || typeof obj === "function")) {
-    (obj as Record<PropertyKey, Value>)[key] = value;
-    return;
-  }
-  if (!Reflect.set(Object(obj), key, value, obj) && frame.strict) {
-    throw new TypeError(
-      "Cannot create property '" +
-        String(key) +
-        "' on " +
-        typeof obj +
-        " '" +
-        String(obj) +
-        "'",
-    );
-  }
-}
 
 // SET_PROPERTY_LOCAL：`load-local2 obj key; load-local value; set-property` 融合。
 // 操作数 `[obj][key][value]`，无栈效应；检查顺序与展开逐项一致。

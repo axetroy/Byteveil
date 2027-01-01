@@ -866,6 +866,46 @@ export function collectUninitializedReads(ir: FunctionIR): UninitializedRead[] {
           require(op.index);
           defined.add(op.target);
           break;
+        case "binary-const-left-local":
+          require(op.src);
+          defined.add(op.dst);
+          break;
+        case "accum-nested-deep":
+          require(op.dst);
+          require(op.a);
+          require(op.b);
+          defined.add(op.dst);
+          break;
+        case "accum-nested-left-const":
+          require(op.dst);
+          require(op.a);
+          defined.add(op.dst);
+          break;
+        case "set-property-local":
+          require(op.obj);
+          require(op.key);
+          require(op.value);
+          break;
+        case "set-property-local-const":
+          require(op.obj);
+          require(op.value);
+          break;
+        case "set-property-const-local":
+          require(op.obj);
+          break;
+        case "prop-accum-local":
+          require(op.obj);
+          require(op.key);
+          require(op.source);
+          require(op.result);
+          defined.add(op.result);
+          break;
+        case "prop-accum-const-local":
+          require(op.obj);
+          require(op.key);
+          require(op.result);
+          defined.add(op.result);
+          break;
         default:
           break;
       }
