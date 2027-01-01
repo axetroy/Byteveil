@@ -1,5 +1,77 @@
 # @byteveil/plugin
 
+## 1.0.0
+
+### Major Changes
+
+- 981d188: 重构构建插件配置 `ByteveilPluginOptions`，剔除在构建场景下不生效的编程式选项，并合并运行时相关字段：
+  
+  - 剔除 `format` / `sourceType` / `ecmaVersion` / `functionName` / `selection` / `aggregate` / `moduleBody` / `runtimeMode` / `runtimeSpecifier`：这些字段在插件内部固定或不适用，保留在类型中只会造成误导。
+  - 新增 `runtime`：合并原 `runtimeMode` + `runtimeSpecifier`，值为 `{ mode: "import", specifier? }` 或 `{ mode: "inline", source }`，与 `@byteveil/core` 的 `RuntimeOutput` 保持一致。
+  - 新增 `cache` / `maxCacheSize`：控制 transform 结果缓存的开关与上限。
+  - 新增 `onDiagnostic`：接收所有编译诊断（含 info），未配置时保持原有行为（warning 透传给打包器）。
+  
+  这是一个破坏性变更，直接传入已剔除的字段会导致类型错误。
+
+### Minor Changes
+
+- d6e79a9: 常量池扰动默认开启
+  
+  - `obfuscation.constantPoolShuffle` 默认值由 `false` 改为 `true`，常量池默认按 `seed` 打乱；显式传 `false` 可关闭。
+  - CLI 新增 `--no-constant-pool-shuffle`，用于关闭常量池扰动。
+  - 显式传入 `seed: 0` 时按 0 执行，不再套用混淆默认种子。
+- 658944f: 新增 Rolldown、Rspack 与 esbuild 构建工具适配：
+  
+  - `byteveilPlugin()` 现支持 Rolldown（与 Vite / Rollup 共用）。
+  - 新增 `ByteveilRspackPlugin`，复用 Webpack 插件与 loader 实现。
+  - 新增 `byteveilEsbuildPlugin()`，在 `onLoad` 阶段虚拟化模块，必要时按需先转译 TypeScript / JSX；esbuild 为可选 peer dependency。
+
+### Patch Changes
+
+- 3a840b6: 修正 arguments 对象的性能回退
+  
+  - 对只读取 arguments 属性的函数使用轻量等价对象，避免每次调用构造完整描述符对象
+  - 其余场景的纯 JS 回退对象也改用定长字面量与复用描述符构造
+  - 不使用 `eval` / `new Function`，不依赖 Node.js 或浏览器 API；严格 CSP 下语义不变
+  - 无行为变化：arguments 的属性、映射、严格模式毒丸访问器与宿主桥接语义保持不变
+- 9b8a4eb: 完善插件文档示例并移除未使用的 `@byteveil/core` 依赖。
+- 37caef1: 修复 `include` / `exclude` 正则带 `g` 或 `y` 标志时命中结果交替的问题，匹配前统一重置 `lastIndex`；同时把转换缓存改为按最近使用顺序淘汰。
+- b7035c8: 修复 `require("@byteveil/plugin")` 因 exports 缺少默认条件而报 `ERR_PACKAGE_PATH_NOT_EXPORTED` 的问题，并修正文档链接与过时说明。
+- Updated dependencies [6f139cd]
+- Updated dependencies [cc3e39e]
+- Updated dependencies [7770440]
+- Updated dependencies [5d27cda]
+- Updated dependencies [e0a0a39]
+- Updated dependencies [208b127]
+- Updated dependencies [b7c8335]
+- Updated dependencies [5e65533]
+- Updated dependencies [4da9242]
+- Updated dependencies [a724699]
+- Updated dependencies [82ba250]
+- Updated dependencies [d7aab98]
+- Updated dependencies [fdce5b8]
+- Updated dependencies [d5411bf]
+- Updated dependencies [323697c]
+- Updated dependencies [646bfb2]
+- Updated dependencies [7292908]
+- Updated dependencies [0b49d86]
+- Updated dependencies [83a2895]
+- Updated dependencies [b642329]
+- Updated dependencies [d6e79a9]
+- Updated dependencies [50fe742]
+- Updated dependencies [7249698]
+- Updated dependencies [3a840b6]
+- Updated dependencies [bc227ed]
+- Updated dependencies [0987b40]
+- Updated dependencies [2aa8651]
+- Updated dependencies [786d0c1]
+- Updated dependencies [06fd032]
+- Updated dependencies [c5cdace]
+- Updated dependencies [3ab7b27]
+- Updated dependencies [b1334e5]
+- Updated dependencies [3026894]
+  - byteveil@0.8.0
+
 ## 0.4.3
 
 ### Patch Changes
