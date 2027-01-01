@@ -1659,6 +1659,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
     ): void => {
       void isCellEnv;
       const cells = env as unknown as EnvironmentRecord;
+      const strict = frame.strict;
       const st: Value[] = new Array<Value>(program.maxStack);
       const boundValue = (): Value => {
         if (boundKind === 0) {
@@ -1705,7 +1706,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               const c = cells[A[pc]!]!;
               if (c.constant === true) throwConstAssignError();
               if (c.fnNameBinding === true) {
-                if (frame.strict) throwConstAssignError();
+                if (strict) throwConstAssignError();
               } else {
                 if (c.tdz === true && !c.initialized) throwTdzError();
                 c.value = value;
@@ -1757,7 +1758,7 @@ export function compileLoopPlan(plan: DecodedLoopPlan): LoopPlanRunner {
               const num = toNumeric(c.value);
               if (c.constant === true) throwConstAssignError();
               if (c.fnNameBinding === true) {
-                if (frame.strict) throwConstAssignError();
+                if (strict) throwConstAssignError();
               } else if (c.tdz === true && !c.initialized) {
                 throwTdzError();
               } else {
