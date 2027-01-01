@@ -8,7 +8,7 @@
 
 ### Q：哪些代码不能被虚拟化？
 
-使用 `eval`、`with`、`new Function()`、某些 `try/catch/finally` 边界情况等，可能被拒绝虚拟化或回退到原生执行。详情见 [语法支持](./supported-syntax.md)。
+使用 `with`、`eval` / `new Function()`、顶层 `await`，或引用外层函数局部变量等，可能被拒绝虚拟化或回退到原生执行。详情见 [语法支持](./supported-syntax.md)。
 
 ### Q：运行时体积大吗？
 

@@ -8,7 +8,7 @@ No. Byteveil raises the cost of static analysis, but determined attackers can st
 
 ### Q: Which code cannot be virtualized?
 
-Code using `eval`, `with`, `new Function()`, certain `try/catch/finally` edge cases, etc., may be rejected or fall back to native execution. See [Syntax Support](./supported-syntax.md) for details.
+Code using `with`, `eval` / `new Function()`, top-level `await`, or referencing local bindings of an outer function, etc., may be rejected or fall back to native execution. See [Syntax Support](./supported-syntax.md) for details.
 
 ### Q: Is the runtime large?
 
