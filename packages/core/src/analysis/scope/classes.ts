@@ -160,6 +160,10 @@ export abstract class ClassScope extends PatternScope {
       }
       ctx.inClassHeritage = prevInClassHeritage;
       info.superClass = superClass;
+      if (superClass.type === "Identifier") {
+        const ref = ctx.analyzed.references.get(superClass);
+        if (ref && ref.depth === 0) info.superClassBinding = ref.binding;
+      }
     }
     const bodyNode = asNode(field(node, "body"));
     const methodNodes = bodyNode ? field(bodyNode, "body") : [];

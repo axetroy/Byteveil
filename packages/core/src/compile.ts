@@ -16,6 +16,7 @@ import { propagateConstants } from "./ir/constant-prop.js";
 import { optimizeFunctionIR } from "./ir/optimizer.js";
 import { inlineSelfCalls, eliminateTailSelfCalls } from "./ir/self-inline.js";
 import { inlineTrivialFunctions } from "./ir/trivial-inline.js";
+import { devirtualizeClassMethods } from "./ir/devirtualize-class-methods.js";
 import { scalarizeLocalAggregates } from "./ir/aggregate.js";
 import { relocateFunctionGroups } from "./ir/relocate.js";
 import { pruneUnreachableFunctions } from "./ir/prune.js";
@@ -203,6 +204,11 @@ function lowerFunction(
   optimized = optimized.map((ir) =>
     inlineTrivialFunctions(ir, optimized, captured),
   );
+  // 类方法虚调用消除提前一轮：getter/setter 读写若落在简单计数循环体内，
+  // 必须在循环计划融合前完成，否则会被压进 loop-plan 而无法识别。
+  optimized = optimized.map((ir) =>
+    devirtualizeClassMethods(ir, optimized, captured),
+  );
   optimized = optimized.map((ir) => optimizeToFixedPoint(ir, captured));
   if (allowSelfInline) {
     // 尾递归消除：把尾位置的直接自调用转成跳回入口块的循环，避免帧创建。
@@ -225,6 +231,16 @@ function lowerFunction(
       inlineTrivialFunctions(ir, optimized, captured),
     );
     const refolded = inlined.map((ir) => optimizeToFixedPoint(ir, captured));
+    if (refolded.every((ir, i) => irEqual(ir, before[i]))) break;
+    optimized = refolded;
+  }
+  // 类方法虚调用消除：对可证明为某类实例的局部绑定，把小方法在调用点展开。
+  for (let round = 0; round < 3; round++) {
+    const before = optimized;
+    const devirted = optimized.map((ir) =>
+      devirtualizeClassMethods(ir, optimized, captured),
+    );
+    const refolded = devirted.map((ir) => optimizeToFixedPoint(ir, captured));
     if (refolded.every((ir, i) => irEqual(ir, before[i]))) break;
     optimized = refolded;
   }

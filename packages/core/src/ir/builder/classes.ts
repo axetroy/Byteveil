@@ -14,6 +14,8 @@ import { isAnonymousFunctionLike } from "./helpers.js";
 import { ExpressionBuilder } from "./expressions.js";
 
 export abstract class ClassBuilder extends ExpressionBuilder {
+  /** 类句柄绑定 → 类信息的注册表，供派生类链接父类构造器使用。 */
+  readonly classBindingToClassInfo = new Map<BindingId, ClassInfo>();
   /**
    * 若当前函数是某个类的私有访问器（#x 的 getter/setter），返回其 isStatic 标志；
    * 否则返回 undefined。用于在函数体入口注入品牌校验。
@@ -129,6 +131,13 @@ export abstract class ClassBuilder extends ExpressionBuilder {
       if (!this.canSkipConstructorCheck(superNode!)) {
         this.emit({ op: "load-local", binding: superTemp });
         this.emit({ op: "check-constructor" });
+      }
+      // 链接父类构造器：若父类绑定已注册，记录其 ctor 供子类方法的继承解析。
+      if (info.superClassBinding !== undefined) {
+        const parentInfo = this.classBindingToClassInfo.get(
+          info.superClassBinding,
+        );
+        if (parentInfo?.ctor !== undefined) info.superCtor = parentInfo.ctor;
       }
     }
 
@@ -332,6 +341,7 @@ export abstract class ClassBuilder extends ExpressionBuilder {
     if (binding !== undefined) {
       this.emit({ op: "load-local", binding: classTemp });
       this.storeBinding(binding, depth, true);
+      this.classBindingToClassInfo.set(binding, info);
     }
 
     // 6. 静态方法：home = 类句柄的上级（静态 super 目标）。

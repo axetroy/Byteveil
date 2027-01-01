@@ -98,6 +98,14 @@ export interface ClassInfo {
   }[];
   /** 父类表达式（`extends` 子句）；undefined 表示无继承。 */
   superClass?: Node;
+  /**
+   * 父类表达式解析出的词法绑定（若为标识符）；供 IR 构建期链接父类构造器使用。
+   */
+  superClassBinding?: BindingId;
+  /**
+   * 父类构造器函数 id（由 IR 构建期填充）；供继承链方法解析使用。
+   */
+  superCtor?: number;
   /** 命名类的内部类名绑定（类作用域内不可变）。 */
   classNameBinding?: BindingId;
   /**

@@ -40,6 +40,7 @@ export type {
 // —— 中端：IR 构建、优化与验证 ——
 export { IRBuilder } from "./ir/builder.js";
 export { fuseConstantBinary } from "./ir/optimizer.js";
+export { devirtualizeClassMethods } from "./ir/devirtualize-class-methods.js";
 export { verifyFunctionIR, collectUninitializedReads } from "./ir/verifier.js";
 export type { UninitializedRead } from "./ir/verifier.js";
 export type {
@@ -69,6 +70,11 @@ export {
 } from "./bytecode/loop-plan.js";
 export { relocateFunctionGroups } from "./ir/relocate.js";
 export type { RelocationResult } from "./ir/relocate.js";
+export {
+  buildClassMethodTable,
+  lookupClassMethod,
+} from "./ir/class-method-table.js";
+export type { ClassMethodTable } from "./ir/class-method-table.js";
 
 // —— 后端：字节码构建、Opcode 映射与补丁 ——
 export { BytecodeBuilder } from "./bytecode/builder.js";

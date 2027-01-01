@@ -983,6 +983,23 @@ export interface FunctionIR {
   readonly derived?: boolean;
   /** 是否为类构造器（普通 / 派生均算）。 */
   readonly isClassConstructor?: boolean;
+  /**
+   * 是否为类方法（实例 / 静态方法与访问器，不含构造器）。
+   *
+   * 由 IR 构建期根据作用域分析的 classInfo 填充；供后续虚调用消除 /
+   * 方法内联使用。本阶段仅作元数据，不改变运行时行为。
+   */
+  readonly isClassMethod?: boolean;
+  /**
+   * 本方法所属类的构造器函数 id（owning class 的 ctor）；仅 isClassMethod 为 true 时有效。
+   * 供构建「类构造器 → 方法函数」映射表使用。
+   */
+  readonly owningClassConstructorId?: number;
+  /**
+   * 本方法所属类的父类构造器函数 id（若为派生类）；仅 isClassMethod 为 true 时有效。
+   * 供继承链上的方法解析使用。
+   */
+  readonly owningClassSuperConstructorId?: number;
   /** 是否为命名函数表达式的函数体（名称绑定不泄漏到外层）。 */
   readonly nfe?: boolean;
   /** 是否为可创建映射 arguments 的简单参数列表（非严格、无解构/默认/rest）。 */

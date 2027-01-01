@@ -74,6 +74,19 @@ export class IRBuilder extends StatementBuilder {
       arrow: this.analyzed.arrow,
       derived: this.analyzed.isDerivedConstructor,
       isClassConstructor: this.analyzed.isClassConstructor,
+      isClassMethod:
+        this.analyzed.classInfo !== undefined &&
+        !this.analyzed.isClassConstructor,
+      owningClassConstructorId:
+        this.analyzed.classInfo !== undefined &&
+        !this.analyzed.isClassConstructor
+          ? this.analyzed.classInfo.ctor
+          : undefined,
+      owningClassSuperConstructorId:
+        this.analyzed.classInfo !== undefined &&
+        !this.analyzed.isClassConstructor
+          ? this.analyzed.classInfo.superCtor
+          : undefined,
       nfe: this.analyzed.isNamedFunctionExpression === true,
       mappedArguments,
       argumentsReadOnly:
