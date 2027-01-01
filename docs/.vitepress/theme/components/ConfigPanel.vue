@@ -75,6 +75,10 @@ const emit = defineEmits<Emits>();
 
 const bytecodeFileInput = ref<HTMLInputElement | null>(null);
 
+const triggerFileInput = () => {
+  bytecodeFileInput.value?.click();
+};
+
 const selectedExampleLabel = computed(
   () => props.examples.find((e) => e.name === props.selectedExample)?.desc,
 );
@@ -279,33 +283,24 @@ const selectedExampleLabel = computed(
       >
         {{ labels.downloadBytecode }}
       </button>
-      <label
-        class="bv-pg-field"
-        style="display: flex; align-items: center; gap: 6px"
+      <input
+        ref="bytecodeFileInput"
+        type="file"
+        accept=".byteveil"
+        class="bv-pg-file-input"
+        @change="
+          const file = ($event.target as HTMLInputElement).files?.[0];
+          if (file) $emit('uploadBytecode', file);
+        "
+      />
+      <button
+        class="bv-pg-button"
+        type="button"
+        :disabled="busy || !ready"
+        @click="triggerFileInput"
       >
-        <input
-          type="file"
-          accept=".byteveil"
-          ref="bytecodeFileInput"
-          @change="
-            const file = ($event.target as HTMLInputElement).files?.[0];
-            if (file) $emit('uploadBytecode', file);
-          "
-        />
-        <button
-          class="bv-pg-button"
-          type="button"
-          :disabled="busy || !ready"
-          @click="
-            (
-              ($event.target as HTMLElement).previousElementSibling as
-                HTMLInputElement | undefined
-            )?.click()
-          "
-        >
-          {{ labels.uploadBytecode }}
-        </button>
-      </label>
+        {{ labels.uploadBytecode }}
+      </button>
       <button class="bv-pg-button" type="button" @click="$emit('reset')">
         {{ labels.reset }}
       </button>
@@ -418,6 +413,10 @@ const selectedExampleLabel = computed(
 .bv-pg-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.bv-pg-file-input {
+  display: none;
 }
 
 /* 纵向布局：作为 playground 左栏时控件竖直堆叠，占满栏宽。 */

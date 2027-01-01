@@ -81,8 +81,7 @@ const labels = computed(() =>
         reset: "重置示例",
         input: "输入（JavaScript）",
         output: "虚拟化产物",
-        bytecodeUploadEmpty:
-          "选择一个 .byteveil 文件上传，在 VM 中运行并与原生对比",
+        bytecodeUploadEmpty: "选择一个 .byteveil 文件上传，在 VM 中运行",
         ir: "IR 中间产物",
         irEmpty: "当前源码没有可编译的函数，暂无 IR 产物。",
         stack: "调用栈",
@@ -167,8 +166,7 @@ const labels = computed(() =>
         reset: "Reset example",
         input: "Input (JavaScript)",
         output: "Virtualized output",
-        bytecodeUploadEmpty:
-          "Upload a .byteveil file to run it in the VM and compare with native",
+        bytecodeUploadEmpty: "Upload a .byteveil file to run it in the VM",
         ir: "IR (intermediate representation)",
         irEmpty: "No compilable function in the source, so no IR is available.",
         stack: "Call stack",
@@ -1475,6 +1473,13 @@ const vmMeasureHint = computed(() =>
     : `Total per run ${formatDuration(vmTime.value)} (init + execution); ${measureHint.value}`,
 );
 
+/** 原生面板的耗时提示。 */
+const nativeMeasureHint = computed(() =>
+  isZh.value
+    ? `单次总耗时 ${formatDuration(nativeTime.value)}；${measureHint.value}`
+    : `Total per run ${formatDuration(nativeTime.value)}; ${measureHint.value}`,
+);
+
 async function copyOutput(): Promise<void> {
   let text: string;
   if (activeTab.value === "ir")
@@ -1553,7 +1558,7 @@ async function downloadBytecode(): Promise<void> {
   }
 }
 
-/** 上传字节码文件并用 VM 运行，结果与原生执行对比。 */
+/** 上传字节码文件并用 VM 运行（独立于原生 vs VM 对比）。 */
 async function handleBytecodeUpload(file: File | null): Promise<void> {
   if (!file || !createRuntimeFn) return;
   bytecodeUploadResult.value = null;
@@ -2073,7 +2078,7 @@ onMounted(() => {
           </p>
         </section>
 
-        <!-- 上传字节码文件运行 -->
+        <!-- 上传字节码文件运行（独立于原生 vs VM 对比，位于中栏下方） -->
         <section class="bv-pg-pane bv-pg-pane-upload">
           <header class="bv-pg-pane-header">
             {{ t.uploadBytecode }}
@@ -2104,6 +2109,57 @@ onMounted(() => {
           <div v-else-if="!bytecodeUploadedName" class="bv-pg-empty">
             {{ t.bytecodeUploadEmpty }}
           </div>
+        </section>
+      </div>
+      <!-- /bv-pg-code-column -->
+
+      <!-- 右栏：原生 vs VM 运行结果对比 -->
+      <div class="bv-pg-result-column">
+        <section class="bv-pg-pane bv-pg-pane-native">
+          <header>
+            {{ t.diffNative }}
+            <span class="bv-pg-times" :title="nativeMeasureHint">{{
+              hasMeasured ? formatDuration(nativeTime) : "—"
+            }}</span>
+          </header>
+          <pre
+            class="bv-pg-code bv-pg-console"
+          ><code v-if="nativeOutput">{{ nativeOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
+          <p v-if="!nativeOutput && !error" class="bv-pg-empty">
+            {{ t.emptyConsole }}
+          </p>
+        </section>
+
+        <section class="bv-pg-pane bv-pg-pane-vm">
+          <header>
+            {{ t.diffVm }}
+            <span class="bv-pg-times" :title="vmMeasureHint">{{
+              hasMeasured ? formatDuration(vmTime) : "—"
+            }}</span>
+          </header>
+          <div v-if="hasMeasured" class="bv-pg-metrics">
+            <div class="bv-pg-metric">
+              <span>{{ t.diffInit }}</span>
+              <strong>{{ formatDuration(vmInitTime) }}</strong>
+            </div>
+            <div class="bv-pg-metric">
+              <span>{{ t.diffExec }}</span>
+              <strong>{{ formatDuration(vmExecTime) }}</strong>
+            </div>
+            <div class="bv-pg-metric is-ratio">
+              <span>{{ t.diffRatio }}</span>
+              <strong>{{ formatRatio(execTimeRatio) }}</strong>
+            </div>
+          </div>
+          <p v-if="hasMeasured" class="bv-pg-metrics-note">
+            {{ t.diffTimingNote }}
+          </p>
+          <pre
+            class="bv-pg-code bv-pg-console"
+          ><code v-if="vmOutput">{{ vmOutput }}</code><code v-else-if="error" class="bv-pg-error">{{ error }}</code></pre>
+          <p v-if="!vmOutput && !error" class="bv-pg-empty">
+            {{ t.emptyConsole }}
+          </p>
         </section>
       </div>
       <!-- /bv-pg-result-column -->
