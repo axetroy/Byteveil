@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { AcornParserAdapter, collectFunctions } from "@byteveil/core";
+import {
+  AcornParserAdapter,
+  collectFunctions,
+  obfuscate,
+} from "@byteveil/core";
 import { resolveDirective } from "@byteveil/core/advanced";
 
 const adapter = new AcornParserAdapter();
@@ -76,5 +80,83 @@ describe("resolveDirective", () => {
     if (!second) throw new Error("no second function");
     expect(resolveDirective(second, comments, source)).toBeNull();
     expect(fn.type).toBe("FunctionDeclaration");
+  });
+
+  it("recognizes @virtualize inside a JSDoc block", () => {
+    const source = `/**
+ * 计算校验和
+ * @virtualize
+ */
+function checksum(x) { return x; }`;
+    const { fn, comments } = firstFunction(source);
+    expect(resolveDirective(fn, comments, source)).toBe("virtualize");
+  });
+
+  it("recognizes @virtualize below a JSDoc block", () => {
+    const source = `/**
+ * 计算校验和
+ */
+// @virtualize
+function checksum(x) { return x; }`;
+    const { fn, comments } = firstFunction(source);
+    expect(resolveDirective(fn, comments, source)).toBe("virtualize");
+  });
+
+  it("recognizes @virtualize above a JSDoc block", () => {
+    const source = `// @virtualize
+/**
+ * 计算校验和
+ */
+function checksum(x) { return x; }`;
+    const { fn, comments } = firstFunction(source);
+    expect(resolveDirective(fn, comments, source)).toBe("virtualize");
+  });
+
+  it("prefers the closest directive when multiple comments carry one", () => {
+    const source = `// @virtualize
+/** @native */
+function checksum(x) { return x; }`;
+    const { fn, comments } = firstFunction(source);
+    expect(resolveDirective(fn, comments, source)).toBe("native");
+  });
+
+  it("does not attach a directive across an intervening statement", () => {
+    const source = `// @virtualize
+/** 普通注释 */
+const before = 1;
+function checksum(x) { return x + before; }`;
+    const { fn, comments } = firstFunction(source);
+    expect(resolveDirective(fn, comments, source)).toBeNull();
+  });
+
+  it("obfuscate 在 @virtualize 与 JSDoc 组合时都能虚拟化目标函数", () => {
+    const sources = [
+      `/**
+ * 计算校验和
+ * @virtualize
+ */
+function checksum(x) { return x + 1; }`,
+      `/**
+ * 计算校验和
+ */
+// @virtualize
+function checksum(x) { return x + 1; }`,
+      `// @virtualize
+/**
+ * 计算校验和
+ */
+function checksum(x) { return x + 1; }`,
+    ];
+    for (const source of sources) {
+      const result = obfuscate(source, { selection: "annotated" });
+      expect(
+        result.diagnostics.map((d) => d.code),
+        source,
+      ).toContain("BYV100");
+      expect(result.diagnostics[0]?.message, source).toContain(
+        "已虚拟化 1 个函数",
+      );
+      expect(result.code, source).toContain("__byteveil.call");
+    }
   });
 });

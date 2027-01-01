@@ -44,6 +44,18 @@ console.log(checksum("byteveil"));
 
 没有 `@virtualize` 注释时，源码中所有可编译的顶层函数都会成为候选；无法编译的候选默认导致构建失败，也可以通过 `fallback: "native"` 保留原生实现。构建插件默认不处理没有标注的文件：命中 `include` 或带文件级 `@virtualize-file` 时整文件虚拟化，只有函数级 `@virtualize` 时只虚拟化被标注的函数。
 
+`@virtualize` / `@native` 可以与 JSDoc 组合使用，顺序不限（也可以写在 JSDoc 块内部），只要指令与函数之间只有空白或 `export` 修饰符、中间没有其他语句：
+
+```js
+// @virtualize
+/**
+ * 计算校验和
+ */
+function checksum(input) {
+  /* ... */
+}
+```
+
 ## 用 CLI 构建
 
 ```bash

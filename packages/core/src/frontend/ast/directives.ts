@@ -10,37 +10,24 @@ const DIRECTIVE_PATTERN = /@(virtualize|native)(?![\w-])/;
 const MAX_GAP = 256;
 
 /**
- * Resolve the {@link DirectiveKind} declared by the comment that immediately
- * precedes a function, if any.
+ * Resolve the {@link DirectiveKind} declared by the leading comment group
+ * immediately preceding a function, if any.
  *
- * A comment is attached only when the text between the end of the comment and
- * the start of the function is entirely whitespace (and within {@link MAX_GAP}
- * characters). This mirrors how authors write `/* @virtualize *\/` directly
- * above a function declaration and prevents a comment from "leaking" onto a
- * later function that is separated by real code.
+ * Adjacent comments—such as `// @virtualize` above a JSDoc block, or a JSDoc
+ * block above `// @virtualize`—form one leading group as long as every gap
+ * between them and the function contains only whitespace (plus a leading
+ * `export` modifier) and the whole group stays within {@link MAX_GAP}. When
+ * multiple comments carry a directive, the one closest to the function wins.
+ * This lets authors combine `@virtualize` with JSDoc in either order without
+ * letting a directive leak across intervening code.
  */
 export function resolveDirective(
   fn: FunctionLikeNode,
   comments: readonly CommentNode[],
   source: string,
 ): DirectiveKind | null {
-  const leading = findLeadingComment(fn, comments, source);
-  if (!leading) return null;
-
-  const match = DIRECTIVE_PATTERN.exec(leading.value);
-  if (!match) return null;
-
-  const kind = match[1];
-  return kind === "virtualize" || kind === "native" ? kind : null;
-}
-
-function findLeadingComment(
-  fn: FunctionLikeNode,
-  comments: readonly CommentNode[],
-  source: string,
-): CommentNode | null {
-  // Acorn 按源码顺序收集注释，end 单调递增。原来对每个函数线性扫描全部注释
-  // 是 O(函数数 × 注释数)；二分定位后向前回扫，只需检查紧邻的少数候选。
+  // Acorn 按源码顺序收集注释，end 单调递增。二分定位后向前回扫，
+  // 只需检查函数前紧邻的少数候选。
   let lo = 0;
   let hi = comments.length;
   while (lo < hi) {
@@ -48,17 +35,30 @@ function findLeadingComment(
     if (comments[mid]!.end <= fn.start) lo = mid + 1;
     else hi = mid;
   }
-  // 从最后一个不晚于函数的注释往回找；间隙一旦超过上限，更早的只会更大。
+
+  let limit = fn.start;
+  let adjacentToFn = true;
   for (let i = lo - 1; i >= 0; i--) {
     const comment = comments[i]!;
     if (fn.start - comment.end > MAX_GAP) break;
-    // Only whitespace (or a transparent `export` modifier) may separate the
-    // comment from the function.
-    if (!isTransparentGap(source.slice(comment.end, fn.start))) continue;
-    return comment;
+    const gap = source.slice(comment.end, limit);
+    // 与函数之间允许 `export` 修饰符；注释之间只允许空白，跨越真实代码即断开。
+    if (!(adjacentToFn ? isTransparentGap(gap) : isWhitespace(gap))) break;
+
+    const match = DIRECTIVE_PATTERN.exec(comment.value);
+    if (match) {
+      const kind = match[1];
+      return kind === "virtualize" || kind === "native" ? kind : null;
+    }
+    limit = comment.start;
+    adjacentToFn = false;
   }
 
   return null;
+}
+
+function isWhitespace(gap: string): boolean {
+  return gap.trim() === "";
 }
 
 /**

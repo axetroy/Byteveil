@@ -44,6 +44,18 @@ console.log(checksum("byteveil"));
 
 Without a directive, every compilable top-level function becomes a candidate. By default a candidate that cannot compile fails the build; set `fallback: "native"` to keep the original implementation instead. Build plugins process no file without annotations: a file matched by `include` or marked with `@virtualize-file` is virtualized as a whole file; with function-level `@virtualize` only those functions are virtualized.
 
+`@virtualize` / `@native` can be combined with JSDoc in either order (or placed inside the JSDoc block), as long as only whitespace or an `export` modifier separates the directive group from the function and no other statement intervenes:
+
+```js
+// @virtualize
+/**
+ * Compute the checksum
+ */
+function checksum(input) {
+  /* ... */
+}
+```
+
 ## Build with the CLI
 
 ```bash
